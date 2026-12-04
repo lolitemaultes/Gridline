@@ -165,7 +165,9 @@ def test_playlist_and_pianoroll():
     lines.append(f"{f_sz_in + 1} smartzoom {ax:.1f} {ay:.1f}")
     f_sz_back = f_sz_in + 26
     lines.append(f"{f_sz_back} gestures")
-    f = f_sz_back + 2
+    # The glide back may still be settling on a slow display (Xvfb on CI): let it end before the
+    # disabled test takes its "before" reading.
+    f = f_sz_back + 60
 
     # Disabled toggle test: turning input.trackpadGestures off blocks pinch, smartzoom, pan.
     lines.append(f"{f} setting input.trackpadGestures off")

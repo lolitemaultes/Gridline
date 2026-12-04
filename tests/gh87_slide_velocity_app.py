@@ -121,7 +121,9 @@ def run(layout, scale):  # (shot paths quoted: the folder may hold spaces)
     path = menu_path(probe)
     tree = probe.split("MENUTREE BEGIN piano", 1)[-1].split("MENUTREE END", 1)[0]
     ok("Tools > Slide and portamento > " + ITEM in tree, "%s: %s is in the piano roll's Tools menu, under Slide and portamento" % (tag, ITEM))
-    if layout in ("logic", "tracker"):
+    # (Linux has a system menu bar only where the desktop runs a global menu host; the test display has
+    # none, and the in-window row stays by design. The item is then reached through the Tools menu.)
+    if layout in ("logic", "tracker") and sys.platform == "darwin":
         ok(path is not None and path.endswith("Slide and portamento/" + ITEM), "%s: %s is in the system menu bar (%s)" % (tag, ITEM, path))
     choose = ("sysmenu choose " + path) if path else OFF
     for theme in ("dark", "light"):

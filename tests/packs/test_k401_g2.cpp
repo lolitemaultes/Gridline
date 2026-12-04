@@ -293,8 +293,8 @@ uint64_t renderHash(const Song& s, float* peak) {
 // A routing project for the editors' screenshots: inserts 1-5 send to bus 2, inserts 6-10 return it (five partners
 // each way, so four rows and "+1 more"), insert 1 and insert 6 named with 30 characters, a Mixer Send on insert 1
 // (slot 2) at the widest label (125 %, L100) to insert 6.
-Document routingShotDoc() {
-  Document d(makeEmptySong());
+void routingShotDoc(Document& d) {
+  d.reset(makeEmptySong());
   auto ins = [&](size_t i) { return d.song().mixer[i].id; };
   const char* names[11] = {"", "A track name of thirty letters", "Snare", "Hat", "Clap", "Perc",
                            "Reverb return with a long name", "Delay", "Chorus", "Plate", "Room"};
@@ -308,13 +308,14 @@ Document routingShotDoc() {
   d.setParam(slotParam(ins(1), 1, mod::SnTarget), 6);
   d.setParam(slotParam(ins(1), 1, mod::SnLevel), 1.25);
   d.setParam(slotParam(ins(1), 1, mod::SnPan), -1);
-  return d;
 }
 
 int main(int argc, char** argv) {
   if (argc > 2 && std::strcmp(argv[1], "--routing-project") == 0) {
     std::string err;
-    const bool ok = saveProject(argv[2], routingShotDoc().song(), &err);
+    Document d;
+    routingShotDoc(d);
+    const bool ok = saveProject(argv[2], d.song(), &err);
     std::printf("%s\n", ok ? "saved" : err.c_str());
     return ok ? 0 : 1;
   }

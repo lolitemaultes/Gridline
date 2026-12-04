@@ -247,15 +247,18 @@ void runFormat(const char* format, const std::string& entry) {
     const auto none = doc->content(ara::Document::Scope::Source, "no-such-source", 10);
     expect(!none.available, label("no content for a source the document does not have"));
   }
-  // The progress notification can reach the host a few idle calls after the content is ready, so
-  // give a slow machine time before reading it.
+  // Progress: completed (1) once the plug-in reports it. ARA's progress tracker reports nothing at all
+  // when an analysis starts and finishes between two of the host's notifyModelUpdates calls (a fast
+  // analysis or a busy machine), so "never reported" is also right, as long as the analysis is done.
   auto st = doc->sourceStatus("src-1");
-  for (int k = 0; k < 300 && !(st.known && !st.analysing && st.progress == 1.0f); ++k) {
+  for (int k = 0; k < 100 && st.analysing; ++k) {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
     doc->idle();
     st = doc->sourceStatus("src-1");
   }
-  expect(st.known && !st.analysing && st.progress == 1.0f, label("analysis progress reached completion"));
+  const bool done = !doc->analysisIncomplete("src-1", 10);
+  expect(st.known && !st.analysing && done && (st.progress == 1.0f || st.progress == 0.0f),
+         label("analysis progress reached completion (or was never reported, the analysis done)"));
 
   // ---- archive and restore ----
   std::string archive;

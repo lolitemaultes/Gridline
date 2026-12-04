@@ -276,7 +276,9 @@ void OscVoice::start(const OscSet& s, float phase, float randPhase, float randSt
   granPrevPos_ = static_cast<double>(s.position);
   {
     const double lo = std::clamp(static_cast<double>(s.start), 0.0, 1.0);
-    const double hi = std::clamp(static_cast<double>(s.end), lo + 1e-3, 1.0);
+    // (not std::clamp: with Start at 1 its bounds cross; this gives what it gave in release builds,
+    // the end at least a hair after the start, and is defined)
+    const double hi = std::max(lo + 1e-3, std::min(static_cast<double>(s.end), 1.0));
     // K-398 probe matrix: an imported scanning granular oscillator starts from START whatever its stored
     // position (the reference renders bit-identical at positions 3 / 37 / 51 / 72); the position only
     // places the head in manual position mode
@@ -342,7 +344,9 @@ void OscVoice::start(const OscSet& s, float phase, float randPhase, float randSt
   specDone_ = false;
   {
     const double lo = std::clamp(static_cast<double>(s.start), 0.0, 1.0);
-    const double hi = std::clamp(static_cast<double>(s.end), lo + 1e-3, 1.0);
+    // (not std::clamp: with Start at 1 its bounds cross; this gives what it gave in release builds,
+    // the end at least a hair after the start, and is defined)
+    const double hi = std::max(lo + 1e-3, std::min(static_cast<double>(s.end), 1.0));
     // K-398 probe matrix: likewise an imported scanning spectral oscillator starts from START
     const double spos = s.law && !s.manualPos ? 0.0 : static_cast<double>(s.position);
     if (s.manualPos) {
@@ -1298,7 +1302,9 @@ void OscVoice::spectralHop(const OscSet& s) {
       const double prevPos = specPos_;
       specPos_ += step;
       const double lo = std::clamp(static_cast<double>(s.start), 0.0, 1.0);
-      const double hi = std::clamp(static_cast<double>(s.end), lo + 1e-3, 1.0);
+      // (not std::clamp: with Start at 1 its bounds cross; this gives what it gave in release builds,
+    // the end at least a hair after the start, and is defined)
+    const double hi = std::max(lo + 1e-3, std::min(static_cast<double>(s.end), 1.0));
       double ls = s.relLoop ? lo + (hi - lo) * s.loopStart : static_cast<double>(s.loopStart);
       double le = s.relLoop ? lo + (hi - lo) * s.loopEnd : static_cast<double>(s.loopEnd);
       ls = std::clamp(ls, lo, hi - 1e-4);

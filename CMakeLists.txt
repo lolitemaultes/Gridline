@@ -5273,7 +5273,7 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/hb2_g1_header
                      -P ${CMAKE_SOURCE_DIR}/tests/hb2_g1_header_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-    set_tests_properties(hb2_g1_header_app PROPERTIES TIMEOUT 1800 LABELS gui)
+    set_tests_properties(hb2_g1_header_app PROPERTIES TIMEOUT 1800 LABELS "gui;catalogue")
     set_tests_properties(k147_plugin_fit_app PROPERTIES TIMEOUT 600)  # five sweeps of 15 to 60 s (up to 2 min on a loaded, software-rendered machine); each is cut at 150 s
     # The one plugin header (B2) on every built-in plugin: the wordmark once, the row's order and centre line,
     # no overlaps, nothing clipped; the fold rules in a narrow window.
@@ -5318,7 +5318,9 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -DALLOW=${CMAKE_SOURCE_DIR}/tests/k457_light_exceptions.tsv -DOUT=${CMAKE_BINARY_DIR}/k457_light_audit
                      -P ${CMAKE_SOURCE_DIR}/tests/k457_light_audit_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-    set_tests_properties(k457_light_audit PROPERTIES TIMEOUT 2700 LABELS gui)
+    # (label "catalogue": a walk over every plugin editor, drawn alike on every system; CI's software
+    # rendering takes over half an hour for it, so the CI window shards leave it out with -LE catalogue)
+    set_tests_properties(k457_light_audit PROPERTIES TIMEOUT 2700 LABELS "gui;catalogue")
     # K-401 batch 10: the synth flagship editors driven by the pointer in every layout (menus, a drag as one
     # undo step, a switch click, no conflicting ID).
     add_test(NAME k401_batch10_app

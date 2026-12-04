@@ -202,6 +202,9 @@ Target currentTarget() {
 #endif
 #if defined(__linux__)
   t.package = detectLinuxPackage("/");
+#if !defined(__GLIBC__)
+  t.musl = true;
+#endif
 #endif
   return t;
 }

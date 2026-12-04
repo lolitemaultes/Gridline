@@ -15,7 +15,9 @@
 #include <functional>
 #include <memory>
 #include <string>
+#ifndef _WIN32
 #include <sys/resource.h>
+#endif
 #include <vector>
 #include "../../src/engine/pitch/CurveRender.h"
 #include "../../src/engine/pitch/MelodicAnalysis.h"
@@ -188,12 +190,16 @@ sc::Model moved(const sc::Model& seed, uint64_t s) {
 }
 
 long rssBytes() {
+#ifdef _WIN32
+  return 0;  // peak memory is measured on macOS and Linux only
+#else
   rusage u{};
   getrusage(RUSAGE_SELF, &u);
 #ifdef __APPLE__
   return u.ru_maxrss;
 #else
   return u.ru_maxrss * 1024L;
+#endif
 #endif
 }
 

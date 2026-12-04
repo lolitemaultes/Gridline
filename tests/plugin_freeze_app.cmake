@@ -126,7 +126,16 @@ endif()
 
 # 3. Sandboxed, its interface thread busy for 4 s half a second after it shows.
 set(ENV{GRIDLINE_SANDBOX_ALL} "1")
-set(ENV{GRIDLINE_TEST_GUI_BUSY_MS} "4000")
+# (On a shared CI machine the frames before the second reading can take longer than 4 s: there the
+# thread stays busy for 10 s and the last reading waits for it.)
+if(DEFINED ENV{CI})
+  set(busy_ms 10000)
+  set(busy_rest 9)
+else()
+  set(busy_ms 4000)
+  set(busy_rest 3)
+endif()
+set(ENV{GRIDLINE_TEST_GUI_BUSY_MS} "${busy_ms}")
 function(busy tag)
   run(${tag} "10 plugwin scan clap ${CLAP}
 14 plugwin pick 1 0 clap:org.gridline.test.gain
@@ -135,12 +144,12 @@ function(busy tag)
 42 waitfor never 2
 50 plugwin stalls
 54 plugwin drawn
-56 waitfor never 3
+56 waitfor never ${busy_rest}
 70 plugwin stalls
 74 plugwin drawn
 80 quit discard
 " ${ARGN})
-  must(${tag} "testgui busy 4000 ms" "${tag}: the interface's thread is busy")
+  must(${tag} "testgui busy ${busy_ms} ms" "${tag}: the interface's thread is busy")
   must(${tag} "plugwin frame 50: stalls [^\n]*\n  plugwin [^\n]* responding 0 crashed 0" "${tag}: shown as not responding meanwhile, not crashed")
   must(${tag} "\\[plugin\\] Gridline Test Gain \\(CLAP\\): not responding" "${tag}: the notice is given")
   idle_below(${tag} 50 400 "${tag}: no frame waits for the busy plugin")

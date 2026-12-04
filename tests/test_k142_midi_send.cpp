@@ -248,7 +248,9 @@ void timing(SyncOut mode, const char* name, size_t expectAtLeast) {
   // at least as close to due as before (a small allowance for a busy test machine; on clock ticks,
   // a fifth of a tick for the senders falling differently on them)
   expect(after.p99 <= std::max(before.p99, 0.5) + 0.25 + 0.2 * tickMs + allowance, "99 % of messages at least as close to due as before");
-  expect(after.p50 <= std::max(before.p50, 0.3) + 0.1 + 0.2 * tickMs, "the typical message at least as close to due as before");
+  // (On clock ticks a sleeping sender wakes on the first tick after its due time, a polling one on
+  // whichever tick comes: the typical message may land up to one tick later.)
+  expect(after.p50 <= std::max(before.p50, 0.3) + 0.1 + tickMs, "the typical message at least as close to due as before");
   expect(after.early >= -0.5, "never sent more than half a millisecond early");
 #if defined(__APPLE__)
   const double fewer = 4.0;

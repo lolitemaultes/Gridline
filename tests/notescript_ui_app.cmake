@@ -60,7 +60,8 @@ endfunction()
 
 foreach(layout studio live logic tracker)
   set(N "nscript settings 0")
-  run(${layout} ${layout} "30 ${N} set on\\snote\\n\\s\\spitch\\s=\\s
+  run(${layout} ${layout} "28 plug 4900
+30 ${N} set on\\snote\\n\\s\\spitch\\s=\\s
 32 ${N} type sn
 34 ${N} tab
 36 ${N} type pitch
@@ -97,7 +98,9 @@ foreach(layout studio live logic tracker)
   found(_f "nscript src on note\\n  pitch = snap(pitch)\n")
   check("_f" "${layout}: Tab inserts snap( and the typing lands inside the brackets")
   # 2. Apply live
-  string(REGEX MATCH "plug frame 40: undo ([0-9]+)" _m "${out}")
+  # (Counted before the typing starts: Apply live waits for a pause in the typing, which a slow
+  # machine may already have reached by frame 40.)
+  string(REGEX MATCH "plug frame 28: undo ([0-9]+)" _m "${out}")
   set(u40 "${CMAKE_MATCH_1}")
   string(REGEX MATCH "plug frame 142: undo ([0-9]+)" _m "${out}")
   set(u142 "${CMAKE_MATCH_1}")

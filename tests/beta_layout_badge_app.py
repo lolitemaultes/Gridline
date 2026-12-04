@@ -145,6 +145,10 @@ for layout, theme, scale, size, sysm in cases:
         ok(not overlap(b, r["bar_mark"]), "%s: the tag is clear of the Gridline mark" % tag)
     if "logic_title" in r:
         ok(not overlap(b, r["logic_title"]), "%s: the tag is clear of the project title" % tag)
+    # (On Linux the in-window row stays unless the desktop runs a global menu host; the test display
+    # has none, so there the system-menu cases check the in-window row like the others.)
+    if sysm and sys.platform != "darwin":
+        sysm = False
     if sysm and layout == "logic":
         ok("logic_bar" in r and r["logic_bar"][1] <= b[1] and b[3] <= r["logic_bar"][3], "%s: without the menu row the tag is in Smooth's bar" % tag)
     if sysm and layout == "live":

@@ -268,6 +268,7 @@ std::string ytdlpAsset(const update::Target& t) {
   const bool arm = t.arch == "aarch64";
   if (t.os == "macos") return "yt-dlp_macos";  // universal (arm64 + x86_64)
   if (t.os == "windows") return arm ? "yt-dlp_arm64.exe" : "yt-dlp.exe";
+  if (t.os == "linux" && t.musl) return "";  // the system's own packages (apk add yt-dlp ffmpeg)
   if (t.os == "linux") return arm ? "yt-dlp_linux_aarch64" : "yt-dlp_linux";
   if (isBsd(t)) return "yt-dlp";  // the zipapp (python3)
   return "";
@@ -277,7 +278,7 @@ std::string mediaToolsAsset(const std::string& version, const update::Target& t)
   std::string arch;
   if (t.os == "macos") arch = "universal";
   else if (t.os == "windows") arch = t.arch == "aarch64" ? "arm64" : "x64";
-  else if (t.os == "linux") arch = t.arch;
+  else if (t.os == "linux" && !t.musl) arch = t.arch;
   else return "";
   return "Gridline-" + version + "-media-tools-" + t.os + "-" + arch + ".zip";
 }

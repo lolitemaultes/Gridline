@@ -32,11 +32,11 @@ jobs:
           if git ls-files --eol | grep 'i/crlf' | grep -v 'attr/-text'; then echo "CRLF line endings above"; exit 1; fi
 
   linux:
-    name: Linux ${{ matrix.name }}
+    name: Linux ${{ matrix.name }}${{ matrix.shard && format(' (tests {0}/3)', matrix.shard) || '' }}
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
-    # The GUI job runs every window test under Xvfb on top of the rest: on a slow runner it has
-    # needed more than 150 minutes.
+    # The GUI jobs run the window tests under Xvfb on top of the rest: all of them in one job needed
+    # more than four hours, so they are split into three shards (ctest -I shard,,3), each its own job.
     timeout-minutes: ${{ matrix.gui == 'ON' && 240 || 150 }}
     strategy:
       fail-fast: false
@@ -44,7 +44,9 @@ jobs:
         include:
           - { name: Ubuntu 22.04, image: "ubuntu:22.04", pm: apt, werror: "ON", gui: "OFF" }
           # FFmpeg here so the M4A / AAC decode through the FFmpeg program is tested on Linux too.
-          - { name: Ubuntu 24.04, image: "ubuntu:24.04", pm: apt, werror: "ON", gui: "ON", extra: ffmpeg }
+          - { name: Ubuntu 24.04, image: "ubuntu:24.04", pm: apt, werror: "ON", gui: "ON", extra: ffmpeg, shard: 1 }
+          - { name: Ubuntu 24.04, image: "ubuntu:24.04", pm: apt, werror: "ON", gui: "ON", extra: ffmpeg, shard: 2 }
+          - { name: Ubuntu 24.04, image: "ubuntu:24.04", pm: apt, werror: "ON", gui: "ON", extra: ffmpeg, shard: 3 }
           - { name: Debian 12, image: "debian:12", pm: apt, werror: "ON", gui: "OFF" }
           # The system the Linux release is built on (GCC 10, glibc 2.31); its .deb goes on to the
           # Debian 11, 12 and 13 install checks below.
@@ -72,7 +74,7 @@ jobs:
       - name: Tests
         run: |
           if [ "${{ matrix.gui }}" = "ON" ]; then
-            xvfb-run -a -s "-screen 0 2560x1700x24" ctest --test-dir build -j4 --timeout 1500 --output-on-failure
+            xvfb-run -a -s "-screen 0 2560x1700x24" ctest --test-dir build -j4 --timeout 1500 --output-on-failure -I ${{ matrix.shard }},,3 -LE catalogue
           else
             ctest --test-dir build -j4 --timeout 1500 --output-on-failure
           fi

@@ -100,6 +100,6 @@ check("Show in Finder / Files opens the loops folder" out MATCHES "reveal: [^\n]
 
 # ---- 4. Make loops: the notice says where they went
 math(EXPR bx "${lx} + 106")  # Make loops: right of the LOOP and MIDI chips
-run(make 140 "${load}24 sdlmove ${bx} ${ly}\n26 sdldown 0\n27 sdlup 0\n40 waitfor k445-never 4\n120 toastlist\n138 quit discard\n")
+run(make 140 "${load}24 sdlmove ${bx} ${ly}\n26 sdldown 0\n27 sdlup 0\n40 waitfor k445-never 4\n41 toastlist\n80 toastlist\n120 toastlist\n138 quit discard\n")
 check("Make loops names the folder the loops are in" out MATCHES "toast \"Made [0-9]+ loops in [^\"\n]*[/\\]Seltmann loops\" \\[")
 message(STATUS "done")

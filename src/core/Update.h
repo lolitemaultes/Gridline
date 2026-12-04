@@ -70,6 +70,7 @@ struct Target {
   std::string os;    // "macos", "windows", "linux", "freebsd", "openbsd", "netbsd"
   std::string arch;  // "x86_64", "aarch64"
   std::string package;  // Linux: the distribution's package format, "deb" or "rpm"; "" = none of ours
+  bool musl = false;    // Linux built on musl (Alpine): ready-made glibc programs do not run there
 };
 Target currentTarget();  // on Linux, `package` = detectLinuxPackage("/")
 // The package format of a Linux distribution from its os-release text (ID and ID_LIKE):
