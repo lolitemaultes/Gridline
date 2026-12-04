@@ -44,16 +44,16 @@ jobs:
           retention-days: 2
 
   gui:
-    name: Tests on Weston, ${{ matrix.mode }} (${{ matrix.shard }}/2)
+    name: Tests on Weston, ${{ matrix.mode }} (${{ matrix.shard }}/5)
     needs: build
     runs-on: ubuntu-latest
     container: ubuntu:24.04
-    timeout-minutes: 75
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         mode: [xwayland, native]
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
       - name: Dependencies
@@ -67,14 +67,15 @@ jobs:
       - name: ctest -L gui on Weston (${{ matrix.mode }})
         run: |
           # Shard 1: the slowest tests (k147_plugin_fit_app alone is about 24 min, k164_plasma_editor about 30);
-          # shards 2 and 3: every other one of the rest (about 240 tests, past the job's limit in one shard).
+          # shards 2 to 5: every fourth of the rest (one in two was past the job's limit by 0.7.9). The
+          # whole-catalogue audits (label "catalogue") run on the Mac only.
           slow='^(k147_plugin_fit_app|editor_layout_audit|k40_crest_layout_app|k145_live_wave_.*|j103_clean_exit|k48_tap_tempo_app|k38_export_app|k164_plasma_editor|k164_plasma_theme_app)$'
-          if [ "${{ matrix.shard }}" = 1 ]; then sel="-R $slow"; elif [ "${{ matrix.shard }}" = 2 ]; then sel="-E $slow -I 1,,2"; else sel="-E $slow -I 2,,2"; fi
+          if [ "${{ matrix.shard }}" = 1 ]; then sel="-R $slow"; else sel="-E $slow -I $(( ${{ matrix.shard }} - 1 )),,4"; fi
           # Weston in a window of a private Xvfb: its seat has a keyboard and a pointer, as a desktop's has
           # (the headless backend has none). Native mode still hands the tests no DISPLAY.
           COMPOSITOR_LOG_OUT=$PWD/weston.log xvfb-run -a -s "-screen 0 2700x1800x24 -nolisten tcp" env WESTON_BACKEND=x11 \
             bash tools/ci/with-compositor.sh weston ${{ matrix.mode }} -- \
-            ctest --test-dir build -L gui $sel -j4 --timeout 1800 --output-on-failure
+            ctest --test-dir build -L gui -LE catalogue $sel -j4 --timeout 1800 --output-on-failure
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

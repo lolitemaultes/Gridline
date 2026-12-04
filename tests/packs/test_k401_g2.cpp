@@ -22,6 +22,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <deque>
 #include <vector>
 #include "../Check.h"
 #include "core/Document.h"
@@ -184,8 +185,10 @@ struct SongCase {
   std::string name;
   Document doc;
 };
-std::vector<SongCase> songCases() {
-  std::vector<SongCase> v;
+// (a deque: it never moves the cases it holds; a vector growing would copy them on MSVC, where a
+// Document's move is not noexcept, and a Document cannot be copied)
+std::deque<SongCase> songCases() {
+  std::deque<SongCase> v;
   auto ins = [](Document& d, size_t i) { return d.song().mixer[i].id; };
   {  // Mixer Send, mixer-track numbering, with pan
     Document d;

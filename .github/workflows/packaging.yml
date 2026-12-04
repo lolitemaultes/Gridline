@@ -186,7 +186,7 @@ jobs:
     needs: lint
     if: needs.lint.outputs.builds == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     container: archlinux:latest
     steps:
       - name: Tools

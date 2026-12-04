@@ -6,6 +6,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include <algorithm>
 #include <atomic>
@@ -232,7 +233,15 @@ class Server {
       at += n;
       if (r.chunkDelayMs) sleepMs(r.chunkDelayMs, c);
     }
-    ::shutdown(c, SHUT_RDWR);
+    // End our side only, then let the client close: a reset (shutdown both ways, or a close with
+    // bytes still unread) can throw away what was already sent, and a dropped download would then
+    // have nothing to resume from.
+    ::shutdown(c, SHUT_WR);
+    timeval tv{0, 300 * 1000};
+    ::setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    char sink[4096];
+    while (::recv(c, sink, sizeof sink, 0) > 0) {
+    }
     ::close(c);
   }
   void sleepMs(int ms, int) {

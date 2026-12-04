@@ -156,14 +156,14 @@ def test_playlist_and_pianoroll():
     lines.append(f"{f_pan_after} gestures")
     f += 5
 
-    # Smart-zoom toggle test (smooth glide: settle 24 frames each).
+    # Smart-zoom toggle test (smooth glide: 60 frames each to settle, also on a slow display).
     f_sz_before = f
     lines.append(f"{f} gestures")
     lines.append(f"{f + 1} smartzoom {ax:.1f} {ay:.1f}")
-    f_sz_in = f + 26
+    f_sz_in = f + 60
     lines.append(f"{f_sz_in} gestures")
     lines.append(f"{f_sz_in + 1} smartzoom {ax:.1f} {ay:.1f}")
-    f_sz_back = f_sz_in + 26
+    f_sz_back = f_sz_in + 60
     lines.append(f"{f_sz_back} gestures")
     # The glide back may still be settling on a slow display (Xvfb on CI): let it end before the
     # disabled test takes its "before" reading.
@@ -198,10 +198,10 @@ def test_playlist_and_pianoroll():
     f_pr_pan = f_pr_out + 4
     lines.append(f"{f_pr_pan} gestures")
     lines.append(f"{f_pr_pan + 2} smartzoom {ax:.1f} {ay:.1f}")
-    f_pr_sz1 = f_pr_pan + 28
+    f_pr_sz1 = f_pr_pan + 60
     lines.append(f"{f_pr_sz1} gestures")
     lines.append(f"{f_pr_sz1 + 2} smartzoom {ax:.1f} {ay:.1f}")
-    f_pr_sz2 = f_pr_sz1 + 28
+    f_pr_sz2 = f_pr_sz1 + 60
     lines.append(f"{f_pr_sz2} gestures")
     lines.append(f"{f_pr_sz2 + 2} quit discard")
 

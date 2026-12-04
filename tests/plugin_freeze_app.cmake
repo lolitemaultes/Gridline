@@ -155,11 +155,12 @@ function(busy tag)
   idle_below(${tag} 50 400 "${tag}: no frame waits for the busy plugin")
   must(${tag} "plugwin frame 70: stalls [^\n]*\n  plugwin [^\n]* responding 1 crashed 0" "${tag}: it answers again, still open, not crashed")
   must(${tag} "responding again" "${tag}: a notice says it answers again")
+  # (here, inside the function: the run's output is this function's `out`)
+  if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+    must(${tag} "plugwin frame 54: drawn [^\n]*not responding" "${tag}: the plugin's panel says it is not responding")
+  endif()
 endfunction()
 busy(busy)
-if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
-  must(busy "plugwin frame 54: drawn [^\n]*not responding" "the plugin's panel says it is not responding")
-endif()
 
 # 3b. Closed while busy: at once, and it opens again afterwards.
 run(busyclose "10 plugwin scan clap ${CLAP}
