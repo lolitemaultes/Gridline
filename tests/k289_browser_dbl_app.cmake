@@ -72,8 +72,8 @@ endfunction()
 
 foreach(layout studio live logic)
   set(pane "")
-  if(layout STREQUAL "logic")
-    set(pane --pane browser)  # Smooth starts with its browser closed
+  if(layout STREQUAL "logic" OR layout STREQUAL "live")
+    set(pane --pane browser)  # Smooth starts with its browser closed; Clips' is a drawer (c080-clips-c)
   endif()
   if(layout STREQUAL "studio")
     set(pick "8 browser tab 3")   # Studio: the Sounds tab

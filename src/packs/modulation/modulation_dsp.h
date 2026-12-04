@@ -21,6 +21,16 @@ double lfoWave(int shape, double phase, uint64_t cycle);
 // tensionCurve or the reference model's exponential bend), 0..1 → 0..1, for
 // the curves drawn in its tension wheels. lfo = false: the peak section.
 double peakTensionLaw(const PluginState& s, bool lfo, double x);
+// K-401 round 22 (the Peak Follower editor's curves): the Peak output for a steady input level 0..1 (the
+// state's engine: base + amount x tension law, clamped), and the LFO output `cycles` periods in (the reference
+// engine's tables and laws; the random shape steps once per 1 / 16384 of its period). peakLfoPeriodTicks: the
+// LFO period in song ticks at `ppq` (reference: the engine's speed law, the random shape's single step; legacy
+// synced: the note length; legacy free running: 0).
+double peakLevelLaw(const PluginState& s, double level);
+// The reference engine's amount law (-256..256 -> a gain; scale 0.4 for the peak, 0.2 for the LFO).
+double peakAmountLaw(double a, double scale);
+double peakLfoValue(const PluginState& s, double cycles);
+int peakLfoPeriodTicks(const PluginState& s, int ppq);
 
 // Formula controller: compiles its formula (variables a b c t beat bar tempo in playing).
 bool compileFormula(const std::string& text, Expr& out, std::string* err);
@@ -36,6 +46,7 @@ int chordVoicing(const PluginState& s, float* notes);
 struct NoteScriptProgram {
   Expr pitch, velocity, play;
   std::string error;  // first compile error, empty when all compiled
+  bool v2 = false;    // a Note Script 2 script (blocks, add, ...): pitch / velocity / play are empty
 };
 void compileNoteScript(const std::string& body, NoteScriptProgram& out);
 // Default script text and the variable names scripts may use.

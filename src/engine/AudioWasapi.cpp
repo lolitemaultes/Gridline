@@ -13,12 +13,15 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <initguid.h>  // defines PKEY_Device_FriendlyName and the KSDATAFORMAT GUIDs used here
+#include <objbase.h>
+#include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <avrt.h>
+// functiondiscoverykeys_devpkey.h only invokes DEFINE_PROPERTYKEY; the macro (and PROPERTYKEY)
+// come from propkeydef.h, which must be included first. With INITGUID set above it defines the keys.
+#include <propkeydef.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <ksmedia.h>
-#include <mmdeviceapi.h>
-#include <objbase.h>
 #endif
 
 namespace gl::wasapi {

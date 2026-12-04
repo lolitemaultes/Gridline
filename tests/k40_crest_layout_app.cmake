@@ -1,7 +1,7 @@
 # Gridline - K-40: Crest's editor as drawn, in the real app (hidden, isolated config). The editor's
 # layout audit (GL_CREST_TRACE, AlignCheck.h over the frame's controls and text runs) reports every
 # overlap of controls or text, knob or control off its row or column, uneven gap in a row of knobs,
-# caption off its knob or baseline, and text cut off. Checked in every view, band, mode and engine,
+# and text cut off (the Dusk Grid editor lifts lit labels by design: the baseline rules are left out). Checked in every view, band, mode and engine,
 # at interface scales 100 % and 200 %, in both themes, at a small and a large window.
 #   cmake -DAPP=<gridline-app> -DOUT=<dir> -P k40_crest_layout_app.cmake
 cmake_minimum_required(VERSION 3.16)

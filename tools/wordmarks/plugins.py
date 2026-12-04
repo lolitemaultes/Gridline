@@ -114,6 +114,7 @@ P = {
     'gl.vocoder': ('voice', 'cipher', 'Vocoder: speaks any sound through a voice'),
     'gl.pitch': ('voice', 'pitch', 'Pitch shifter / harmonizer'),
     'gl.pitcher': ('voice', 'plumb', 'Pitch corrector'),
+    'gl.autox': ('voice', 'retune', 'Live pitch corrector with a Live and a Studio engine'),
     'gl.scribe': ('voice', 'scribe', 'Note-by-note pitch editor'),
     'gl.scratcher': ('voice', 'turntableold', 'Turntable scratch effect'),
     'gl.turntable': ('sample', 'deckold', 'Sample on a platter you scratch'),

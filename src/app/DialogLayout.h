@@ -70,6 +70,11 @@ float DialogListHeight(float want, float after = 0.0f, int footerRows = 1, float
 ImVec2 ClampWindowPos(ImVec2 pos, ImVec2 size, ImVec2 areaMin, ImVec2 areaMax, bool dragging);
 // The work area of the main viewport (between the top bar and the status bar).
 void WorkArea(ImVec2& areaMin, ImVec2& areaMax);
+// clips-audit (P6): the room a floating editor (instrument, effect) opens in. The work area, ending above
+// a band the layout keeps visible under its editors (Clips' clip and device band: an editor over it hid
+// the band's title row and the window button that closes it again). SetEditorFloor(0): no such band.
+void SetEditorFloor(float y);
+bool EditorRoom(ImVec2& areaMin, ImVec2& areaMax);  // true when a floor shortens it
 // Right after Begin(): the current window is clamped from now on, before each
 // frame's layout (and at once on the frame it appears).
 void TrackWindowInViewport();

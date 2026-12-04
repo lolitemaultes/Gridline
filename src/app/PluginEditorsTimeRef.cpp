@@ -7,9 +7,12 @@
 #include "../engine/GraphModels.h"
 #include "../engine/LiveGraph.h"
 #include "../engine/ReverbRoomViz.h"
-#include "Inset.h"
+#include "DuskGridUi.h"
 #include "PluginEditorsCommon.h"
 #include "PluginSkin.h"
+#include "TypeInMenu.h"
+#include "../packs/models/b21_ui.h"
+#include "../packs/spacefx/k401fx_ui.h"
 
 namespace gl {
 
@@ -20,35 +23,7 @@ namespace {
 
 using namespace ed;
 
-// Wheel with a small caption under it (centred on the wheel).
-void wheelL(App& a, const PluginTarget& t, int param, const skin::Form& F, float x, float y, float size, const skin::Skin& k, const char* label,
-            int flags = 0, ImU32 fill = 0) {
-  skin::wheel(a, t, param, F.p(x, y), size * F.s, k, flags, fill);
-  if (label) {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    skin::label(dl, F.p(x + size * 0.5f, 0).x, F.p(0, y + size + 1.5f).y, label, k.textDim, std::clamp(7.5f * F.s, 10.0f, 13.0f));
-  }
-}
-
 // ======================================================================= Reverb
-const skin::Skin& reverbSkin() {
-  static skin::Skin k = [] {
-    skin::Skin s = skin::Skin::make(0x434B4D, 0x3F484D, 0x9B575D, 0xB06A70, 0x2E3538, 0x959D9F);
-    s.panelHi = skin::hex(0x4A5355);
-    s.panelLo = skin::hex(0x212526);
-    s.graphBg = skin::hex(0x1B1F21);
-    s.graphGrid = skin::hex(0x2B3133);
-    s.graphGridStrong = skin::hex(0x3A4245);
-    s.graphText = skin::hex(0x959D9F);
-    s.lcdBg = skin::hex(0x212526);
-    s.lcdText = skin::hex(0xD6A2A6);
-    s.handle = skin::hex(0x93969F);
-    s.select = skin::hex(0xC77A80);
-    return s;
-  }();
-  return k;
-}
-
 // Room visual and decay view (Q-5). The reference's left box shows a
 // wireframe prism "room"; here every control has its own cue, computed in
 // roomviz (engine/ReverbRoomViz.h) from the active network's view and eased
@@ -58,16 +33,33 @@ const skin::Skin& reverbSkin() {
 struct RoomInk {
   ImU32 bgTop, bgBot, bgMid, frame, line, lineWarm, glow, spark, grid, text;
 };
-RoomInk roomInk(const skin::Skin& k) {
+// Round 21: the ink from the plugin's family colour and the theme's well, so the picture sits in the
+// editor's cards (the panel skin is gone).
+RoomInk roomInkOf(ImU32 fill) {
   RoomInk c;
-  c.bgTop = skin::darken(k.fill, 0.45f);
-  c.bgBot = skin::darken(k.fill, 0.74f);
+  const theme::Palette& P = theme::pal();
+  if (skin::lightFaces()) {  // K-457: a light recessed display with the plugin's colour as ink
+    const ImU32 ink = skin::light::accent(fill, 4.5f);
+    c.bgTop = theme::mix(P.field, fill, 0.06f);
+    c.bgBot = theme::mix(P.field, fill, 0.14f);
+    c.bgMid = theme::mix(c.bgTop, c.bgBot, 0.5f);
+    c.frame = P.line;
+    c.line = ink;
+    c.lineWarm = skin::light::accent(fill);
+    c.glow = theme::withAlpha(ink, 0.5f);
+    c.spark = ink;
+    c.grid = theme::mix(c.bgMid, ink, 0.15f);
+    c.text = P.textDim;
+    return c;
+  }
+  c.bgTop = theme::mix(P.well, fill, 0.10f);
+  c.bgBot = theme::mix(P.well, P.surface950, 0.5f);
   c.bgMid = theme::mix(c.bgTop, c.bgBot, 0.5f);
-  c.frame = skin::darken(k.panel, 0.62f);
-  c.line = skin::lighten(k.fill, 0.86f);      // lit edges
-  c.lineWarm = skin::lighten(k.fill, 0.04f);  // damped highs: the top ring sinks into the plugin's colour
-  c.glow = skin::lighten(k.fill, 0.55f);
-  c.spark = skin::lighten(k.select, 0.6f);
+  c.frame = P.line;
+  c.line = skin::lighten(fill, 0.55f);       // lit edges
+  c.lineWarm = skin::darken(fill, 0.15f);    // damped highs sink into the plugin's colour
+  c.glow = skin::lighten(fill, 0.25f);
+  c.spark = skin::lighten(fill, 0.6f);
   c.grid = theme::mix(c.bgMid, c.line, 0.13f);
   c.text = theme::mix(c.bgMid, c.line, 0.62f);
   return c;
@@ -174,7 +166,7 @@ void roomVisual(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const RoomAnim& r, const R
   {
     ImVec2 pts[kRipplePts];
     for (int i = 0; i < kRipplePts; ++i) pts[i] = iv(g.shadow[static_cast<size_t>(i)]);
-    dl->AddConvexPolyFilled(pts, kRipplePts, theme::withAlpha(skin::darken(c.bgBot, 0.5f), 0.55f));
+    dl->AddConvexPolyFilled(pts, kRipplePts, skin::lightFaces() ? theme::withAlpha(c.glow, 0.14f) : theme::withAlpha(skin::darken(c.bgBot, 0.5f), 0.55f));
     for (int k = kRipples - 1; k >= 0; --k) {
       const float lv = g.rippleLevel[static_cast<size_t>(k)];
       for (int i = 0; i < kRipplePts; ++i) pts[i] = iv(g.ripple[static_cast<size_t>(k)][static_cast<size_t>(i)]);
@@ -328,161 +320,178 @@ void decayVisual(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const RoomAnim& r, const 
   }
 }
 
-// Q-9: the room view drives the room size like the reference (a press on
-// its view drags the size wheel): vertical drag (Shift fine), Ctrl+click
-// reset, double-click reset (types at the default, J-136), wheel steps,
-// right-click reset / type. One undo step per gesture; automation and recording go
-// through Document::setParam like every knob.
-void roomControl(App& a, const PluginTarget& t, int param, ImVec2 p0, ImVec2 p1, const RoomInk& ink) {
+// The room picture and its decay graph are one control (round 21): dragging up / down sets the room size,
+// left / right the decay time and the wheel the high damping, each the parameter the state's model plays
+// (roomviz::graphParams; the full model has its own), through the shared dusk::graphPad. Shift is finer, a
+// double-click resets the three, one
+// undo step per drag and per burst of wheel steps; automation recording and collaboration see every change
+// (Document::setParam). While hovered, the three values show as chips over the picture and in the hint.
+void roomPad(App& a, const PluginTarget& t, const PluginState& st, ImVec2 r0, ImVec2 r1, ImVec2 d1, const RoomInk& ink, float scale) {
+  const bool full = static_cast<int>(std::lround(val(st, RvbModel))) == 2;
+  const roomviz::GraphParams gp = roomviz::graphParams(full);
   const Song& s = a.doc.song();
-  const ParamId pid = t.pid(param);
-  const auto d = describeParam(s, pid);
-  const auto v = getParam(s, pid);
-  if (!d || !v) return;
-  ImGui::PushID("roomctl");
-  ImGui::SetCursorScreenPos(p0);
-  ImGui::InvisibleButton("##room", ImVec2(p1.x - p0.x, p1.y - p0.y));
-  const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
-  ImGuiIO& io = ImGui::GetIO();
-  static double norm = 0;  // accumulated position during the gesture
-  const double pressed = ui::ValueAtPress(*v);
-  if (ImGui::IsItemActivated()) norm = d->toNormalized(*v);
-  double cur0 = *v;
-  if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hov) {
-    if (ui::ParamDoubleClickReset(pid, *d, cur0, pressed)) norm = d->toNormalized(cur0);
-  } else if (ImGui::IsItemActivated() && (io.KeyCtrl || io.KeySuper)) {
-    a.doc.setParam(pid, d->def, false);
-  } else if (act && !(io.KeyCtrl || io.KeySuper) && io.MouseDelta.y != 0) {
-    norm = roomviz::roomDragStep(norm, -io.MouseDelta.y, p1.y - p0.y, io.KeyShift);
-    const double nv = d->fromNormalized(norm);
-    if (nv != *v) a.doc.setParam(pid, nv, true);
-  }
-  if (ImGui::IsItemDeactivated()) a.doc.endGesture();
-  if (hov && !act && io.MouseWheel != 0) {
-    const double nv = d->fromNormalized(std::clamp(d->toNormalized(*v) + io.MouseWheel * (io.KeyShift ? 0.005 : 0.025), 0.0, 1.0));
-    if (nv != *v) a.doc.setParam(pid, nv, false);
-  }
-  if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##roommenu");
-  bool wantType = false;
-  if (ImGui::BeginPopup("##roommenu")) {
-    ImGui::TextDisabled("%s", d->name.c_str());
-    ImGui::Separator();
-    double cur = getParam(a.doc.song(), pid).value_or(d->def);
-    ui::ParamResetMenuItem(pid, *d, cur);
-    if (ImGui::MenuItem(i18n::tr("Type a value..."))) wantType = true;
+  auto txt = [&](int prm) {
+    const auto d = describeParam(s, t.pid(prm));
+    return d ? d->format(getParam(s, t.pid(prm)).value_or(d->def)) : std::string();
+  };
+  // The shared graph pad (dusk::graphPad): drags never jump; its double-click resets size and decay, and the
+  // damping is reset with them here (the same pointer gesture, so one undo step).
+  dusk::graphPad(a, t, "room##rvbpad", r0, d1, gp.horizontal, gp.vertical, gp.wheel, false, [&] {
+    return std::string(i18n::tr("Size")) + " " + txt(gp.vertical) + "  \xC2\xB7  " + i18n::tr("Decay") + " " + txt(gp.horizontal) + "  \xC2\xB7  " +
+           i18n::tr("Damping") + " " + txt(gp.wheel) + "   (" + i18n::tr("up / down: size, left / right: decay, wheel: damping") + ")";
+  });
+  const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
+  // Its own right-click menu: the three parameters it moves, each with Reset and Type a value.
+  if (ImGui::BeginPopupContextItem("##rvbpadmenu")) {
+    const int prms[3] = {gp.vertical, gp.horizontal, gp.wheel};
+    for (int i = 0; i < 3; ++i) {
+      const ParamId pid = t.pid(prms[i]);
+      const auto d = describeParam(s, pid);
+      if (!d) continue;
+      ImGui::PushID(i);
+      if (i) ImGui::Separator();
+      ImGui::TextDisabled("%s", d->name.c_str());
+      double v = getParam(s, pid).value_or(d->def);
+      ui::ParamResetMenuItem(pid, *d, v);
+      typein::menuItems(a, {pid});
+      ImGui::PopID();
+    }
     ImGui::EndPopup();
   }
-  if (wantType) ImGui::OpenPopup("##type");
-  ui::ParamTypePopup(pid, *d);
-  if (hov || act) {
-    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRect(p0, p1, theme::withAlpha(ink.spark, act ? 0.9f : 0.55f), 0, 0, act ? 1.5f : 1.0f);
-    const double cur = *getParam(a.doc.song(), pid);
-    const std::string txt = std::string(i18n::tr("SIZE")) + " " + d->format(cur);
-    const float fs = std::clamp((p1.y - p0.y) * 0.075f, 9.0f, 12.0f);
+  if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+    if (const auto d = describeParam(s, t.pid(gp.wheel)))
+      if (getParam(s, t.pid(gp.wheel)).value_or(d->def) != d->def) a.doc.setParam(t.pid(gp.wheel), d->def, true);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const float fs = 10.0f * scale;
+  auto chip = [&](ImVec2 at, const std::string& s0, bool right) {
     ImGui::PushFont(app().fontMono, fs);
-    const ImVec2 ts = ImGui::CalcTextSize(txt.c_str());
+    const ImVec2 ts = ImGui::CalcTextSize(s0.c_str());
     ImGui::PopFont();
-    const ImVec2 q(p1.x - ts.x - 6, p1.y - fs - 5);
-    dl->AddRectFilled(ImVec2(q.x - 3, q.y - 1), ImVec2(p1.x - 3, p1.y - 3), theme::withAlpha(ink.bgBot, 0.85f), 2);
-    monoText(dl, q, ink.spark, txt.c_str(), fs);
-    a.setHint(std::string(i18n::tr("Room size")) + ": " + d->format(cur) + "   " +
-              i18n::tr("(drag up / down \xC2\xB7 Shift fine \xC2\xB7 double-click reset \xC2\xB7 wheel steps)"));
+    const ImVec2 q(right ? at.x - ts.x : at.x, at.y);
+    dl->AddRectFilled(ImVec2(q.x - 4 * scale, q.y - 2 * scale), ImVec2(q.x + ts.x + 4 * scale, q.y + ts.y + 2 * scale), theme::withAlpha(ink.bgBot, 0.85f),
+                      3 * scale);
+    monoText(dl, q, hot ? ink.spark : ink.text, s0.c_str(), fs);
+  };
+  const float lh = fs + 8.0f * scale;
+  chip(ImVec2(r1.x - 8 * scale, r1.y - lh), std::string(i18n::tr("Size")) + " " + txt(gp.vertical), true);
+  if (hot) {
+    chip(ImVec2(r0.x + 8 * scale, r1.y - lh), std::string(i18n::tr("Damping")) + " " + txt(gp.wheel), false);
+    chip(ImVec2(r1.x - 8 * scale, r1.y - 2 * lh), std::string(i18n::tr("Decay")) + " " + txt(gp.horizontal), true);
+    dl->AddRect(r0, d1, theme::withAlpha(ink.spark, ImGui::IsMouseDown(ImGuiMouseButton_Left) ? 0.9f : 0.55f), 0, 0, 1.0f);
   }
-  ImGui::PopID();
 }
 
 }  // namespace
 
+// Reverb (gl.reverb), 928 x 338 design, round 21 Option A: the title band; Room (the model switch Hall / Plate /
+// Full, the room picture over the decay graph: one control for size, decay and damping), Input (Mid / Mid + side,
+// High cut, Low cut), Space (Pre-delay with Tempo, Size, Depth, Diffusion, Speed), Decay (Bass, Decay,
+// Crossover, Damping, Color and Freeze; the full model shows its version in Freeze's place) and Levels (Dry,
+// Early, Wet faders over Separation). Every control binds the legacy or the full model's own parameter as
+// before, so every saved project and preset loads and plays unchanged. Grid: 14 px margin, 10 px between cards,
+// three knob rows 78 px apart in every card, 76 px cells.
 void editorReverbRef(App& a, const PluginTarget& t, float width) {
   const PluginState* sp = t.state(a.doc.song());
   if (!sp) return;
   const PluginState st = *sp;
-  const skin::Skin& K = reverbSkin();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  constexpr float kW = 530, kH = 160;
-  skin::Form F{ImGui::GetCursorScreenPos(), width / kW};
-  const float s = F.s;
-  skin::panel(dl, F.o, ImVec2(F.o.x + width, F.o.y + kH * s), K, 4);
-  // Visual (0,0) 160×160; main panel (160,0) 370×160.
-  const double sr = a.engine.sampleRate(), tempo = a.doc.song().tempo;
-  const uint64_t inputs = livegraph::Hasher().floats(st.params).d(sr).d(tempo).value();
-  const graphmodel::ReverbView& rv =
-      livegraph::memo<graphmodel::ReverbView>(t.key(), 0x52563030).get(inputs, [&](graphmodel::ReverbView& o) { o = graphmodel::reverbView(st, sr, tempo); });
-  {  // Q-5: room visual (prism + floor) over the decay view, one eased state
-    const ImVec2 r0 = F.p(4, 4), r1 = F.p(156, 108);
-    const float rw = r1.x - r0.x, rh = r1.y - r0.y;
-    RoomAnim& ra = livegraph::memo<RoomAnim>(t.key(), 0x52563032).value;
-    // Stage: clear of the model selector strip at the top, even side margins.
-    updateRoom(ra, rv, inputs, ImVec2(r0.x + rw * 0.05f, r0.y + rh * 0.2f), ImVec2(r1.x - rw * 0.05f, r1.y - rh * 0.05f));
-    const RoomInk ink = roomInk(K);
-    roomVisual(dl, r0, r1, ra, ink);
-    decayVisual(dl, F.p(4, 112), F.p(156, 156), ra, rv, ink);
-    // Q-9: the room view (below the model selector) drags the room size.
-    roomControl(a, t, roomviz::roomDragParam(static_cast<int>(std::lround(val(st, RvbModel))) == 2), ImVec2(r0.x, F.p(0, 24).y), r1, ink);
-  }
-  {  // J-26: network model (hall / plate reference) in the room view's corner
-    static const char* md[3] = {"HALL", "PLATE", "FULL"};
-    skin::switchSel(a, t, RvbModel, F.p(80, 6), ImVec2(74 * s, 15 * s), K, md, 3, true);
-    // K-2: the full model's version (projects saved before version 2 keep version 1).
-    if (static_cast<int>(std::lround(val(st, RvbModel))) == 2) {
-      static const char* vr[2] = {"V1", "V2"};
-      skin::switchSel(a, t, RvbFRev, F.p(8, 6), ImVec2(40 * s, 15 * s), K, vr, 2, true);
-    }
-  }
-  dl->AddRectFilled(F.p(160, 0), F.p(530, 160), skin::hex(0x434B4D), 0);
-  dl->AddLine(F.p(160, 0), F.p(160, 160), skin::darken(K.panel, 0.5f), 1.0f);
-  const float fsL = std::clamp(7.5f * s, 10.0f, 13.0f);
-  // Mid / side input selector (169,18) 45×30.
-  {
-    skin::label(dl, F.p(169 + 22.5f, 0).x, F.p(0, 6).y, "INPUT", K.textDim, fsL);
-    static const char* io[2] = {"MID", "M+S"};
-    skin::switchSel(a, t, RvbInputMode, F.p(169, 18), ImVec2(45 * s, 30 * s), K, io, 2);
-  }
-  // J-35: the full model edits the reference's own integer controls.
+  namespace lg = dusk::lg;
+  constexpr float kW = 928, kH = 338, kM = 14, kG = 10, kCell = 76, kIn = 12, kKnob = 36;
+  constexpr const char* kType = "gl.reverb";
+  ImGui::PushID(kType);
+  const dusk::Canvas cv = dusk::begin(width, kW, kH);
+  lg::traceCanvas(cv);
+  const ImU32 fam = k401fx::familyColour(kType);
+  const ImU32 inCol = theme::litRole(theme::role::kSnap), spaceCol = theme::litRole(theme::role::kSlice);
+  const ImU32 decCol = theme::litRole(theme::role::kDraw), lvlCol = theme::litRole(theme::role::kPlay);
+  k401fx::titleBand(a, cv, kType, kW);
   const bool full = static_cast<int>(std::lround(val(st, RvbModel))) == 2;
   auto P = [full](int legacy, int fl) { return full ? fl : legacy; };
-  wheelL(a, t, P(RvbHighCut, RvbFHighCut), F, 172, 57, 36, K, "H.CUT");
-  wheelL(a, t, P(RvbLowCut, RvbFLowCut), F, 172, 108, 36, K, "L.CUT");
-  wheelL(a, t, P(RvbPreDelay, RvbFPredelay), F, 231, 5, 36, K, "PRE");
-  // Tempo-based pre-delay check (287,27) + the pre-delay read-out in steps:ticks when on.
-  skin::check(a, t, RvbPreSync, F.p(281, 24), ImVec2(30 * s, 14 * s), K, "TEMPO");
-  if (bval(st, RvbPreSync)) {
-    int ticks = full ? static_cast<int>(std::lround(val(st, RvbFPredelay))) : static_cast<int>(std::lround(val(st, RvbPreDelay) * 0.384));
-    char buf[16];
-    std::snprintf(buf, sizeof buf, "%d:%02d", ticks / 48, ticks % 48);
-    skin::lcd(dl, F.p(274, 7), F.p(316, 20), K, buf, fsL);
+  const double sr = a.engine.sampleRate(), tempo = a.doc.song().tempo;
+
+  constexpr float y0 = 48, ch = kH - kM - y0, r1 = y0 + 40, r2 = r1 + 78, r3 = r2 + 78;
+  constexpr float xRoom = kM, wRoom = 210, xIn = xRoom + wRoom + kG, wIn = kCell + 2 * kIn, xSp = xIn + wIn + kG, wSp = 2 * kCell + 2 * kIn;
+  constexpr float xDe = xSp + wSp + kG, wDe = wSp, xLv = xDe + wDe + kG, wLv = kW - kM - xLv;
+  auto cx = [&](float x, int i) { return x + kIn + kCell * (static_cast<float>(i) + 0.5f); };
+  auto knob = [&](int prm, float x, float y, const char* label, ImU32 col, const std::function<std::string(double)>& f = {}, bool dead = false) {
+    lg::knob(a, t, cv, prm, x, y, kKnob, label, kCell, col, f, dead);
+  };
+
+  // ---- Room: the model switch, the room picture over the decay graph (one control)
+  {
+    lg::card(cv, "room", xRoom, y0, wRoom, ch, "Room", fam);
+    static const char* md[3] = {"Hall", "Plate", "Full"};
+    lg::seg(a, t, cv, RvbModel, xRoom + 74, y0 + 6, wRoom - 74 - kIn, 22, md, 3, false, fam, false, "model", lg::kFCap);
+    const uint64_t inputs = livegraph::Hasher().floats(st.params).d(sr).d(tempo).value();
+    const graphmodel::ReverbView& rv = livegraph::memo<graphmodel::ReverbView>(t.key(), 0x52563030).get(
+        inputs, [&](graphmodel::ReverbView& o) { o = graphmodel::reverbView(st, sr, tempo); });
+    const ImVec2 rr0 = cv.p(xRoom + kIn, y0 + 38), rr1 = cv.p(xRoom + wRoom - kIn, y0 + 38 + 156);
+    const ImVec2 dd0 = cv.p(xRoom + kIn, y0 + 38 + 156 + 6), dd1 = cv.p(xRoom + wRoom - kIn, y0 + ch - kIn);
+    RoomAnim& ra = livegraph::memo<RoomAnim>(t.key(), 0x52563032).value;
+    const float rw = rr1.x - rr0.x, rh = rr1.y - rr0.y;
+    updateRoom(ra, rv, inputs, ImVec2(rr0.x + rw * 0.05f, rr0.y + rh * 0.08f), ImVec2(rr1.x - rw * 0.05f, rr1.y - rh * 0.05f));
+    const RoomInk ink = roomInkOf(fam);
+    roomVisual(cv.dl, rr0, rr1, ra, ink);
+    decayVisual(cv.dl, dd0, dd1, ra, rv, ink);
+    roomPad(a, t, st, rr0, rr1, dd1, ink, cv.s);
   }
-  wheelL(a, t, P(RvbSize, RvbFRoom), F, 231, 57, 36, K, "SIZE");
-  wheelL(a, t, P(RvbDiffusion, RvbFDiffusion), F, 231, 108, 36, K, "DIFF");
-  wheelL(a, t, P(RvbModDepth, RvbFModDepth), F, 275, 57, 36, K, "DEPTH");
-  wheelL(a, t, P(RvbModRate, RvbFModSpeed), F, 275, 108, 36, K, "SPEED");
-  wheelL(a, t, P(RvbBassMult, RvbFBass), F, 334, 5, 36, K, "BASS");
-  wheelL(a, t, P(RvbCrossover, RvbFCross), F, 334, 57, 36, K, "CROSS");
-  wheelL(a, t, P(RvbDecayTime, RvbFDecay), F, 378, 5, 36, K, "DEC");
-  wheelL(a, t, P(RvbDampHz, RvbFDamp), F, 377, 57, 36, K, "DAMP");
-  // Gridline additions in the free cell under the decay group (not in the full model).
-  if (!full) wheelL(a, t, RvbColor, F, 334, 108, 36, K, "COLOR", skin::WheelCentered);
-  if (!full) {
-    skin::label(dl, F.p(378 + 18, 0).x, F.p(0, 103).y, "FREEZE", K.textDim, fsL);
-    static const char* fz[3] = {"OFF", "FRZ", "SUS"};
-    skin::switchSel(a, t, RvbFreeze, F.p(378, 113), ImVec2(36 * s, 36 * s), K, fz, 3);
+
+  // ---- Input: Mid / Mid + side, High cut, Low cut
+  {
+    lg::card(cv, "input", xIn, y0, wIn, ch, "Input", inCol);
+    static const char* io[2] = {"Mid", "Mid + side"};
+    k401fx::choiceList(a, t, cv, RvbInputMode, xIn + kIn, r1 + 2, kCell, 30, 6, io);
+    knob(P(RvbHighCut, RvbFHighCut), cx(xIn, 0), r2, "High cut", inCol);
+    knob(P(RvbLowCut, RvbFLowCut), cx(xIn, 0), r3, "Low cut", inCol);
   }
-  // Level sliders (434/466/497) and separation wheel (460,108). Q-7: the
-  // reference puts the sliders 1 unit under the panel top; here they start
-  // after the shared minimum inset (inset::kMinInsetUnits) and end where the
-  // reference does, so the captions under them stay put.
-  const int lv[3] = {P(RvbDry, RvbFDry), P(RvbEarly, RvbFEr), P(RvbWet, RvbFWet)};
-  const float lx[3] = {434, 466, 497};
-  const char* ln[3] = {"DRY", "ER", "WET"};
-  for (int i = 0; i < 3; ++i) {
-    skin::vslider(a, t, lv[i], F.p(lx[i], 1 + inset::kMinInsetUnits), ImVec2(24 * s, (90 - inset::kMinInsetUnits) * s), K);
-    skin::label(dl, F.p(lx[i] + 12, 0).x, F.p(0, 92).y, ln[i], K.textDim, fsL);
+
+  // ---- Space: Pre-delay and Tempo, Size, Depth, Diffusion, Speed
+  {
+    lg::card(cv, "space", xSp, y0, wSp, ch, "Space", spaceCol);
+    const bool sync = bval(st, RvbPreSync);
+    auto preFmt = [full](double v) -> std::string {
+      const int ticks = full ? static_cast<int>(std::lround(v)) : static_cast<int>(std::lround(v * 0.384));
+      char b[16];
+      std::snprintf(b, sizeof b, "%d:%02d", ticks / 48, ticks % 48);
+      return b;
+    };
+    if (sync) knob(P(RvbPreDelay, RvbFPredelay), cx(xSp, 0), r1, "Pre-delay", spaceCol, preFmt);
+    else knob(P(RvbPreDelay, RvbFPredelay), cx(xSp, 0), r1, "Pre-delay", spaceCol);
+    packs::models::b21::toggleCell(a, t, cv, RvbPreSync, cx(xSp, 1), r1, kCell, "Tempo", spaceCol, "Steps : ticks", kKnob);
+    knob(P(RvbSize, RvbFRoom), cx(xSp, 0), r2, "Size", spaceCol);
+    knob(P(RvbModDepth, RvbFModDepth), cx(xSp, 1), r2, "Depth", spaceCol);
+    knob(P(RvbDiffusion, RvbFDiffusion), cx(xSp, 0), r3, "Diffusion", spaceCol);
+    knob(P(RvbModRate, RvbFModSpeed), cx(xSp, 1), r3, "Speed", spaceCol);
   }
-  wheelL(a, t, P(RvbWidth, RvbFSep), F, 460, 108, 36, K, "SEP", skin::WheelCentered);
-  ImGui::SetCursorScreenPos(F.o);
-  ImGui::Dummy(ImVec2(width, kH * s));
+
+  // ---- Decay: Bass, Decay, Crossover, Damping, Color, Freeze (Full: the model's version)
+  {
+    lg::card(cv, "decay", xDe, y0, wDe, ch, "Decay", decCol);
+    knob(P(RvbBassMult, RvbFBass), cx(xDe, 0), r1, "Bass", decCol);
+    knob(P(RvbDecayTime, RvbFDecay), cx(xDe, 1), r1, "Decay", decCol);
+    knob(P(RvbCrossover, RvbFCross), cx(xDe, 0), r2, "Crossover", decCol);
+    knob(P(RvbDampHz, RvbFDamp), cx(xDe, 1), r2, "Damping", decCol);
+    knob(RvbColor, cx(xDe, 0), r3, "Color", decCol, {}, full);
+    if (full) {
+      static const char* vr[2] = {"Version 1", "Version 2"};
+      k401fx::choiceList(a, t, cv, RvbFRev, cx(xDe, 1) - (kCell - 6) * 0.5f, r3 + 2, kCell - 6, 24, 6, vr);
+    } else {
+      static const char* fz[3] = {"Off", "Freeze", "Sustain"};
+      k401fx::choiceList(a, t, cv, RvbFreeze, cx(xDe, 1) - (kCell - 6) * 0.5f, r3 - 4, kCell - 6, 20, 4, fz);
+    }
+  }
+
+  // ---- Levels: Dry, Early, Wet over Separation
+  {
+    lg::card(cv, "levels", xLv, y0, wLv, ch, "Levels", lvlCol);
+    const int lv[3] = {P(RvbDry, RvbFDry), P(RvbEarly, RvbFEr), P(RvbWet, RvbFWet)};
+    static const char* ln[3] = {"Dry", "Early", "Wet"};
+    const float fw = (wLv - 2 * kIn) / 3.0f;
+    for (int i = 0; i < 3; ++i) lg::levelFader(a, t, cv, lv[i], xLv + kIn + fw * static_cast<float>(i), r1 - 4, fw, r3 - 8 - (r1 - 4), ln[i], lvlCol);
+    lg::knob(a, t, cv, P(RvbWidth, RvbFSep), xLv + wLv * 0.5f, r3, kKnob, "Separation", wLv - 2 * kIn, lvlCol);
+  }
+
+  dusk::end(cv);
+  ImGui::PopID();
 }
 
 }  // namespace gl

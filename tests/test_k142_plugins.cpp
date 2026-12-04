@@ -24,6 +24,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "core/HeldFeatures.h"
 #include "Check.h"
 #include "Hermetic.h"
 #include "core/PluginInfo.h"
@@ -55,6 +56,7 @@ const std::map<std::string, std::string>& mayNotRest() {
       {"gl.seltmann", "a latched pattern and its editor's pads play"},
       {"gl.cvin", "an audio input"},
       {"gl.patcher", "its modules may play without notes"},
+      {"gl.scribe", "plays its audio along with the song, without notes (follow mode)"},
       // control and routing (the engine keeps them running: their outputs feed others)
       {"gl.envctl", "controller"}, {"gl.keyctl", "controller"}, {"gl.cvctl", "controller"},
       {"gl.peakctl", "controller"}, {"gl.xyctl", "controller"}, {"gl.xyzctl", "controller"},
@@ -66,6 +68,8 @@ const std::map<std::string, std::string>& mayNotRest() {
       {"gl.effector", "its grain stage replays what it caught; the stage may not be in use"},
       {"gl.scratcher", "scratches what it caught (hidden, old projects)"},
       {"gl.turntablefx", "plays its own record"},
+      // not declared yet (integration of c080-k400-autox): its tracker and added vibrato would need rested()
+      {"gl.autox", "pitch corrector: resting not declared yet"},
       // engine plugins that drive external gear
       {"gl.midiout", "engine: MIDI out"},
       {"gl.hwinsert", "engine: a hardware insert"},
@@ -345,6 +349,7 @@ std::string fmt(double v) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  gl::held::offerScribeForDevelopment();  // Scribe is held for 0.8.0: this test checks its engine and editor
   gl::test::hermeticTestEnv("k142plugins");
   std::string tsv, hashes, compare, only;
   for (int i = 1; i + 1 < argc; ++i) {

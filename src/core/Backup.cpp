@@ -1,5 +1,6 @@
 #include "Backup.h"
 #include <algorithm>
+#include <cstdio>
 #include <ctime>
 #include <filesystem>
 #include "Project.h"
@@ -23,7 +24,52 @@ std::string stemOf(const std::string& projectPath) {
 }
 
 const char* kBackupTag = " (backup ";
+constexpr size_t kStampLen = 19;  // "YYYY-MM-DD HH-MM-SS"
+
+// The part of a backup's name after "<stem> (backup ": "<stamp>)" (written before backups had a key)
+// or "<stamp> #<key>)", then the extension. Returns the key ("" for the older names), false when
+// the name is not a backup's.
+bool parseTail(const std::string& tail, std::string& key) {
+  if (tail.size() < kStampLen + 1) return false;
+  const std::string rest = tail.substr(kStampLen);
+  key.clear();
+  if (rest[0] == ')') return true;
+  if (rest.size() < 3 || rest[0] != ' ' || rest[1] != '#') return false;
+  const size_t close = rest.find(')', 2);
+  if (close == std::string::npos) return false;
+  key = rest.substr(2, close - 2);
+  return !key.empty();
+}
 }  // namespace
+
+std::string BackupManager::keyOf(const std::string& projectPath) {
+  if (projectPath.empty()) return "";
+  // The folder as the system resolves it, and the name without its extension (a project renamed
+  // from ".gridline.json" to ".gridline" keeps its backups).
+  std::error_code ec;
+  fs::path dir = fs::u8path(projectPath).parent_path();
+  fs::path canon = fs::weakly_canonical(dir.empty() ? fs::path(".") : dir, ec);
+  if (ec) canon = fs::absolute(dir, ec);
+  std::string id = canon.generic_u8string() + "/" + stemOf(projectPath);
+#if defined(_WIN32)
+  for (char& c : id)
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');  // the same file, however it is spelled
+#endif
+  uint64_t h = 1469598103934665603ull;  // FNV-1a
+  for (unsigned char c : id) {
+    h ^= c;
+    h *= 1099511628211ull;
+  }
+  char hex[17];
+  std::snprintf(hex, sizeof hex, "%08x", static_cast<unsigned>((h >> 32) ^ (h & 0xffffffffull)));
+  return hex;
+}
+
+int64_t BackupManager::retryDelaySeconds(int failures) {
+  static const int64_t kDelays[] = {5, 30, 2 * 60, 10 * 60};
+  if (failures <= 0) return 0;
+  return kDelays[std::min(failures, 4) - 1];
+}
 
 int64_t BackupPolicy::intervalSeconds() const {
   switch (frequency) {
@@ -47,6 +93,8 @@ std::string BackupManager::folderFor(const std::string& projectPath) const {
 bool BackupManager::due(int64_t nowSec) const {
   int64_t iv = policy_.intervalSeconds();
   if (iv < 0) return false;
+  // K-472 V0: a backup that failed is tried again later each time, not every few seconds.
+  if (failures_ > 0) return nowSec - lastFailure_ >= retryDelaySeconds(failures_);
   return lastBackup_ < 0 || nowSec - lastBackup_ >= iv;
 }
 
@@ -55,12 +103,19 @@ std::vector<std::string> BackupManager::list(const std::string& projectPath) con
   std::error_code ec;
   fs::path dir = folderFor(projectPath);
   if (dir.empty() || !fs::is_directory(dir, ec)) return out;
-  std::string prefix = stemOf(projectPath) + kBackupTag;
+  const std::string prefix = stemOf(projectPath) + kBackupTag;
+  const std::string own = keyOf(projectPath);
+  std::vector<std::pair<std::string, std::string>> found;  // (stamp, path)
   for (const auto& e : fs::directory_iterator(dir, ec)) {
     std::string n = e.path().filename().string();
-    if (safefs::isFileAt(e.path()) && n.compare(0, prefix.size(), prefix) == 0) out.push_back(e.path().string());
+    std::string key;
+    if (n.compare(0, prefix.size(), prefix) != 0 || !parseTail(n.substr(prefix.size()), key)) continue;
+    // K-472 V0: another project's backups (same name, another folder) are not this project's.
+    if (!key.empty() && key != own) continue;
+    if (safefs::isFileAt(e.path())) found.emplace_back(n.substr(prefix.size(), kStampLen) + (key.empty() ? "0" : "1"), e.path().string());
   }
-  std::sort(out.begin(), out.end());  // timestamped names sort chronologically
+  std::sort(found.begin(), found.end());  // by time (an older name first at the same second)
+  for (auto& f : found) out.push_back(std::move(f.second));
   return out;
 }
 
@@ -69,6 +124,8 @@ std::string BackupManager::write(const Song& song, const std::string& projectPat
   fs::path dir = folderFor(projectPath);
   if (dir.empty()) {
     if (err) *err = "no backup folder configured";
+    ++failures_;
+    lastFailure_ = nowSec;
     return "";
   }
   std::error_code ec;
@@ -82,10 +139,23 @@ std::string BackupManager::write(const Song& song, const std::string& projectPat
 #endif
   char stamp[32];
   std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H-%M-%S", &tm);
-  fs::path file = dir / (stemOf(projectPath) + kBackupTag + stamp + ").gridline");  // K-121: the new name
-  if (!saveProject(file.string(), song, err)) return "";
+  const std::string key = keyOf(projectPath);
+  fs::path file = dir / (stemOf(projectPath) + kBackupTag + stamp + (key.empty() ? "" : " #" + key) + ").gridline");  // K-121: the new name
+  if (!saveProject(file.string(), song, err)) {
+    ++failures_;
+    lastFailure_ = nowSec;
+    return "";
+  }
   lastBackup_ = nowSec;
+  failures_ = 0;
+  // Pruned: only the backups this manager names for this project (older unkeyed ones of a saved
+  // project may belong to a same-named project elsewhere, so they are kept).
   auto all = list(projectPath);
+  if (!key.empty())
+    all.erase(std::remove_if(all.begin(), all.end(), [&](const std::string& f) {
+                return fs::path(f).filename().string().find(" #" + key + ")") == std::string::npos;
+              }),
+              all.end());
   for (size_t i = 0; i + static_cast<size_t>(std::max(policy_.maxCount, 1)) < all.size(); ++i)
     fs::remove(all[i], ec);
   return file.string();

@@ -38,6 +38,13 @@ double clampTrimHandle(bool isEnd, double v, double other, double seconds);
 ClipSource clipSource(const Channel& ch);
 // Never waits for a decode (drawing): no sample while the file decodes.
 ClipSource clipSourceIfReady(const Channel& ch);
+// K-84: the sound a clip plays: its Scribe take (engine/pitch/ScribeLink.h; the channel's file with the
+// clip's note edits) in place of the file when the clip has one and it is not bypassed; the channel's
+// processing, precomputed effects and handles apply to the take as they do to the file. Outside the
+// app's program builds (SampleCache::NonBlocking) a take not rendered yet is rendered on the spot
+// (offline renders); inside them the source plays until the take is ready.
+ClipSource clipSource(const Channel& ch, const Clip& c);
+ClipSource clipSourceIfReady(const Channel& ch, const Clip& c);
 // True when the clip plays its audio backwards (its own reverse against the channel's).
 bool clipPlaysReversed(const Channel& ch, const Clip& c);
 // The part of the sound a clip may play, in its own direction (seconds).

@@ -129,3 +129,12 @@ pickers (adding or replacing an instrument) have the same field.
 
 To change the order of the effects on a track, drag a slot onto another slot (hold Ctrl to copy
 it instead), or turn the mouse wheel over a slot to move it up or down.
+
+In Studio, the **Device chain** shows the selected channel's instrument and its mixer track's
+effects as their own editors side by side; see [docs/device-chain.md](device-chain.md).
+
+## Automated controls
+
+Faders, knobs, sends and effect parameters that follow automation, macros, LFOs or controller
+links move on screen while the song plays. Grab one and it starts from where it is drawn; while
+you hold it, your value shows. When the song stops, the controls show their own values again.

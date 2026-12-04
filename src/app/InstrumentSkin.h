@@ -39,7 +39,11 @@ struct Palette {
   ImU32 lcdBg = rgb(0x1A1F22), lcdText = rgb(0xB1E758);    // numeric readouts
   ImU32 led = rgb(0xB1E758), ledOff = rgb(0x394043);       // check boxes / switches
   ImU32 pointer = 0;                                       // wheel pointer (0 = light on the cap)
+  bool themedLight = false;                                // K-457: already mapped onto the Light theme
 };
+// K-457: the palette as drawn now: unchanged in Dark; in Light the theme's surface, text, field and line
+// roles with the plugin's lit colours deepened (begin() applies it, so k.c is always the drawn palette).
+Palette themed(const Palette& p);
 
 // A form-coordinate canvas: origin + scale (screen px per form px).
 struct Skin {

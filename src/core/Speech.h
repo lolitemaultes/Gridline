@@ -62,6 +62,16 @@ Rendered renderWords(const std::string& text, const Voice& v, int sampleRate = 4
 // labelled with the word, and the text in its comment ("speech: <voice settings>" line, then the text).
 std::vector<uint8_t> wavWithWords(const Rendered& r, const std::vector<Word>& words, int sampleRate, const std::string& comment);
 
+// The voice with every setting usable: a value that is not a number takes the default, the rest are
+// held to what the synthesizer can say (pitch 20..2000 Hz, intonation, breath and robot 0..1, speed
+// 0.25..4, voice size 0.5..2, vibrato 0..2 semitones, ring 0..2000 Hz). Rendering applies it too.
+Voice sanitized(const Voice& v);
+
+// Rendering says nothing (no samples) at a rate outside kMinRate..kMaxRate or for a length that is not
+// above 0; lengths are held to kMaxSeconds.
+inline constexpr int kMinRate = 1000, kMaxRate = 768000;
+inline constexpr double kMaxSeconds = 3600.0;
+
 // The voices offered by the Speech dialog (the first is the default).
 const std::vector<Voice>& voices();
 const Voice* findVoice(const std::string& name);

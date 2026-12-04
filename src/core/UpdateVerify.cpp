@@ -1,5 +1,7 @@
 // Gridline - automatic updates: SHA-512, Ed25519 and minisign checks (see UpdateVerify.h).
 #include "UpdateVerify.h"
+#include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <cstdlib>
 #include "UpdateKeys.h"
@@ -243,9 +245,12 @@ bool parseMinisignKey(const std::string& text, MinisignKey& out) {
 }
 
 std::string minisignKeyText(const MinisignKey& k) {
-  std::vector<uint8_t> b = {'E', 'd'};
-  b.insert(b.end(), k.keyId.begin(), k.keyId.end());
-  b.insert(b.end(), k.pub.begin(), k.pub.end());
+  // "Ed", the 8-byte key id, the 32-byte public key: the 42 bytes parseMinisignKey reads back.
+  std::vector<uint8_t> b(2 + k.keyId.size() + k.pub.size());
+  b[0] = 'E';
+  b[1] = 'd';
+  std::copy(k.keyId.begin(), k.keyId.end(), b.begin() + 2);
+  std::copy(k.pub.begin(), k.pub.end(), b.begin() + 2 + static_cast<std::ptrdiff_t>(k.keyId.size()));
   return base64Encode(b);
 }
 

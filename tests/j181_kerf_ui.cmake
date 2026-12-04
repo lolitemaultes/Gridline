@@ -56,7 +56,7 @@ string(REGEX MATCH " tab_detect=([0-9]+),([0-9]+),([0-9]+),([0-9]+)" _ "${l}")
 math(EXPR tx "(${CMAKE_MATCH_1} + ${CMAKE_MATCH_3}) / 2")
 math(EXPR ty "(${CMAKE_MATCH_2} + ${CMAKE_MATCH_4}) / 2")
 string(REGEX MATCH " display=([0-9]+),([0-9]+),([0-9]+),([0-9]+)" _ "${l}")
-# The compact mode is the fourth segment: form x 606 + 3 * 26 + 12 of the selector at 604 (108 wide).
+# The compact mode is the fourth of the four display cells (26 wide each).
 math(EXPR dx "${CMAKE_MATCH_1} + (${CMAKE_MATCH_3} - ${CMAKE_MATCH_1}) * 92 / 108")
 math(EXPR dy "(${CMAKE_MATCH_2} + ${CMAKE_MATCH_4}) / 2")
 

@@ -1,8 +1,10 @@
 // Gridline - the Track Receipt window: the results page (the summary and a card per original
 // song), see TrackReceiptUiKit.h.
 #include "App.h"
+#include "CollabUi.h"
 #include "DialogLayout.h"
 #include "TrackReceiptUiKit.h"
+#include "Widgets.h"
 
 namespace gl::receiptui {
 
@@ -10,6 +12,56 @@ using theme::pal;
 using namespace gl::receipt;
 
 namespace {
+
+// What the song's page on the store says: the licence, the song's details and a link to the page;
+// or a quiet note that no page was found (never more than that).
+void onlineLine(const OnlineInfo& on, float x0) {
+  if (on.state.empty()) return;
+  const auto& P = pal();
+  ImGui::PushFont(nullptr, theme::kFontLabel);
+  if (on.state != "found") {
+    const std::string t = std::string(i18n::tr("Licence details: not found online")) + " (" +
+                          (on.note == "the page looks different" ? i18n::tr("the page looks different") : i18n::tr("no song page")) + ")";
+    ImGui::PushTextWrapPos(x0 + kW - 16);
+    ImGui::TextColored(theme::vec(P.textFaint), "%s", t.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::PopFont();
+    return;
+  }
+  char lic[64];
+  std::snprintf(lic, sizeof lic, i18n::tr("Licence: %s"), on.licence.c_str());
+  chip(lic, theme::withAlpha(P.accent, 0.3f), P.text);
+  ImGui::SameLine(0, theme::kS2);
+  ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2);  // (on the chip's text line)
+  std::string from = i18n::tr("from the Tracklib song page");
+  if (!on.date.empty()) from += ", " + std::string(i18n::tr("read")) + " " + on.date;
+  ImGui::TextColored(theme::vec(P.textFaint), "%s", from.c_str());
+  {  // the page, as a link at the right
+    const char* t = i18n::tr("Open song page");
+    const ImVec2 ts = ImGui::CalcTextSize(t);
+    ImGui::SameLine(x0 + kW - 16 - ts.x);
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    if (ImGui::InvisibleButton("##songpage", ts)) collabui::openUrl(on.url);
+    const bool hov = ImGui::IsItemHovered();
+    if (hov) {
+      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+      ui::Tooltip(on.url.c_str());
+    }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddText(p, hov ? P.text : P.accent, t);
+    if (hov) dl->AddLine(ImVec2(p.x, p.y + ts.y), ImVec2(p.x + ts.x, p.y + ts.y), P.text);
+  }
+  std::string details;
+  for (const std::string* v : {&on.year, &on.genres, &on.key, &on.label, &on.region})
+    if (!v->empty()) details += (details.empty() ? "" : "  \xC2\xB7  ") + *v;
+  if (!details.empty()) {
+    ImGui::PushTextWrapPos(x0 + kW - 16);
+    ImGui::TextColored(theme::vec(P.textDim), "%s", details.c_str());
+    ImGui::PopTextWrapPos();
+  }
+  ImGui::PopFont();
+}
 
 void songCard(App& a, SongRow& sr, int idx) {
   State& s = S();
@@ -61,6 +113,7 @@ void songCard(App& a, SongRow& sr, int idx) {
   ImGui::PopTextWrapPos();
   ImGui::PopFont();
   if (sr.checkName) ImGui::TextColored(theme::vec(P.danger), "%s", i18n::tr("Check artist and title: guessed from the file name."));
+  onlineLine(sr.fields.online, x0);
   SongFields& f = s.saved.songs[sr.key];
   const float lw = 70, half = (kW - 16) / 2, fw = half - lw - theme::kS2;
   label(i18n::tr("Artist"), x0 + lw);
@@ -95,6 +148,7 @@ void songCard(App& a, SongRow& sr, int idx) {
       for (const char* c : cats)
         if (ImGui::Selectable(*c ? c : "-", f.category == c)) {
           f.category = c;
+          f.categoryFrom = "you";  // chosen: a song page never changes it again
           commit(a);
         }
       ImGui::EndCombo();
@@ -116,6 +170,9 @@ void songCard(App& a, SongRow& sr, int idx) {
     if (sr.over || sr.seconds <= 0) {
     } else if (f.category.empty()) {
       std::snprintf(note, sizeof note, "%s", i18n::tr("Choose the category on the license and the share is calculated from it and the length."));
+    } else if (f.share.empty() && f.categoryFrom == "online") {
+      std::snprintf(note, sizeof note, i18n::tr("Category %s from the song page, up to %d s: the share is calculated. Choose another if your license says so."),
+                    f.category.c_str(), sr.tier);
     } else if (f.share.empty()) {
       std::snprintf(note, sizeof note, i18n::tr("Calculated: category %s, up to %d s. Type a share if your license says otherwise."), f.category.c_str(), sr.tier);
     } else if (sr.autoShare >= 0 && sr.share != sr.autoShare) {

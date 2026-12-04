@@ -122,13 +122,16 @@ void viewLayoutMenu(App& a) {
   for (int i = 0; i < layout::kPresetCount; ++i) {
     const Preset p = static_cast<Preset>(i);
     const bool on = gActive == p;
-    if (ImGui::MenuItemEx(i18n::tr(layout::displayName(p)), room.c_str(), nullptr, on))
+    // Clips and Smooth: "Beta" in the shortcut column (the system menu bar and the menu tree show it there too).
+    if (ImGui::MenuItemEx(i18n::tr(layout::displayName(p)), room.c_str(), layout::isBeta(p) ? i18n::tr(layout::betaTag()) : nullptr, on))
       choose(a, p, linked);
     const ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
     const float x = r0.x + GImGui->CurrentWindow->DC.MenuColumns.OffsetLabel - 8.0f - glyphW * 0.5f;
     drawGlyph(ImGui::GetWindowDrawList(), ImVec2(x, std::round((r0.y + r1.y) * 0.5f)), glyphW, p,
               ImGui::GetColorU32(on ? ImGuiCol_Text : ImGuiCol_TextDisabled));
-    if (ImGui::IsItemHovered()) ui::Hint(i18n::tr(layout::blurb(p)));
+    if (ImGui::IsItemHovered())
+      ui::Hint(layout::isBeta(p) ? std::string(i18n::tr(layout::blurb(p))) + ". " + i18n::tr(layout::betaTag()) + ": " + i18n::tr(layout::betaHint())
+                                 : std::string(i18n::tr(layout::blurb(p))));
   }
   ImGui::Separator();
   if (ImGui::MenuItem(i18n::tr("Layout settings..."))) {
@@ -149,7 +152,9 @@ void showPresetWindows(App& a, Preset p) {
     case Preset::Logic:
       a.showBrowser = a.showPlaylist = true;
       a.showMixer = a.showPiano = a.showRack = a.showHistory = false;  // the bottom and right panes start hidden
-      a.showLivePads = false;
+      // c080-pads-dock: the main area's tab the person last chose (the tracks unless the pads)
+      a.showLivePads = !gHasOverride && a.settings.getString("ui.layout.logic.view") == "pads";
+      if (a.showLivePads) a.focusWindow = "Live pads";
       break;
     default:
       a.showBrowser = a.showRack = a.showPiano = a.showPlaylist = a.showMixer = true;
@@ -311,45 +316,64 @@ void toggleEditors(App& a) {
   }
 }
 
+void bringDocked(ImGuiWindow* w) {
+  if (!w || !w->DockIsActive || !w->DockNode) return;
+  ImGuiDockNode* n = w->DockNode;
+  if (n->IsNoTabBar() || n->IsHiddenTabBar()) {
+    // c080-pads-dock: a node without a tab bar (Smooth's centre) shows its first window: that one goes first,
+    // as the Tracker brings its pages.
+    if (ImGuiWindow** f = n->Windows.find(w); f != n->Windows.end() && f != n->Windows.begin()) n->Windows.erase(f), n->Windows.push_front(w);
+  } else if (n->TabBar) {
+    n->TabBar->NextSelectedTabId = w->TabId;
+  }
+}
+
 void toggleMainView(App& a) {
   if (livelook::active(a)) {  // K-112c: the Live layout shows one main view at a time
     livelook::showView(a, !livelook::gridView(a));
     return;
   }
-  if (gActive == Preset::Logic && shellBuilt(a, Preset::Logic)) {  // K-112b8: the pads grid beside the tracks, shown or hidden
-    const bool shown = a.showLivePads && layout::visible(layout::shell(Preset::Logic), regionState(a, Preset::Logic), "logic.grid");
-    a.showLivePads = !shown;
-    setRegionVisible(a, "logic.grid", !shown);
-    if (!shown) a.focusWindow = "Live pads";
-    return;
-  }
+  // c080-pads-dock (user 2026-11-30): in Smooth too the pads take the main area in turns with the tracks (two
+  // tabs of its centre, its own switch naming them), as in Studio; Smooth keeps its choice.
+  const char* viewKey = gActive == Preset::Logic ? "ui.layout.logic.view" : "ui.layout.live.view";
   ImGuiWindow* pads = findWindow("Live pads");
   ImGuiWindow* list = findWindow("Playlist");
   if (!a.showLivePads || !pads) {
     a.showLivePads = true;
     a.showPlaylist = true;
     a.focusWindow = "Live pads";
-    if (!gHasOverride) a.settings.set("ui.layout.live.view", "pads");
+    if (!gHasOverride) a.settings.set(viewKey, "pads");
     return;
   }
-  const bool padsFront = pads->DockIsActive && pads->DockNode && pads->DockNode->TabBar ? pads->DockNode->TabBar->SelectedTabId == pads->TabId
-                                                                                         : GImGui->NavWindow == pads;
+  const bool padsFront = padsInFront(a);
   ImGuiWindow* to = padsFront ? list : pads;
   if (!to) {
     a.showPlaylist = true;
     return;
   }
-  if (to->DockIsActive && to->DockNode && to->DockNode->TabBar) to->DockNode->TabBar->NextSelectedTabId = to->TabId;
+  bringDocked(to);
   a.focusWindow = padsFront ? "Playlist" : "Live pads";
-  if (!gHasOverride) a.settings.set("ui.layout.live.view", padsFront ? "playlist" : "pads");
+  if (!gHasOverride) a.settings.set(viewKey, padsFront ? "playlist" : "pads");
+}
+
+bool padsInFront(App& a) {
+  ImGuiWindow* pads = findWindow("Live pads");
+  if (!a.showLivePads || !pads || !pads->WasActive) return false;
+  // (the node's shown window: Smooth's centre hides its tab bar, so its selected tab says nothing)
+  return pads->DockIsActive && pads->DockNode ? pads->DockNode->VisibleWindow == pads : GImGui->NavWindow == pads;
 }
 
 void showPlaylist(App& a) {
   a.showPlaylist = true;
-  if (ImGuiWindow* list = findWindow("Playlist"))
-    if (list->DockIsActive && list->DockNode && list->DockNode->TabBar) list->DockNode->TabBar->NextSelectedTabId = list->TabId;
+  if (ImGuiWindow* list = findWindow("Playlist")) bringDocked(list);
   a.focusWindow = "Playlist";
   if (gActive == Preset::Live && a.showLivePads && !gHasOverride) a.settings.set("ui.layout.live.view", "playlist");
+  if (gActive == Preset::Logic && !gHasOverride) a.settings.set("ui.layout.logic.view", "playlist");  // c080-pads-polish
+}
+
+void showPads(App& a) {
+  if (!padsInFront(a)) toggleMainView(a);
+  else a.focusWindow = "Live pads";
 }
 
 }  // namespace gl::layoutui

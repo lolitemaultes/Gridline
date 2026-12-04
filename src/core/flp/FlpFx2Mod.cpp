@@ -260,7 +260,7 @@ bool decodeNoteBook(Context&, const std::vector<Event>& evs, PluginMapping& m) {
     std::string raw(reinterpret_cast<const char*>(b.data() + r.pos), len);
     r.skip(len);
     while (!raw.empty() && raw.back() == '\0') raw.pop_back();
-    if (p < ut::kNotePages) pages[static_cast<size_t>(p)] = rtfToText(raw);
+    if (p < ut::kNotePages) pages[static_cast<size_t>(p)] = rtfToNoteText(raw);  // c080: keeps bold, italic, strike, highlight
   }
   m.state.data = ut::encodeNotes(pages);
   fx::set(m, ut::NtPage, std::clamp(current, 1, ut::kNotePages));

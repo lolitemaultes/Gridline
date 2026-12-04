@@ -30,6 +30,7 @@
 #include "../Dylib.h"
 #include "../PluginScan.h"
 #include "clap/clap.h"
+#include "../ara/AraSdk.h"
 #include "../../core/Platform.h"
 
 namespace gl::host {
@@ -288,6 +289,44 @@ class ClapBackend final : public Backend {
     }
     if (flags & kRestartParamInfo) readParams();
   }
+  // ---- K-91: ARA 2 ----
+  const void* araFactory() override {
+    if (const auto* x = araExt()) return x->get_factory(plugin_);
+    return nullptr;
+  }
+  const void* araBind(const void* dc, uint32_t known, uint32_t assigned) override {
+    const auto* x = araExt();
+    if (!x || araBound_ || active_) return nullptr;
+    araBound_ = true;
+    const void* r = x->bind_to_document_controller(plugin_, static_cast<ARA::ARADocumentControllerRef>(const_cast<void*>(dc)),
+                                                     static_cast<ARA::ARAPlugInInstanceRoleFlags>(known),
+                                                     static_cast<ARA::ARAPlugInInstanceRoleFlags>(assigned));
+    // A renderer plays the regions in stereo where the plugin lets the host choose its port layout
+    // (the SDK's test plug-in starts out mono).
+    auto* cfg = static_cast<const clap_plugin_configurable_audio_ports_t*>(plugin_->get_extension(plugin_, CLAP_EXT_CONFIGURABLE_AUDIO_PORTS));
+    if (!cfg) cfg = static_cast<const clap_plugin_configurable_audio_ports_t*>(plugin_->get_extension(plugin_, CLAP_EXT_CONFIGURABLE_AUDIO_PORTS_COMPAT));
+    if (r && cfg) {
+      clap_audio_port_configuration_request req[2]{};
+      for (int k = 0; k < 2; ++k) {
+        req[k].is_input = k == 0;
+        req[k].port_index = 0;
+        req[k].channel_count = 2;
+        req[k].port_type = CLAP_PORT_STEREO;
+        req[k].port_details = nullptr;
+      }
+      if (cfg->can_apply_configuration(plugin_, req, 2)) cfg->apply_configuration(plugin_, req, 2);
+      readPorts();
+    }
+    return r;
+  }
+  void suspendProcessing() override { deactivate(); }
+  const clap_ara_plugin_extension_t* araExt() const {
+    if (!plugin_) return nullptr;
+    auto* x = static_cast<const clap_ara_plugin_extension_t*>(plugin_->get_extension(plugin_, CLAP_EXT_ARA_PLUGINEXTENSION));
+    if (!x) x = static_cast<const clap_ara_plugin_extension_t*>(plugin_->get_extension(plugin_, CLAP_EXT_ARA_PLUGINEXTENSION_COMPAT));
+    return x;
+  }
+  bool araBound_ = false;
   int latency() const override { return latency_.load(); }
   int tailSamples() const override {
     uint32_t t = tailExt_ && active_ ? tailExt_->get(plugin_) : 0;
@@ -535,7 +574,9 @@ class ClapBackend final : public Backend {
                (t.playing ? static_cast<uint32_t>(CLAP_TRANSPORT_IS_PLAYING) : 0u) | (t.recording ? static_cast<uint32_t>(CLAP_TRANSPORT_IS_RECORDING) : 0u) |
                (t.looping ? static_cast<uint32_t>(CLAP_TRANSPORT_IS_LOOP_ACTIVE) : 0u);
     tr.song_pos_beats = beats(t.projectQn);
-    tr.song_pos_seconds = secs(t.projectQn);
+    tr.song_pos_seconds = t.projectSeconds >= 0  // K-91: the exact position along the tempo map
+                              ? static_cast<clap_sectime>(std::llround(t.projectSeconds * static_cast<double>(CLAP_SECTIME_FACTOR)))
+                              : secs(t.projectQn);
     tr.tempo = t.tempo;
     tr.tempo_inc = 0;
     tr.loop_start_beats = beats(t.loopStartQn);
@@ -1186,6 +1227,7 @@ ScanResult clapScan(const std::string& path) {
       for (const char* const* f = d->features; *f; ++f) {
         if (!std::strcmp(*f, CLAP_PLUGIN_FEATURE_INSTRUMENT)) instrument = true;
         if (!std::strcmp(*f, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT)) fx = true;
+        if (!std::strcmp(*f, CLAP_PLUGIN_FEATURE_ARA_SUPPORTED) || !std::strcmp(*f, CLAP_PLUGIN_FEATURE_ARA_REQUIRED)) c.ara = true;  // K-91
         c.subCategories += (c.subCategories.empty() ? "" : "|") + std::string(*f);
       }
     std::string perr;
@@ -1197,6 +1239,7 @@ ScanResult clapScan(const std::string& path) {
     }
     c.eventInput = b->hasEventInput();
     c.eventOutput = b->hasEventOutput();
+    if (b->araExt()) c.ara = true;  // K-91: the ARA plug-in extension, whatever its features say
     if (b->prepare(48000.0, 512)) {
       c.inputChannels = b->mainInputChannels();
       c.outputChannels = b->mainOutputChannels();

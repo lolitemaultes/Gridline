@@ -9,7 +9,9 @@
 #include <cmath>
 #include <memory>
 #include <vector>
+#include "../core/Midi2Ump.h"
 #include "../core/MidiSync.h"
+#include "../core/Mpe.h"
 #include "AudioLogger.h"
 #include "Program.h"
 #include "TimeStretch.h"
@@ -46,6 +48,8 @@ struct CpuMeter {
     return static_cast<float>(busySeconds / audioSeconds);
   }
   float load() const { return load_; }
+  // c080-hype-bugs: true once a whole window of audio has been measured (before it, there is no reading).
+  bool seeded() const { return seeded_; }
   // Percentage shown on meters: 0..100 (overloads read as a full meter).
   static int displayPercent(float load) {
     if (!std::isfinite(load) || load <= 0.f) return 0;
@@ -330,6 +334,12 @@ class AudioEngine {
   void setMetronome(bool on) { metronome_.store(on); }
   // MIDI input (called from the MIDI driver thread; single producer).
   void midiEvent(uint8_t status, uint8_t d1, uint8_t d2);
+  // K-215: MIDI 2.0 UMP high-resolution input (lock-free, zero allocation; 16-bit velocity,
+  // 32-bit CC / pitch bend / poly pressure / per-note pitch bend & controllers).
+  void midi2Event(const midi2::UmpPacket& pkt);
+  float lastMidi2Velocity() const { return m2LastVel_.load(std::memory_order_relaxed); }
+  double lastMidi2CcValue() const { return m2LastCc_.load(std::memory_order_relaxed); }
+  float lastMidi2PerNoteBend() const { return m2LastPnBend_.load(std::memory_order_relaxed); }
   // Channel that MIDI input plays (UI thread).
   void setMidiTarget(ObjectId channel) { midiTarget_.store(channel); }
   // K-438: recording an instrument's MIDI output (a hosted plugin's, or a built-in sequencer's).
@@ -368,13 +378,30 @@ class AudioEngine {
   void setBendRange(int midiCh, float semitones) {
     if (midiCh >= 0 && midiCh < 16) bendRange_[midiCh].store(semitones);
   }
-  // K-144: MPE input (lower zone): MIDI channel 1 is the master channel (its pitch bend and
-  // controllers act on the whole instrument), channels 2..16 carry one note each, and their pitch
-  // bend (over `bendRange` semitones), channel pressure and CC 74 move that note alone. Built-in
-  // instruments get them as per-note expression; hosted plugins read the raw messages. UI thread.
+  // K-144 / K-99: Full MPE configuration (Lower/Upper/Both zones, member pitch bend range,
+  // raw passthrough for hosted plugins). Lock-free, UI thread -> audio thread.
+  void setMpeConfig(const MpeZoneConfig& cfg) {
+    MpeZoneConfig c = cfg;
+    c.normalize();
+    mpeZoneMode_.store(static_cast<int>(c.mode), std::memory_order_relaxed);
+    mpeLowerMembers_.store(c.lowerMembers, std::memory_order_relaxed);
+    mpeUpperMembers_.store(c.upperMembers, std::memory_order_relaxed);
+    mpeBendRange_.store(c.mode == MpeZoneMode::Upper ? c.upperBendRange : c.lowerBendRange, std::memory_order_relaxed);
+    mpeUpperBendRange_.store(c.upperBendRange, std::memory_order_relaxed);
+    mpeMasterBendRange_.store(c.masterBendRange, std::memory_order_relaxed);
+    mpeRawPassthrough_.store(c.rawPassthrough, std::memory_order_relaxed);
+    mpeInput_.store(c.enabled, std::memory_order_relaxed);
+    mpeConfigDirty_.store(true, std::memory_order_release);
+  }
   void setMpeInput(bool on, float bendRange) {
-    mpeBendRange_.store(std::clamp(bendRange, 1.0f, 96.0f));
-    mpeInput_.store(on);
+    MpeZoneConfig c;
+    c.enabled = on;
+    c.mode = MpeZoneMode::Lower;
+    c.lowerMembers = 15;
+    c.upperMembers = 0;
+    c.lowerBendRange = std::clamp(bendRange, 1.0f, 96.0f);
+    c.upperBendRange = c.lowerBendRange;
+    setMpeConfig(c);
   }
   // Pedals: CC 64 sustain, CC 66 sostenuto, CC 67 soft (velocity × factor).
   void setPedals(bool sostenuto, bool soft, float softFactor) {
@@ -413,7 +440,9 @@ class AudioEngine {
   PlayMode mode() const { return mode_.load(); }
   ObjectId pattern() const { return pattern_.load(); }
   double position() const { return posTick_.load(); }  // current tick
-  float cpuLoad() const { return cpu_.load(); }  // time-weighted average (CpuMeter)
+  // Time-weighted average (CpuMeter). c080-hype-bugs: negative until the first window of real blocks is
+  // measured (no reading yet: readouts show a dash, not a number made of the engine's first blocks).
+  float cpuLoad() const { return cpu_.load(); }
   // Worst block load (fraction of real time) since the UI last read it.
   float takeCpuPeak() { return cpuPeak_.exchange(0.f, std::memory_order_relaxed); }
 
@@ -937,6 +966,12 @@ class AudioEngine {
   static constexpr size_t kMidiQueue = 1024;
   std::vector<MidiMsg> mqueue_ = std::vector<MidiMsg>(kMidiQueue);
   std::atomic<size_t> mHead_{0}, mTail_{0};
+  // K-215: MIDI 2.0 UMP SPSC queue (fixed-size UmpPacket, zero allocation).
+  std::vector<midi2::UmpPacket> m2queue_ = std::vector<midi2::UmpPacket>(kMidiQueue);
+  std::atomic<size_t> m2Head_{0}, m2Tail_{0};
+  std::atomic<float> m2LastVel_{0.0f};
+  std::atomic<double> m2LastCc_{0.0};
+  std::atomic<float> m2LastPnBend_{0.0f};
   std::atomic<ObjectId> midiTarget_{kNoId};
   // K-438: MIDI output capture (captureMidiOf). The ring is written by the audio thread only and
   // read by the UI thread only. capSegs_ keep the previous block's transport (hosted output is read
@@ -970,9 +1005,22 @@ class AudioEngine {
   bool sostenutoOff_[128] = {};   // their key was released while the pedal was down
   uint8_t midiNoteSrc_[128] = {}; // MIDI channel each sounding MIDI note came from
   float bend_[16] = {};           // current pitch bend per MIDI channel (semitones)
-  std::atomic<bool> mpeInput_{false};       // K-144
+  std::atomic<bool> mpeInput_{false};       // K-144 / K-99
   std::atomic<float> mpeBendRange_{48.0f};
-  float mpePressure_[16] = {}, mpeTimbre_[16] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+  std::atomic<float> mpeUpperBendRange_{48.0f};
+  std::atomic<float> mpeMasterBendRange_{2.0f};
+  std::atomic<int> mpeZoneMode_{0};
+  std::atomic<int> mpeLowerMembers_{15};
+  std::atomic<int> mpeUpperMembers_{0};
+  std::atomic<bool> mpeRawPassthrough_{true};
+  std::atomic<bool> mpeConfigDirty_{true};
+  MpeDecoder mpeDecoder_;
+  ObjectId mpeNoteCh_[16] = {};
+  uint32_t mpeNoteId_[16] = {};
+  int8_t mpeNoteKey_[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+  bool mpeSustained_[16] = {};
+  bool mpeSostenutoHeld_[16] = {};
+  bool mpeSostenutoOff_[16] = {};
   // J-109: notes held from the interface (Cmd::NoteOn / NoteOff), by channel
   // id and key, so they can be released together (audio thread).
   struct LiveKey {
@@ -1072,7 +1120,7 @@ class AudioEngine {
   std::atomic<double> seekTick_{0};        // J-49: the song position marker (where Stop returns)
   std::atomic<bool> returnToSeek_{true};
   double uiLoopA_ = 0, uiLoopB_ = 0;       // UI-thread copy of the time selection
-  std::atomic<float> cpu_{0}, outPeakL_{0}, outPeakR_{0};
+  std::atomic<float> cpu_{-1.0f}, outPeakL_{0}, outPeakR_{0};
 
   // Note processor timing: transport segments of the current block.
   struct Segment {

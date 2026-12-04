@@ -21,6 +21,8 @@ void close();  // K-112 (dev): the layout inventory closes it again
 void draw(App& a);
 // App exit: a running measurement is cancelled and joined.
 void shutdown();
+// Settings > General: "Look up Tracklib licence details online" (receipt.lookupOnline).
+void settingsSection(App& a);
 
 }  // namespace receiptui
 

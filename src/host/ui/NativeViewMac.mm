@@ -177,6 +177,7 @@ struct Docked {
   bool pressed = false;
   layout::Rect visible;
   size_t holes = 0;
+  std::vector<layout::Rect> holeRects;
 };
 std::map<void*, Docked>& docked() {
   static std::map<void*, Docked> m;
@@ -238,6 +239,7 @@ void setDockedFrame(const Window& w, void* container, const layout::Rect& full, 
   [tx begin];
   [tx setDisableActions:YES];  // moves at once, never animated
   if (visible.empty()) {
+    releaseKeyFocus(container);
     if (![clip isHidden]) [clip setHidden:YES];
   } else {
     // Back in its window when it was popped out and in again (the plugin's view keeps its window).
@@ -274,6 +276,7 @@ void setDockedFrame(const Window& w, void* container, const layout::Rect& full, 
   [tx commit];
   d.visible = visible;
   d.holes = holes.size();
+  d.holeRects = holes;
 }
 
 void destroyDockedContainer(const Window& w, void* container) {
@@ -288,6 +291,81 @@ void destroyDockedContainer(const Window& w, void* container) {
   [v release];
   [clip removeFromSuperview];
   [clip release];
+}
+
+void compositeDockedViews(const Window& w, unsigned char* topDownRgb, int fbW, int fbH, int winW, int winH) {
+  NSView* content = contentOf(w);
+  if (!content || !topDownRgb || fbW <= 0 || fbH <= 0 || winW <= 0 || winH <= 0) return;
+  NSWindow* hostNsWin = [content window];
+  const double sx = static_cast<double>(fbW) / static_cast<double>(winW);
+  const double sy = static_cast<double>(fbH) / static_cast<double>(winH);
+  for (const auto& [container, d] : docked()) {
+    (void)container;
+    if (!d.clip || [d.clip isHidden] || d.visible.empty()) continue;
+    if ([d.clip window] != hostNsWin) continue;
+    [d.clip layoutSubtreeIfNeeded];
+    const NSRect bounds = [d.clip bounds];
+    if (bounds.size.width < 1.0 || bounds.size.height < 1.0) continue;
+    NSBitmapImageRep* rep = [d.clip bitmapImageRepForCachingDisplayInRect:bounds];
+    if (!rep) continue;
+    [d.clip cacheDisplayInRect:bounds toBitmapImageRep:rep];
+    const int rw = static_cast<int>([rep pixelsWide]);
+    const int rh = static_cast<int>([rep pixelsHigh]);
+    const int spp = static_cast<int>([rep samplesPerPixel]);
+    const int bpr = static_cast<int>([rep bytesPerRow]);
+    const unsigned char* src = [rep bitmapData];
+    if (!src || rw <= 0 || rh <= 0 || spp < 3 || [rep bitsPerSample] != 8 || [rep isPlanar]) continue;
+    const bool hasAlpha = [rep hasAlpha] && spp >= 4;
+    const bool premul = hasAlpha && (([rep bitmapFormat] & NSBitmapFormatAlphaNonpremultiplied) == 0);
+    const bool alphaFirst = hasAlpha && (([rep bitmapFormat] & NSBitmapFormatAlphaFirst) != 0);
+    const int dx0 = std::max(0, static_cast<int>(std::floor(d.visible.x * sx)));
+    const int dy0 = std::max(0, static_cast<int>(std::floor(d.visible.y * sy)));
+    const int dx1 = std::min(fbW, static_cast<int>(std::ceil(d.visible.right() * sx)));
+    const int dy1 = std::min(fbH, static_cast<int>(std::ceil(d.visible.bottom() * sy)));
+    const double dw = std::max(1.0, d.visible.w * sx);
+    const double dh = std::max(1.0, d.visible.h * sy);
+    for (int py = dy0; py < dy1; ++py) {
+      const double wy = static_cast<double>(py) / sy;
+      const int ry = std::clamp(static_cast<int>(((static_cast<double>(py) - d.visible.y * sy) / dh) * rh), 0, rh - 1);
+      const unsigned char* srow = src + static_cast<size_t>(ry) * static_cast<size_t>(bpr);
+      unsigned char* drow = topDownRgb + static_cast<size_t>(py) * static_cast<size_t>(fbW) * 3u;
+      for (int px = dx0; px < dx1; ++px) {
+        const double wx = static_cast<double>(px) / sx;
+        bool inHole = false;
+        for (const layout::Rect& h : d.holeRects) {
+          if (wx >= h.x && wx < h.right() && wy >= h.y && wy < h.bottom()) {
+            inHole = true;
+            break;
+          }
+        }
+        if (inHole) continue;
+        const int rx = std::clamp(static_cast<int>(((static_cast<double>(px) - d.visible.x * sx) / dw) * rw), 0, rw - 1);
+        const unsigned char* sp = srow + static_cast<size_t>(rx) * static_cast<size_t>(spp);
+        unsigned char* dp = drow + static_cast<size_t>(px) * 3u;
+        const unsigned char r = alphaFirst ? sp[1] : sp[0];
+        const unsigned char g = alphaFirst ? sp[2] : sp[1];
+        const unsigned char b = alphaFirst ? sp[3] : sp[2];
+        const unsigned char a = hasAlpha ? (alphaFirst ? sp[0] : sp[3]) : 255u;
+        if (a == 255u) {
+          dp[0] = r;
+          dp[1] = g;
+          dp[2] = b;
+        } else if (a > 0u) {
+          const int inv = 255 - static_cast<int>(a);
+          if (premul) {
+            dp[0] = static_cast<unsigned char>(std::min(255, static_cast<int>(r) + (static_cast<int>(dp[0]) * inv) / 255));
+            dp[1] = static_cast<unsigned char>(std::min(255, static_cast<int>(g) + (static_cast<int>(dp[1]) * inv) / 255));
+            dp[2] = static_cast<unsigned char>(std::min(255, static_cast<int>(b) + (static_cast<int>(dp[2]) * inv) / 255));
+          } else {
+            const int ai = static_cast<int>(a);
+            dp[0] = static_cast<unsigned char>((static_cast<int>(r) * ai + static_cast<int>(dp[0]) * inv) / 255);
+            dp[1] = static_cast<unsigned char>((static_cast<int>(g) * ai + static_cast<int>(dp[1]) * inv) / 255);
+            dp[2] = static_cast<unsigned char>((static_cast<int>(b) * ai + static_cast<int>(dp[2]) * inv) / 255);
+          }
+        }
+      }
+    }
+  }
 }
 
 bool dockedHolesCut() { return true; }

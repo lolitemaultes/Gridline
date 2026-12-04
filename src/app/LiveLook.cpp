@@ -1,6 +1,7 @@
 // Gridline - the Live layout's own chrome (K-112 phase C). See LiveLook.h.
 #include "PluginIcons.h"
 #include "LiveLook.h"
+#include "PadsView.h"
 #include "AutomationEditor.h"
 #include "LiveGrid.h"
 #include "PixelGrid.h"
@@ -59,6 +60,9 @@
 #include "Widgets.h"
 #include "Windows.h"
 #include "RenderSheetUi.h"
+#include "HarmonyUi.h"
+#include "SystemMenu.h"
+#include "../core/Harmony.h"
 
 namespace gl::livelook {
 namespace {
@@ -321,7 +325,7 @@ void withoutGridClips(const App& a, Song& s, const std::function<void(Song&)>& f
 }
 
 ImFont* numFont(const App& a) { return active(a) ? a.fontRegular : a.fontMono; }
-ImU32 envelopeColour() { return theme::rgb(0xEE5A50); }
+ImU32 envelopeColour() { return pal().danger; }  // clips-audit (L3): a theme role, not a fixed red
 
 namespace {
 // Checkpoint 54 (N53-10): a mixer track's level in dB by the engine's fader law (dsp::faderGain, 0.8 is
@@ -1048,7 +1052,8 @@ void writeCapture(App& a) {
 void captureFrame(App& a) {
   const bool want = a.recordArmed && a.engine.playing() && !a.engine.countingIn();
   const int nTracks = std::min<int>(static_cast<int>(a.doc.song().tracks.size()), kMaxPlaylistTracks);
-  const Tick o = arrangementOrigin(a);
+  // K-100: the Pads view's Record set (Studio, Smooth, Tracker) writes after the live area too.
+  const Tick o = !active(a) && padsview::sessionShown(a) ? std::max<Tick>(0, a.doc.song().live.areaEnd) : arrangementOrigin(a);
   static bool wasPlaying = false;  // the transport ran last frame
   const bool startedNow = !wasPlaying && a.engine.playing();
   wasPlaying = a.engine.playing();
@@ -1483,6 +1488,14 @@ bool detailShown(const App& a) {
   const layout::State st = layoutui::regionState(a, layout::Preset::Live);
   return layout::visible(sh, st, "live.clip") || layout::visible(sh, st, "live.device");
 }
+int tileSizeSetting(const App& a) {
+  const int v = static_cast<int>(std::lround(a.settings.getNumber("clips.tileSize")));
+  return v >= livegrid::kTilesCompact && v < livegrid::kTileSizes ? v : static_cast<int>(livegrid::kTilesNormal);
+}
+void setTileSize(App& a, int size) {
+  a.settings.set("clips.tileSize", std::clamp(size, static_cast<int>(livegrid::kTilesCompact), livegrid::kTileSizes - 1));
+  livegrid::tileSizeRef() = tileSizeSetting(a);
+}
 bool clipViewShown(const App& a) {
   return layout::visible(layout::shell(layout::Preset::Live), layoutui::regionState(a, layout::Preset::Live), "live.clip");
 }
@@ -1648,7 +1661,7 @@ void showHere(App& a, ObjectId id) {
     }
     const Channel* c = y.channel(id);
     PlaylistTrack& tr = y.tracks[static_cast<size_t>(t)];
-    tr = PlaylistTrack{};
+    trackmodes::resetTrack(tr);  // (keeps the id notes refer to)
     tr.mode = TrackMode::Instrument;
     tr.channel = id;
     tr.color = c ? c->color : tr.color;
@@ -1875,8 +1888,7 @@ void consolidate(App& a) {
     any = any || ids.size() >= 2 || audio[t];
   }
   if (!any) {
-    a.notify(i18n::tr(byTrack.empty() ? "Select clips in the Arrangement to consolidate them"
-                                       : "Select two or more MIDI clips on a track, or audio clips, to consolidate them"),
+    a.notify(byTrack.empty() ? i18n::tr("Select clips in the Arrangement to consolidate them") : i18n::tr("Select two or more MIDI clips on a track, or audio clips, to consolidate them"),
              true);
     return;
   }
@@ -1929,6 +1941,8 @@ void consolidate(App& a) {
 void transportFrame(App& a) {
   rowHeightsFrame(a);  // N55-06: the open Set's row-height key follows a Save As
   const bool clips = active(a);
+  padsview::frame(a);  // K-100: loop layer passes
+  if (!clips && padsview::sessionShown(a)) captureFrame(a);  // K-100: the Pads view's Record set (Clips runs it in its view frame)
   const Song& s = a.doc.song();
   Tick la = 0, lb = 0;
   if (clips) {
@@ -1944,11 +1958,17 @@ void transportFrame(App& a) {
     sentA = la, sentB = lb;
   }
   {  // the Arrangement's end: its last clip's bar end (cached per edit)
+    // The clip grid plays over the arrangement in Clips, and while the Pads view shows in Studio, Smooth or the
+    // Tracker (K-100): then the arrangement runs from the live area's end (the grid's storage, which never plays
+    // as song) to its last clip, as in Clips. Before, the Pads view in the other layouts left the transport
+    // the whole song: at the arrangement's end it wrapped to bar 1, into the grid's storage, and the song
+    // position ran on through it.
+    const bool over = clips || padsview::sessionShown(a);
+    const Tick org = clips ? arrangementOrigin(a) : over ? std::max<Tick>(0, s.live.areaEnd) : 0;
     static uint64_t serial = ~uint64_t{0}, epoch = ~uint64_t{0};
-    static Tick end = 0;
-    if (clips && (serial != a.doc.saveSerial() || epoch != a.doc.projectEpoch())) {
-      serial = a.doc.saveSerial(), epoch = a.doc.projectEpoch();
-      const Tick org = arrangementOrigin(a);
+    static Tick end = 0, endOrg = -1;
+    if (org > 0 && (serial != a.doc.saveSerial() || epoch != a.doc.projectEpoch() || endOrg != org)) {
+      serial = a.doc.saveSerial(), epoch = a.doc.projectEpoch(), endOrg = org;
       Tick last = 0;
       for (const Clip& c : s.playlist) {
         if (c.start >= org && !c.muted) {
@@ -1959,10 +1979,12 @@ void transportFrame(App& a) {
       const Tick target = s.projectEnd > org ? s.projectEnd : last;
       end = target > org ? (mm.barStartAt(target) == target ? target : mm.nextBar(target)) : 0;
     }
-    // K-415: Clips Arrangement wraps at its end back to arrangement start (or stops when transport.stopAtEnd is on),
+    // K-415: the Arrangement wraps at its end back to its start (or stops when transport.stopAtEnd is on),
     // never playing infinite silence and never wrapping into the clip grid.
-    a.engine.setArrangement(clips ? arrangementOrigin(a) : 0, clips ? end : 0, a.settings.getBool("transport.stopAtEnd"));
-    a.engine.setSessionOverArrangement(clips);  // grid-1118: the clip grid plays over the arrangement
+    a.engine.setArrangement(org, org > 0 ? end : 0, a.settings.getBool("transport.stopAtEnd"));
+    // grid-1118: the clip grid plays over the arrangement (K-100: also while the Pads view shows in
+    // Studio, Smooth or the Tracker).
+    a.engine.setSessionOverArrangement(over);
     if (clips) pendingLaunchFrame(a);
   }
   {  // grid2-1118: the person's follow action switch; a launched scene's tempo / time signature, once the
@@ -2146,10 +2168,15 @@ void viewFrame(App& a) {
   }
   {  // C44-08: Esc closes the open menu or context menu (the top one; a dialog keeps its own Esc)
     ImGuiContext& g = *GImGui;
+    // The Esc that Dear ImGui already used to close a menu earlier this frame (a knob's right-click menu)
+    // does not also close the editor window under it.
+    static int popupsLastFrame = 0;
+    const bool menuJustClosed = popupsLastFrame > g.OpenPopupStack.Size;
+    popupsLastFrame = g.OpenPopupStack.Size;
     if (g.OpenPopupStack.Size > 0 && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
       ImGuiWindow* top = g.OpenPopupStack.back().Window;
       if (!top || !(top->Flags & ImGuiWindowFlags_Modal)) ImGui::ClosePopupToLevel(g.OpenPopupStack.Size - 1, true);
-    } else if (g.OpenPopupStack.Size == 0 && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+    } else if (g.OpenPopupStack.Size == 0 && !menuJustClosed && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
       // N53-06 (checkpoint 54): Esc closes a device's floating editor window when it is the front window
       // (the last one opened or clicked), as the reference's plugin windows close.
       for (int i = g.WindowsFocusOrder.Size - 1; i >= 0; --i) {
@@ -2356,13 +2383,29 @@ bool soloed(const Song& s, int track) {
 
 void square(ImDrawList* dl, const Cell& c, ImU32 fill, bool hot) {
   const auto& P = pal();
-  // K-112c (round 31): pressed (hovered with the button down) the face sinks a shade, lit or not.
+  // K-452: Studio's strip toggle (its mixer's S): at rest (`fill` the dark face) a dark face with its
+  // outline, lighter under the pointer; on, filled with its colour. A press sinks a shade (K-112c round 31).
   const bool down = hot && ImGui::IsMouseDown(ImGuiMouseButton_Left);
-  dl->AddRectFilled(c.a, c.b, down ? theme::mix(fill, IM_COL32(0, 0, 0, 255), 0.18f) : fill, theme::kRadiusSm);
-  // K-112c: a 1 px rim a shade darker than the face (lit or not), as the refs outline these buttons;
-  // hovered, a light one.
-  const ImU32 rim = hot ? theme::withAlpha(P.text, 0.45f) : theme::mix(fill, IM_COL32(0, 0, 0, 255), 0.35f);
-  dl->AddRect(c.a, c.b, rim, theme::kRadiusSm);
+  const bool rest = fill == P.surface900;
+  const ImU32 face = rest ? (hot ? P.surface600 : P.surface900) : fill;
+  dl->AddRectFilled(c.a, c.b, down ? theme::mix(face, pal().ink, 0.18f) : face, theme::kRadiusSm);
+  if (rest) dl->AddRect(c.a, c.b, P.line, theme::kRadiusSm);
+}
+
+void centredText(ImDrawList* dl, ImFont* f, float fs, const Cell& c, ImU32 col, const char* t);
+
+// K-452: an activator (a track on or off) as Studio's lit-glyph button: on, a tinted face and the number in
+// the lit colour; off, Studio's dark strip face with a faint number (it was filled with the accent while on,
+// so a band of playing tracks was a row of amber squares).
+void activator(App& a, ImDrawList* dl, const Cell& c, bool on, bool hot, const char* text) {
+  const auto& P = pal();
+  if (on) {
+    ui::IconFace(dl, c.a, c.b, hot, hot && ImGui::IsMouseDown(ImGuiMouseButton_Left), true);
+    dl->AddRect(c.a, c.b, theme::withAlpha(P.hot, 0.45f), theme::kRadiusSm);
+  } else {
+    square(dl, c, P.surface900, hot);
+  }
+  centredText(dl, a.fontRegular, theme::kFontLabel, c, on ? ui::IconInk(hot, true) : P.textFaint, text);
 }
 
 void centredText(ImDrawList* dl, ImFont* f, float fs, const Cell& c, ImU32 col, const char* t) {
@@ -2388,9 +2431,18 @@ std::string panText(float pan) {
 
 namespace {
 // K-112c (round 30): Main's title is the brightest block and a return's a light grey, as the dark refs'
-// headers and strips (357, 280); in a light theme they turn dark (093).
-ImU32 mainFill() { return pal().text; }
-ImU32 returnFill() { return theme::mix(pal().text, pal().surface800, 0.42f); }
+// headers and strips (357, 280). K-452: in a light theme they are a step darker than the panel (they were
+// the text colour there: a black slab), so Light never shows a dark block; the text on them stays readable.
+// clips-audit (L2): in Dark too a step lighter than the panel, not the text colour (a near-white slab, the
+// brightest thing on screen, read as a selection); Main stays a step brighter than a return.
+ImU32 mainFill() {
+  const auto& P = pal();
+  return P.dark ? theme::mix(P.surface700, P.text, 0.18f) : theme::mix(P.surface700, P.text, 0.24f);  // (light text on it: 4.5:1 and more)
+}
+ImU32 returnFill() {
+  const auto& P = pal();
+  return P.dark ? theme::mix(P.surface700, P.text, 0.10f) : theme::mix(P.surface700, P.text, 0.12f);
+}
 char returnLetter(const Song& s, int mixerIndex);
 
 float gBusClipY = 1e9f;  // hunt-clips3-1119: the return rows' visible foot (a row cut there takes no pointer below it)
@@ -2413,18 +2465,20 @@ void busRow(App& a, ImDrawList* dl, size_t j, float x0, float x1, float y) {
   // hunt-clips2-1119: Main is ringed once chosen (its chain shown), as the clip grid's Main title: a new set
   // falls back to the master as its mixer track without anything clicked.
   const bool sel = a.selMixer == mt.id && (j != 0 || a.showMaster);
-  const ImU32 base = j == 0 ? mainFill() : returnFill();
-  const ImU32 fill = hov ? theme::mix(base, P.surface700, 0.15f) : base;
-  dl->AddRectFilled(r0, r1, P.surface800);  // K-112c (round 32): the row's face, as a track header's, behind the fields
-  dl->AddRectFilled(r0, ImVec2(nameX1, r1.y), fill, 0.0f);  // square, as the tracks' title blocks (141, 280)
+  // c080-clips-arr: the row is a track header's face (Studio's), its strip in Main's or the returns' grey; the name
+  // stood on a grey block.
+  const ImU32 face = hov || sel ? P.surface700 : P.surface800;
+  dl->AddRectFilled(r0, r1, theme::mix(face, P.ink, 0.35f));
+  dl->AddRectFilled(r0, ImVec2(r1.x, r1.y - 1), face);
+  dl->AddLine(ImVec2(r0.x + 6, r0.y + 0.5f), ImVec2(r1.x - 2, r0.y + 0.5f), theme::withAlpha(P.paper, P.dark ? 0.10f : 0.5f));
+  dl->AddRectFilled(r0, ImVec2(r0.x + 4, r1.y - 1), j == 0 ? mainFill() : returnFill());
   if (sel) dl->AddRect(ImVec2(r0.x + 0.75f, r0.y + 0.75f), ImVec2(nameX1 - 0.75f, r1.y - 0.75f), P.hot, 0.0f, 0, 1.5f);
   std::string name = j == 0 ? std::string(i18n::tr("Main")) : mt.name;
   if (const char lt = j == 0 ? 0 : returnLetter(s, static_cast<int>(j))) name = std::string(1, lt) + " " + name;  // as the strips' titles
   // HDR-1118: on the tracks' name column, in their size, cut with an ellipsis as theirs
-  const float nfs = theme::kFontCaption + 1, nx = r0.x + 5 + kNameGlyphW;
+  const float nfs = theme::kFontCaption + 1, nx = r0.x + 9 + kNameGlyphW;  // (the tracks' names: past the strip)
   dl->PushClipRect(r0, ImVec2(nameX1, r1.y), true);
-  theme::textEllipsis(dl, a.fontRegular, nfs, ImVec2(nx, theme::textTop(a.fontRegular, nfs, r0.y, kBusRowH - 2)), nameX1 - nx - 6, theme::contrastText(fill),
-                      name.c_str());
+  theme::textEllipsis(dl, a.fontRegular, nfs, ImVec2(nx, theme::textTop(a.fontRegular, nfs, r0.y, kBusRowH - 2)), nameX1 - nx - 6, P.text, name.c_str());
   dl->PopClipRect();
   // Volume (dB) and the meter.
   const ImVec2 v0(hc.act.a.x, r0.y + 2), v1(hc.act.b.x, r1.y - 2);
@@ -2612,14 +2666,17 @@ HeaderPart drawHeaderBody(App& a, ImDrawList* dl, const HeaderDraw& h) {
     const bool in = h.hovered && m.x >= h.h0.x && m.x < h.h1.x && m.y >= h.h0.y && m.y < h.h1.y;
     return in ? HeaderPart::Name : HeaderPart::None;
   }
-  // The row: a raised face, lit while selected or moving.
-  const ImU32 face = h.lit || h.selected ? P.surface700 : h.hovered ? theme::mix(P.surface800, P.surface700, 0.5f) : P.surface800;
-  dl->AddRectFilled(h.h0, h.h1, face);
-  // Name block in the track's colour: number and name at its top, with Studio's mode glyph for linked tracks.
+  // c080-clips-arr: the row is Studio's track header face (the panel tinted by the track's colour, a step
+  // lighter while hovered, selected or moving, a light top edge and a dark foot), the colour a 4 px strip
+  // at the name's left and the name in the text colour. It was a block filled with the track's colour.
   const ImU32 tc = theme::content(t.color);
-  const ImU32 chip = t.muted ? theme::mix(tc, P.surface800, 0.55f) : tc;
-  dl->AddRectFilled(c.name.a, c.name.b, chip, 0.0f);  // K-112c (round 28): square, as every ref's title block
-  const ImU32 ink = theme::contrastText(chip);
+  const bool coloured = t.color != PlaylistTrack{}.color;
+  const ImU32 face = theme::mix(h.lit || h.selected || h.hovered ? P.surface700 : P.surface800, tc, t.muted ? 0.04f : coloured ? 0.16f : 0.06f);
+  dl->AddRectFilled(h.h0, h.h1, theme::mix(face, P.ink, 0.35f));
+  dl->AddRectFilled(h.h0, ImVec2(h.h1.x, h.h1.y - 1), face);
+  dl->AddLine(ImVec2(h.h0.x + 6, h.h0.y + 0.5f), ImVec2(h.h1.x - 2, h.h0.y + 0.5f), theme::withAlpha(P.paper, P.dark ? 0.10f : 0.5f));
+  dl->AddRectFilled(c.name.a, ImVec2(c.name.a.x + 4, h.h1.y - 1), t.muted ? theme::mix(tc, face, 0.55f) : tc);
+  const ImU32 ink = t.muted ? P.textFaint : P.text;
   // HDR-1118: the name on the controls' first line (its middle on theirs); a row with no controls
   // centres it, a size smaller where the row is shorter than the name.
   const float th = h.h1.y - h.h0.y;
@@ -2628,7 +2685,7 @@ HeaderPart drawHeaderBody(App& a, ImDrawList* dl, const HeaderDraw& h) {
   // K-112c (round 30): the name alone, as every ref (357, 280, 141, 093); the number is on the activator.
   const std::string label = playlistTrackName(s, static_cast<size_t>(h.track));
   dl->PushClipRect(c.name.a, c.name.b, true);
-  float nx = c.name.a.x + 5;
+  float nx = c.name.a.x + 9;  // (past the colour strip)
   // K-112c (round 37): the name's ink, not a faint grey on the colour. Checkpoint 57 (N56 P6-5): every
   // name starts at one edge: a track with no glyph keeps the glyph's room.
   const float glyph = trackmodes::modeOf(s, h.track) != TrackMode::Unassigned ? trackui::drawNameGlyph(a, dl, h.track, ImVec2(nx, ty), theme::withAlpha(ink, 0.8f)) : 0.0f;
@@ -2642,8 +2699,7 @@ HeaderPart drawHeaderBody(App& a, ImDrawList* dl, const HeaderDraw& h) {
   std::snprintf(num, sizeof num, "%d", h.number > 0 ? h.number : h.track + 1);  // N53-04: as Clips counts
   const bool solo = soloed(s, h.track);
   if (ctl) {
-    square(dl, c.act, on ? P.hot : P.surface900, h.hovered && c.act.contains(m));
-    centredText(dl, a.fontRegular, theme::kFontLabel, c.act, on ? theme::contrastText(P.hot) : P.textFaint, num);
+    activator(a, dl, c.act, on, h.hovered && c.act.contains(m), num);
     square(dl, c.solo, solo ? P.solo : P.surface900, h.hovered && c.solo.contains(m));
     centredText(dl, a.fontBold, theme::kFontLabel, c.solo, solo ? theme::contrastText(P.solo) : P.textDim, "S");
   }
@@ -2914,18 +2970,44 @@ void drawStatusBar(App& a) {
   const Tg tg[] = {{"##sb_mix", i18n::N_("Mixer"), "live.mixer", i18n::N_("Mixer band: the tracks' levels, pans and sends under the main view"), "Mixer"},
                    {"##sb_dev", i18n::N_("Devices"), "live.device", i18n::N_("Device band: the selected track's instrument and the inserts of its mixer track, in the same place as the clip band (Shift+Tab switches)"), "Device chain"},
                    {"##sb_clip", i18n::N_("Clip"), "live.clip", i18n::N_("Clip band: the selected clip's properties and editors, in the same place as the device band (Shift+Tab switches)"), "Piano roll"}};
+  {  // K-100: the Perform rail beside the clip grid (next scene, crossfader, macros, loop layers), at the far right
+    const char* text = i18n::tr("Perform");
+    const float tw = a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, text).x + 18;
+    const bool on = padsview::clipsRail(a);
+    ui::SegmentWell(dl, ImVec2(rx - tw - 4, wp.y + 3), ImVec2(rx, wp.y + h - 3));
+    rx -= 2 + tw;
+    const ImVec2 bp(rx, wp.y + 5);
+    ImGui::SetCursorScreenPos(bp);
+    const bool click = ImGui::InvisibleButton("##sb_perform", ImVec2(tw, h - 10));
+    const bool hov = ImGui::IsItemHovered();
+    padsview::devTarget("pads.perform", bp.x, bp.y, bp.x + tw, bp.y + h - 10);
+    ui::SegmentFace(dl, bp, ImVec2(bp.x + tw, bp.y + h - 10), on, hov);
+    dl->AddText(a.fontRegular, fs, ImVec2(bp.x + 9, ty), ui::SegmentInk(on, hov), text);
+    ui::Hint("Perform rail: what plays next, the crossfader, the performance macros and the selected clip's loop layers, beside the clip grid");
+    if (click) {
+      padsview::setClipsRail(a, !on);
+      if (!on) showView(a, true);  // (the rail sits beside the grid)
+    }
+    rx -= 2 + theme::kS2;
+  }
+  // K-452: the three toggles are one Studio segmented control (its well, each segment lit while its band
+  // shows); they were three boxes filled with the accent.
+  float segsW = 4;
+  for (const Tg& t : tg) segsW += a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, i18n::tr(t.label)).x + 18;
+  ui::SegmentWell(dl, ImVec2(rx - segsW, wp.y + 3), ImVec2(rx, wp.y + h - 3));
+  rx -= 2;
   for (const Tg& t : tg) {
     const ImGuiDockNode* node = ImGui::DockBuilderGetNode(layoutui::regionNode(t.region));
     const bool on = layout::visible(sh, st, t.region) && node && node->Windows.Size > 0;  // shown, with something in it
     const char* text = i18n::tr(t.label);
     const float tw = a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, text).x + 18;
     rx -= tw;
-    const ImVec2 bp(rx, wp.y + 4);
+    const ImVec2 bp(rx, wp.y + 5);
     ImGui::SetCursorScreenPos(bp);
-    const bool click = ImGui::InvisibleButton(t.id, ImVec2(tw, h - 7));
+    const bool click = ImGui::InvisibleButton(t.id, ImVec2(tw, h - 10));
     const bool hov = ImGui::IsItemHovered();
-    dl->AddRectFilled(bp, ImVec2(bp.x + tw, bp.y + h - 7), on ? P.hot : hov ? P.surface700 : P.surface800, theme::kRadiusSm);
-    dl->AddText(a.fontRegular, fs, ImVec2(bp.x + 9, ty), on ? theme::contrastText(P.hot) : P.textDim, text);
+    ui::SegmentFace(dl, bp, ImVec2(bp.x + tw, bp.y + h - 10), on, hov);
+    dl->AddText(a.fontRegular, fs, ImVec2(bp.x + 9, ty), ui::SegmentInk(on, hov), text);
     ui::Hint(t.hint);
     devNoteRect(t.id + 2);  // (sdlat targets "sb_mix", "sb_dev", "sb_clip")
     if (click) {
@@ -2941,8 +3023,8 @@ void drawStatusBar(App& a) {
         if (bool* f = layoutui::windowOpenFlag(a, t.part)) *f = true;
       }
     }
-    rx -= 4;
   }
+  rx -= 2;
   rx -= theme::kS3;
   std::string sel = selectedTrackName(a);
   {  // N49-10: the device of that track (its instrument), none for an empty MIDI track's note-only channel
@@ -2980,27 +3062,26 @@ void drawStatusBar(App& a) {
     ImGui::SetCursorScreenPos(bp);
     const bool click = ImGui::InvisibleButton("##sb_info", ImVec2(bw, bw));
     const bool hov = ImGui::IsItemHovered();
-    dl->AddRectFilled(bp, ImVec2(bp.x + bw, bp.y + bw), on ? P.hot : hov ? P.surface700 : P.surface800, theme::kRadiusSm);
-    ui::drawIconFitC(dl, ui::Icon::Info, ImVec2(bp.x + bw * 0.5f, bp.y + bw * 0.5f), ImVec2(bw - 8, bw - 8), on ? theme::contrastText(P.hot) : P.textDim);
+    ui::IconFace(dl, bp, ImVec2(bp.x + bw, bp.y + bw), hov, ImGui::IsItemActive(), on);  // K-452: Studio's icon button
+    ui::drawIconFitC(dl, ui::Icon::Info, ImVec2(bp.x + bw * 0.5f, bp.y + bw * 0.5f), ImVec2(bw - 8, bw - 8), ui::IconInk(hov, on));
     ui::Hint(i18n::tr("Info: shows or hides the corner that names what you point at and says what it does"));
     if (click) layoutui::setRegionVisible(a, "live.info", !on);
+    lx += bw + theme::kS3;
+  }
+  // Still being finished: the Beta tag, here while the system's menu bar holds the menus (else it sits
+  // after the menus in the top bar's menu row).
+  if (sysmenu::active() && layout::isBeta(layout::Preset::Live)) {
+    const float bh = 16, by = std::round(wp.y + (h - bh) * 0.5f);
+    const float bw = ui::BetaBadge(dl, ImVec2(lx, by), bh);
+    devNoteRectAt("betabadge", lx, by, lx + bw, by + bh);
     lx += bw + theme::kS3;
   }
   // Left: the view and what it is for.
   const bool grid = gridView(a);
   const std::string view = grid ? i18n::tr("Clip grid") : i18n::tr("Arrangement");
   const char* what = grid ? i18n::tr("click a slot to select it, its triangle launches the clip, a scene's triangle launches the row")
-                          : i18n::tr("the Grid switch at the top shows the clip grid");
-  // K-112c (round 19): the message sits in a long recessed field from the info button to the right
-  // end's items, as every ref's status bar (072, 093, 198, 276, 280).
-  {
-    const ImVec2 f0(lx - theme::kS1, wp.y + 4), f1(rx - theme::kS2, wp.y + h - 3);
-    if (f1.x - f0.x > 60) {
-      dl->AddRectFilled(f0, f1, P.dark ? P.field : P.surface950, 2.0f);
-      dl->AddRect(f0, f1, theme::mix(P.dark ? P.field : P.surface950, IM_COL32(0, 0, 0, 255), 0.35f), 2.0f);
-    }
-    lx += theme::kS1;
-  }
+                          : i18n::tr("the view button at the top right (or Tab) shows the clip grid");
+  // (K-452: the message on the bar itself, as Studio's status bar has it; it sat in a recessed field)
   const float room = rx - lx - theme::kS4;
   const float vw = a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, view.c_str()).x;
   dl->AddText(a.fontRegular, fs, ImVec2(lx, ty), P.text, view.c_str());
@@ -3084,7 +3165,7 @@ void deviceLamp(ImDrawList* dl, ImVec2 c, bool on) {
   c = ImVec2(std::round(c.x), std::round(c.y));
   if (on) {  // K-112c: the lit lamp with a thin dark rim, as the refs draw it
     dl->AddCircleFilled(c, 5.0f, P.accent, 20);
-    dl->AddCircle(c, 5.0f, IM_COL32(16, 18, 22, 150), 20, 1.0f);
+    dl->AddCircle(c, 5.0f, theme::withAlpha(pal().ink, 0.6f), 20, 1.0f);
   }
   else dl->AddCircle(c, 4.5f, P.textFaint, 20, 1.2f);
 }
@@ -3829,6 +3910,17 @@ int gBandAsked = -1;  // dev "liveband" (devBandAsk): the script frame it was as
 }  // namespace
 void devBandAsk(int frame) { gBandAsked = frame; }
 
+float bandTop(const App& a) {
+  const layout::Shell& sh = layout::shell(layout::Preset::Live);
+  const layout::State st = layoutui::regionState(a, layout::Preset::Live);
+  for (const char* region : {"live.clip", "live.device"}) {
+    if (!layout::visible(sh, st, region)) continue;
+    const ImGuiDockNode* n = ImGui::DockBuilderGetNode(layoutui::regionNode(region));
+    if (n && n->Size.y > 0) return n->Pos.y;
+  }
+  return 0.0f;
+}
+
 void devDetailReport(App& a, int frame) {
   const layout::Shell& sh = layout::shell(layout::Preset::Live);
   const layout::State st = layoutui::regionState(a, layout::Preset::Live);
@@ -4412,6 +4504,12 @@ ObjectId focusedAudioClip(App& a) {
   return c && c->kind == ClipKind::Audio && a.doc.song().channel(c->source) ? c->id : kNoId;
 }
 
+// The clip view's properties beside the notes editor (c080-clips-c, "Stage tiles"): every clip field shows
+// (clips-audit P7). Three columns side by side at the left of the tall band: Clip, the clip's own Launch
+// with its follow action, and the track's launch; each section a row per field where a field needs it
+// ("Track's (Trigger)" reads in full). An arrangement clip has no launch settings: the Clip column alone.
+// A band too narrow for the columns and the notes stacks the sections in one column that scrolls.
+// Returns the width the columns take (the notes editor takes the rest).
 float clipColumn(App& a) {
   constexpr float kW = kClipColumnW;
   const ImVec2 p0 = ImGui::GetCursorScreenPos(), av = ImGui::GetContentRegionAvail();
@@ -4420,21 +4518,7 @@ float clipColumn(App& a) {
   const Song& s = a.doc.song();
   const Pattern* pat = s.pattern(a.curPattern);
   const int track = clipTrack(a);
-  // A short band (1280 x 800) cannot show every row: the sections fold, and the column scrolls
-  // with the wheel (a fade and an arrow at an edge say more is there). Checkpoint 58 (N57-06): a wide
-  // band (1440 and up) shows the Clip and Launch sections side by side, as the audio clip view's Clip
-  // and Sample, so nothing scrolls.
-  const bool twoCols = gridView(a) && clipViewTwoColumns(av.x);
-  auto beginColumn = [&](const char* cid) {
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::vec(P.surface900));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 6));  // round 22: 8 px in from the panel, as the device band's cards below
-    ImGui::BeginChild(cid, ImVec2(kW - 2, av.y), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-  };
-  beginColumn("##clipcol");
-  // The clip: the pattern being edited (its name, length and meter are the pattern's own).
-  // Its title bar: the clip's name in the clip's colour (the pattern's), or "Clip" when there is none.
+  auto clipSec = [&] {
   const bool clipOpen = pat ? columnHeading(a, pat->name.empty() ? i18n::tr("Clip") : pat->name.c_str(), 0, theme::content(pat->color), "##foldclip")
                             : columnHeading(a, i18n::tr("Clip"), 0, 0, "##foldclip");
   if (!clipOpen) {
@@ -4555,29 +4639,24 @@ float clipColumn(App& a) {
     }
     ImGui::PopID();
   }
-  if (twoCols) {
-    columnScrollEdges();
-    ImGui::EndChild();
-    ImGui::GetWindowDrawList()->AddLine(ImVec2(p0.x + kW - 1.5f, p0.y), ImVec2(p0.x + kW - 1.5f, p0.y + av.y), P.line);
-    ImGui::SetCursorScreenPos(ImVec2(p0.x + kW, p0.y));
-    beginColumn("##clipcol2");
-  } else {
-    ImGui::Dummy(ImVec2(0, 4));
-  }
-  // Launch: how the clip's track starts and ends its clips (the same settings as the track's menu).
-  // N46-10: only for the grid's clips; an arrangement clip plays where it sits, so the reference
-  // shows no launch settings for it.
-  const bool launchOpen = gridView(a) && columnHeading(a, i18n::tr("Launch"), 0, 0, "##foldlaunch");
-  if (!gridView(a) || !launchOpen) {
-    // folded: only the title bar
-  } else if (track < 0) {
-    ImGui::PushStyleColor(ImGuiCol_Text, theme::vec(P.textFaint));
-    ImGui::TextWrapped("%s", i18n::tr("Select a track to set how its clips launch"));
-    ImGui::PopStyleColor();
-  } else {
-    if (a.playlist.selected.size() == 1 && clipLaunchBox(a, *a.playlist.selected.begin(), false)) {  // grid2-1118: the clip's own
-      columnHeading(a, i18n::tr("Track launch"), 0, 0, nullptr);
-      ImGui::Dummy(ImVec2(0, 2));
+  };
+  auto launchSec = [&] {
+    if (!gridView(a)) return;
+    if (!columnHeading(a, i18n::tr("Launch"), 0, 0, "##foldlaunch")) return;
+    if (a.playlist.selected.size() != 1 || !clipLaunchParts(a, *a.playlist.selected.begin(), kLaunchPartLaunch | kLaunchPartFollow)) {
+      ImGui::PushStyleColor(ImGuiCol_Text, theme::vec(P.textFaint));
+      ImGui::TextWrapped("%s", i18n::tr("Select a clip in the grid to set how it launches"));
+      ImGui::PopStyleColor();
+    }
+  };
+  auto trackSec = [&] {
+    if (!gridView(a)) return;
+    if (!columnHeading(a, i18n::tr("Track launch"), 0, 0, "##foldtlaunch")) return;
+    if (track < 0) {
+      ImGui::PushStyleColor(ImGuiCol_Text, theme::vec(P.textFaint));
+      ImGui::TextWrapped("%s", i18n::tr("Select a track to set how its clips launch"));
+      ImGui::PopStyleColor();
+      return;
     }
     const PlaylistTrack& t = s.tracks[static_cast<size_t>(track)];
     auto edit = [&](const char* label, auto fn) { a.doc.editPlaylistTrack(track, label, fn); };
@@ -4622,16 +4701,40 @@ float clipColumn(App& a) {
     }
     ui::Hint("Off: a launched clip starts from its start. A grid: it starts in phase with the song on that grid");
     ImGui::PopID();
+  };
+  // One column: a child of its own, scrolling with the wheel when its fields are taller than the band.
+  auto column = [&](const char* cid, ImVec2 at, float w, float h, auto&& body) {
+    ImGui::SetCursorScreenPos(at);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::vec(P.surface900));
+    // round 22: 8 px in from the panel, as the device band's cards below. clips-audit (G1): 1 px from the top, so the
+    // headings sit on the notes editor toolbar's centre line.
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 1));
+    ImGui::BeginChild(cid, ImVec2(w - 2, h), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    body();
+    columnScrollEdges();
+    ImGui::EndChild();
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(at.x + w - 1.5f, at.y), ImVec2(at.x + w - 1.5f, at.y + h), P.line);
+  };
+  const int n = !gridView(a) ? 1 : av.x >= 3 * kW + 360.0f ? 3 : 1;
+  if (n == 1) {
+    column("##clipcol", p0, kW, av.y, [&] {
+      clipSec();
+      ImGui::Dummy(ImVec2(0, 4));
+      launchSec();
+      ImGui::Dummy(ImVec2(0, 4));
+      trackSec();
+    });
+  } else {
+    column("##clipcol", p0, kW, av.y, [&] { clipSec(); });
+    column("##clipcol2", ImVec2(p0.x + kW, p0.y), kW, av.y, [&] { launchSec(); });
+    column("##clipcol3", ImVec2(p0.x + 2 * kW, p0.y), kW, av.y, [&] { trackSec(); });
   }
-  columnScrollEdges();
-  ImGui::EndChild();
-  const float colsW = twoCols ? 2 * kW : kW;
-  ImGui::GetWindowDrawList()->AddLine(ImVec2(p0.x + colsW - 1.5f, p0.y), ImVec2(p0.x + colsW - 1.5f, p0.y + av.y), P.line);
   ImGui::SetCursorScreenPos(p0);
-  return colsW;
+  return static_cast<float>(n) * kW;
 }
 
-bool clipViewTwoColumns(float bandW) { return bandW >= kClipColumnW * 2 + 560.0f; }
 
 // ---- grid2-1118: the edit grid keys (Cmd+1 .. 5) and the global quantisation keys (Cmd+6 .. 0) ----
 namespace {
@@ -4932,7 +5035,7 @@ bool clipLaunchParts(App& a, ObjectId id, int parts) {
   const PlaylistTrack* tr = c->track >= 0 && c->track < static_cast<int>(s.tracks.size()) ? &s.tracks[static_cast<size_t>(c->track)] : nullptr;
   ImGui::PushID(static_cast<int>(id) + 0x6C00000);
   if (parts & kLaunchPartLaunch) {
-    const float wm = columnField(a, i18n::tr("Launch mode"), 0, 2);
+    const float wm = columnField(a, i18n::tr("Launch mode"), 0, 1);  // c080-clips-c: a row of its own (its "Track's (Trigger)" reads in full)
     const std::string trackMode = std::string(i18n::tr("Track's")) + (tr ? std::string(" (") + i18n::tr(padModeName(tr->pad)) + ")" : std::string());
     if (ui::BeginCombo("##cmode", to.mode < 0 ? trackMode.c_str() : i18n::tr(padModeName(static_cast<PadMode>(to.mode))), wm)) {
       if (ImGui::Selectable(trackMode.c_str(), to.mode < 0)) {
@@ -4946,7 +5049,7 @@ bool clipLaunchParts(App& a, ObjectId id, int parts) {
       ImGui::EndCombo();
     }
     ui::Hint("What a press on this clip does: Trigger starts it, Gate plays it while held, Toggle starts and stops it, Repeat retriggers it on its grid while held");
-    const float wq = columnField(a, i18n::tr("Quantisation"), 1, 2);
+    const float wq = columnField(a, i18n::tr("Quantisation"), 0, 1);
     if (ui::BeginCombo("##cquant", to.quant < 0 ? i18n::tr("Global") : gridName(static_cast<LaunchGrid>(to.quant)), wq)) {
       if (ImGui::Selectable(i18n::tr("Global"), to.quant < 0)) {
         to.quant = -1;
@@ -5099,6 +5202,8 @@ void launchSceneRow(App& a, int k, int nScenes) {
 
 
 bool gGridAsked = false;  // K-287 (dev): the next drawn clip grid prints its slots
+bool gPadsMoreAsk = false;  // c080-pads-dock (dev): the next drawn grid prints its scene column's edges and "+N" marks
+int gPadsMoreL = 0, gPadsMoreR = 0;  // c080-pads-dock: the Pads grid's columns scrolled out of view, each side
 float gGridScrollX = 0.0f;  // C44-28: the clip grid's horizontal scroll (the mixer band under it follows)
 
 // ---- K-112c (C44-11, C44-12, C44-13, C44-14, C44-15): the grid's own selection and slot edits ----
@@ -5987,7 +6092,10 @@ bool renameSelectedScene(App& a) {
   return true;
 }
 
-void devGridAsk() { gGridAsked = true; }
+void devGridAsk() {
+  gGridAsked = true;
+  gPadsMoreAsk = true;
+}
 namespace {
 float gSceneColX = 0;  // the scene column's centre, last drawn (dev grid report)
 }
@@ -6126,7 +6234,7 @@ bool gAutoLanes = true;
 }
 void toggleAutomationLanes(App& a) {
   gAutoLanes = !gAutoLanes;
-  a.notify(i18n::tr(gAutoLanes ? "Automation lanes shown (A hides them)" : "Automation lanes hidden (A shows them)"));
+  a.notify(gAutoLanes ? i18n::tr("Automation lanes shown (A hides them)") : i18n::tr("Automation lanes hidden (A shows them)"));
 }
 bool automationLanesShown() { return gAutoLanes; }
 void gridCaptureScene(App& a) {
@@ -6464,7 +6572,7 @@ void sessionStrip(App& a, ImDrawList* dl, const StripRow& g, int t, const MixerT
     // squared it by mistake; the refs' peak is round, the volume square).
     const float kr = (k1.y - k0.y) * 0.5f;
     dl->AddRectFilled(k0, k1, P.dark ? P.field : P.surface950, kr);
-    dl->AddRect(k0, k1, pk >= 1.0f ? P.arm : theme::mix(P.dark ? P.field : P.surface950, IM_COL32(0, 0, 0, 255), 0.35f), kr, 0, 1.0f);
+    dl->AddRect(k0, k1, pk >= 1.0f ? P.arm : theme::mix(P.dark ? P.field : P.surface950, pal().ink, 0.35f), kr, 0, 1.0f);
     char pb[16];
     if (pk > 1e-6f) std::snprintf(pb, sizeof pb, "%.1f", static_cast<double>(20.0f * std::log10(pk)));
     else std::snprintf(pb, sizeof pb, "-\xE2\x88\x9E");  // minus infinity, as the refs write it
@@ -6541,9 +6649,8 @@ void sessionStrip(App& a, ImDrawList* dl, const StripRow& g, int t, const MixerT
     const float cxl = std::round((bx0 + bx1) * 0.5f);
     const Cell ca{ImVec2(cxl - 10, actY), ImVec2(cxl + 10, actY + 18)};  // K-112c (round 28): square, as S is wide
     const bool on = mx && !mx->muted;
-    square(dl, ca, on ? P.hot : P.surface900, ImGui::IsWindowHovered() && ca.contains(m));
     const char ls[2] = {letter, 0};
-    centredText(dl, a.fontRegular, theme::kFontLabel, ca, on ? theme::contrastText(P.hot) : P.textFaint, ls);
+    activator(a, dl, ca, on, ImGui::IsWindowHovered() && ca.contains(m), ls);
     ImGui::SetCursorScreenPos(ca.a);
     if (ImGui::InvisibleButton("##ract", ImVec2(ca.b.x - ca.a.x, ca.b.y - ca.a.y)) && mx)
       a.doc.setParam(mixerParam(mx->id, MixerParam::Mute), mx->muted ? 0.0 : 1.0, false);
@@ -6558,8 +6665,7 @@ void sessionStrip(App& a, ImDrawList* dl, const StripRow& g, int t, const MixerT
     const Cell cr{ImVec2(cxm - 10, armY), ImVec2(cxm + 10, armY + 14)};
     const std::string numS = std::to_string(trackmodes::shownNumber(ss, t));  // N54-04: as Clips counts (after any layout's moves)
     const char* num = numS.c_str();
-    square(dl, ca, !tr.muted ? P.hot : P.surface900, hovAny && ca.contains(m));
-    centredText(dl, a.fontRegular, theme::kFontLabel, ca, !tr.muted ? theme::contrastText(P.hot) : P.textFaint, num);
+    activator(a, dl, ca, !tr.muted, hovAny && ca.contains(m), num);
     const bool so = soloed(ss, t);
     if (fitSolo) {
       square(dl, cs, so ? P.solo : P.surface900, hovAny && cs.contains(m));
@@ -6618,7 +6724,7 @@ void sessionStrip(App& a, ImDrawList* dl, const StripRow& g, int t, const MixerT
 
 }  // namespace
 
-void drawClipGrid(App& a) {
+void drawClipGrid(App& a, const GridExtras* extras) {
   const auto& P = pal();
   const Song& s = a.doc.song();
   ImGui::BeginChild("##clipgrid", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
@@ -6641,8 +6747,58 @@ void drawClipGrid(App& a) {
   // column and Main, which sits at the right edge). K-112c (round 19): one gap everywhere: kGap
   // between columns, between slot rows, under the titles and above the stop row (18 px cells).
   // (LiveGrid.h holds the geometry, so a test measures the gaps.)
-  using livegrid::kPad, livegrid::kTitleH, livegrid::kGap, livegrid::kSlotH, livegrid::kCellH;
-  constexpr float kMainW = 140, colW = livegrid::kColW;
+  // c080-clips-c: the tile size (View > Clip tiles) sets the geometry, read once per frame.
+  livegrid::tileSizeRef() = tileSizeSetting(a);
+  using livegrid::kPad;
+  // c080-pads-dock: the Pads window fits its columns to its width: whole columns share the room left of the
+  // pinned scenes, each between about three quarters and five quarters of a tile (the scenes narrow to
+  // seven tenths before a room shows no column at all), so the grid fills its panel with no hole; more
+  // tracks than fit scroll a whole column at a time, with a "+N" mark at the cut edge. Clips keeps its tiles.
+  static livegrid::Metrics flexM;
+  struct FlexReset {
+    ~FlexReset() { livegrid::metricsOverride() = nullptr; }
+  } flexReset;
+  bool flexNarrow = false;  // not even one column beside the scenes: they follow the columns and scroll
+  bool flexNoReturns = false;  // the Pads room leaves the return columns out (see below)
+  if (extras && extras->wholeColumns) {
+    flexM = livegrid::metrics();
+    const float minCol = std::round(flexM.colW * 0.74f), maxCol = std::round(flexM.colW * 1.25f), minMain = std::round(flexM.mainW * 0.7f);
+    // the track columns' steps, left of the scenes (less 2 px: the edges snap to device pixels at any scale)
+    auto room = [&](float mw) { return av.x - 2 * kPad - mw + 8 - 2; };
+    // The returns pinned beside Main take whole columns of the same room: before, they were left out of the
+    // count, so a Pads room of three columns (Studio at 1440 x 900 with the Browser and the Mixer open) showed
+    // the three returns and no track at all, behind a "+N" pager. Up to four track columns come first: the
+    // scenes narrow (to seven tenths) to make room for them, and the returns show only beside at least
+    // three tracks (or every track, when there are fewer); else they stay in the Mixer.
+    const int nRet = returnsShown(a) ? std::min<int>(static_cast<int>(shownReturns(s).size()), 26) : 0;
+    const int nTracks = std::max(cm.n, 1);
+    const int want = std::min(nTracks, 4);
+    float mw = flexM.mainW;
+    if (const float need = static_cast<float>(want) * minCol - room(mw); need > 0) mw = std::max(minMain, mw - need);
+    const float r = room(mw);
+    const int slots = static_cast<int>(r / minCol);
+    flexNoReturns = nRet > 0 && slots - nRet < std::min(nTracks, 3);
+    const int nRetUsed = flexNoReturns ? 0 : nRet;
+    if (r >= minCol) {
+      const int fit = std::max(1, std::min(nTracks + nRetUsed, slots));
+      flexM.colW = std::floor(std::min(maxCol, r / static_cast<float>(fit)));
+      flexM.mainW = std::floor(mw);
+    } else {
+      flexNarrow = true;
+      flexM.colW = minCol;
+      flexM.mainW = minMain;
+    }
+    // c080-pads-polish: the tiles grow (up to 20 px) to share the height left under the rows that fit, so the
+    // grid ends at the window's foot with no band of dead space under it.
+    const float footRow = extras->footH > 0 ? extras->footH + flexM.gap : 0.0f;
+    const float total = av.y - 2 * kPad - flexM.titleH - flexM.gap - footRow - 2;  // the scene rows and the stop row
+    const int k = static_cast<int>(total / flexM.slotH());
+    if (k >= 2) flexM.cellH += std::min(20.0f, std::floor((total - static_cast<float>(k) * flexM.slotH()) / static_cast<float>(k)));
+    livegrid::metricsOverride() = &flexM;
+  }
+  const livegrid::Metrics& G = livegrid::metrics();
+  const float kTitleH = G.titleH, kGap = G.gap, kSlotH = G.slotH();
+  const float kMainW = G.mainW, colW = G.colW;
   // hunt-clips2-1119: the scenes' frozen length (grid2-1118), as every slot edit uses: after a scene set 3/4 the
   // grid re-cut the live area by the new meter's bars and showed clips in the wrong rows.
   const Tick sceneT = sceneTicks(s);
@@ -6661,17 +6817,11 @@ void drawClipGrid(App& a) {
   // empty rows down to the mixer (round 25: 276, 355), every scene in use always shown.
   // K-112c (round 44): with the mixer band open under the grid (the Mixer shown in Clips) the strips
   // are drawn there only, not twice; the slots take the grid's whole height.
-  const bool footMixer = !(a.showMixer && !a.showStage);
-  float mixH = footMixer ? std::clamp(av.y * 0.45f, 110.0f, 260.0f) : 0.0f;
-  // Checkpoint 58 (N57-03): on a short window the strips take the height their sends row (and the In/Out
-  // rows, while shown: View > In/Out, Cmd+Alt+I) need, as long as the grid keeps its titles, two scene
-  // rows and the stop row (the rows scroll). What still does not fit says so (stripHiddenNote).
-  if (footMixer) {
-    const float gridMin = kPad * 2 + kTitleH + kGap + 3 * kSlotH;
-    const float want = (liveio::shown(a) ? kStripIoMinH : 131.0f) + (anySends(s) ? sendsHeight(s) : 0.0f);
-    mixH = std::max(mixH, std::min(want, av.y - gridMin));
-  }
-  const int rowsFit = std::max(1, static_cast<int>((av.y - kPad * 2 - kTitleH - kGap - mixH - kSlotH) / kSlotH));  // and the stop row
+  // c080-clips-c: no strips under the grid: each track header carries a level meter and a volume knob (a
+  // pan knob on hover), and the mixer (pans, sends, In/Out) is the detail band's third view.
+  // c080-pads-dock: the Pads window's row under the stop row (its crossfader sides) takes its height off the rows.
+  const float footH = extras && extras->footH > 0 ? extras->footH : 0.0f;
+  const int rowsFit = std::max(1, static_cast<int>((av.y - kPad * 2 - kTitleH - kGap - kSlotH - (footH > 0 ? footH + kGap : 0.0f)) / kSlotH));  // and the stop row
   // N46-12 (C44-23 part 3): a set shows its scenes, and at least the reference new set's eight; the
   // panel under them stays clear down to the stop row (no longer as many rows as the window holds).
   // Checkpoint 58 (N57-05): and empty slot rows down to the stop row, as the reference's (no dead band
@@ -6690,7 +6840,7 @@ void drawClipGrid(App& a) {
   // grid's origin with the vertical scroll taken out; the rows keep o.y.
   const float scrollY = ImGui::GetScrollY();
   const float oyPin = o.y + scrollY;
-  const float y0 = livegrid::titleY(oyPin, dpp), yT1 = livegrid::titleBottom(oyPin, dpp), titleH = yT1 - y0;
+  const float y0 = livegrid::titleY(oyPin, dpp), yT1 = livegrid::titleBottom(oyPin, dpp);
   const pixelgrid::Span stopSpan = livegrid::row(oyPin, rowsFit, dpp);  // the stop row, pinned under the rows that fit
   const float slotsY0 = yT1 + kGap, slotsY1 = stopSpan.x0 - kGap;      // where scene rows show
   auto rowShown = [&](const pixelgrid::Span& rs) { return rs.x1 > slotsY0 && rs.x0 < slotsY1; };
@@ -6704,14 +6854,31 @@ void drawClipGrid(App& a) {
   const float scrollX = ImGui::GetScrollX();
   gGridScrollX = scrollX;
   const float visX0 = o.x + scrollX;
-  const float mainX = livegrid::snap(visX0 + av.x - kPad - kMainW + 4, dpp);
   float retShift = 0.0f;
   int nFit = 0;
   {
     const std::vector<size_t> rets = shownReturns(s);
-    nFit = returnsShown(a) ? std::min<int>(static_cast<int>(rets.size()), 26) : 0;
-    if (nFit > 0) retShift = livegrid::snap(mainX - column(nCols + nFit), dpp);
+    nFit = returnsShown(a) && !flexNoReturns ? std::min<int>(static_cast<int>(rets.size()), 26) : 0;
   }
+  // c080-clips-c: pinned at the right edge, or right after a one-column drop column when the tracks leave room.
+  // c080-pads-dock (user 2026-11-30): pinned at the right edge; the columns fill from the left and scroll under it.
+  float mainX = livegrid::sceneX(visX0, av.x, dpp);
+  // c080-pads-dock: a Pads room too narrow for one column beside the scenes: they follow the tracks and scroll with them.
+  if (flexNarrow) mainX = livegrid::columnX(o.x, cm.n + nFit, dpp);
+  // c080-pads-dock: the Pads grid scrolls a whole column at a time (the way the scroll moved, once the pointer lets go).
+  if (extras && extras->wholeColumns && !flexNarrow && colW > 0) {
+    static float prevX = 0.0f;
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+      const float c = scrollX / colW;
+      const float step = scrollX > prevX + 0.5f ? std::ceil(c) : scrollX < prevX - 0.5f ? std::floor(c) : std::round(c);
+      const float want = std::min(step * colW, ImGui::GetScrollMaxX());
+      if (std::fabs(want - scrollX) > 0.5f) ImGui::SetScrollX(want);
+      prevX = want;
+    } else {
+      prevX = scrollX;
+    }
+  }
+  if (nFit > 0) retShift = livegrid::snap(mainX - column(nCols + nFit), dpp);
   auto retColumn = [&](int i) { return livegrid::column(o.x + retShift, cm.n + i, dpp); };
   const float pinX0 = nFit > 0 ? retColumn(0).x0 : mainX;  // the pinned part's left edge
   const float trackClipX1 = pinX0 - kGap;                    // track columns end here
@@ -6723,7 +6890,163 @@ void drawClipGrid(App& a) {
   float gridClipX1 = trackClipX1;
   for (int t = 0; t < nCols; ++t) {
     const pixelgrid::Span cs = livegrid::column(o.x, vc(t), dpp);
-    if (cs.x0 < trackClipX1 && cs.x1 > trackClipX1 && trackClipX1 - cs.x0 < cs.w() * 0.5f) gridClipX1 = cs.x0;
+    // c080-pads-dock: the Pads window shows whole columns only (a cut one scrolls into view).
+    const bool whole = extras && extras->wholeColumns;
+    const bool cut = whole ? cs.x1 > trackClipX1 + 1.0f : trackClipX1 - cs.x0 < cs.w() * 0.5f;  // (whole: a snapped pixel over is not a cut)
+    if (cs.x0 < trackClipX1 && cs.x1 > trackClipX1 && cut) gridClipX1 = cs.x0;
+  }
+  // c080-clips-c: a header is two rows: the name on the track's colour, then a meter row: the mixer track's
+  // level meter and its volume knob at the right; pointing at the row (or turning it) shows a pan knob
+  // between them, calm at rest. Sends and In/Out stay in the Mixer view (the band's third view).
+  const float nameY1 = livegrid::nameBottom(oyPin, dpp), headTopH = nameY1 - y0;
+  auto meterRow = [&](const MixerTrack* hm, float x, float w, const char* volHint, int t = -1) {
+    dl->AddRectFilled(ImVec2(x, nameY1), ImVec2(x + w, yT1), P.surface700, 0.0f);
+    // hunt-clips4-1119 (the strips' drop, kept with them gone): a plugin dragged from the browser onto a
+    // header's meter row goes where its title would put it (a track's instrument, an effect on its mixer
+    // track); on a return or Main, an effect into its first free slot.
+    if (ImGui::GetDragDropPayload() && (t >= 0 || hm) &&
+        ImGui::BeginDragDropTargetCustom(ImRect(x, nameY1, x + w, yT1), ImGui::GetID("##meterdrop"))) {
+      browserui::DropPlace place;
+      if (t >= 0) {
+        place.track = t;
+        browserui::acceptPluginDrop(a, browse::DropTarget::Playlist, place);
+      } else {
+        place.mixer = hm->id;
+        if (browserui::acceptPluginDrop(a, browse::DropTarget::MixerTrack, place)) busEffectAdded(a, hm->id);
+      }
+      ImGui::EndDragDropTarget();
+    }
+    if (!hm && t >= 0) {
+      // c080-pads-polish: a track that plays into several mixer tracks (a pattern whose channels each have their
+      // own) has no one fader: its row shows the loudest of their levels and, in the knob's place, a muted ring
+      // with how many it reaches (the Mixer sets each), so every header's second row reads the same.
+      const std::vector<ObjectId> ids = trackmodes::playedMixers(s, t);
+      if (ids.empty()) return;
+      const float kr = 8.0f, my = std::round((nameY1 + yT1) * 0.5f);
+      const float kx = std::round(x + w - 6 - 2 * kr);
+      const float mx0 = x + 6, mx1 = kx - 8;
+      dl->AddRectFilled(ImVec2(mx0, my - 4), ImVec2(mx1, my + 4), P.dark ? P.field : P.surface950, 1.0f);
+      float pl = 0, pr = 0;
+      for (ObjectId id : ids) {
+        const mixmeters::Reading r = mixmeters::get(a, id);
+        pl = std::max(pl, r.peakL), pr = std::max(pr, r.peakR);
+      }
+      const LevelMeter& lm = clipsMeterRun((uint64_t{1} << 60) | static_cast<uint64_t>(t), pl, pr);
+      for (int c = 0; c < 2; ++c) {
+        const float db = lm.levelDb(c);
+        const float v = db > LevelMeter::kFloorDb ? clipsmeter::pos(db) : 0.0f;
+        const float yy = my - 3 + static_cast<float>(c) * 4;
+        if (v > 0)
+          dl->AddRectFilled(ImVec2(mx0 + 1, yy), ImVec2(mx0 + 1 + v * (mx1 - mx0 - 2), yy + 2), db > 0 ? P.meterHigh : db > clipsmeter::kYellowDb ? P.meterMid : P.meterLow);
+      }
+      const ImVec2 kc(kx + kr, my);
+      dl->AddCircle(kc, kr - 0.5f, P.textFaint, 20, 1.0f);
+      char num[8];
+      std::snprintf(num, sizeof num, "%d", static_cast<int>(std::min<size_t>(ids.size(), 99)));
+      const float nfs = theme::kFontLabel;
+      const ImVec2 ns = a.fontRegular->CalcTextSizeA(nfs, FLT_MAX, 0, num);
+      dl->AddText(a.fontRegular, nfs, ImVec2(std::round(kc.x - ns.x * 0.5f), std::round(kc.y - ns.y * 0.5f)), P.textDim, num);
+      if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(ImVec2(x, nameY1), ImVec2(x + w, yT1), false))
+        ui::Hint(i18n::plural(static_cast<long>(ids.size()), "This track plays into %d mixer track: its level shows here; set it in the Mixer",
+                              "This track plays into %d mixer tracks (its channels' own): the loudest shows here; set each in the Mixer").c_str());
+      return;
+    }
+    if (!hm) return;
+    static ImGuiID panHeld = 0;  // the pan knob being turned stays when the pointer leaves its row
+    const float kr = 8.0f, my = std::round((nameY1 + yT1) * 0.5f);
+    const float kx = std::round(x + w - 6 - 2 * kr), px = kx - 4 - 2 * kr;
+    const ImGuiID pid = ImGui::GetID("##hpan");
+    const bool rowHov = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(ImVec2(x, nameY1), ImVec2(x + w, yT1), false);
+    const bool panOn = (rowHov && ImGui::GetActiveID() == 0) || panHeld == pid;
+    const float mx0 = x + 6, mx1 = (panOn ? px : kx) - 8;
+    dl->AddRectFilled(ImVec2(mx0, my - 4), ImVec2(mx1, my + 4), P.dark ? P.field : P.surface950, 1.0f);
+    const mixmeters::Reading r = mixmeters::get(a, hm->id);
+    const LevelMeter& lm = clipsMeterRun((uint64_t{1} << 61) | hm->id, r.peakL, r.peakR);
+    for (int c = 0; c < 2; ++c) {
+      const float db = lm.levelDb(c);
+      const float v = db > LevelMeter::kFloorDb ? clipsmeter::pos(db) : 0.0f;
+      const float yy = my - 3 + static_cast<float>(c) * 4;
+      if (v > 0)
+        dl->AddRectFilled(ImVec2(mx0 + 1, yy), ImVec2(mx0 + 1 + v * (mx1 - mx0 - 2), yy + 2), db > 0 ? P.meterHigh : db > clipsmeter::kYellowDb ? P.meterMid : P.meterLow);
+    }
+    if (panOn) {
+      ImGui::SetCursorScreenPos(ImVec2(px, my - kr));
+      ui::ParamKnob("##hpan", mixerParam(hm->id, MixerParam::Pan), kr, nullptr, true);
+      ui::Hint("Pan (the mixer track's pan; the Mixer view has its sends)");
+      if (ImGui::IsItemActive()) panHeld = pid;
+      else if (panHeld == pid) panHeld = 0;
+    }
+    ImGui::SetCursorScreenPos(ImVec2(kx, my - kr));
+    ui::ParamKnob("##hvol", mixerParam(hm->id, MixerParam::Volume), kr, nullptr, false);
+    ui::Hint(volHint);
+    // A right-click on the row's free space: the mixer track's menu (as the strips under the grid had, GitHub #58).
+    if (const int mi = s.mixerIndex(hm->id); mi > 0) {
+      if (rowHov && !ImGui::IsAnyItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##clipsmixmenu");
+      if (ImGui::BeginPopup("##clipsmixmenu")) {
+        if (const int mj = a.doc.song().mixerIndex(hm->id); mj > 0) mixerTrackMenu(a, static_cast<size_t>(mj));
+        ImGui::EndPopup();
+      }
+    }
+  };
+  // c080-clips-c: a tile's launch key: an inset block at its left, darker than the tile (darker still while the
+  // clip plays, waits or records), the play triangle (or the record dot) on its centre, sized to the tile.
+  auto launchKey = [&](ImVec2 q0, ImVec2 q1, ImU32 fill, float shade, bool rec, ImU32 col) {
+    dl->AddRectFilled(ImVec2(q0.x + 2.0f, q0.y + 2.0f), ImVec2(q0.x + G.launchW - 0.5f, q1.y - 2.0f), theme::mix(fill, pal().ink, shade));
+    const ImVec2 bc(std::round(q0.x + G.launchCx), std::round((q0.y + q1.y) * 0.5f));
+    const float ih = std::clamp(std::round((q1.y - q0.y) * 0.35f), 8.0f, 18.0f);
+    if (rec) ui::drawIconFitC(dl, ui::Icon::Record, bc, ImVec2(ih * 0.86f, ih * 0.86f), col);
+    else ui::drawIconFit(dl, ui::Icon::Play, ImVec2(bc.x - std::round(ih * 0.36f), bc.y - ih * 0.5f), ImVec2(bc.x + std::round(ih * 0.43f), bc.y + ih * 0.5f), col);
+  };
+  // c080-pads-dock / c080-pads-polish: in the Pads grid, columns scrolled out of view show as a small "< N" / "N >"
+  // mark at the right end of the name row of the first / last column in view (a click scrolls one column that
+  // way). Their hit areas come before the headers' own, so a click on one never selects the track under it, and
+  // the names beside them end before them.
+  struct MoreChip {
+    int n = 0, col = -1;
+    bool right = false, hov = false;
+    ImVec2 a, b;
+  };
+  MoreChip moreChip[2];
+  std::vector<float> nameReserve(static_cast<size_t>(nCols), 0.0f);
+  if (extras && extras->wholeColumns && !flexNarrow) {
+    int firstVis = -1, lastVis = -1;
+    for (int t = 0; t < nCols; ++t) {
+      if (hiddenCol(t)) continue;
+      const pixelgrid::Span cs = livegrid::column(o.x, vc(t), dpp);
+      if (cs.x0 < visX0 + kPad - 0.5f) ++moreChip[0].n;
+      else if (cs.x0 >= gridClipX1 - 0.5f) ++moreChip[1].n;
+      else {
+        if (firstVis < 0 || cs.x0 < livegrid::column(o.x, vc(firstVis), dpp).x0) firstVis = t;
+        if (lastVis < 0 || cs.x0 > livegrid::column(o.x, vc(lastVis), dpp).x0) lastVis = t;
+      }
+    }
+    gPadsMoreL = moreChip[0].n;
+    gPadsMoreR = moreChip[1].n;
+    const float ch = std::round(headTopH - 8), cy = std::round(y0 + (headTopH - ch) * 0.5f);
+    float rightEnd[2] = {0, 0};
+    for (int i = 1; i >= 0; --i) {  // the right mark first: a lone column in view carries both, "< N" left of "N >"
+      MoreChip& c = moreChip[i];
+      c.right = i == 1;
+      c.col = c.right ? lastVis : firstVis;
+      if (c.n <= 0 || c.col < 0) continue;
+      char num[12];
+      std::snprintf(num, sizeof num, "%d", c.n);
+      const float cw = std::round(ImGui::CalcTextSize(num).x + 24);
+      const pixelgrid::Span cs = livegrid::column(o.x, vc(c.col), dpp);
+      const float x1 = c.right || moreChip[1].col != c.col || moreChip[1].n <= 0 ? cs.x1 - 4 : rightEnd[1] - 3;
+      c.a = ImVec2(std::round(x1 - cw), cy);
+      c.b = ImVec2(std::round(x1), cy + ch);
+      rightEnd[i] = c.a.x;
+      nameReserve[static_cast<size_t>(c.col)] = std::max(nameReserve[static_cast<size_t>(c.col)], cs.x1 - c.a.x + 2);
+      ImGui::SetCursorScreenPos(c.a);
+      ImGui::PushID(c.right ? "##moreR" : "##moreL");
+      if (ImGui::InvisibleButton("##more", ImVec2(c.b.x - c.a.x, c.b.y - c.a.y))) ImGui::SetScrollX(std::max(0.0f, scrollX + (c.right ? colW : -colW)));
+      c.hov = ImGui::IsItemHovered();
+      ImGui::PopID();
+      if (c.hov)
+        ui::Hint(c.right ? i18n::plural(c.n, "%d more track to the right: click to scroll one column", "%d more tracks to the right: click to scroll one column").c_str()
+                         : i18n::plural(c.n, "%d more track to the left: click to scroll one column", "%d more tracks to the left: click to scroll one column").c_str());
+    }
   }
   ImGui::PushClipRect(ImVec2(visX0, -1e6f), ImVec2(std::max(visX0, gridClipX1), 1e6f), true);  // the track columns (popped after the stop row)
   for (int t = 0; t < nCols; ++t) {
@@ -6735,7 +7058,7 @@ void drawClipGrid(App& a) {
     // Title: the track's colour and name (a click selects the track, as a header does).
     const ImU32 tc = theme::content(tr.color);
     const bool sel = a.playlist.trackSel.count(t) > 0;
-    dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + w, yT1), tc, 0.0f);
+    dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + w, nameY1), tc, 0.0f);
     // K-112c (round 32): a peer's pointer on this track's header (arrangement, any layout) lands on its title here.
     canchor::publishRect(canchor::PlaylistHeader, static_cast<uint32_t>(t), 0, ImVec2(x, y0), ImVec2(x + w, yT1));
     if (sel) {  // K-276: the ring stroked wholly inside the title
@@ -6743,10 +7066,11 @@ void drawClipGrid(App& a) {
       dl->AddRect(ImVec2(x + in, y0 + in), ImVec2(x + w - in, yT1 - in), P.text, 0.0f, 1.5f, 0);
     }
     const std::string name = playlistTrackName(s, static_cast<size_t>(t));  // K-112c (round 30): the name alone (357, 093, 143)
-    theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(x + 6, theme::textTop(a.fontRegular, fs, y0, titleH)), w - (groupCol(t) ? 26 : 10), theme::contrastText(tc), name.c_str());
-    const bool onFold = groupCol(t) && m.x >= x + w - 18 && m.y >= y0 && m.y < yT1;
-    if (groupCol(t)) {  // checkpoint 51: the group's fold button at the title's right end
-      const float fx = x + w - 16, cy = std::round((y0 + yT1) * 0.5f);
+    theme::textEllipsis(dl, a.fontBold ? a.fontBold : a.fontRegular, fs, ImVec2(x + 6, theme::textTop(a.fontRegular, fs, y0, headTopH)),
+                        w - (groupCol(t) ? 26 : 10) - nameReserve[static_cast<size_t>(t)], theme::contrastText(tc), name.c_str());
+    const bool onFold = groupCol(t) && m.x >= x + w - 18 && m.y >= y0 && m.y < nameY1;
+    if (groupCol(t)) {  // checkpoint 51: the group's fold button at the name row's right end
+      const float fx = x + w - 16, cy = std::round((y0 + nameY1) * 0.5f);
       const ImU32 ink = theme::withAlpha(theme::contrastText(tc), onFold ? 1.0f : 0.8f);
       // A ringed fold button (149, 172): pointing right while folded, down while open.
       ui::drawIconFitC(dl, tr.gridFolded ? ui::Icon::CircleCaretRight : ui::Icon::CircleCaretDown, ImVec2(std::round(fx + 7.5f), cy), ImVec2(13.0f, 13.0f), ink);
@@ -6759,7 +7083,7 @@ void drawClipGrid(App& a) {
         if (--gRenTrackFrames == 0) ImGui::SetKeyboardFocusHere();
       }
       ImGui::SetNextItemWidth(w);
-      ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(5, std::max(0.0f, (titleH - ImGui::GetFontSize()) * 0.5f)));
+      ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(5, std::max(0.0f, (headTopH - ImGui::GetFontSize()) * 0.5f)));
       ImGui::InputText("##trname", nbuf, sizeof nbuf, ImGuiInputTextFlags_AutoSelectAll);
       ImGui::PopStyleVar();
       const bool done = ImGui::IsItemDeactivated();
@@ -6770,8 +7094,8 @@ void drawClipGrid(App& a) {
       }
       if (done || gRenTrackIdle > 3) gRenTrack = -1;
       ImGui::SetCursorScreenPos(ImVec2(x, y0));
-      ImGui::Dummy(ImVec2(w, titleH));
-    } else if (ImGui::InvisibleButton("##title", ImVec2(w, titleH))) {
+      ImGui::Dummy(ImVec2(w, headTopH));
+    } else if (ImGui::InvisibleButton("##title", ImVec2(w, headTopH))) {
       if (onFold) {
         const bool f = !tr.gridFolded;  // S01: the grid folds on its own, as the reference's views
         a.later([&a, t, f] {
@@ -6804,12 +7128,17 @@ void drawClipGrid(App& a) {
     }
     if (ImGui::BeginPopupContextItem("##trlive")) {
       playlistTrackMenu(a, t);  // the track's whole menu (its launch settings under Live settings)
+      if (extras && extras->titleMenu) {
+        ImGui::Separator();
+        extras->titleMenu(t);
+      }
       ImGui::EndPopup();
     }
     if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 6.0f)) titleDrag = t;  // K-112c (round 39)
     ui::Hint(onFold          ? "Fold: shows or hides the group's tracks"
              : groupCol(t) ? "The group: click selects it (its devices show below), drag to move it with its tracks, right-click: its menu"
                            : "The track: click selects it (its devices show below), drag to move it, right-click: the track's menu");
+    meterRow(trackmodes::playedMixer(s, t), x, w, groupCol(t) ? i18n::N_("Volume (the group's mixer fader)") : i18n::N_("Volume (the track's mixer fader)"), t);
     if (groupCol(t)) {  // checkpoint 51: a group's slots launch its tracks' clips of the scene
       const int g1 = std::min(nCols - 1, t + tr.groupSize);
       ImGui::PushClipRect(ImVec2(visX0, slotsY0), ImVec2(std::max(visX0, trackClipX1), std::max(slotsY0, slotsY1)), true);
@@ -6830,7 +7159,7 @@ void drawClipGrid(App& a) {
         ImGui::PushID(k);
         ImGui::SetCursorScreenPos(q0);
         ImGui::InvisibleButton("##gslot", ImVec2(w, q1.y - q0.y));
-        const bool hov = ImGui::IsItemHovered(), onButton = m.x < q0.x + 16.5f;
+        const bool hov = ImGui::IsItemHovered(), onButton = m.x < q0.x + G.launchW;
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && onButton)
           for (int u = t + 1; u <= g1; ++u) {
             const Clip* c = mem[static_cast<size_t>(u - t - 1)];
@@ -6847,7 +7176,7 @@ void drawClipGrid(App& a) {
           if (anyOn) dl->AddRect(ImVec2(q0.x + ri, q0.y + ri), ImVec2(q1.x - ri, q1.y - ri), P.launch, 0.0f, 0, 2.0f);
           else if (anyQueued) dl->AddRect(ImVec2(q0.x + ri, q0.y + ri), ImVec2(q1.x - ri, q1.y - ri), theme::withAlpha(P.launch, 0.35f + 0.65f * pulse), 0.0f, 0, 2.0f);
           {
-            const float hs = std::round(q1.y - q0.y - 6), hx1 = std::round(q1.x - 4), hx0 = hx1 - hs, hy0 = std::round(q0.y + 3);
+            const float hs = std::min(16.0f, std::round(q1.y - q0.y - 6)), hx1 = std::round(q1.x - 6), hx0 = hx1 - hs, hy0 = std::round(cyy - hs * 0.5f);
             const ImU32 gc = theme::content(tr.color);
             dl->AddRectFilled(ImVec2(hx0, hy0), ImVec2(hx1, hy0 + hs), theme::mix(gc, base, 0.55f), 0.0f);
             dl->PushClipRect(ImVec2(hx0, hy0), ImVec2(hx1, hy0 + hs), true);
@@ -6855,13 +7184,12 @@ void drawClipGrid(App& a) {
             dl->PopClipRect();
           }
           const ImU32 ink = theme::contrastText(base);
-          ui::drawIconFit(dl, ui::Icon::Play, ImVec2(q0.x + 6, cyy - 4.5f), ImVec2(q0.x + 13, cyy + 4.5f),
-                          anyOn ? P.launch : theme::withAlpha(ink, hov && onButton ? 1.0f : 0.6f));
-          dl->AddLine(ImVec2(q0.x + 16.5f, q0.y), ImVec2(q0.x + 16.5f, q1.y), theme::withAlpha(IM_COL32(16, 18, 22, 255), 0.35f));
+          launchKey(q0, q1, base, anyOn || anyQueued ? 0.55f : hov && onButton ? 0.30f : 0.18f, false,
+                    anyOn ? P.launch : theme::withAlpha(ink, hov && onButton ? 1.0f : 0.75f));
           ui::Hint(onButton ? "Launch: plays the group's clips in this scene (its tracks with an empty slot stop)" : "Group slot: the clips of the group's tracks in this scene");
         } else {
           dl->AddRectFilled(q0, q1, hov ? P.surface700 : P.surface800, 0.0f);
-          ui::drawIconFitC(dl, ui::Icon::Stop, ImVec2(std::round(q0.x + 9.0f), cyy), ImVec2(7.0f, 7.0f), hov && onButton ? P.text : hov ? P.textDim : P.textFaint);
+          ui::drawIconFitC(dl, ui::Icon::Stop, ImVec2(std::round(q0.x + G.launchCx), cyy), ImVec2(7.0f, 7.0f), hov && onButton ? P.text : hov ? P.textDim : P.textFaint);
           ui::Hint(onButton ? "Stop: stops the group's tracks" : "Group slot: none of the group's tracks has a clip in this scene");
         }
         if (gSel.t == t && gSel.k == k) dl->AddRect(q0, q1, P.text, 0.0f, 0, 1.5f);  // S11: the selected (keyboard) slot
@@ -6885,7 +7213,7 @@ void drawClipGrid(App& a) {
       const bool hov = ImGui::IsItemHovered(), pressed = ImGui::IsItemActive();  // K-112c (round 31): a press sinks the slot
       // C44-11: the launch triangle (or an empty slot's stop square) has a cell of its own at the left;
       // a press anywhere else selects the slot, opens its menu or starts a drag, and launches nothing.
-      const bool onButton = m.x < q0.x + 16.5f;
+      const bool onButton = m.x < q0.x + G.launchW;  // c080-clips-c: the tile's launch key
       const std::vector<int>* in = k < nScenes ? &slot[static_cast<size_t>(t)][static_cast<size_t>(k)] : nullptr;
       if (ImGui::IsItemActivated() || (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
         // grid2-1118: Shift-click selects the range, Cmd-click adds or removes the slot; a press on a slot
@@ -6930,12 +7258,16 @@ void drawClipGrid(App& a) {
           gClipMenuFromSlot = true;  // N46-08: one edit block (the slot's)
           devArrangementClipMenu(a, c.id);
           gClipMenuFromSlot = false;
+          if (extras && extras->slotMenu) {
+            ImGui::Separator();
+            extras->slotMenu(t, k);
+          }
           ImGui::EndPopup();
         }
         const bool on = act == c.id, waiting = que == c.id;
         // C44-12: a deactivated clip (its activator key) is drawn grey.
         const ImU32 base = c.muted ? theme::mix(theme::content(clipColour(s, c)), P.surface700, 0.75f) : theme::content(clipColour(s, c));
-        const ImU32 fill = pressed && !on ? theme::mix(base, IM_COL32(0, 0, 0, 255), 0.14f) : hov && !on ? theme::mix(base, P.paper, 0.12f) : base;
+        const ImU32 fill = pressed && !on ? theme::mix(base, pal().ink, 0.14f) : hov && !on ? theme::mix(base, P.paper, 0.12f) : base;
         dl->AddRectFilled(q0, q1, fill, 0.0f);
         // K-276: the 2 px ring stroked wholly inside the cell (centred on its edge it reached into the gap).
         const float ri = pixelgrid::strokeIn(2.0f);
@@ -6948,29 +7280,60 @@ void drawClipGrid(App& a) {
         if (selSlot && !on && !waiting) dl->AddRect(r0, r1, P.text, 0.0f, 0, 1.5f);  // the selected slot
         const ImU32 ink = theme::contrastText(fill);
         const float cyy = (q0.y + q1.y) * 0.5f;
-        // K-112c: the launch triangle in a cell of its own (a divider), drawn soft, as the refs do.
-        // N46-11: a playing clip's triangle turns the launch green (a queued one blinks it), as the reference.
-        const ImU32 triCol = on        ? P.launch
-                             : waiting ? theme::withAlpha(P.launch, 0.35f + 0.65f * pulse)
-                                       : theme::withAlpha(ink, hov && onButton ? 1.0f : 0.6f);
-        if (on || waiting || recording)  // the green reads on any clip colour
-          dl->AddRectFilled(ImVec2(q0.x + 2.0f, q0.y + 2.0f), ImVec2(q0.x + 16.0f, q1.y - 2.0f), theme::mix(fill, IM_COL32(0, 0, 0, 255), 0.55f));
-        if (recording)  // a recording clip's button is the record dot, as the reference's
-          ui::drawIconFitC(dl, ui::Icon::Record, ImVec2(std::round(q0.x + 9.0f), std::round(cyy)), ImVec2(8.0f, 8.0f), P.arm);
-        else
-          ui::drawIconFit(dl, ui::Icon::Play, ImVec2(q0.x + 6, cyy - 4.5f), ImVec2(q0.x + 13, cyy + 4.5f), triCol);
-        dl->AddLine(ImVec2(q0.x + 16.5f, q0.y), ImVec2(q0.x + 16.5f, q1.y), theme::withAlpha(IM_COL32(16, 18, 22, 255), 0.35f));
+        // c080-clips-c ("Stage tiles"): the launch key at the left (N46-11: a playing clip's triangle turns the
+        // launch green, a queued one blinks it), the clip's name in bold, and on normal and large tiles a
+        // second line with its length in bars and, while it plays, a thin bar filling once per pass of the
+        // clip; a compact tile is one line, its pass a hairline along its foot.
+        launchKey(q0, q1, fill, on || waiting || recording ? 0.55f : hov && onButton ? 0.30f : 0.18f, recording,
+                  recording ? P.arm
+                  : on      ? P.launch
+                  : waiting ? theme::withAlpha(P.launch, 0.35f + 0.65f * pulse)
+                            : theme::withAlpha(ink, hov && onButton ? 1.0f : 0.75f));
         std::string lbl = clipLabel(s, c);
         if (in->size() > 1) lbl += " +" + std::to_string(in->size() - 1);
         const bool follows = c.launchSet.follow.on;  // grid2-1118: a clip with follow actions has a mark at its right end
-        theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption, ImVec2(q0.x + 19, theme::textTop(a.fontRegular, theme::kFontCaption, cyy, 0)), w - (follows ? 36 : 24), ink, lbl.c_str());
+        const int size = livegrid::tileSize();
+        const float tx = q0.x + G.launchW + 8, tw = q1.x - tx - (follows ? 22 : 8);
+        const float nameFs = size == livegrid::kTilesCompact ? theme::kFontCaption + 1 : size == livegrid::kTilesLarge ? theme::kFontCaption + 3 : theme::kFontCaption + 2;
+        ImFont* bold = a.fontBold ? a.fontBold : a.fontRegular;
+        const float nameY = size == livegrid::kTilesCompact ? theme::textTop(bold, nameFs, cyy, 0) : std::round(q0.y + (size == livegrid::kTilesLarge ? 8 : 5));
+        theme::textEllipsis(dl, bold, nameFs, ImVec2(tx, nameY), tw, ink, lbl.c_str());
+        const Tick len = std::max<Tick>(1, s.clipLength(c));
+        const double pass = on ? std::fmod(std::max(0.0, a.engine.position() - static_cast<double>(a.engine.liveOrigin(t))), static_cast<double>(len)) / static_cast<double>(len) : 0.0;
+        if (size == livegrid::kTilesCompact) {
+          if (on) {
+            const float px0 = tx, px1 = q1.x - 6, py = std::round(q1.y - 4);
+            dl->AddRectFilled(ImVec2(px0, py), ImVec2(px0 + std::max(2.0f, static_cast<float>(pass) * (px1 - px0)), py + 2), theme::withAlpha(ink, 0.8f), 1.0f);
+          }
+        } else {
+          const Tick bar = std::max<Tick>(1, s.barTicks());
+          char sub[48];
+          const double bars = static_cast<double>(len) / static_cast<double>(bar);
+          if (std::fabs(bars - std::round(bars)) < 1e-6) std::snprintf(sub, sizeof sub, "%d %s", static_cast<int>(std::round(bars)), std::round(bars) == 1 ? i18n::tr("bar") : i18n::tr("bars"));
+          else std::snprintf(sub, sizeof sub, "%.2f %s", bars, i18n::tr("bars"));
+          const float foot = size == livegrid::kTilesLarge ? 10.0f : 7.0f;
+          const float sy = std::round(q1.y - foot - theme::kFontLabel);
+          dl->AddText(a.fontRegular, theme::kFontLabel, ImVec2(tx, sy), theme::withAlpha(ink, 0.72f), sub);
+          // The pass through the clip: a thin bar beside the length (empty at rest).
+          const float bh = size == livegrid::kTilesLarge ? 4.0f : 3.0f;
+          const float px0 = tx + a.fontRegular->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, sub).x + 8, px1 = q1.x - 8;
+          const float py = std::round(sy + theme::kFontLabel * 0.5f - bh * 0.5f + 1);
+          if (px1 - px0 > 16) {
+            dl->AddRectFilled(ImVec2(px0, py), ImVec2(px1, py + bh), theme::withAlpha(ink, 0.18f), bh * 0.5f);
+            if (on) dl->AddRectFilled(ImVec2(px0, py), ImVec2(px0 + std::max(3.0f, static_cast<float>(pass) * (px1 - px0)), py + bh), ink, bh * 0.5f);
+          }
+        }
         if (follows) {
-          ui::drawIconFitC(dl, ui::Icon::FollowAction, ImVec2(std::round(q1.x - 11.0f), std::round(cyy)), ImVec2(10.0f, 9.0f), theme::withAlpha(ink, 0.75f));
+          const float fy = size == livegrid::kTilesCompact ? std::round(cyy) : std::round(nameY + nameFs * 0.5f + 1);
+          ui::drawIconFitC(dl, ui::Icon::FollowAction, ImVec2(std::round(q1.x - 12.0f), fy), ImVec2(10.0f, 9.0f), theme::withAlpha(ink, 0.75f));
         }
         ui::Hint(onButton && recording ? "Recording: click to stop recording (the clip plays on)"
                  : onButton            ? "Launch: plays the clip at the track's launch grid (Enter launches the selected slot)"
                                        : "Clip: click selects it, drag moves it, double-click shows it in the clip band, right-click: its menu");
-        if (hov && !onButton && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) clipChosen(true);  // 0.7.8: shown with the keys (once the button is up)
+        if (hov && !onButton && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+          if (extras && extras->clipOpened) extras->clipOpened(c.id);  // c080-pads-dock: the Pads window's own
+          else clipChosen(true);  // 0.7.8: shown with the keys (once the button is up)
+        }
       } else {
         // An empty slot's stop square stops the track; the rest of it selects the slot (a
         // double-click there makes a MIDI clip on a MIDI track, C44-13).
@@ -6990,6 +7353,10 @@ void drawClipGrid(App& a) {
         if (hov && !onButton && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) a.later([&a, t, k] { newMidiClip(a, t, k); });
         if (ImGui::BeginPopup("##slotmenu")) {  // C44-14: Paste, Insert MIDI clip, Insert scene
           slotEditItems(a, t, k, false);
+          if (extras && extras->slotMenu) {
+            ImGui::Separator();
+            extras->slotMenu(t, k);
+          }
           ImGui::EndPopup();
         }
         dl->AddRectFilled(q0, q1, pressed ? P.surface600 : hov ? P.surface700 : P.surface800, 0.0f);
@@ -7000,9 +7367,9 @@ void drawClipGrid(App& a) {
           const float ri = pixelgrid::strokeIn(2.0f);
           dl->AddRect(ImVec2(q0.x + ri, q0.y + ri), ImVec2(q1.x - ri, q1.y - ri), P.arm, 0.0f, 0, 2.0f);
           const float ry = std::round((q0.y + q1.y) * 0.5f);
-          dl->AddRectFilled(ImVec2(q0.x + 2.0f, q0.y + 2.0f), ImVec2(q0.x + 16.0f, q1.y - 2.0f), theme::mix(theme::content(tr.color), IM_COL32(0, 0, 0, 255), 0.55f));
-          ui::drawIconFitC(dl, ui::Icon::Record, ImVec2(std::round(q0.x + 9.0f), ry), ImVec2(8.0f, 8.0f), P.arm);
-          theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption, ImVec2(q0.x + 19, theme::textTop(a.fontRegular, theme::kFontCaption, ry, 0)), w - 24,
+          launchKey(q0, q1, theme::content(tr.color), 0.55f, true, P.arm);
+          const float rx = q0.x + G.launchW + 8;
+          theme::textEllipsis(dl, a.fontBold ? a.fontBold : a.fontRegular, theme::kFontCaption + 1, ImVec2(rx, theme::textTop(a.fontRegular, theme::kFontCaption + 1, ry, 0)), q1.x - rx - 8,
                               theme::contrastText(theme::content(tr.color)), i18n::tr("Recording"));
           ImGui::PopID();
           continue;
@@ -7014,9 +7381,9 @@ void drawClipGrid(App& a) {
         const float cyy = std::round((q0.y + q1.y) * 0.5f);
         // The stop square on the launch triangle's centre line (both centred 9 px in), so they line up down a column.
         if (recButton) {
-          ui::drawIconFitC(dl, ui::Icon::Record, ImVec2(std::round(q0.x + 9.0f), cyy), ImVec2(7.5f, 7.5f), hov && onButton ? P.arm : theme::withAlpha(P.arm, hov ? 0.7f : 0.45f));
+          ui::drawIconFitC(dl, ui::Icon::Record, ImVec2(std::round(q0.x + G.launchCx), cyy), ImVec2(7.5f, 7.5f), hov && onButton ? P.arm : theme::withAlpha(P.arm, hov ? 0.7f : 0.45f));
         } else if (stopButton) {
-          ui::drawIconFitC(dl, ui::Icon::Stop, ImVec2(std::round(q0.x + 9.0f), cyy), ImVec2(7.0f, 7.0f), hov && onButton ? P.text : hov ? P.textDim : P.textFaint);
+          ui::drawIconFitC(dl, ui::Icon::Stop, ImVec2(std::round(q0.x + G.launchCx), cyy), ImVec2(7.0f, 7.0f), hov && onButton ? P.text : hov ? P.textDim : P.textFaint);
         }
         ui::Hint(onButton && recButton ? "Record: records a new clip here (the track is armed)"
                  : onButton && !stopButton ? keys::withKeys(i18n::N_("No stop button: launching this slot or its scene leaves the track playing (%s adds it back)"), {keys::fixedKey("Cmd+E")})
@@ -7032,12 +7399,13 @@ void drawClipGrid(App& a) {
   // Main column: scenes (launch every track's slot in the row, stop the others), Stop all.
   {
     const float x = mainX, w = pixelgrid::whole(kMainW - 8, dpp);
-    dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + w, yT1), mainFill(), 0.0f);  // K-112c: square, as the track titles
-    dl->AddText(a.fontRegular, fs, ImVec2(x + 6, theme::textTop(a.fontRegular, fs, y0, titleH)), theme::contrastText(mainFill()), i18n::tr("Main"));
+    dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + w, nameY1), mainFill(), 0.0f);  // K-112c: square, as the track titles
+    devNoteRectAt("clipsmaintitle", x, y0, x + w, nameY1);  // (dev: K-452's Light check)
+    dl->AddText(a.fontBold ? a.fontBold : a.fontRegular, fs, ImVec2(x + 6, theme::textTop(a.fontRegular, fs, y0, headTopH)), theme::contrastText(mainFill()), i18n::tr("Main"));
     {  // N49-09: a click (or right-click) on Main's title selects it: its chain opens
       ImGui::SetCursorScreenPos(ImVec2(x, y0));
       ImGui::SetNextItemAllowOverlap();  // GitHub #58: the hidden count sits on it
-      ImGui::InvisibleButton("##maintitle", ImVec2(w, std::max(1.0f, titleH)), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+      ImGui::InvisibleButton("##maintitle", ImVec2(w, std::max(1.0f, headTopH)), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
       if (ImGui::IsItemClicked(ImGuiMouseButton_Left) || ImGui::IsItemClicked(ImGuiMouseButton_Right)) selectMain(a);
       ui::Hint("Main: click to show its devices");
       if (!s.mixer.empty() && a.selMixer == s.mixer[0].id && a.showMaster) {
@@ -7045,7 +7413,10 @@ void drawClipGrid(App& a) {
         dl->AddRect(ImVec2(x + in, y0 + in), ImVec2(x + w - in, yT1 - in), P.hot, 0.0f, 0, 1.5f);
       }
     }
-    hiddenChip(a, dl, x, x + w, y0, titleH);  // GitHub #58: the mixer's hidden strips
+    hiddenChip(a, dl, x, x + w, y0, headTopH);  // GitHub #58: the mixer's hidden strips
+    ImGui::PushID(9000);
+    meterRow(s.mixer.empty() ? nullptr : &s.mixer[0], x, w, i18n::N_("Main volume"));  // c080-clips-c: as the track headers'
+    ImGui::PopID();
     ImGui::PushClipRect(ImVec2(x, slotsY0), ImVec2(x + w, std::max(slotsY0, slotsY1)), true);  // N45-04
     for (int k = 0; k < rows; ++k) {
       const pixelgrid::Span rs = livegrid::row(o.y, k, dpp);
@@ -7063,10 +7434,24 @@ void drawClipGrid(App& a) {
         gSceneSel = k;
         launchSceneRow(a, k, nScenes);
       }
+      if (ImGui::BeginDragDropSource()) {  // c080: a scene dragged onto a notes page becomes a reference
+        ImGui::SetDragDropPayload("GL_SCENE", &k, sizeof k);
+        const SceneInfo* si = trackmodes::sceneInfo(s, k);
+        if (si && !si->name.empty()) ImGui::TextUnformatted(si->name.c_str());
+        else ImGui::Text("%s %d", i18n::tr("Scene"), k + 1);
+        ImGui::EndDragDropSource();
+      }
       const bool hov = ImGui::IsItemHovered();
       if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##scenemenu");  // checkpoint 59 (N58-03)
       if (ImGui::BeginPopup("##scenemenu")) {
         sceneMenuItems(a, k, k < nScenes);
+        ImGui::Separator();  // K-102: the scene's chords
+        if (ImGui::MenuItem(i18n::tr("Type chords for this scene..."))) harmonyui::openTyping(a, trackmodes::sceneTicksOf(s) * k);
+        ui::Hint("Chords over the bars this scene covers (the song's chord lane); they show at the right of the scene's name");
+        if (extras && extras->sceneMenu) {
+          ImGui::Separator();
+          extras->sceneMenu(k);
+        }
         ImGui::EndPopup();
       }
       // K-112c: square scene cells, the launch triangle at the left and the scene's number at the
@@ -7078,10 +7463,20 @@ void drawClipGrid(App& a) {
       dl->AddRectFilled(q0, q1, hov ? P.surface700 : P.surface800, 0.0f);
       if (scene && scene->color != 0) dl->AddRectFilled(q0, q1, theme::withAlpha(theme::rgb(scene->color), hov ? 0.55f : 0.42f), 0.0f);
       const float cyy = (q0.y + q1.y) * 0.5f;
-      ui::drawIconFit(dl, ui::Icon::Play, ImVec2(q0.x + 6, cyy - 4.5f), ImVec2(q0.x + 13, cyy + 4.5f), hov ? P.text : P.textDim);
+      // c080-clips-c: a big launch key at the scene's left, as wide as the tiles' keys are high.
+      dl->AddRectFilled(ImVec2(q0.x + 2, q0.y + 2), ImVec2(q0.x + G.sceneKeyW, q1.y - 2), hov ? theme::mix(P.surface600, P.text, 0.10f) : P.surface600, 2.0f);
+      {
+        const float kcx = std::round(q0.x + (2 + G.sceneKeyW) * 0.5f), ih = std::clamp(std::round((q1.y - q0.y) * 0.4f), 8.0f, 18.0f);
+        ui::drawIconFit(dl, ui::Icon::Play, ImVec2(kcx - std::round(ih * 0.36f), std::round(cyy - ih * 0.5f)), ImVec2(kcx + std::round(ih * 0.43f), std::round(cyy + ih * 0.5f)),
+                        hov ? P.text : P.textDim);
+      }
+      // c080-clips-c: a named scene shows its name in bold after the key and its number, muted, at the right
+      // end; an unnamed one reads "Scene 3" in muted text in the name's place (a bare number read as a count).
+      const bool named = scene && !scene->name.empty();
       const std::string sn = std::to_string(k + 1);
-      const float nw = numFont(a)->CalcTextSizeA(theme::kFontCaption, FLT_MAX, 0.0f, sn.c_str()).x;
-      dl->AddText(numFont(a), theme::kFontCaption, ImVec2(std::round(q1.x - 7 - nw), theme::textTop(numFont(a), theme::kFontCaption, cyy, 0)), P.text, sn.c_str());
+      const float nw = named ? numFont(a)->CalcTextSizeA(theme::kFontCaption, FLT_MAX, 0.0f, sn.c_str()).x : 0.0f;
+      if (named) dl->AddText(numFont(a), theme::kFontCaption, ImVec2(std::round(q1.x - 7 - nw), theme::textTop(numFont(a), theme::kFontCaption, cyy, 0)), P.textDim, sn.c_str());
+      const float numW = named ? nw + 6 : 0.0f;  // the number and its gap
       float setW = 0;  // grid2-1118: the scene's own tempo and time signature, before its number
       if (scene) {
         const double sb = scene->tempo;
@@ -7096,19 +7491,71 @@ void drawClipGrid(App& a) {
             std::snprintf(tx, sizeof tx, "%d/%d", scene->sigNum, scene->sigDen);
           }
           const float tw = numFont(a)->CalcTextSizeA(theme::kFontCaption, FLT_MAX, 0.0f, tx).x;
-          if (q1.x - q0.x > tw + nw + 40) {
+          if (q1.x - q0.x > tw + numW + G.sceneKeyW + 60) {
             setW = tw + 8;
-            dl->AddText(numFont(a), theme::kFontCaption, ImVec2(std::round(q1.x - 7 - nw - 8 - tw), theme::textTop(numFont(a), theme::kFontCaption, cyy, 0)), P.textDim, tx);
+            dl->AddText(numFont(a), theme::kFontCaption, ImVec2(std::round(q1.x - 7 - numW - tw), theme::textTop(numFont(a), theme::kFontCaption, cyy, 0)), P.textDim, tx);
           }
         }
       }
-      if (scene && !scene->name.empty()) {  // the name between the launch triangle and the number, cut to fit
-        const float nx0 = q0.x + 19, nx1 = std::round(q1.x - 7 - nw - 6 - setW);
+      // K-102: the scene's chords (the chord lane's over the bars the scene covers) as small pills at the
+      // right of its name, before its tempo and number; what does not fit reads "+N".
+      float chordW = 0;
+      if (!s.harmony.chords.empty()) {
+        const Tick sl = trackmodes::sceneTicksOf(s), sc0 = sl * k, sc1 = sc0 + sl;
+        std::vector<const HarmonyChord*> in;
+        for (const harmony::Span& sp : harmony::resolvedChords(s.harmony))
+          if (sp.start < sc1 && sp.end > sc0) in.push_back(sp.chord);
+        if (!in.empty()) {
+          ImFont* pf = a.fontRegular;
+          const float pfs = theme::kFontCaption, ph = std::min(q1.y - q0.y - 8, std::round(pfs + 6));
+          const float right = std::round(q1.x - 7 - numW - setW - 4);
+          const float minName = 56;  // the name keeps this much
+          const float avail = right - (q0.x + G.sceneKeyW + 10 + minName);
+          float used = 0;
+          size_t fit = 0;
+          for (size_t i = 0; i < in.size(); ++i) {
+            const float w = std::round(pf->CalcTextSizeA(pfs, FLT_MAX, 0.0f, in[i]->symbol().c_str()).x + 10);
+            const float more = i + 1 < in.size() ? pf->CalcTextSizeA(pfs, FLT_MAX, 0.0f, "+00").x + 6 : 0.0f;
+            if (used + w + 3 + more > avail) break;
+            used += w + 3;
+            ++fit;
+          }
+          if (fit > 0) {
+            float px = right - used;
+            const float py0 = std::round(cyy - ph * 0.5f);
+            if (fit < in.size()) {
+              char more[16];
+              std::snprintf(more, sizeof more, "+%zu", in.size() - fit);
+              const float mw = pf->CalcTextSizeA(pfs, FLT_MAX, 0.0f, more).x;
+              px -= mw + 6;
+              dl->AddText(pf, pfs, ImVec2(right - mw, theme::textTop(pf, pfs, cyy, 0)), P.textDim, more);
+            }
+            const float pillsX0 = px;
+            for (size_t i = 0; i < fit; ++i) {
+              const std::string sym = in[i]->symbol();
+              const float w = std::round(pf->CalcTextSizeA(pfs, FLT_MAX, 0.0f, sym.c_str()).x + 10);
+              dl->AddRectFilled(ImVec2(px, py0), ImVec2(px + w, py0 + ph), hov ? P.surface600 : theme::mix(P.surface700, P.surface800, 0.3f), 3.0f);
+              dl->AddText(pf, pfs, ImVec2(px + 5, theme::textTop(pf, pfs, cyy, 0)), P.text, sym.c_str());
+              px += w + 3;
+            }
+            chordW = right + 4 - pillsX0;
+            if (gGridAsked) std::printf("livegrid scenechords %d %zu %zu\n", k, fit, in.size());
+          }
+        }
+      }
+      {  // the name (or "Scene 3") between the launch key and the number, cut to fit
+        const float nx0 = q0.x + G.sceneKeyW + 10, nx1 = std::round(q1.x - 7 - numW - setW - chordW);
         if (nx1 - nx0 > 12) {
+          ImFont* nf = named ? (a.fontBold ? a.fontBold : a.fontRegular) : a.fontRegular;
+          const float nfs = theme::kFontCaption + (named ? 2.0f : 1.0f);
+          char unnamed[48];
+          std::snprintf(unnamed, sizeof unnamed, i18n::tr("Scene %d"), k + 1);
           ImGui::PushClipRect(ImVec2(nx0, q0.y), ImVec2(nx1, q1.y), true);
-          const std::string shown = fitText(a.fontRegular, theme::kFontCaption, scene->name, nx1 - nx0);
-          dl->AddText(a.fontRegular, theme::kFontCaption, ImVec2(nx0, theme::textTop(a.fontRegular, theme::kFontCaption, cyy, 0)), P.text, shown.c_str());
+          const std::string shown = fitText(nf, nfs, named ? scene->name : std::string(unnamed), nx1 - nx0);
+          dl->AddText(nf, nfs, ImVec2(nx0, theme::textTop(a.fontRegular, nfs, cyy, 0)), named ? P.text : P.textFaint, shown.c_str());
           ImGui::PopClipRect();
+          if (gGridAsked)  // (dev) the scene's label as drawn, and whether it reads muted
+            std::printf("livegrid scenelabel %d \"%s\" %s\n", k, shown.c_str(), named ? "named" : "muted");
         }
       }
       if (gSceneSel == k && sceneSelValid(a)) {  // N59-07: the selected scene
@@ -7120,16 +7567,26 @@ void drawClipGrid(App& a) {
     }
     ImGui::PopClipRect();
   }
-  float gridBottom = stopSpan.x0;
   if (gGridAsked) {  // K-287 (dev): each slot's centre and its first clip (0: empty)
     gGridAsked = false;
     std::printf("livegrid cols %d scenes %d rows %d\n", nCols, nScenes, rows);
+    {  // the track columns wholly in view (left of the pinned returns and Main) and the returns shown
+      int shownT = 0;
+      for (int t = 0; t < nCols; ++t)
+        if (!hiddenCol(t) && column(t) >= visX0 + kPad - 1.0f && column(t) + colW - kGap <= trackClipX1 + 1.0f) ++shownT;
+      std::printf("livegrid shown tracks %d returns %d\n", shownT, nFit);
+    }
+    std::printf("livegrid tiles %d col %.0f cell %.0f key %.0f slotw %.0f\n", livegrid::tileSize(), static_cast<double>(colW), static_cast<double>(G.cellH),
+                static_cast<double>(G.launchCx), static_cast<double>(G.colW - G.gap));  // c080-clips-c; c080-clips-arr: the launch key's centre and a tile's width
     for (int t = 0; t < nCols; ++t)  // K-112c (round 39): each column's title: its track's name and centre
       if (!hiddenCol(t)) std::printf("livegrid title %d \"%s\" %.0f %.0f\n", t, playlistTrackName(s, static_cast<size_t>(t)).c_str(),
-                  static_cast<double>(column(t) + (colW - 4) * 0.5f), static_cast<double>((y0 + yT1) * 0.5f));
+                  static_cast<double>(column(t) + (colW - 4) * 0.5f), static_cast<double>((y0 + nameY1) * 0.5f));  // c080-clips-c: the name row (the meter row under it)
     for (int k = 0; k < rows; ++k)  // K-112c (round 43): every slot row's centre, and the free column's
       std::printf("livegrid row %d y %.1f\n", k, static_cast<double>((livegrid::row(o.y, k, dpp).x0 + livegrid::row(o.y, k, dpp).x1) * 0.5f));
     if (gSceneColX > 0) std::printf("livegrid scene x %.0f\n", static_cast<double>(gSceneColX));  // checkpoint 59
+    for (int i = 0; i < nFit; ++i)  // c080-clips-c: each return's header (its name row's centre)
+      std::printf("livegrid return %d %.0f %.0f\n", i, static_cast<double>((retColumn(i).x0 + retColumn(i).x1) * 0.5f),
+                  static_cast<double>((y0 + nameY1) * 0.5f));
     if (freeX1 - freeX0 >= 40.0f) std::printf("livegrid free x %.1f w %.1f\n", static_cast<double>((freeX0 + freeX1) * 0.5f), static_cast<double>(freeX1 - freeX0));
     for (int t = 0; t < nCols; ++t)
       for (int k = 0; k < nScenes && !hiddenCol(t) && !groupCol(t); ++k) {
@@ -7169,7 +7626,7 @@ void drawClipGrid(App& a) {
       // slots' squares (the refs line the stop buttons up with the launch column).
       dl->AddRectFilled(q0, q1, hov ? P.surface700 : P.surface800, 0.0f);
       const float cyy = (q0.y + q1.y) * 0.5f;
-      dl->AddRectFilled(ImVec2(q0.x + 6, cyy - 4), ImVec2(q0.x + 14, cyy + 4),
+      dl->AddRectFilled(ImVec2(std::round(q0.x + G.launchCx) - 4, std::round(cyy) - 4), ImVec2(std::round(q0.x + G.launchCx) + 4, std::round(cyy) + 4),
                         stopping ? theme::withAlpha(P.text, 0.3f + 0.7f * pulse) : live || hov ? P.text : P.textDim, 1.0f);
       // C44-18: the playing clip's progress, a pie filling round once per pass of the clip (counted
       // from the frame the track's clip started, on the transport's free-running position).
@@ -7183,7 +7640,7 @@ void drawClipGrid(App& a) {
         const Clip* pc = s.clip(act);
         const double len = pc ? static_cast<double>(std::max<Tick>(1, s.clipLength(*pc))) : 1.0;
         const double f = std::fmod(std::max(0.0, a.engine.position() - it->second.second), len) / len;
-        const ImVec2 pcn(q0.x + 25.0f, cyy);
+        const ImVec2 pcn(std::round(q0.x + G.launchW + 12.0f), std::round(cyy));
         const float r = 5.0f;
         dl->AddCircle(pcn, r, P.launch, 20, 1.2f);
         if (f > 0.001) {
@@ -7202,10 +7659,26 @@ void drawClipGrid(App& a) {
     ui::Hint("Stop all: every track's grid clip stops");
     // K-112c: Stop all is a ringed square at the left of the scene column's stop cell (no word, as the refs).
     dl->AddRectFilled(q0, q1, hov ? P.surface700 : P.surface800, 0.0f);
-    const float cyy = (q0.y + q1.y) * 0.5f;
-    dl->AddRectFilled(ImVec2(q0.x + 5, cyy - 5), ImVec2(q0.x + 15, cyy + 5), hov ? P.text : P.textDim, 1.0f);
-    dl->AddRect(ImVec2(q0.x + 4.5f, cyy - 5.5f), ImVec2(q0.x + 15.5f, cyy + 5.5f), IM_COL32(16, 18, 22, 200), 1.5f);
-    gridBottom = livegrid::rowY(oyPin, rowsFit + 1, dpp);
+    // c080-clips-c: centred under the scenes' launch keys.
+    const float cyy = std::round((q0.y + q1.y) * 0.5f), kcx = std::round(q0.x + (2 + G.sceneKeyW) * 0.5f);
+    dl->AddRectFilled(ImVec2(kcx - 5, cyy - 5), ImVec2(kcx + 5, cyy + 5), hov ? P.text : P.textDim, 1.0f);
+    dl->AddRect(ImVec2(kcx - 5.5f, cyy - 5.5f), ImVec2(kcx + 5.5f, cyy + 5.5f), theme::withAlpha(pal().ink, 0.8f), 1.5f);
+  }
+  // c080-pads-dock: the Pads window's row under the stop row (pinned with it): a cell per track column, one under the scenes.
+  if (footH > 0) {
+    const float fy0 = livegrid::snap(stopSpan.x1 + kGap, dpp), fy1 = livegrid::snap(fy0 + footH, dpp);
+    if (extras->footCell) {
+      ImGui::PushClipRect(ImVec2(visX0, -1e6f), ImVec2(std::max(visX0, gridClipX1), 1e6f), true);
+      for (int t = 0; t < nCols; ++t) {
+        if (hiddenCol(t)) continue;
+        const pixelgrid::Span cs = livegrid::column(o.x, vc(t), dpp);
+        ImGui::PushID(3500 + t);
+        extras->footCell(t, ImVec2(cs.x0, fy0), ImVec2(cs.x1, fy1));
+        ImGui::PopID();
+      }
+      ImGui::PopClipRect();
+    }
+    if (extras->footMain) extras->footMain(ImVec2(mainX, fy0), ImVec2(mainX + pixelgrid::whole(kMainW - 8, dpp), fy1));
   }
   // K-112c (round 43): the free column, and files or instruments dropped onto the grid. The free
   // column is a quiet panel with its hint, as the refs' (101, 069, 375, empty02); what drops there
@@ -7306,8 +7779,8 @@ void drawClipGrid(App& a) {
             dl->AddRectFilled(ImVec2(q.x0, q.y0), ImVec2(q.x1, q.y1), theme::withAlpha(col, 0.28f), 0.0f);
             dl->AddRect(ImVec2(q.x0 + ri, q.y0 + ri), ImVec2(q.x1 - ri, q.y1 - ri), theme::withAlpha(col, 0.95f), 0.0f, 0, 2.0f);
             if (sp.item < hp->items.size())
-              theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption, ImVec2(q.x0 + 19, theme::textTop(a.fontRegular, theme::kFontCaption, (q.y0 + q.y1) * 0.5f, 0)),
-                                  q.x1 - q.x0 - 24, P.text, xdrop::displayName(hp->items[sp.item]).c_str());
+              theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption, ImVec2(q.x0 + G.launchW + 8, theme::textTop(a.fontRegular, theme::kFontCaption, (q.y0 + q.y1) * 0.5f, 0)),
+                                  q.x1 - q.x0 - G.launchW - 16, P.text, xdrop::displayName(hp->items[sp.item]).c_str());
           }
           dl->PopClipRect();
         } else if (pfb.hovering) {
@@ -7408,7 +7881,7 @@ void drawClipGrid(App& a) {
         dl->AddRect(ImVec2(q.x0 + ri, q.y0 + ri), ImVec2(q.x1 - ri, q.y1 - ri), P.hot, 0.0f, 0, 2.0f);
         ImGui::SetMouseCursor(copyDrag ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_ResizeAll);
         if (copyDrag) {  // a plus at the target's launch cell: a copy lands there
-          const float cx = q.x0 + 9.0f, cy = std::round((q.y0 + q.y1) * 0.5f);
+          const float cx = std::round(q.x0 + G.launchCx), cy = std::round((q.y0 + q.y1) * 0.5f);
           dl->AddRectFilled(ImVec2(cx - 4, cy - 0.75f), ImVec2(cx + 4, cy + 0.75f), P.hot);
           dl->AddRectFilled(ImVec2(cx - 0.75f, cy - 4), ImVec2(cx + 0.75f, cy + 4), P.hot);
         }
@@ -7487,22 +7960,9 @@ void drawClipGrid(App& a) {
     a.engine.releaseClip(held);
     held = kNoId;
   }
-  // ---- mixer controls under the columns (the linked mixer track of each column) ----
-  const float my0 = std::max(gridBottom + 8, oyPin + av.y - kPad - mixH);
-  if (footMixer) dl->AddLine(ImVec2(visX0 + kPad, my0 - 4), ImVec2(mainX + kMainW - 8, my0 - 4), P.line);
-  const float mh = footMixer ? std::max(100.0f, oyPin + av.y - kPad - my0) : 0.0f;
-  const StripRow srow{my0, mh, anySends(s) && mh >= 131.0f + sendsHeight(s)};  // room for the sends row, the fields and the pan above the buttons  // room for the row, the fields and the pan above the buttons
-  auto strip = [&](int t, const MixerTrack* mx, float x, float w, bool master, char letter = 0) {
-    if (footMixer) sessionStrip(a, dl, srow, t, mx, x, w, master, letter);
-  };
-  ImGui::PushClipRect(ImVec2(visX0, -1e6f), ImVec2(std::max(visX0, gridClipX1), 1e6f), true);  // C44-19
-  for (int t = 0; t < nCols; ++t)
-    if (!hiddenCol(t)) strip(t, trackmodes::playedMixer(s, t), column(t), colW - 4, false);
-  ImGui::PopClipRect();
-  // K-112c (round 19): the return tracks as strips between the tracks and Main, each titled in the
-  // grid's title row with its letter and name and no slots, as every ref's mixer (143, 141, 280, 093).
-  // (Where they stand: retShift / nFit above.)
-  int nRet = 0;
+  // K-112c (round 19): the return tracks between the tracks and Main, each headed in the grid's header row
+  // with its letter and name and no slots, as every ref's mixer (143, 141, 280, 093). c080-clips-c: their
+  // headers carry the meter row too (the strips under the grid are gone). (Where: retShift / nFit above.)
   {
     const std::vector<size_t> rets = shownReturns(s);
     for (size_t i = 0; i < rets.size() && i < 26; ++i) {
@@ -7511,47 +7971,72 @@ void drawClipGrid(App& a) {
       if (static_cast<int>(i) >= nFit) break;  // only the returns that fit before Main
       const MixerTrack& rt = s.mixer[rets[i]];
       const char lt = returnLetter(s, static_cast<int>(rets[i]));
-      dl->AddRectFilled(ImVec2(x, y0), ImVec2(cs.x1, yT1), returnFill(), 0.0f);
+      dl->AddRectFilled(ImVec2(x, y0), ImVec2(cs.x1, nameY1), returnFill(), 0.0f);
       const std::string nm = std::string(1, lt) + " " + rt.name;
-      theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(x + 6, theme::textTop(a.fontRegular, fs, y0, titleH)), cs.w() - 10, theme::contrastText(returnFill()), nm.c_str());
+      theme::textEllipsis(dl, a.fontBold ? a.fontBold : a.fontRegular, fs, ImVec2(x + 6, theme::textTop(a.fontRegular, fs, y0, headTopH)), cs.w() - 10,
+                          theme::contrastText(returnFill()), nm.c_str());
       ImGui::SetCursorScreenPos(ImVec2(x, y0));
       ImGui::PushID(static_cast<int>(8100 + i));
-      if (ImGui::InvisibleButton("##rtitle", ImVec2(cs.w(), titleH))) {
+      if (ImGui::InvisibleButton("##rtitle", ImVec2(cs.w(), headTopH))) {
         selectReturn(a, rt.id);
       }
-      ImGui::PopID();
       ui::Hint("Return track: other tracks send to it (click to select it in the mixer)");
-      strip(-1, &rt, x, colW - 4, false, lt);
-      ++nRet;
+      meterRow(&rt, x, cs.w(), i18n::N_("Volume (the return track's mixer fader)"));
+      ImGui::PopID();
     }
   }
-  // K-112c: a 1 px divider between strips (and before Main), as the refs' mixers draw them.
-  for (int t = 1; footMixer && t <= nCols + nRet; ++t) {
-    if (hiddenCol(t)) continue;
-    // A track's left edge, a return's (shifted) left edge, or Main's; plus the last track's right edge
-    // when the returns stand apart from it.
-    const float ex = t == nCols + nRet ? mainX : t >= nCols ? retColumn(t - nCols).x0 : column(t);
-    const pixelgrid::Span lx = pixelgrid::line(ex - 3, dpp);  // one crisp device column
-    if (t >= nCols || (ex - 3 > visX0 && ex - 3 < trackClipX1)) dl->AddRectFilled(ImVec2(lx.x0, my0 + 2), ImVec2(lx.x1, my0 + mh - 2), P.line);
-    if (t == nCols && nRet > 0 && column(nCols) - 3 < trackClipX1) {
-      const pixelgrid::Span lt = pixelgrid::line(column(nCols) - 3, dpp);
-      dl->AddRectFilled(ImVec2(lt.x0, my0 + 2), ImVec2(lt.x1, my0 + mh - 2), P.line);
-    }
+  // c080-pads-dock: the Pads window's overlay (the controller ring box, its dev targets), from the grid's geometry.
+  if (extras && extras->overlay) {
+    GridView v;
+    v.dl = dl;
+    v.nScenes = nScenes;
+    v.rows = rows;
+    for (int t = 0; t < nCols; ++t)
+      if (!hiddenCol(t)) v.cols.push_back(t);
+    v.slot = [&](int t, int k) {
+      const livegrid::Cell q = livegrid::slot(o.x, o.y, vc(t), k, dpp);
+      return GridRect{ImVec2(q.x0, q.y0), ImVec2(q.x1, q.y1)};
+    };
+    v.scene = [&](int k) {
+      const pixelgrid::Span rs = livegrid::row(o.y, k, dpp);
+      return GridRect{ImVec2(mainX, rs.x0), ImVec2(mainX + pixelgrid::whole(kMainW - 8, dpp), rs.x1)};
+    };
+    v.stop = [&](int t) {
+      const pixelgrid::Span cs = livegrid::column(o.x, vc(t), dpp);
+      return GridRect{ImVec2(cs.x0, stopSpan.x0), ImVec2(cs.x1, stopSpan.x1)};
+    };
+    v.launchW = G.launchW;
+    v.clip0 = ImVec2(visX0, slotsY0);
+    v.clip1 = ImVec2(std::max(visX0, gridClipX1), std::max(slotsY0, slotsY1));
+    v.hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+    extras->overlay(v);
   }
-  if (!s.mixer.empty()) strip(-1, &s.mixer[0], mainX, kMainW - 8, true);
-  // Checkpoint 58 (N57-03): what the strips leave out for lack of height says so, in the free column.
-  if (footMixer) {
-    const bool sendsHidden = anySends(s) && !srow.sendsRow, ioHidden = liveio::shown(a) && mh < kStripIoMinH;
-    const float nx0 = std::max(freeX0, visX0) + 8, nx1 = std::min(freeX1, trackClipX1) - 8;
-    if ((sendsHidden || ioHidden) && nx1 - nx0 >= 60.0f) {
-      const char* note = sendsHidden && ioHidden ? i18n::tr("Sends and In/Out hidden: the window is too short")
-                         : sendsHidden           ? i18n::tr("Sends hidden: the window is too short")
-                                                 : i18n::tr("In/Out hidden: the window is too short");
-      const float ww = nx1 - nx0;
-      const ImVec2 sz = a.fontRegular->CalcTextSizeA(theme::kFontLabel, 1e9f, ww, note);
-      dl->AddText(a.fontRegular, theme::kFontLabel, ImVec2(std::round(nx0 + std::max(0.0f, (ww - sz.x) * 0.5f)), std::round(my0 + 8)), P.textFaint, note,
-                  nullptr, ww);
+  // c080-pads-polish: the "+N" marks drawn over the headers (their hit areas came first, above).
+  for (const MoreChip& c : moreChip) {
+    if (c.n <= 0) continue;
+    const float ch = c.b.y - c.a.y;
+    dl->AddRectFilled(c.a, c.b, theme::withAlpha(c.hov ? P.surface600 : P.surface900, c.hov ? 0.95f : 0.82f), ch * 0.5f);
+    const ImU32 ink = c.hov ? P.text : P.textDim;
+    char num[12];
+    std::snprintf(num, sizeof num, "%d", c.n);
+    const float tw = ImGui::CalcTextSize(num).x, cy = std::round((c.a.y + c.b.y) * 0.5f);
+    const float ty = std::round(cy - ImGui::GetTextLineHeight() * 0.5f);
+    if (c.right) {
+      dl->AddText(ImVec2(c.a.x + 7, ty), ink, num);
+      ui::drawIcon(dl, ui::Icon::Chevron, ImVec2(std::round(c.a.x + 7 + tw + 7), cy), 8, ink);
+    } else {
+      ui::drawIcon(dl, ui::Icon::ChevronLeft, ImVec2(std::round(c.a.x + 9), cy), 8, ink);
+      dl->AddText(ImVec2(c.a.x + 16, ty), ink, num);
     }
+    if (gPadsMoreAsk)
+      std::printf("livegrid more %s %d %.0f %.0f\n", c.right ? "right" : "left", c.n, static_cast<double>((c.a.x + c.b.x) * 0.5f), static_cast<double>(cy));
+  }
+  if (gPadsMoreAsk) {  // c080-pads-dock (dev): the scene column's right edge and the grid area's
+    std::printf("livegrid main x0 %.0f x1 %.0f area x1 %.0f col %.0f mainw %.0f\n", static_cast<double>(mainX),
+                static_cast<double>(mainX + pixelgrid::whole(kMainW - 8, dpp)), static_cast<double>(ImGui::GetCurrentWindow()->InnerRect.Max.x),
+                static_cast<double>(colW), static_cast<double>(kMainW));
+    std::fflush(stdout);
+    gPadsMoreAsk = false;
   }
   // C44-12: the grid's keys, on the selected slot while the grid has the keyboard: the arrows move
   // the selection, Enter launches its clip (an empty slot: stops the track), Delete, copy, cut, paste
@@ -7696,8 +8181,16 @@ void drawClipGrid(App& a) {
   ImGui::SetCursorScreenPos(o);
   // C44-19: as wide as the tracks, a free column and the pinned returns and Main.
   // N45-04: as tall as the window plus the scene rows that do not fit (they scroll under the titles).
-  ImGui::Dummy(ImVec2(column(nCols) + colW - o.x + (mainX + kMainW + kPad - 4 - pinX0), av.y - 2 + static_cast<float>(std::max(0, rows - rowsFit)) * kSlotH));
+  // c080-clips-c: the free column counts at least 112 px (a drop target), not a whole tile column, so a set
+  // whose tracks just fit beside the pinned part does not get a scroll bar for a few pixels.
+  // c080-pads-dock: the Pads grid has no drop column (its scroll ends on a column's edge).
+  const float freeMin = extras && extras->wholeColumns ? 0.0f : std::min(colW, 112.0f);
+  ImGui::Dummy(ImVec2(column(nCols) + freeMin - o.x + (mainX + kMainW + kPad - 8 - pinX0), av.y - 2 + static_cast<float>(std::max(0, rows - rowsFit)) * kSlotH));
   ImGui::EndChild();
+  if (extras) {  // (the Pads window: no detail spot here to show a chosen track or clip in; Clips' view would later)
+    gDetailWant = 0;
+    gDetailFocus = false;
+  }
 }
 
 void drawMixerBand(App& a) {
@@ -7716,15 +8209,19 @@ void drawMixerBand(App& a) {
   const int nCols = gridColumns(s);
   const ColMap cm = colMap(s, nCols);  // checkpoint 51: as the grid's columns
   auto vc = [&](int t) { return t < nCols ? cm.col[static_cast<size_t>(t)] : cm.n + (t - nCols); };
-  using livegrid::kPad, livegrid::kGap;
-  constexpr float kMainW = 140, colW = livegrid::kColW;
+  livegrid::tileSizeRef() = tileSizeSetting(a);  // (as the grid's columns)
+  const livegrid::Metrics& G = livegrid::metrics();
+  using livegrid::kPad;
+  const float kGap = G.gap, kMainW = G.mainW, colW = G.colW;
   const float fs = theme::kFontCaption + 1;
   // The titles, then the strips: the clip grid's columns, returns beside Main at the right (357).
   const float y0 = livegrid::titleY(o.y, dpp), yT1 = livegrid::titleBottom(o.y, dpp), titleH = yT1 - y0;
   auto column = [&](int t) { return livegrid::column(o.x, vc(t), dpp); };
   // C44-19: Main and the returns pinned at the right edge, the tracks scrolling under them (as the grid).
   const float visX0 = o.x + ImGui::GetScrollX();
-  const float mainX = livegrid::snap(visX0 + av.x - kPad - kMainW + 4, dpp);
+  const std::vector<size_t> rets = shownReturns(s);
+  const int nFit = returnsShown(a) ? std::min<int>(static_cast<int>(rets.size()), 26) : 0;
+  const float mainX = livegrid::sceneX(visX0, av.x, dpp);  // c080-clips-c: as the grid's scene column
   const float my0 = underGrid ? livegrid::snap(o.y + kPad, dpp) : livegrid::snap(yT1 + kGap + 2, dpp);
   const float mh = std::max(100.0f, o.y + av.y - kPad - my0);
   const StripRow srow{my0, mh, anySends(s) && mh >= 131.0f + sendsHeight(s)};
@@ -7753,8 +8250,6 @@ void drawMixerBand(App& a) {
     if (mx) ui::Hint("Click to select this mixer track");
   };
   // The returns, right-aligned against Main (as the clip grid, round 36).
-  const std::vector<size_t> rets = shownReturns(s);
-  const int nFit = returnsShown(a) ? std::min<int>(static_cast<int>(rets.size()), 26) : 0;
   const float retShift = nFit > 0 ? livegrid::snap(mainX - column(nCols + nFit).x0, dpp) : 0.0f;
   const float pinX0 = nFit > 0 ? livegrid::column(o.x + retShift, cm.n, dpp).x0 : mainX;
   const float trackClipX1 = pinX0 - kGap;
@@ -7801,7 +8296,7 @@ void drawMixerBand(App& a) {
     sessionStrip(a, dl, srow, -1, &s.mixer[0], mainX, kMainW - 8, true);
   }
   ImGui::SetCursorScreenPos(o);
-  ImGui::Dummy(ImVec2(column(nCols).x0 + kGap - o.x + (mainX + kMainW + kPad - 4 - pinX0), std::max(av.y - 2, my0 + mh - o.y)));
+  ImGui::Dummy(ImVec2(column(nCols).x0 + kGap - o.x + (mainX + kMainW + kPad - 8 - pinX0), std::max(av.y - 2, my0 + mh - o.y)));
   ImGui::EndChild();
 }
 

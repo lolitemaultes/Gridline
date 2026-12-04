@@ -52,6 +52,10 @@ const char* blurb(Preset p) {
   }
 }
 
+bool isBeta(Preset p) { return p == Preset::Live || p == Preset::Logic; }
+const char* betaTag() { return i18n::N_("Beta"); }
+const char* betaHint() { return i18n::N_("Still being finished. Try it and tell us what you find."); }
+
 #ifdef GRIDLINE_DEV_LAYOUTS
 namespace {
 bool gDevRun = false;  // --layout-dev this run
@@ -84,7 +88,9 @@ std::string iniFileName(Preset p) { return p == Preset::Studio ? std::string("la
 std::string versionKey(Preset p) { return p == Preset::Studio ? std::string("ui.layoutVersion") : std::string("ui.layoutVersion.") + id(p); }
 
 // K-112c (round 45): Clips 2, its new default (one detail band) replaces saved layouts once.
-int defaultVersion(Preset p) { return p == Preset::Studio ? workspace::kLayoutVersion : p == Preset::Live ? 2 : 1; }
+// c080-clips-c: Clips 3, the Stage tiles redesign (the browser a drawer, the 330 px band): saved Clips region
+// states move to it once, as round 45's did.
+int defaultVersion(Preset p) { return p == Preset::Studio ? workspace::kLayoutVersion : p == Preset::Live ? 3 : 1; }
 
 std::string bindingsKey(Preset p) { return p == Preset::Studio ? std::string("keys.bindings") : std::string("keys.bindings.") + id(p); }
 

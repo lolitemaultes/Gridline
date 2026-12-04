@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -132,6 +133,17 @@ struct Case {
   uint64_t seed = 1;
   double jogSens = -1;   // >= 0: the deck's jog sensitivity (the hand still sends the ticks of the default)
 };
+
+// A hash of every jog wheel run's output, bit for bit (the c080 mouse change leaves the wheel as it
+// was: the same hash before and after it, on the same machine and build).
+uint64_t gWheelHash = 1469598103934665603ULL;
+void hashAudio(uint64_t& h, const std::vector<float>& x) {
+  for (float f : x) {
+    uint32_t b = 0;
+    std::memcpy(&b, &f, sizeof b);
+    for (int k = 0; k < 4; ++k) h = (h ^ ((b >> (8 * k)) & 0xFF)) * 1099511628211ULL;
+  }
+}
 
 struct Run {
   std::vector<double> rec;   // record travel (frames) after each control step, from the hand's start
@@ -315,6 +327,7 @@ Run perform(const std::string& ramp, const Case& c) {
   }
   pl::hub::setTapped(false);
   pl::hub::setClock(nullptr);
+  if (c.kind == Kind::Jog) hashAudio(gWheelHash, L), hashAudio(gWheelHash, R);
 
   // ---- the record's place per step (from the ramp), the hand's at the same time
   const double start = 0.5 * kRampFrames;
@@ -472,13 +485,14 @@ std::vector<WheelSetup> wheelSetups() {
 }
 
 // A steady hand plays a steady speed: no wobble, no stutter, no turns, close behind the hand.
-// Every case must play the hand's speed and never turn. The smoothness limits hold for the
-// input Platter follows cleanly today: a 60 or 120 Hz screen at normal speed or faster, a
-// controller that reports every millisecond at normal speed or faster. The other cases (a slow
-// hand that crosses a pixel or a tick only every few frames, a 240 Hz or idle-paced screen, a
-// controller that bunches its reports) are measured and listed as "not yet" with their numbers;
-// they are what a follower with more look-ahead would improve, at the cost of the quick
-// response test_platter_scratch requires.
+// Every case must play the hand's speed and never turn. The mouse (c080: a position loop) never
+// stutters on any screen or at any speed, with no more than a slow wander in its speed; the
+// tight limits hold for a 60 or 120 Hz screen at normal speed or faster (a slow hand's single
+// pixels and a 240 Hz or idle-paced screen's uneven frames wander more, and trail further
+// behind: "not yet" for the distance). The jog wheel's limits hold for a controller that reports
+// every millisecond at normal speed or faster; the other cases (a slow hand that crosses a tick
+// only every few reports, a controller that bunches its reports) are measured and listed as
+// "not yet" with their numbers.
 int gNotYet = 0;
 void limit(bool enforced, bool ok, const std::string& what) {
   if (enforced) {
@@ -507,10 +521,13 @@ void testSteady() {
       const double frame = 1000.0 / ms.fr.hz;  // ms
       expect(std::fabs(s.mean - speed) < 0.03 * speed, (w + ": plays the hand's speed").c_str());
       expect(s.flips == 0, (w + ": never turns on a steady hand").c_str());
-      limit(clean, s.stalls == 0, w + ": never stutters to a stop");
-      limit(clean, s.block < 0.05, w + ": speed steady within 5% over each 5.8 ms");
-      limit(clean, s.maxJump < 0.06, w + ": no step changes the rate by 6% or more");
-      limit(clean, s.maxErrMs < 2.5 * frame + 35, w + ": the record stays within 2.5 frames and 35 ms of the hand");
+      expect(s.stalls == 0, (w + ": never stutters to a stop").c_str());
+      expect(s.block < (clean ? 0.10 : 0.20), (w + (clean ? ": speed steady within 10% over each 5.8 ms" : ": speed within 20% over each 5.8 ms")).c_str());
+      expect(s.maxJump < (clean ? 0.08 : 0.16), (w + (clean ? ": no step changes the rate by 8% or more" : ": no step changes the rate by 16% or more")).c_str());
+      // (c080 round 2: the mouse runs the studied scratch position loop, about 100 ms behind a
+      // steady hand, as the reference is; it was within 2.5 frames + 35 ms with the old follower,
+      // which bought that with a jerky speed in the app)
+      limit(clean, s.maxErrMs < 130, w + ": the record stays within 130 ms of the hand");
     }
     for (const WheelSetup& ws : wheelSetups()) {
       Case c;
@@ -531,7 +548,10 @@ void testSteady() {
       expect(s.stalls == 0, (w + ": never stutters to a stop").c_str());
       limit(clean, s.block < 0.04, w + ": speed steady within 4% over each 5.8 ms");
       limit(clean, s.maxJump < 0.05, w + ": no step changes the rate by 5% or more");
-      limit(clean, s.maxErrMs < 40, w + ": the record stays within 40 ms of the hand");
+      // (c080: 65 ms; at one record turn per wheel turn a 128-tick wheel sends a tick only every
+      // 14 ms at 1x, the record follows a tick later, and the jog speed's 2 x 8 ms smoothing adds
+      // about 15 ms; the studied loop lags 55 to 70 ms)
+      limit(clean, s.maxErrMs < 65, w + ": the record stays within 65 ms of the hand");
     }
   }
   std::printf("# steady: %d limits not yet met (listed above as \"not yet\")\n", gNotYet);
@@ -548,13 +568,15 @@ void testHold() {
     c.moveSec = 1.1;
     const Run r = perform(gRamp, c);
     const auto stop = static_cast<size_t>(r.lead + 0.5 * kSr / kRead);
-    const auto held = static_cast<size_t>(r.lead + 0.75 * kSr / kRead);
+    // (c080 round 2: the studied loop brings the record to rest over about 300 ms after the hand
+    // stops, the last of it below 0.05x and silent; from 400 ms on it is still)
+    const auto held = static_cast<size_t>(r.lead + 0.9 * kSr / kRead);
     const auto end = static_cast<size_t>(r.releaseStep);
     const int fl = flipsIn(r, stop, end, 0.5);
     const double drift = std::fabs(r.rec[end - 1] - r.rec[held]);  // frames
     const double off = std::fabs(r.rec[end - 1] - r.hand[end - 1]);
     const double pixel = kSr * pl::kSecondsPerRev / (2 * kPi * c.fr.radiusPx);  // one pixel of the hand's travel (frames)
-    std::printf("# hold %-24s flips %d  moved %.2f frames after 250 ms  off the hand %.2f px\n", c.name.c_str(), fl, drift, off / pixel);
+    std::printf("# hold %-24s flips %d  moved %.2f frames after 400 ms  off the hand %.2f px\n", c.name.c_str(), fl, drift, off / pixel);
     writeCsv("hold_" + c.name, r);
     expect(fl == 0, (c.name + " hold: the record stops without running back").c_str());
     expect(drift < 1.0, (c.name + " hold: a still hand holds the record still").c_str());
@@ -644,7 +666,9 @@ void testRelease() {
     std::printf("# release %-21s up to speed in %.1f ms  largest step %.3fx  peak %.3fx\n", c.name.c_str(), ms90, maxJump, peak);
     writeCsv("release_" + c.name, r);
     expect(reach < r.rate.size(), (c.name + " release: back to speed").c_str());
-    expect(ms90 > 25 && ms90 < 200, (c.name + " release: back to speed on a ramp (not at once, not slowly)").c_str());
+    // (c080 round 2: a mouse goes back to the motor over one 23 ms control period, as the studied
+    // loop hands back; a wheel over its own ramp)
+    expect(ms90 > (c.kind == Kind::Mouse ? 15 : 25) && ms90 < 200, (c.name + " release: back to speed on a ramp (not at once, not slowly)").c_str());
     expect(maxJump < 0.06, (c.name + " release: no jump in speed").c_str());
     expect(peak < 1.02, (c.name + " release: no overshoot").c_str());
   }
@@ -682,7 +706,9 @@ void testEncodings() {
     const double ticks = std::floor(0.3 * kTurnsPerSecAt1x * c.wh.ticksPerRev / pl::kJogSensDefault + 1e-9);
     const double want = ticks * sens * kSr * pl::kSecondsPerRev / c.wh.ticksPerRev;
     std::printf("# jog sensitivity %.2f: the record went %.1f frames for %.0f ticks (%.1f wanted)\n", sens, r.rec.back(), ticks, want);
-    expect(std::fabs(r.rec.back() - want) < 1.0, "jog sensitivity: the record travels ticks x sensitivity");
+    // (c080-mixxx-jog: Mixxx's scratch filter integrates the wheel's speed: the record ends within
+    // the filter's own position error of the ticks, a few frames)
+    expect(std::fabs(r.rec.back() - want) < 1e-3 * want, "jog sensitivity: the record travels ticks x sensitivity");
   }
 }
 
@@ -744,5 +770,6 @@ int main() {
   testRelease();
   testEncodings();
   testRimNudge();
+  std::printf("# wheel output hash %016llx\n", static_cast<unsigned long long>(gWheelHash));
   return finish();
 }

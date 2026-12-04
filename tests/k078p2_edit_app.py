@@ -7,15 +7,19 @@
 #            one undo step that takes the copy away; Cmd+Alt+drag copies too (Alt is the snap bypass, as
 #            before); a plain drag still moves the note; Cmd+drag on an empty spot still selects with a box.
 #            Studio's Select tool is unchanged: Ctrl+drag (Cmd on macOS) on a note draws a box, no copy.
-#   menus    the track header menu's "Copy to a new pattern" (picked by its label) in Clips and in Smooth
+#   menus    the track header menu's "Copy to a new pattern" ("Copy to a new clip" in Clips; picked by its label) in Clips and in Smooth
 #            (either Drag mode) puts a new pattern's clip on the track, one undo step, and the original
 #            clip stays where it was (user 2026-11-21): in Smooth the new clip lies on the original, in
 #            Clips a clip of the clip grid gets the slot under it; Smooth's Track menu in the menu
 #            bar has "Duplicate without notes" and "Copy to a new pattern", which do the same.
-#   chips    Clips' clip band (the clip's own view) on a clip of the clip grid: the Launch and Follow action
-#            cards come first after the head card and the sample display; the Follow action card turns the
-#            follow action on, the Launch card sets Legato, in the band (nothing pops over the clip grid);
-#            each one undo step, saved with the clip.
+#            c080-clips-c: and from Clips' clip grid (the track's header in the grid, right-click): the grid's
+#            clip is copied (never an arrangement clip of the track), the new clip lands in the slot under
+#            it in the clip grid, the arrangement keeps its clips, one undo step that takes both back.
+#   chips    Clips' clip band (the clip's own view) on a clip of the clip grid: the Launch card (c080-clips-c:
+#            the follow action under the launch settings, one card) comes first after the head card and the
+#            sample display; its Follow action switch turns the follow action on, its Legato sets Legato, in
+#            the band (nothing pops over the clip grid); each one undo step, saved with the clip. At
+#            1440 x 900 the band never scrolls sideways: every card lies inside the band's width.
 #   python3 k078p2_edit_app.py <gridline-app> <demo song> <test song> <sound.wav> <out dir> <pointer|menus|chips>
 import json
 import os
@@ -278,7 +282,7 @@ def check_pointer():
     # Smooth: the demo song's "Motif Opening" region (its piano roll in the lower pane, Smooth's Pointer)
     a = App("smooth", "logic", DEMO)
     try:
-        a.dclick(850, 447)
+        a.dclick(850, 491)  # c080: 44 px rows
         a.send("pianotool select")
         a.frames(4)
         hint_shown = False
@@ -361,7 +365,7 @@ def check_menus():
             a.send("up 1")
             a.frames(6)
             a.shot("menu_%s_track" % tag)
-            a.item("Copy to a new pattern", settle=12)
+            a.item("Copy to a new clip" if layout == "live" else "Copy to a new pattern", settle=12)  # clips-audit (F4): Clips' words
             u1 = a.undo_pos()
             j = a.save(os.path.join(a.work, "after.gridline.json"))
             pats, clips, newp = song_counts(j, ids0)
@@ -405,13 +409,84 @@ def check_menus():
                      (len([c for c in j["playlist"] if c.get("track") == 2]), j["tracks"][2].get("mode"), a.undo_pos() - u0), (0, 2, 1))
         finally:
             a.quit()
+    check_menus_grid()
+
+
+def grid_slots(a):
+    """The clip grid's slots as drawn: {(track, scene): clip id} and the titles {track: (x, y)}."""
+    n = len(a.text())
+    a.send("livegrid")
+    a.frames(6)
+    tail = a.text()[n:]
+    titles = {int(m.group(1)): (float(m.group(2)), float(m.group(3))) for m in re.finditer(r'livegrid title (\d+) "[^"]*" ([-0-9.]+) ([-0-9.]+)', tail)}
+    slots = {(int(m.group(1)), int(m.group(2))): int(m.group(5)) for m in
+             re.finditer(r"  slot (\d+) (\d+) x ([-0-9.]+) y ([-0-9.]+) clip (\d+)", tail)}
+    return titles, slots
+
+
+def check_menus_grid():
+    """c080-clips-c: Copy to a new clip from the clip grid's track header (the grid's clip, the slot under it)."""
+    src = json.load(open(TEST_SONG))
+    src["tracks"][1]["mode"] = 2
+    src["tracks"][1]["channel"] = 25
+    area, shift = 2 * 4 * BAR, 8 * 4 * BAR
+    for c in src["playlist"]:
+        c["start"] += shift  # the old song is the arrangement, after the clip grid's area
+    bass = min((c for c in src["playlist"] if c.get("track") == 1), key=lambda c: c["start"])
+    grid = dict(bass, id=95, start=0)
+    src["playlist"].insert(0, grid)
+    src["live"] = {"areaEnd": area}
+    src["nextId"] = max(src.get("nextId", 0), 200)
+    song = os.path.join(OUT, "menus_grid_song.gridline.json")
+    with open(song, "w") as f:
+        json.dump(src, f)
+    ids0 = [p["id"] for p in src["patterns"]]
+    arr0 = sorted(c["id"] for c in src["playlist"] if c.get("track") == 1 and c["start"] >= shift)
+    a = App("menus_clips_grid", "live", song)
+    try:
+        titles, slots = grid_slots(a)
+        want("clip grid: the grid clip in the Bass track's first slot", slots.get((1, 0)), 95)
+        hx, hy = titles[1]
+        u0 = a.undo_pos()
+        a.move(hx, hy, 3)  # the header's name row
+        a.send("down 1")
+        a.frames(2)
+        a.send("up 1")
+        a.frames(6)
+        a.shot("menu_clips_grid_track")
+        a.item("Copy to a new clip", settle=14)
+        u1 = a.undo_pos()
+        j = a.save(os.path.join(a.work, "after.gridline.json"))
+        newp = set(p["id"] for p in j["patterns"]) - set(ids0)
+        want("clips grid: Copy to a new clip adds one clip (pattern)", len(newp), 1)
+        end = (j.get("live") or {}).get("areaEnd", 0)
+        new = [c for c in j["playlist"] if c.get("pattern") in newp]
+        want("clips grid: one clip of it, on the Bass track, in the clip grid", [(c.get("track"), c["start"] < end) for c in new], [(1, True)])
+        kept = [c for c in j["playlist"] if c["id"] == 95]
+        want("clips grid: the grid clip stays in its slot", [(c["start"], c.get("track")) for c in kept], [(0, 1)])
+        arr = sorted(c["id"] for c in j["playlist"] if c.get("track") == 1 and c["start"] >= end and c.get("pattern") not in newp)
+        want("clips grid: the arrangement's Bass clips unchanged (none copied from there)", arr, arr0)
+        if new:
+            _, slots2 = grid_slots(a)
+            where = [k for k, v in slots2.items() if v == new[0]["id"]]
+            want("clips grid: the new clip in the slot under the grid clip", where, [(1, 1)])
+        want("clips grid: one undo step", u1 - u0, 1)
+        a.send("undo")
+        a.frames(8)
+        j = a.save(os.path.join(a.work, "undone.gridline.json"))
+        want("clips grid: undo takes the clip and its pattern back",
+             (len(j["patterns"]), any(c["id"] == 95 for c in j["playlist"]), len(j["playlist"])), (len(src["patterns"]), True, len(src["playlist"])))
+    finally:
+        a.quit()
 
 
 # ---------------------------------------------------------------- Launch and Follow action cards
 
-def cards(a):
+def cards(a, rects=False):
     t = a.ask("clipeditor geom", r"clipeditor audible frame")
-    return [m.group(1) for m in re.finditer(r'clipeditor card "([^"]+)" ([-0-9.]+) ([-0-9.]+) ([-0-9.]+) ([-0-9.]+)', t)]
+    found = [(m.group(1), float(m.group(2)), float(m.group(3)), float(m.group(4)), float(m.group(5))) for m in
+             re.finditer(r'clipeditor card "([^"]+)" ([-0-9.]+) ([-0-9.]+) ([-0-9.]+) ([-0-9.]+)', t)]
+    return found if rects else [f[0] for f in found]
 
 
 def check_chips():
@@ -433,7 +508,16 @@ def check_chips():
         a.send("clipeditor tab 0")  # the clip's cards in view
         a.frames(6)
         ids = cards(a)
-        want("Clips band: the head card, the sample display, then the Launch and Follow action cards", ids[:4], ["head", "wave", "launch", "follow"])
+        want("Clips band: the head card, the sample display, then the Launch card (with the follow action), then the Clip card",
+             ids[:4], ["head", "wave", "launch", "clip"])
+        # c080-clips-c (clips-audit P10): no sideways scroll at 1440 x 900: every card inside the band's width.
+        rects = cards(a, True)
+        x0 = min(r[1] for r in rects)
+        wide = [r[0] for r in rects if r[3] > x0 + 1440 - 16 + 0.5]
+        want("Clips band at 1440 x 900: no card past the band's right edge (no sideways scroll)", wide, [])
+        first = [r for r in rects if abs(r[2] - rects[0][2]) < 0.5]
+        right = max(r[3] for r in first)
+        want("Clips band: its first row ends at the band's right side (no empty strip)", right > x0 + 1440 - 16 - 40, True)
         a.shot("chips_band")
         # Follow action: its switch, in its card in the band
         u0 = a.undo_pos()

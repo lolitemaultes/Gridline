@@ -80,6 +80,7 @@ void curveEq(std::vector<PluginInfo>& v) {
   curve(sweep, 0, [](double f) { return shelfLo(f, 500, -18) + shelfHi(f, 2500, -18) + bell(f, 1200, 0.7, 4); });
   p.presets = {{"Flat", {}}, {"Smile", smile}, {"Tone pad", morphTone}, {"Air (linear)", air}, {"Radio to full", sweep}};
   p.editorWidth = 860;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark)
   v.push_back(p);
 }
 
@@ -153,6 +154,7 @@ void morphEq(std::vector<PluginInfo>& v) {
   vowels.push_back({BqSmooth, 0.4f});
   p.presets = {{"Flat", {}}, {"Smile", smile}, {"Dark to bright", sweep}, {"Wide bands", wide}, {"Telephone", phone}, {"Vowel morph", vowels}};
   p.editorWidth = 860;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark)
   v.push_back(p);
 }
 
@@ -179,6 +181,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
                  {"Warm lows", {{FfType, 4.f}, {FfFreq, 140.f}, {FfGain, 5.f}, {FfQK, 0.5f}}},
                  {"Air lift", {{FfType, 6.f}, {FfFreq, 9000.f}, {FfGain, 4.f}, {FfQK, 0.5f}}}};
     p.editorWidth = 580;
+    p.ownTitleBand = true;  // the editor draws the title band (wordmark)
     v.push_back(p);
   }
   {
@@ -193,6 +196,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
     p.presets = {{"Open", {}}, {"Muffled", {{QlCutK, 0.55f}, {QlResK, 0.1f}}}, {"Squelch", {{QlCutK, 0.45f}, {QlResK, 0.85f}}},
                  {"Underwater", {{QlCutK, 0.3f}, {QlResK, 0.35f}}}};
     p.editorWidth = 580;
+    p.ownTitleBand = true;  // the editor draws the title band (wordmark)
     v.push_back(p);
   }
   {
@@ -205,6 +209,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
     p.presets = {{"Gentle", {}}, {"Sub weight", {{BbFreq, 50.f}, {BbAmount, 0.5f}}}, {"Punch", {{BbFreq, 110.f}, {BbAmount, 0.35f}}},
                  {"Boom", {{BbFreq, 70.f}, {BbAmount, 0.8f}}}};
     p.editorWidth = 580;
+    p.ownTitleBand = true;  // the editor draws the title band (wordmark)
     // K-2: new instances start at the reference plugin's defaults.
     setReferenceDefaults(p, {{BbFreq, 60}, {BbAmount, 0.75}});
     v.push_back(p);
@@ -248,7 +253,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
     p.params[ScEngine] = ch("Display engine", {"Legacy", "Reference"}, 1);
     p.presets = {{"Overview", {}}, {"Waveform", {{ScMode, SvOsc}, {ScWindow, 0.02f}}}, {"Spectrum", {{ScMode, SvSpectrum}, {ScFreqCurve, 1.f}}},
                  {"Sonogram", {{ScMode, SvSonogram}}}, {"Stereo field", {{ScMode, SvVector}}}, {"Loudness", {{ScMode, SvMeters}, {ScMeterType, SmtLoudness}}}};
-    p.editorWidth = 860;
+    p.editorWidth = 960;  // c080: the Tabs and inspector editor (utility_view_ui.cpp)
     v.push_back(p);
   }
   {
@@ -262,7 +267,8 @@ void appendInfos(std::vector<PluginInfo>& v) {
     p.params[SgStereo] = tog("Stereo", 0);
     p.params[SgSpeed] = ch("Speed", {"Slow", "Normal", "Fast"}, 1);
     p.presets = {{"Bars", {}}, {"Lines", {{SgMode, 1.f}}}, {"Sonogram", {{SgMode, 2.f}}}, {"Stereo bars", {{SgStereo, 1.f}}}};
-    p.editorWidth = 680;
+    p.editorWidth = 720;
+    p.ownTitleBand = true;  // the editor draws the title band (name and icon)
     v.push_back(p);
   }
   {
@@ -275,6 +281,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
     p.params[LmTruePeak] = tog("True peak", 1);
     p.presets = {{"Default", {}}, {"Wide scale", {{LmRange, 1.f}}}, {"Peak only", {{LmMode, 0.f}, {LmHold, 3.f}}}, {"Slow RMS", {{LmMode, 1.f}, {LmDecay, 8.f}}}};
     p.editorWidth = 580;
+    p.ownTitleBand = true;  // the editor draws the title band (name and icon)
     v.push_back(p);
   }
   {
@@ -284,6 +291,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
     p.params[CkSource] = ch("Source", {"Song position", "Since play"}, 0);
     p.presets = {{"Bars and time", {}}, {"Bars only", {{CkDisplay, 1.f}}}, {"Elapsed time", {{CkDisplay, 2.f}, {CkSource, 1.f}}}, {"Samples", {{CkDisplay, 3.f}}}};
     p.editorWidth = 580;
+    p.ownTitleBand = true;  // the editor draws the title band (name and icon)
     v.push_back(p);
   }
   {
@@ -302,6 +310,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
     p.params[MuFade] = lg("Fade", "s", 0.0005, 0.25, 0.005);
     p.presets = {{"Open", {}}, {"Muted", {{MuMute, 1.f}}}, {"Left only off", {{MuMute, 1.f}, {MuSide, 1.f}}}, {"Slow fade", {{MuFade, 0.2f}}}};
     p.editorWidth = 580;
+    p.ownTitleBand = true;
     v.push_back(p);
   }
   {
@@ -326,7 +335,8 @@ void appendInfos(std::vector<PluginInfo>& v) {
                  {"Flip right", {{SmRR, -1.f}}},
                  {"Wider", {{SmLL, 1.2619f}, {SmRL, -0.6309f}, {SmLR, -0.6309f}, {SmRR, 1.2619f}}},
                  {"Offset right", {{SmDelayK, 0.35f}, {SmDephaseK, 0.4f}}}};
-    p.editorWidth = 580;
+    p.editorWidth = 600;
+    p.ownTitleBand = true;
     v.push_back(p);
   }
 }

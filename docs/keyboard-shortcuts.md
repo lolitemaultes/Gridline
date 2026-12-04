@@ -42,3 +42,20 @@ still be pressed. On US QWERTY, QWERTZ, AZERTY and Colemak nothing changes. If a
 no key on your layout, its name says **(no key)**: give it another key in Settings > Shortcuts.
 
 Typing in a text field is never affected.
+
+## A few keys worth knowing
+
+- **Switch the main view**: in Clips, **Tab** switches between the clip grid and the arrangement,
+  as the view button beside Draw and Typing does. In the other sets the same command (the playlist
+  or the Pads in front) is on Ctrl+Alt+Shift+Tab; Smooth's control bar has the same view button.
+- **K** in the chord lane (click the lane first) types a chord at the selected chord or at the song
+  position, as a double-click on the lane does. See [chord-lane.md](chord-lane.md).
+- **Typing the tempo**: double-click the tempo, or right-click it and choose **Type a value...**, in
+  every layout. Decimals are kept, and the change is one undo step.
+
+## Trackpad gestures
+
+On macOS and Windows a trackpad pinches to zoom around the pointer, pans with two fingers in both
+directions at once, and smart-zooms with a two-finger double-tap, in the playlist, the piano roll,
+the automation editor and Loupe. **Trackpad gestures** under **Settings > Interface** turns them off
+(they are on at first).

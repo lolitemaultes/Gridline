@@ -648,7 +648,7 @@ int harness(const std::string& dir, const std::string& only) {
     std::string file = name;
     for (char& ch : file)
       if (!std::isalnum(static_cast<unsigned char>(ch))) ch = '_';
-    char idx[8];
+    char idx[24];  // any size_t fits
     std::snprintf(idx, sizeof idx, "%02zu_", p);
     file = idx + file;
     for (int k = 0; k < SkCount; ++k) {

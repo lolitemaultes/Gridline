@@ -8,13 +8,20 @@
 // Deliberate ones are listed per file in tests/theme_colour_allowlist.tsv with the most allowed
 // and the reason (brand assets, the palette itself, plugin faceplates, opt-in control styles).
 // The test fails when a file not on the list has one, or a listed file has more than its count.
-//   gridline_tests_k177_colour_audit <source root> <allowlist.tsv>
+//
+// K-457: and no plugin editor fills a surface (a filled rectangle / circle / polygon, a bevel, a
+// background, a display) with a literal DARK colour (luma < 0.3) that skips the Light mapping
+// (skin::lhex, skin::light::role / pick / surface, a themed skin's role, or a lightFaces() branch):
+// in Light such a fill is a dark slab on a light face. Deliberate ones (true content, such as the
+// picture of a black record) are listed in the optional third file as path:RRGGBB<TAB>reason.
+//   gridline_tests_k177_colour_audit <source root> <allowlist.tsv> [k457_dark_allowlist.tsv]
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -148,5 +155,71 @@ int main(int argc, char** argv) {
   for (const auto& [rel, a] : allow)
     if (!found.count(rel)) std::printf("note: %s has none left: drop it from the allowlist\n", rel.c_str());
   std::printf("%d light neutral literals in %zu allowlisted files\n", total, found.size());
+
+  // K-457: dark literal fills in plugin editor code that skip the Light mapping.
+  std::map<std::string, std::string> darkAllow;
+  if (argc > 3) {
+    std::ifstream in(argv[3]);
+    expect(static_cast<bool>(in), "K-457 dark allowlist readable");
+    std::string line;
+    while (std::getline(in, line)) {
+      if (line.empty() || line[0] == '#') continue;
+      const size_t tab = line.find('\t');
+      expect(tab != std::string::npos && tab + 1 < line.size(), ("K-457 dark allowlist gives a reason: " + line).c_str());
+      darkAllow[line.substr(0, tab)] = tab == std::string::npos ? "" : line.substr(tab + 1);
+    }
+  }
+  const std::regex fillCall(R"((Add(RectFilled|RectFilledMultiColor|CircleFilled|ConvexPolyFilled|QuadFilled|TriangleFilled)|bevel|background|lcd|insetField|well|panel|field|gradient)\()");
+  const std::regex mapped(R"(light::|lhex\(|lightFaces|pick\(|\.dark \?)");  // .dark ? : a Dark-only branch
+  const std::regex darkLit(R"((skin::|sk::|iskin::|theme::)(hex|col|rgb)\(0x([0-9A-Fa-f]{6}))");
+  auto editorFile = [](const std::string& rel) {
+    const std::string name = fs::path(rel).filename().string();
+    if (rel.rfind("src/app/", 0) == 0) return name.rfind("PluginEditors", 0) == 0 || name.rfind("PluginSkin", 0) == 0 || name.rfind("InstrumentSkin", 0) == 0;
+    if (rel.rfind("src/packs/", 0) != 0 || rel.find("/plasma/") != std::string::npos) return false;  // Plasma has its own Light design (K-216)
+    return name.find("_ui") != std::string::npos || name.find("_widgets") != std::string::npos || name.find("_skin") != std::string::npos ||
+           fs::path(rel).extension() == ".h";
+  };
+  expect(std::regex_search("dl->AddRectFilled(a, b, skin::hex(0x1B1F21), 3);", fillCall) &&
+             !std::regex_search("dl->AddRectFilled(a, b, skin::hex(0x1B1F21), 3);", mapped),
+         "K-457 matcher: an unmapped dark fill");
+  expect(std::regex_search("dl->AddRectFilled(a, b, skin::lhex(0x1B1F21), 3);", mapped), "K-457 matcher: lhex is mapped");
+  int darkFound = 0, darkFiles = 0;
+  std::set<std::string> darkUsed;
+  for (const char* dir : {"src/app", "src/packs"}) {
+    for (const auto& e : fs::recursive_directory_iterator(root / dir)) {
+      if (!e.is_regular_file()) continue;
+      const std::string rel = fs::relative(e.path(), root).generic_string();
+      const std::string ext = e.path().extension().string();
+      if ((ext != ".cpp" && ext != ".h") || !editorFile(rel)) continue;
+      ++darkFiles;
+      std::ifstream in(e.path());
+      std::string line;
+      int lineNo = 0;
+      while (std::getline(in, line)) {
+        ++lineNo;
+        const size_t cm = line.find("//");
+        const std::string code = cm == std::string::npos ? line : line.substr(0, cm);
+        if (!std::regex_search(code, fillCall) || std::regex_search(code, mapped)) continue;
+        for (std::sregex_iterator it(code.begin(), code.end(), darkLit), end; it != end; ++it) {
+          const unsigned v = static_cast<unsigned>(std::stoul((*it)[3].str(), nullptr, 16));
+          const float l = (0.299f * static_cast<float>(v >> 16) + 0.587f * static_cast<float>((v >> 8) & 255) + 0.114f * static_cast<float>(v & 255)) / 255.0f;
+          if (l >= 0.3f) continue;
+          const std::string key = rel + ":" + (*it)[3].str();
+          if (darkAllow.count(key)) {
+            darkUsed.insert(key);
+            continue;
+          }
+          ++darkFound;
+          expect(false, ("K-457 dark literal fill skips the Light mapping (use skin::lhex / light::role / a themed role): " + rel + ":" +
+                         std::to_string(lineNo) + " " + (*it)[0].str())
+                            .c_str());
+        }
+      }
+    }
+  }
+  expect(darkFiles > 60, "K-457: scanned the plugin editor sources");
+  for (const auto& [k, why] : darkAllow)
+    if (!darkUsed.count(k)) std::printf("note: K-457 dark allowlist entry %s is no longer used: drop it\n", k.c_str());
+  std::printf("K-457: %d unmapped dark literal fills in %d editor files\n", darkFound, darkFiles);
   return finish();
 }

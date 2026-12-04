@@ -1,5 +1,6 @@
 Copy value
 Paste value
+Copy note reference
 Set to >
 --------------------------------
 Create automation clip
@@ -16,6 +17,7 @@ Multilink to controllers
 ==== tree ====
 Copy value
 Paste value
+Copy note reference
 Set to >
 Set to > Minimum
 Set to > Centre

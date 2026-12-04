@@ -29,7 +29,7 @@ inline void sliderCap(App& a, const PluginTarget& t, const iskin::Skin& k, int p
 inline void toggleCap(App& a, const PluginTarget& t, const iskin::Skin& k, int p, float x, float y, float w, float h, const char* cap) {
   const ImU32 lit = k.c.led, off = k.c.ledOff, edge = k.c.panelLine;
   iskin::switchBtn(a, t, k, p, x, y, w, h, [=](ImDrawList* dl, ImVec2 p0, ImVec2 p1, bool on) {
-    dl->AddRectFilled(p0, p1, iskin::rgb(0x2A2A2A), 3);
+    dl->AddRectFilled(p0, p1, skin::light::role(iskin::rgb(0x2A2A2A)), 3);
     dl->AddRect(p0, p1, edge, 3);
     const float r = std::min(p1.x - p0.x, p1.y - p0.y) * 0.18f;
     dl->AddCircleFilled(ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f), r, on ? lit : off);
@@ -40,7 +40,7 @@ inline void toggleCap(App& a, const PluginTarget& t, const iskin::Skin& k, int p
 inline void shapeBtn(App& a, const PluginTarget& t, const iskin::Skin& k, int p, float x, float y, const char* cap) {
   const ImU32 lit = k.c.fill, dim = k.c.textDim;
   iskin::switchBtn(a, t, k, p, x, y, 31, 31, [=](ImDrawList* dl, ImVec2 p0, ImVec2 p1, bool pulse) {
-    dl->AddRectFilled(p0, p1, iskin::rgb(0x2A2A2A), 3);
+    dl->AddRectFilled(p0, p1, skin::light::role(iskin::rgb(0x2A2A2A)), 3);
     const float w = p1.x - p0.x, h = p1.y - p0.y;
     const ImVec2 a0(p0.x + w * 0.2f, p0.y + h * 0.7f);
     const float x1 = p0.x + w * 0.5f, x2 = p0.x + w * 0.8f, top = p0.y + h * 0.3f, bot = p0.y + h * 0.7f;
@@ -74,12 +74,12 @@ inline void digiCap(App& a, const PluginTarget& t, const iskin::Skin& k, int p, 
 }
 // Section panel with its title in the top-left corner.
 inline void panel(const iskin::Skin& k, float x, float y, float w, float h, const char* title) {
-  iskin::bevel(k, x, y, w, h, iskin::lerp(k.c.bgBottom, iskin::rgb(0x000000), 0.25f), k.c.panelLine, 4);
+  iskin::bevel(k, x, y, w, h, skin::lightFaces() ? k.c.panel : iskin::lerp(k.c.bgBottom, iskin::rgb(0x000000), 0.25f), k.c.panelLine, 4);  // K-457: a card on light faces
   if (title && *title) iskin::text(k, x + 6, y + 1, w - 12, 12, title, 8, k.c.textDim, 0, false, true);
 }
 // Trance-gate / sequencer step: lit box bound to a toggle param.
 inline void stepBox(App& a, const PluginTarget& t, const iskin::Skin& k, int p, float x, float y, float w, float h) {
-  const ImU32 lit = k.c.fill, off = iskin::rgb(0x343634), edge = k.c.panelLine;
+  const ImU32 lit = k.c.fill, off = skin::light::role(iskin::rgb(0x343634)), edge = k.c.panelLine;
   iskin::switchBtn(a, t, k, p, x, y, w, h, [=](ImDrawList* dl, ImVec2 p0, ImVec2 p1, bool on) {
     dl->AddRectFilled(p0, p1, on ? lit : off, 2);
     dl->AddRect(p0, p1, edge, 2);

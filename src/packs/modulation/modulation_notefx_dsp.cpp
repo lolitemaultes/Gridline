@@ -9,6 +9,7 @@
 #include "../../engine/NoteFx.h"
 #include "modulation.h"
 #include "modulation_dsp.h"
+#include "notescript_engine.h"
 
 namespace gl::packs::modulation {
 
@@ -743,58 +744,6 @@ class ColourRouter final : public NoteFx {
   IdMap map_;
 };
 
-// --------------------------------------------------------------- Note Script
-struct NoteScriptAux final : AuxData {
-  NoteScriptProgram prog;
-};
-enum ScriptVar { SvPitch, SvVel, SvColor, SvA, SvB, SvC, SvBeat, SvT, SvN, SvCount };
-
-class NoteScriptFx final : public NoteFx {
- public:
-  void process(const PluginState& s, const NoteFxAux& aux, const NoteFxContext& ctx, const NoteBuffer& in,
-               NoteBuffer& out) override {
-    const auto* sa = dynamic_cast<const NoteScriptAux*>(aux.custom.get());
-    bool enabled = prm(s, NsEnable, 1) >= 0.5f;
-    for (int i = 0; i < in.count; ++i) {
-      NoteMsg m = in.ev[i];
-      if (m.kind == NoteMsg::On && enabled && sa) {
-        double v[SvCount] = {m.pitch, m.velocity, static_cast<double>(m.color), prm(s, NsA, 0.5f), prm(s, NsB, 0.5f),
-                             prm(s, NsC, 0.5f), ctx.tickAt(m.offset) / std::max(1, ctx.ppq),
-                             static_cast<double>(clock_ + m.offset - ctx.from) / ctx.sampleRate, static_cast<double>(count_)};
-        ++count_;
-        const NoteScriptProgram& p = sa->prog;
-        if (!p.play.empty() && p.play.eval(v, &rng_) < 0.5) {
-          dropped_[dropN_++ % kDrop] = m.id;
-          continue;
-        }
-        if (!p.pitch.empty()) m.pitch = static_cast<float>(std::clamp(p.pitch.eval(v, &rng_), 0.0, 127.0)), m.detune = 0;
-        if (!p.velocity.empty()) m.velocity = static_cast<float>(std::clamp(p.velocity.eval(v, &rng_), 0.0, 1.0));
-      } else if (m.kind == NoteMsg::Off) {
-        bool drop = false;
-        for (int k = 0; k < kDrop; ++k)
-          if (dropped_[k] == m.id && m.id != 0) {
-            dropped_[k] = 0;
-            drop = true;
-          }
-        if (drop) continue;
-      }
-      out.push(m);
-    }
-    clock_ += ctx.len;
-  }
-  void reset() override {
-    count_ = 0;
-    std::memset(dropped_, 0, sizeof dropped_);
-  }
-
- private:
-  static constexpr int kDrop = 128;
-  uint32_t dropped_[kDrop] = {};
-  int dropN_ = 0;
-  int64_t clock_ = 0;
-  uint64_t count_ = 0;
-  uint32_t rng_ = 0xC0FFEEu;
-};
 
 }  // namespace
 
@@ -835,36 +784,15 @@ const std::vector<std::string>& noteScriptVars() {
   return v;
 }
 
+// Today's scripts compile to the three formulas as before; anything else is a Note Script 2 program
+// (notescript_dsp.cpp), whose first error is reported here.
 void compileNoteScript(const std::string& body, NoteScriptProgram& out) {
   out = NoteScriptProgram{};
-  std::string text = body.empty() ? defaultNoteScript() : body;
-  size_t p = 0;
-  int line = 0;
-  while (p < text.size()) {
-    size_t e = text.find('\n', p);
-    std::string ln = text.substr(p, e == std::string::npos ? std::string::npos : e - p);
-    p = e == std::string::npos ? text.size() : e + 1;
-    ++line;
-    size_t eq = ln.find('=');
-    if (ln.find_first_not_of(" \t\r") == std::string::npos || ln[ln.find_first_not_of(" \t\r")] == '#') continue;
-    if (eq == std::string::npos) {
-      if (out.error.empty()) out.error = "line " + std::to_string(line) + ": expected name = formula";
-      continue;
-    }
-    std::string name = ln.substr(0, eq);
-    name.erase(0, name.find_first_not_of(" \t"));
-    name.erase(name.find_last_not_of(" \t") + 1);
-    std::string formula = ln.substr(eq + 1);
-    Expr* target = name == "pitch" ? &out.pitch : name == "velocity" || name == "vel" ? &out.velocity
-                                                 : name == "play" ? &out.play : nullptr;
-    if (!target) {
-      if (out.error.empty()) out.error = "line " + std::to_string(line) + ": unknown output '" + name + "'";
-      continue;
-    }
-    std::string err;
-    if (!target->compile(formula, noteScriptVars(), &err) && out.error.empty())
-      out.error = "line " + std::to_string(line) + ": " + err;
-  }
+  ns::Program p;
+  ns::compile(body, p);
+  out.error = p.error;
+  out.v2 = !p.legacy;
+  if (p.legacy) out.pitch = p.pitch, out.velocity = p.velocity, out.play = p.play;
 }
 
 }  // namespace gl::packs::modulation
@@ -888,7 +816,7 @@ void prepareNoteFxAux(const PluginState& state, NoteFxAux& aux) {
   using namespace packs::modulation;
   if (state.type == "gl.notescript") {
     auto a = std::make_shared<NoteScriptAux>();
-    compileNoteScript(noteFxBody(state.data), a->prog);
+    ns::compile(noteFxBody(state.data), a->prog);
     aux.custom = a;
   }
 }

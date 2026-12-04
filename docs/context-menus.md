@@ -11,6 +11,26 @@ only the one of **Make an instrument track for it** / **Drop its instrument trac
 mixer's **Make an audio track for it** / **Drop its audio track link**) that applies. Commands that
 apply but cannot run right now, such as **Paste** with an empty clipboard, stay greyed.
 
+## Clip menus
+
+A clip's menu in the playlist (right-click, or the arrow on its name) lists the same parts in the
+same order for every kind of clip: the clip's name, how to open it, its switches (mute, loop,
+reverse), its settings and tools in submenus, render, the Stage, then **Delete** last. It shows no
+value fields or parameter names in the list; an automation clip names what it drives in the hint of
+**Edit automation...**.
+
+## Menus found everywhere
+
+- **Rename...** is on a pattern's right-click menu wherever a pattern is listed: the top bar's
+  pattern picker and its list, the Browser's current project, the playlist header and the Tracker's
+  pattern bank.
+- **Send to chat...** is on the right-click menu of clips, patterns, channels, mixer tracks,
+  plugins, knobs, notes and markers while you work in a shared project (see
+  [collaboration.md](collaboration.md#chat)).
+- **Type a value...** is on the tempo's right-click menu, as on every knob's.
+- **Show in Finder** (macOS), **Show in Explorer** (Windows) or **Show in Files** (Linux and the BSDs)
+  is on the menu of every folder and file in the browser.
+
 ## Where things are
 
 | Menu | Submenu | What it holds |
@@ -29,7 +49,9 @@ apply but cannot run right now, such as **Paste** with an empty clipboard, stay 
 | Playlist track | **Properties** | Random colour, icon, name after its first clip, size, reset name, colour and icon |
 | | **Group** | Hold the next tracks, group with the track above, colour, collapse, fold, ungroup |
 | | **Clips** | Send the current pattern's clips here, merge, mute or unmute all clips |
-| Audio clip | **Audio** | Follow the project tempo, fit to tempo, normalize, make unique as sample, pitch a semitone up or down |
+| Audio clip | **Gain, pan, pitch and fades** | The clip's gain, pan, pitch and fade lengths (also in the Audio clip window) |
+| | **Audio** | Follow the project tempo, fit to tempo, normalize, make unique as sample, pitch a semitone up or down |
+| Pattern clip | **Split and merge** | The pattern clip's split and merge commands |
 | Tools (menu bar) | **Composing** | Piano roll selection, the last piano roll script, the note clipboard as a MIDI file, project scripts |
 | | **Macros** | Route every channel to its own track, select unused channels, lock or unlock every track, prepare the live area, audio clip channels, declicking |
 | | **Freeze and hibernate** | Unfreeze all, hibernate unused plugins, wake all |

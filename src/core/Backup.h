@@ -36,17 +36,29 @@ class BackupManager {
 
   // Folder for backups of `projectPath` ("" = unsaved project).
   std::string folderFor(const std::string& projectPath) const;
-  // True when a timed backup is due at `nowSec` (Unix seconds).
+  // True when a timed backup is due at `nowSec` (Unix seconds). After failed writes the next try
+  // waits longer each time (retryDelaySeconds), until one succeeds.
   bool due(int64_t nowSec) const;
-  // Writes "<stem> (backup YYYY-MM-DD HH-MM-SS).gridline" and prunes the
+  // Writes "<stem> (backup YYYY-MM-DD HH-MM-SS #<key>).gridline" (K-472 V0: <key> names the project's
+  // full path, so same-named projects in different folders never share backups) and prunes the
   // oldest backups of the same project beyond maxCount. Returns the file path, "" on failure.
   std::string write(const Song& song, const std::string& projectPath, int64_t nowSec, std::string* err = nullptr);
-  // Existing backups of `projectPath`, oldest first.
+  // Existing backups of `projectPath`, oldest first: its own, and those written before backups had
+  // a key ("<stem> (backup YYYY-MM-DD HH-MM-SS).gridline"; kept and listed, never pruned).
   std::vector<std::string> list(const std::string& projectPath) const;
+  // The key in the backup names of `projectPath` (8 hex digits; "" for an unsaved project).
+  static std::string keyOf(const std::string& projectPath);
+  // K-472 V0: failed writes in a row (0 after a success). The app tells the person on the first only.
+  int failures() const { return failures_; }
+  // Seconds to wait before the next try after `failures` failed writes in a row: 5 s, 30 s, 2 min,
+  // then 10 min.
+  static int64_t retryDelaySeconds(int failures);
 
  private:
   BackupPolicy policy_;
   int64_t lastBackup_ = -1;
+  int64_t lastFailure_ = -1;
+  int failures_ = 0;
 };
 
 }  // namespace gl

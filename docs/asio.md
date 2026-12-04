@@ -5,6 +5,18 @@ fallback). Audio interfaces that come with an ASIO driver can also be used throu
 for lower latency and for every input and output of the interface. ASIO is optional: the system
 audio stays available and stays the default.
 
+## Windows system audio: exclusive mode
+
+Without an ASIO driver, the system audio can still give a shorter delay. In **Settings > Audio**,
+tick **Exclusive mode (low latency)** (the **WASAPI mode** row, off by default): Gridline then has
+the audio device to itself, and other programs cannot play through it while Gridline runs. When
+the device cannot be used that way (it is busy or does not support it), Gridline goes back to
+shared mode by itself and Settings > Audio says why.
+
+With the system audio, on every platform, **Settings > Audio** shows the audio system in use
+(**Active backend**, with its sample format) and the **Output latency** in milliseconds and
+samples, with the round trip when the system reports it.
+
 ## Choosing ASIO
 
 1. Install the ASIO driver from your interface's maker (Gridline lists the drivers registered

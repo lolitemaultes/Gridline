@@ -43,6 +43,11 @@ void follow(App& a, ObjectId channel);
 // K-391: Convert to Tracker Sampler... for a Sampler with a file (the instrument list's menu): its
 // confirm, then the new Tracker Sampler's Sample editor. One undo step.
 void askConvert(App& a, ObjectId channel);
+// K-467: the Sample editor's Effects box (K-436) asked for from the Tracker Sampler's plugin window in
+// Studio, Smooth and Clips: it works on `channel`'s selected sample (one undo step). The window draws
+// the box each frame with pluginWindowBoxes (nothing while it is closed or belongs to another channel).
+void openEffectsFor(App& a, ObjectId channel);
+void pluginWindowBoxes(App& a, ObjectId channel);
 // The screen asked for again while it shows: closed; otherwise opened (the current instrument).
 void toggle(App& a, Editor e, bool keys = false);
 // Closed (Exit, Esc, Cmd/Ctrl+W, the lit button, Ctrl+Alt+X): the keys go back to the pattern.

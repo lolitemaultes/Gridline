@@ -163,7 +163,7 @@ PluginInfo additive() {
       {"Sub bass", {{AdSpectrumA, SpSquare}, {AdPartials, 24.f}, {AdFltCutoff, 700.f}, {AdFEnvAmt, 2.5f}, {AdFEnvDec, 0.2f}, {AdFEnvSus, 0.f}, {AdSub, 0.6f}, {AdVoices, 1.f}, {AdGlide, 0.06f}, {AdFltKey, 0.8f}}},
       {"Masked lead", oddMask},
   };
-  p.editorWidth = 1040;
+  p.editorWidth = 1020;
   return p;
 }
 
@@ -201,7 +201,8 @@ PluginInfo imageSynth() {
       {"Cloud", {{ImPattern, 7.f}, {ImGrainy, 1.f}, {ImUseBlue, 1.f}, {ImPixel, 0.08f}, {ImAttack, 0.5f}, {ImRelease, 1.5f}}},
       {"Canvas", {{ImSource, static_cast<float>(SrcCanvas)}, {ImLoop, 1.f}, {ImPixel, 0.06f}}},
   };
-  p.editorWidth = 900;
+  p.editorWidth = 840;
+  p.ownTitleBand = true;  // the editor draws the title band (name and icon)
   return p;
 }
 
@@ -260,7 +261,7 @@ PluginInfo stringModel() {
       {"Breath string", {{StExciter, ExBreath}, {StAttack, 0.3f}, {StRelease, 1.f}, {StBody, 3.f}, {StDecay, 2.f}, {StExcHard, 0.4f}, {St2Ratio, 2.f}, fx(FxReverb, 0.4f), fx(FxChorus, 0.3f)}},
       {"Clean electric", {{StExciter, ExPick}, {StBody, 0.f}, {StPickup, 0.12f}, {StCab, 1.f}, {StDrive, 0.1f}, {StDamp, 0.2f}, {StDecay, 6.f}, fx(FxChorus, 0.45f), fx(FxDelay, 0.2f)}},
   };
-  p.editorWidth = 1000;
+  p.editorWidth = 1020;
   return p;
 }
 
@@ -415,7 +416,8 @@ PluginInfo drumModel() {
   };
   p.presets.back().values.push_back({DmLofi, 0.55f});
   p.presets.back().values.push_back({DmHigh, -4.f});
-  p.editorWidth = 1060;
+  p.editorWidth = 1000;
+  p.ownTitleBand = true;
   return p;
 }
 

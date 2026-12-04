@@ -16,6 +16,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "../src/core/HeldFeatures.h"
 #include "../src/core/PluginInfo.h"
 #include "../src/core/flp/Flp.h"
 #include "../src/engine/ParamAudit.h"
@@ -154,6 +155,7 @@ const char* volatile phase = "start";
 }
 
 int main() {
+  gl::held::offerScribeForDevelopment();  // Scribe is held for 0.8.0: this test checks its engine and editor
   std::setvbuf(stdout, nullptr, _IONBF, 0);  // keep every line if a platform crashes the run
   for (int sig : {SIGSEGV, SIGILL, SIGFPE, SIGABRT
 #ifdef SIGBUS

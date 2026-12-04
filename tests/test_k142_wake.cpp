@@ -250,7 +250,9 @@ void testOsc() {
   sender.stop();
   std::printf("# OSC message to the turn that took it: worst %.2f ms over 20\n", worst * 1000);
   expect(queued.load() >= 20, "OSC: the network thread calls its hook for each message queued");
-  expect(all && worst < 0.1, "OSC: a message wakes the sleeping loop, which takes it in its next turn (each within 100 ms)");
+  // (as the racing pokes: well under the 2 s timed wake, which `timed` below rules out by count; a
+  // loaded virtual machine holds a woken thread for a few hundred ms now and then: NetBSD 362 ms)
+  expect(all && worst < 0.5, "OSC: a message wakes the sleeping loop, which takes it in its next turn (each within 500 ms)");
   expect(loop.timed.load() == 0, "OSC: no turn waited for the timed wake");
 }
 

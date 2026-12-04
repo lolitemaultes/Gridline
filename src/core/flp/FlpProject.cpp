@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include "../Types.h"
 #include "Flp.h"
+#include "FlpFx2.h"
 
 namespace gl::flp {
 
@@ -133,7 +134,11 @@ void importProject(Context& c) {
   else s.autoCrossfades = true;
   if (s.info.title.empty()) s.info.title = "Imported project";
   if (s.info.comments.empty())  // older projects: comments only as RTF (198)
-    if (const Event* e = find(c.sec.project, 198)) s.info.comments = rtfToText(e->text());
+    if (const Event* e = find(c.sec.project, 198)) {
+      // c080: formatted comments keep their bold, italic, strike and highlight as note text
+      const std::string rich = fx2::rtfToNoteText(e->text());
+      s.info.comments = rich != fx2::rtfToText(e->text()) ? rich : rtfToText(e->text());
+    }
 }
 
 }  // namespace gl::flp

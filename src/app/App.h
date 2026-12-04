@@ -275,7 +275,7 @@ class App {
 
   // ---- windows ----
   bool showBrowser = true, showRack = true, showPiano = true, showPlaylist = true, showMixer = true;
-  bool showSettings = false, showInfo = false, showHistory = false, showAbout = false, showExport = false;
+  bool showSettings = false, showInfo = false, showHistory = false, showHistoryTimeline = false, showAbout = false, showExport = false;
   bool showShortcuts = false;
   bool showPluginManager = false;  // Options > Plugin manager
   bool showImportReport = false;
@@ -440,6 +440,15 @@ class App {
   int audioInputOutFrames = 0;   // K-430: output buffer frames when input opened
   double audioInputOpenedAt = 0; // K-430: app.now when capture device opened (zero-frame stall warning)
   bool audioInputLiveDevice = false;  // K-430: real SDL capture device (not synth/loopback/test)
+  // c080-hype-bugs: false while the audio runs on a device without a real-time deadline (SDL's dummy or
+  // disk driver, the video clock): its blocks' timing says nothing about Gridline's load, so the CPU
+  // readouts show a dash instead of a number.
+  bool audioClockRealtime = true;
+  // The load every CPU readout shows: negative = no reading (no real-time device, or no whole window of
+  // blocks measured yet), drawn as a dash. A real device's reading is shown as measured, overloads too.
+  float cpuLoadShown() const { return audioClockRealtime ? engine.cpuLoad() : -1.0f; }
+  // "23" (no sign) or "--" for a reading of cpuLoadShown().
+  static std::string cpuNumber(float load) { return load < 0.0f ? std::string("--") : std::to_string(CpuMeter::displayPercent(load)); }
   int audioOutputPairs = 0;      // K-101 follow-up: extra output pairs of the system audio device (channels 3-4, ...)
   int audioInputLatency = 0;     // samples: capture buffer + jitter buffer + output buffer
   std::string audioInputStatus;
@@ -472,7 +481,7 @@ class App {
   ControllerLink remoteEdit;
   int remoteEditIndex = -1;
   void openRemoteDialog(ParamId target);
-  void openRemoteDialog(RemoteAction action);
+  void openRemoteDialog(RemoteAction action, uint32_t arg = 0);  // K-100: arg: a Pads ring slot action's place
   void openRemoteDialogForLink(int index);
   // Multilink: move controls in Gridline, then hardware controls in the same
   // order; each hardware control links to the next touched control.
@@ -500,7 +509,7 @@ class App {
   TypingKeyboard typing;
   // Starts playback (with the count-in when recording).
   void startPlayback();
-  void runAction(RemoteAction action, bool fromMmc = false);
+  void runAction(RemoteAction action, bool fromMmc = false, uint32_t arg = 0);  // K-100: arg (ControllerLink::index)
   // Notes played by any source (MIDI, typing keyboard): recording and step record. `stamp`: when the
   // key was played (MidiManager::clockNow seconds; < 0: now).
   void playedNoteOn(ObjectId channel, int pitch, int velocity, double stamp = -1);
@@ -567,6 +576,7 @@ class App {
   ImFont* fontLarge = nullptr;
   ImFont* fontMono = nullptr;
   ImFont* fontMonoBold = nullptr;
+  ImFont* fontItalic = nullptr;  // c080: Inter Italic (Notes page); null when the file is missing
 
   // ---- actions ----
   void newProject();
@@ -683,6 +693,9 @@ class App {
   void saveNewVersion();
   // Replaces the song with the newest automatic backup of this project (undoable).
   bool revertToLastBackup();
+  // K-472 V0: a backup right before an edit that replaces much of the project (restoring a backup or
+  // a checkpoint, newly scanned plugins replacing the song), when the backup level asks for it.
+  void backupBeforeRiskyEdit();
   // Templates: "" = empty project, "starter" = default kit, "demo" = demo song,
   // otherwise a template file path. The result is an unsaved project.
   void newFromTemplate(const std::string& which);
@@ -738,6 +751,7 @@ class App {
   void rememberSketch(const std::string& path);  // J-141: the open song's sketch for the launcher
   double trimSamplesAt_ = -1;     // drop the replaced project's samples from the cache at this time (J-30)
   int64_t lastBackupCheck_ = 0;
+  int64_t lastRiskyBackup_ = 0;  // K-472 V0: backupBeforeRiskyEdit's last write (Unix seconds)
   SamplePtr preview_;
   std::string pendingPreview_;
   double lastCcTime_ = -1;

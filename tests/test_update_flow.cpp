@@ -533,6 +533,17 @@ int main() {
   // ---- a system package with a stand-in password prompt
   {
     for (const char* mode : {"nopkexec", "cancel", "locked", "deps", "ok"}) {  // no Gridline button: the system prompt comes at once
+      // "nopkexec" needs a system without pkexec: Gridline also looks in the system folders
+      // (/usr/bin, /usr/sbin, ...), which the test cannot take off PATH (Fedora's image has polkit).
+      if (std::string(mode) == "nopkexec") {
+        std::string realPkexec;
+        for (const char* d : {"/usr/bin/", "/bin/", "/usr/sbin/", "/sbin/", "/usr/local/bin/"})
+          if (realPkexec.empty() && ::access((std::string(d) + "pkexec").c_str(), X_OK) == 0) realPkexec = std::string(d) + "pkexec";
+        if (!realPkexec.empty()) {
+          std::printf("# nopkexec: skipped, this system has %s (the case needs a system without it)\n", realPkexec.c_str());
+          continue;
+        }
+      }
       Rig g(std::string("deb-") + mode);
       g.version = "0.9.0";
       g.env.install.kind = InstallKind::Deb;

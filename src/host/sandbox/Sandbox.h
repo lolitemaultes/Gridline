@@ -23,7 +23,7 @@ namespace gl::host {
 namespace shm {
 
 inline constexpr uint32_t kShmMagic = 0x474C5342u;  // "GLSB"
-inline constexpr uint32_t kShmVersion = 3u;         // 3: K-323 bitness-independent fixed-width ABI
+inline constexpr uint32_t kShmVersion = 4u;         // 3: K-323 bitness-independent fixed-width ABI; 4: editorInUse
 inline constexpr int32_t kBlock = 1024;             // AudioEngine::kMaxBlock
 inline constexpr int32_t kOutBuses = 16;            // main + 15 extra outputs
 inline constexpr int32_t kMaxParams = 2048;
@@ -145,7 +145,7 @@ struct alignas(8) ShmBlock {
   float out[kOutBuses][2][kBlock];
   int32_t outCh[kOutBuses];
   int32_t nMidiOut;
-  uint32_t padTail;
+  std::atomic<uint32_t> editorInUse;  // 0.7.9 E3: SandboxInUse (was padding; same offset and size)
   ShmMidiOut midiOut[kMaxMidiOut];
 };
 static_assert(std::atomic<uint32_t>::is_always_lock_free, "lock-free 32-bit atomics are required in shared memory");
@@ -166,7 +166,7 @@ static_assert(offsetof(ShmBlock, sc) == 106616, "ShmBlock::sc offset");
 static_assert(offsetof(ShmBlock, out) == 114808, "ShmBlock::out offset");
 static_assert(offsetof(ShmBlock, outCh) == 245880, "ShmBlock::outCh offset");
 static_assert(offsetof(ShmBlock, nMidiOut) == 245944, "ShmBlock::nMidiOut offset");
-static_assert(offsetof(ShmBlock, padTail) == 245948, "ShmBlock::padTail offset");
+static_assert(offsetof(ShmBlock, editorInUse) == 245948, "ShmBlock::editorInUse offset");
 static_assert(offsetof(ShmBlock, midiOut) == 245952, "ShmBlock::midiOut offset");
 static_assert(sizeof(ShmBlock) == 250048, "ShmBlock exact ABI size");
 
@@ -290,6 +290,14 @@ std::string bridge32UnavailableError(const std::string& bridgePath,
 
 // `name` titles the editor window the sandbox process opens. K-437: `blockNetwork` keeps the process
 // off the internet (NetBlock.h); a process that cannot be does not load the plugin (*err says why).
+
+// 0.7.9 E3: lock-free shared-memory in-use state for a sandboxed plugin's native editor window.
+enum SandboxInUse : uint32_t {
+  kSandboxInUseUnknown = 0,  // unsupported or editor closed
+  kSandboxInUseIdle = 1,     // open, neither focused/key nor under mouse pointer (host may rest)
+  kSandboxInUseActive = 2,   // focused/key or mouse pointer over window (zero-delay wake)
+};
+
 std::unique_ptr<Backend> createSandboxBackend(const std::string& exe, const std::string& format, const std::string& entry,
                                               const std::string& uid, std::string* err, const std::string& name = {},
                                               bool blockNetwork = false);
@@ -308,6 +316,10 @@ void sandboxResizeWindow(int w, int h);
 bool sandboxWindowOpen();  // false after the user closed it
 void sandboxCloseWindow();
 void sandboxPumpEvents();  // non-blocking
+// 0.7.9 E3: binds the child window's focus / mouse-enter state directly to the shared-memory
+// atomic flag so the host reads idle vs active lock-free with zero wake delay.
+void sandboxSetInUseFlag(std::atomic<uint32_t>* flag);
+bool sandboxWindowInUse();
 // Waits up to `seconds` for `fd` to become readable, handling window events,
 // timers and redraws meanwhile (macOS: inside the run loop); true when readable.
 bool sandboxWaitEvents(int fd, double seconds);

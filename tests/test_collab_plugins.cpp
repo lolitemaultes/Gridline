@@ -355,6 +355,46 @@ void testBigState() {
          "the project file holds the state itself");
 }
 
+// K-91: ARA documents (Song::ara) travel with the project: a small archive inside the edit, a big one
+// as a .glstate file; computers without the plug-in keep and pass on the archive untouched.
+const AraDoc* araOf(const Peer& p) { return p.doc.song().ara.empty() ? nullptr : &p.doc.song().ara[0]; }
+
+void testAraArchives() {
+  Group t(true, false);  // C reaches A only through B
+  AraDoc d;
+  d.type = kGhost + "ara";  // installed nowhere
+  d.name = "Pitch Editor";
+  d.links = {{1234, "gl-mod-0001"}};
+  d.archive = "ara1:" + randomB64(600, 11);
+  t.a.doc.editSong("edit in ARA plug-in", [&](Song& x) { x.ara = {d}; });
+  t.sync();
+  expect(araOf(t.b) && *araOf(t.b) == d && araOf(t.c) && *araOf(t.c) == d, "ARA: the document and a small archive reach everyone");
+  // A big archive: a file reference in the shared document, the archive itself on every computer.
+  const std::string big = "ara1:" + randomB64(3u << 20, 12);
+  t.a.s->fileBudget = 256 * 1024;
+  t.b.s->fileBudget = 256 * 1024;
+  t.a.doc.editSong("ARA edits", [&](Song& x) { x.ara[0].archive = big; });
+  bool pendingThere = false;
+  for (int k = 0; k < 4000 && !(araOf(t.c) && araOf(t.c)->archive == big); ++k) {
+    run(t.net, t.all(), t.clock, 0.01);
+    if (const AraDoc* bd = araOf(t.b); bd && isPendingPluginData(bd->archive)) pendingThere = true;
+  }
+  t.sync();
+  const std::string shared = jsonCompact(t.a.s->replica().materialize({"song", "ara"}));
+  expect(shared.find(kPendingStatePrefix) != std::string::npos && shared.size() < 4096, "ARA: a big archive travels as a file reference");
+  expect(pendingThere, "ARA: it is announced before it has arrived (the session waits for it)");
+  expect(araOf(t.b) && araOf(t.b)->archive == big, "ARA: it arrives intact");
+  expect(araOf(t.c) && araOf(t.c)->archive == big, "ARA: the computer in the middle passes it on");
+  // A collaborator without the plug-in edits something else: the archive stays as it was everywhere.
+  t.b.doc.editSong("tempo", [&](Song& x) { x.tempo = 101; });
+  t.sync();
+  expect(araOf(t.a) && araOf(t.a)->archive == big && t.a.doc.song().tempo == 101, "ARA: other edits leave the archive untouched");
+  t.b.s->saveNow();
+  std::string text;
+  readFileText(t.b.s->projectFile(), text);
+  expect(text.find(big.substr(5, 64)) != std::string::npos, "ARA: the project file holds the archive itself");
+}
+
 // ---------------------------------------------------------------- what a collaborator can't do
 
 bool isPluginFile(const std::filesystem::path& p) {
@@ -563,6 +603,7 @@ int main() {
   testConflictRule();
   testMissingPlugin();
   testBigState();
+  testAraArchives();  // K-91
   testSafety();
   testNetBlockStaysLocal();
   return finish();

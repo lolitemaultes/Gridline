@@ -93,6 +93,9 @@ sound.
   simply stands still while it rests). Gridline's own effects also rest during playback once exact
   silence has gone through them for a while. Effects that take notes, play sound of their own,
   sends, returns and effects with a side input keep running.
+- **The whole engine.** When nothing sounds at all (no note, tail, preview, input or meter still
+  falling), the audio engine itself rests and does almost no work per block, so an idle Gridline
+  uses very little processor time. It wakes on the very sample the next sound starts.
 - **Processing threads.** While a project is idle or light, the audio thread does all its work on
   its own and the other processing threads sleep, using nothing; they join in again as soon as
   the work grows.

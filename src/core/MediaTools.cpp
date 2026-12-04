@@ -1,16 +1,19 @@
 // Gridline - J-192: yt-dlp and ffmpeg for Import from URL (see MediaTools.h).
 #include "MediaTools.h"
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <thread>
 #include "Platform.h"
 #include "UrlImport.h"
 #include "Zip.h"
 #include "SafeFs.h"
+#include "ThreadName.h"
 #if defined(__APPLE__)
 #include <sys/xattr.h>
 #endif
@@ -54,15 +57,38 @@ const update::Asset* assetNamed(const update::Release& r, const std::string& nam
   return nullptr;
 }
 
-// Downloads `a` into `dest`.part, checks it against `sums`, and leaves it there (true) or removes it.
+// Downloads `a` into `part`, checks its size (at most `maxBytes`, and the size the release lists)
+// and its SHA-256 (`want`), and leaves it there (true) or removes it.
 bool fetchChecked(const Net& net, const update::Asset& a, const std::string& want, const fs::path& part, const Progress& progress,
-                  const std::atomic<bool>* cancel, std::string& err) {
+                  const std::atomic<bool>* cancel, int64_t maxBytes, std::string& err) {
   std::error_code ec;
   fs::remove(part, ec);
+  if (a.size > maxBytes) {
+    err = a.name + " is larger than expected (" + std::to_string(a.size / (1024 * 1024)) + " MB) and was not downloaded";
+    return false;
+  }
+  // The download stops as soon as it grows past the limit (the caller's cancel still counts).
+  std::atomic<bool> stop{cancel && cancel->load()};
+  bool tooBig = false;
+  auto watch = [&](int64_t got, int64_t total) {
+    if (cancel && cancel->load()) stop = true;
+    if (got > maxBytes) tooBig = true, stop = true;
+    if (progress) progress(got, total);
+  };
   std::string e;
-  if (!net.download(a.url, part.u8string(), progress, cancel, &e)) {
+  const bool ok = !stop && net.download(a.url, part.u8string(), watch, &stop, &e);
+  if (!ok || tooBig || (cancel && cancel->load())) {
     fs::remove(part, ec);
-    err = cancel && cancel->load() ? "cancelled" : e.empty() ? "the download of " + a.name + " failed" : e;
+    err = tooBig ? a.name + " is larger than expected and was not used"
+          : cancel && cancel->load() ? "cancelled"
+          : e.empty() ? "the download of " + a.name + " failed"
+                      : e;
+    return false;
+  }
+  const auto size = fs::file_size(part, ec);
+  if (ec || static_cast<int64_t>(size) > maxBytes || (a.size > 0 && static_cast<int64_t>(size) != a.size)) {
+    fs::remove(part, ec);
+    err = a.name + " does not have the size its release lists";
     return false;
   }
   if (update::sha256File(part.u8string()) != want) {
@@ -217,14 +243,20 @@ Tool locateFfmpeg(const Search& s) {
     if (runnable(fs::u8path(o))) t.from = From::Override, t.path = o;
     return t;
   }
-  if (!s.bundled.empty()) {
-    const fs::path p = fs::u8path(s.bundled) / exeName("ffmpeg");
-    if (runnable(p)) return Tool{From::Bundled, p.u8string(), {}};
+  const fs::path inst = s.installed.empty() ? fs::path() : fs::u8path(s.installed) / exeName("ffmpeg");
+  const fs::path own = s.bundled.empty() ? fs::path() : fs::u8path(s.bundled) / exeName("ffmpeg");
+  const bool haveInst = !inst.empty() && runnable(inst), haveOwn = !own.empty() && runnable(own);
+  // An updated copy (it has a version record) wins, unless the app carries a newer ffmpeg.
+  if (haveInst) {
+    const std::string vi = readFfmpegRecord(s.installed).version;
+    if (!vi.empty()) {
+      const update::Version a = update::parseVersion(vi);
+      const update::Version b = haveOwn ? update::parseVersion(readFfmpegRecord(s.bundled).version) : update::Version{};
+      if (!haveOwn || !b.valid || !a.valid || update::compare(a, b) >= 0) return Tool{From::Installed, inst.u8string(), {}};
+    }
   }
-  if (!s.installed.empty()) {
-    const fs::path p = fs::u8path(s.installed) / exeName("ffmpeg");
-    if (runnable(p)) return Tool{From::Installed, p.u8string(), {}};
-  }
+  if (haveOwn) return Tool{From::Bundled, own.u8string(), {}};
+  if (haveInst) return Tool{From::Installed, inst.u8string(), {}};
   if (s.system) {
     const std::string p = findOnSystem("ffmpeg");
     if (!p.empty()) return Tool{From::System, p, {}};
@@ -318,7 +350,7 @@ InstallResult installYtdlp(const Net& net, const std::string& dir, const Progres
   const fs::path target_ = d / (zipapp ? std::string("yt-dlp.pyz") : exeName("yt-dlp"));
   // The new copy keeps its extension (Windows runs .exe files only) until it has run once.
   const fs::path part = d / (zipapp ? std::string("yt-dlp.new.pyz") : exeName("yt-dlp.new"));
-  if (!fetchChecked(net, *a, want, part, progress, cancel, out.error)) return out;
+  if (!fetchChecked(net, *a, want, part, progress, cancel, kMaxYtdlpBytes, out.error)) return out;
   makeRunnable(part);
   // It must run before it replaces anything.
   std::vector<std::string> argv;
@@ -341,53 +373,95 @@ InstallResult installYtdlp(const Net& net, const std::string& dir, const Progres
   return out;
 }
 
-InstallResult installFfmpeg(const Net& net, const std::string& dir, const Progress& progress, const std::atomic<bool>* cancel,
-                            const update::Target& target) {
-  InstallResult out;
-  if (mediaToolsAsset("0", target).empty()) {
-    out.error = "Gridline has no ffmpeg download for this system; " + systemPackagesHint();
-    return out;
-  }
+namespace {
+
+// The newest release (betas too) that has the media-tools archive for `target` and a checksum list.
+bool pickMediaRelease(const Net& net, const update::Target& target, update::Release& rel, update::Asset& asset, std::string& err) {
   const update::HttpResult r = net.fetch(update::kListUrl);
   if (r.status != 200) {
-    out.error = httpError(r, "Gridline's releases");
-    return out;
+    err = httpError(r, "Gridline's releases");
+    return false;
   }
   std::vector<update::Release> rels;
   std::string e;
   if (!update::parseReleases(r.body, rels, &e)) {
-    out.error = "Gridline's release list could not be read";
-    return out;
+    err = "Gridline's release list could not be read";
+    return false;
   }
-  // The newest release (betas too) that has the archive for this computer.
   const update::Release* pick = nullptr;
-  const update::Asset* asset = nullptr;
-  for (const auto& rel : rels) {
-    if (rel.draft || !rel.version.valid) continue;
-    const update::Asset* a = assetNamed(rel, mediaToolsAsset(update::toString(rel.version), target));
-    if (!a || !update::checksumAsset(rel)) continue;
-    if (!pick || update::compare(rel.version, pick->version) > 0) pick = &rel, asset = a;
+  const update::Asset* found = nullptr;
+  for (const auto& x : rels) {
+    if (x.draft || !x.version.valid) continue;
+    const update::Asset* a = assetNamed(x, mediaToolsAsset(update::toString(x.version), target));
+    if (!a || !update::checksumAsset(x)) continue;
+    if (!pick || update::compare(x.version, pick->version) > 0) pick = &x, found = a;
   }
   if (!pick) {
-    out.error = "no Gridline release has ffmpeg for this computer yet; " + systemPackagesHint();
-    return out;
+    err = "no Gridline release has ffmpeg for this computer yet; " + systemPackagesHint();
+    return false;
   }
-  const update::Asset* sums = update::checksumAsset(*pick);
+  rel = *pick;
+  asset = *found;
+  return true;
+}
+
+// a < 0, == 0, > 0 b, as versions; invalid ones (unknown) compare as equal.
+int compareVersions(const std::string& a, const std::string& b) {
+  const update::Version x = update::parseVersion(a), y = update::parseVersion(b);
+  if (!x.valid || !y.valid) return 0;
+  return update::compare(x, y);
+}
+
+struct FfmpegInstall {
+  InstallResult r;
+  bool notNewer = false;  // checked and ran, but not newer than `current`: nothing was changed
+};
+
+// The archive `asset` of `rel` into `dir`: checksum list (signed when net.keys is set), download
+// with size limits, unpack, run the new ffmpeg, then swap it in (the old copy as ffmpeg.previous,
+// put back when the new one does not run from its place). `onlyNewer`: keep the current copy when
+// the new ffmpeg is not newer than `current.version`.
+FfmpegInstall installFfmpegFrom(const Net& net, const std::string& dir, const update::Release& rel, const update::Asset& asset,
+                                const Progress& progress, const std::atomic<bool>* cancel, bool onlyNewer, const FfmpegRecord& current) {
+  FfmpegInstall res;
+  InstallResult& out = res.r;
+  const update::Asset* sums = update::checksumAsset(rel);
+  if (!sums) {
+    out.error = "the release has no checksum list";
+    return res;
+  }
   const update::HttpResult sr = net.fetch(sums->url);
   if (sr.status != 200) {
     out.error = httpError(sr, "Gridline's checksums");
-    return out;
+    return res;
   }
-  const std::string want = update::checksumFor(sr.body, asset->name);
+  if (!net.keys.empty()) {  // this build carries a release key: the checksum list must be signed with it
+    const update::Asset* sig = assetNamed(rel, sums->name + ".minisig");
+    if (!sig) {
+      out.error = sums->name + " is not signed";
+      return res;
+    }
+    const update::HttpResult sg = net.fetch(sig->url);
+    if (sg.status != 200) {
+      out.error = httpError(sg, "the release signature");
+      return res;
+    }
+    const update::SigResult v = update::verifyMinisign(sg.body, sr.body, net.keys, sums->name);
+    if (v != update::SigResult::Ok) {
+      out.error = std::string("the signature of ") + sums->name + " does not check out (" + update::describe(v) + ")";
+      return res;
+    }
+  }
+  const std::string want = update::checksumFor(sr.body, asset.name);
   if (want.empty()) {
-    out.error = asset->name + " is not listed in " + sums->name;
-    return out;
+    out.error = asset.name + " is not listed in " + sums->name;
+    return res;
   }
   std::error_code ec;
   const fs::path d = fs::u8path(dir);
   fs::create_directories(d, ec);
-  const fs::path part = d / (asset->name + ".part");
-  if (!fetchChecked(net, *asset, want, part, progress, cancel, out.error)) return out;
+  const fs::path part = d / (asset.name + ".part");
+  if (!fetchChecked(net, asset, want, part, progress, cancel, kMaxMediaToolsBytes, out.error)) return res;
   const fs::path unpack = d / ".media-tools-new";
   fs::remove_all(unpack, ec);
   std::string ze;
@@ -395,7 +469,7 @@ InstallResult installFfmpeg(const Net& net, const std::string& dir, const Progre
     fs::remove(part, ec);
     fs::remove_all(unpack, ec);
     out.error = "the ffmpeg archive could not be unpacked: " + ze;
-    return out;
+    return res;
   }
   fs::remove(part, ec);
   // The archive holds ffmpeg[.exe], ffprobe[.exe] and LICENSES/ (at the top or in one folder).
@@ -407,33 +481,73 @@ InstallResult installFfmpeg(const Net& net, const std::string& dir, const Progre
   if (!fs::is_regular_file(fresh, ec)) {
     fs::remove_all(unpack, ec);
     out.error = "the archive has no ffmpeg";
-    return out;
+    return res;
   }
   makeRunnable(fresh);
+  // It must run before it replaces anything.
   const std::string v = runVersion({fresh.u8string()});
   if (v.empty()) {
     fs::remove_all(unpack, ec);
     out.error = "the downloaded ffmpeg does not run on this computer";
-    return out;
+    return res;
   }
-  if (!swapIn(fresh, d / exeName("ffmpeg"), d / (exeName("ffmpeg") + ".previous"), out.error)) {
+  const std::string newVersion = ffmpegVersionOf(v);
+  if (onlyNewer && !current.version.empty() && !newVersion.empty() && compareVersions(newVersion, current.version) <= 0) {
     fs::remove_all(unpack, ec);
-    return out;
+    res.notNewer = true;
+    out.ok = true;
+    out.version = current.version;
+    return res;
+  }
+  const fs::path target = d / exeName("ffmpeg"), previous = d / (exeName("ffmpeg") + ".previous");
+  const bool had = fs::exists(target, ec);
+  if (!swapIn(fresh, target, previous, out.error)) {
+    fs::remove_all(unpack, ec);
+    return res;
+  }
+  // And from its place (a moved program that the system stops there goes back at once).
+  if (runVersion({target.u8string()}).empty()) {
+    fs::remove(target, ec);
+    if (had) fs::rename(previous, target, ec);
+    fs::remove_all(unpack, ec);
+    out.error = "the downloaded ffmpeg does not run on this computer";
+    return res;
   }
   if (fs::is_regular_file(root / exeName("ffprobe"), ec)) {
     makeRunnable(root / exeName("ffprobe"));
-    fs::remove(d / exeName("ffprobe"), ec);
-    fs::rename(root / exeName("ffprobe"), d / exeName("ffprobe"), ec);
+    std::string pe;
+    swapIn(root / exeName("ffprobe"), d / exeName("ffprobe"), d / (exeName("ffprobe") + ".previous"), pe);
   }
   if (fs::is_directory(root / "LICENSES", ec)) {
     fs::remove_all(d / "LICENSES-ffmpeg", ec);
     fs::rename(root / "LICENSES", d / "LICENSES-ffmpeg", ec);
   }
   fs::remove_all(unpack, ec);
+  const std::string relVersion = update::toString(rel.version);
+  FfmpegRecord rec;
+  rec.version = newVersion;
+  rec.release = relVersion;
+  rec.checked = relVersion;
+  writeFfmpegRecord(dir, rec);
   out.ok = true;
-  out.path = (d / exeName("ffmpeg")).u8string();
-  out.version = v;
-  return out;
+  out.path = target.u8string();
+  out.version = newVersion.empty() ? v : newVersion;
+  return res;
+}
+
+}  // namespace
+
+InstallResult installFfmpeg(const Net& net, const std::string& dir, const Progress& progress, const std::atomic<bool>* cancel,
+                            const update::Target& target) {
+  InstallResult out;
+  if (mediaToolsAsset("0", target).empty()) {
+    out.error = "Gridline has no ffmpeg download for this system; " + systemPackagesHint();
+    return out;
+  }
+  update::Release rel;
+  update::Asset asset;
+  if (!pickMediaRelease(net, target, rel, asset, out.error)) return out;
+  return installFfmpegFrom(net, dir, rel, asset, progress, cancel, false, FfmpegRecord{}).r;
 }
 
 bool updateDue(bool on, int64_t lastCheck, int64_t now) {
@@ -441,15 +555,19 @@ bool updateDue(bool on, int64_t lastCheck, int64_t now) {
   return lastCheck <= 0 || now < lastCheck || now - lastCheck >= 24 * 3600;
 }
 
+bool startupDue(bool updateAuto, bool toolsAuto, int64_t lastCheck, int64_t now, bool disabled) {
+  return !disabled && updateAuto && updateDue(toolsAuto, lastCheck, now);
+}
+
 UpdateResult updateYtdlp(const Net& net, const std::string& dir, const std::string& currentVersion, const std::atomic<bool>* cancel,
-                         const std::string& asset) {
+                         const std::string& asset, const Progress& progress) {
   UpdateResult u;
   update::Release rel;
   if (!latestRelease(net, kYtdlpLatest, rel, u.error)) return u;
   u.checked = true;
   u.version = currentVersion;
   if (!rel.tag.empty() && rel.tag == currentVersion) return u;  // current
-  const InstallResult r = installYtdlp(net, dir, nullptr, cancel, asset);
+  const InstallResult r = installYtdlp(net, dir, progress, cancel, asset);
   if (!r.ok) {
     u.error = r.error;
     return u;
@@ -458,6 +576,268 @@ UpdateResult updateYtdlp(const Net& net, const std::string& dir, const std::stri
   u.version = r.version;
   return u;
 }
+
+// ---- ffmpeg's version ----
+
+FfmpegRecord readFfmpegRecord(const std::string& dir) {
+  FfmpegRecord r;
+  if (dir.empty()) return r;
+  {
+    std::ifstream f(fs::u8path(dir) / "ffmpeg.version", std::ios::binary);
+    for (std::string line; std::getline(f, line);) {
+      while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+      const size_t sp = line.find(' ');
+      if (sp == std::string::npos) continue;
+      const std::string k = line.substr(0, sp), v = line.substr(sp + 1);
+      if (k == "ffmpeg") r.version = v;
+      else if (k == "release") r.release = v;
+      else if (k == "checked") r.checked = v;
+    }
+  }
+  if (r.version.empty()) {  // the app's own folder: "FFmpeg 9.0.2 (LGPL-2.1-or-later ...)" in SOURCES.txt
+    std::ifstream f(fs::u8path(dir) / "SOURCES.txt", std::ios::binary);
+    for (std::string line; std::getline(f, line);)
+      if (line.rfind("FFmpeg ", 0) == 0) {
+        std::string v = line.substr(7);
+        v = v.substr(0, v.find(' '));
+        if (update::parseVersion(v).valid) r.version = v;
+        break;
+      }
+  }
+  return r;
+}
+
+void writeFfmpegRecord(const std::string& dir, const FfmpegRecord& r) {
+  std::error_code ec;
+  fs::create_directories(fs::u8path(dir), ec);
+  const fs::path p = fs::u8path(dir) / "ffmpeg.version", tmp = fs::u8path(dir) / "ffmpeg.version.new";
+  {
+    std::ofstream f(tmp, std::ios::binary);
+    if (!r.version.empty()) f << "ffmpeg " << r.version << "\n";
+    if (!r.release.empty()) f << "release " << r.release << "\n";
+    if (!r.checked.empty()) f << "checked " << r.checked << "\n";
+  }
+  fs::rename(tmp, p, ec);
+  if (ec) fs::remove(tmp, ec);
+}
+
+std::string ffmpegVersionOf(const std::string& line) {
+  const std::string key = "version ";
+  const size_t at = line.find(key);
+  if (at == std::string::npos) return "";
+  std::string v = line.substr(at + key.size());
+  v = v.substr(0, v.find(' '));
+  if (!v.empty() && (v[0] == 'n' || v[0] == 'N')) v.erase(0, 1);
+  // "9.0.2", "9.0.2-static", "7.1.1-3ubuntu1": the numbers before the first character that is not
+  // a digit or a dot.
+  size_t end = 0;
+  while (end < v.size() && (std::isdigit(static_cast<unsigned char>(v[end])) || v[end] == '.')) ++end;
+  v = v.substr(0, end);
+  while (!v.empty() && v.back() == '.') v.pop_back();
+  return update::parseVersion(v).valid ? v : std::string();
+}
+
+FfmpegRecord currentFfmpeg(const Tool& ff, const std::string& installDir, const std::string& appVersion) {
+  FfmpegRecord r;
+  if (ff.found() && (ff.from == From::Installed || ff.from == From::Bundled)) {
+    const std::string folder = fs::u8path(ff.path).parent_path().u8string();
+    r = readFfmpegRecord(folder);
+    if (ff.from == From::Bundled) {
+      r.release = appVersion;
+    } else if (r.release.empty() && !r.version.empty()) {
+      // A copy of the app's own ffmpeg (macOS: made where the app's flag could not be removed).
+      const FfmpegRecord own = readFfmpegRecord(bundledDir());
+      if (own.version == r.version) r.release = appVersion;
+    }
+  }
+  r.checked = readFfmpegRecord(installDir).checked;
+  return r;
+}
+
+UpdateResult updateFfmpeg(const Net& net, const std::string& dir, const FfmpegRecord& current, const std::atomic<bool>* cancel,
+                          const update::Target& target, const Progress& progress) {
+  UpdateResult u;
+  if (mediaToolsAsset("0", target).empty()) {
+    u.error = "Gridline has no ffmpeg download for this system";
+    return u;
+  }
+  update::Release rel;
+  update::Asset asset;
+  if (!pickMediaRelease(net, target, rel, asset, u.error)) return u;
+  u.checked = true;
+  u.version = current.version;
+  // Nothing new since the release this ffmpeg came with, or since the last one looked at.
+  const std::string newest = update::toString(rel.version);
+  for (const std::string& seen : {current.release, current.checked}) {
+    const update::Version s = update::parseVersion(seen);
+    if (s.valid && update::compare(rel.version, s) <= 0) return u;
+  }
+  const FfmpegInstall r = installFfmpegFrom(net, dir, rel, asset, progress, cancel, true, current);
+  if (!r.r.ok) {
+    u.error = r.r.error;
+    return u;
+  }
+  if (r.notNewer) {  // the same ffmpeg in a newer release: noted, so it is not downloaded again
+    FfmpegRecord rec = readFfmpegRecord(dir);
+    std::error_code ec;
+    if (!fs::is_regular_file(fs::u8path(dir) / exeName("ffmpeg"), ec)) rec.version.clear(), rec.release.clear();
+    rec.checked = newest;
+    writeFfmpegRecord(dir, rec);
+    return u;
+  }
+  u.updated = true;
+  u.version = r.r.version;
+  return u;
+}
+
+// ---- both at once ----
+
+ToolsPlan planToolsUpdate(const Tool& yt, const Tool& ff, const std::string& installDir, const std::string& appVersion,
+                          const update::Target& target) {
+  ToolsPlan p;
+  p.dir = installDir;
+  p.target = target;
+  const auto own = [](const Tool& t) { return t.found() && (t.from == From::Installed || t.from == From::Bundled); };
+  if (own(yt) && !ytdlpAsset(target).empty()) {
+    p.ytdlp = true;
+    p.ytdlpVersion = recordedVersion(fs::u8path(yt.path).parent_path().u8string());
+  }
+  if (own(ff) && !mediaToolsAsset("0", target).empty()) {
+    p.ffmpeg = true;
+    p.ffmpegNow = currentFfmpeg(ff, installDir, appVersion);
+  }
+  return p;
+}
+
+bool ToolsResult::complete() const {
+  if (cancelled || timedOut) return false;
+  const auto done = [](bool ran, const UpdateResult& u) { return !ran || (u.checked && u.error.empty()); };
+  return done(ranYtdlp, ytdlp) && done(ranFfmpeg, ffmpeg);
+}
+
+std::string ToolsResult::summary() const {
+  const auto line = [](const char* name, const UpdateResult& u) {
+    const std::string n = name;
+    if (u.updated) return n + " updated to " + u.version + ".";
+    if (u.checked && u.error.empty()) return n + " is up to date" + (u.version.empty() ? std::string() : " (" + u.version + ")") + ".";
+    if (u.checked) return n + " could not be updated: " + u.error + ".";
+    return "Could not check " + n + ": " + u.error + ".";
+  };
+  std::string s;
+  if (ranYtdlp) s += line("yt-dlp", ytdlp);
+  if (ranFfmpeg) s += (s.empty() ? "" : " ") + line("FFmpeg", ffmpeg);
+  if (timedOut) s += (s.empty() ? "" : " ") + std::string("The check took too long and stopped; it runs again at the next start.");
+  else if (cancelled) s += (s.empty() ? "" : " ") + std::string("Stopped.");
+  if (s.empty()) s = "Nothing to update: the programs are not set up yet, or they are this computer's own.";
+  return s;
+}
+
+ToolsResult updateTools(const Net& net, const ToolsPlan& plan, const std::atomic<bool>* cancel, const ToolsProgress& progress) {
+  ToolsResult r;
+  const auto stopped = [cancel] { return cancel && cancel->load(); };
+  if (plan.ytdlp && !stopped()) {
+    r.ranYtdlp = true;
+    r.ytdlp = updateYtdlp(net, plan.dir, plan.ytdlpVersion, cancel, plan.ytdlpAsset, [&](int64_t g, int64_t t) {
+      if (progress) progress(0, g, t);
+    });
+  }
+  if (plan.ffmpeg && !stopped()) {
+    r.ranFfmpeg = true;
+    if (progress) progress(1, 0, -1);
+    r.ffmpeg = updateFfmpeg(net, plan.dir, plan.ffmpegNow, cancel, plan.target, [&](int64_t g, int64_t t) {
+      if (progress) progress(1, g, t);
+    });
+  }
+  r.cancelled = stopped();
+  return r;
+}
+
+// ---- in the background ----
+
+struct ToolsUpdater::Shared {
+  std::atomic<bool> cancel{false}, done{false}, timedOut{false};
+  std::atomic<int> step{0};
+  std::atomic<int64_t> got{0}, total{-1};
+  std::mutex mu;
+  ToolsResult result;
+};
+
+void ToolsUpdater::start(const Net& net, const ToolsPlan& plan, double timeoutSeconds) {
+  auto s = std::make_shared<Shared>();
+  s_ = s;
+  using Clock = std::chrono::steady_clock;
+  const Clock::time_point deadline =
+      Clock::now() + std::chrono::milliseconds(static_cast<int64_t>(std::max(0.0, timeoutSeconds) * 1000.0));
+  const bool limited = timeoutSeconds > 0;
+  // Past the time limit: no new request, and the download in progress stops at its next piece.
+  const auto late = [s, deadline, limited] {
+    if (limited && Clock::now() >= deadline) {
+      s->timedOut = true;
+      s->cancel = true;
+    }
+    return s->cancel.load();
+  };
+  Net n = net;
+  const update::Fetcher realFetch = net.fetch;
+  n.fetch = [realFetch, late](const std::string& url) {
+    if (late()) {
+      update::HttpResult h;
+      h.offline = true;
+      h.error = "stopped";
+      return h;
+    }
+    return realFetch(url);
+  };
+  std::thread([s, n, plan, late] {
+    threads::setName("gl-mediatools");
+    ToolsResult r = updateTools(n, plan, &s->cancel, [s, late](int step, int64_t g, int64_t t) {
+      s->step = step;
+      s->got = g;
+      s->total = t;
+      late();
+    });
+    r.timedOut = s->timedOut.load();
+    r.cancelled = r.cancelled || s->cancel.load();
+    {
+      std::lock_guard<std::mutex> lk(s->mu);
+      s->result = std::move(r);
+    }
+    s->done = true;
+  }).detach();
+}
+
+ToolsUpdater::~ToolsUpdater() {
+  if (!s_ || s_->done) return;
+  s_->cancel = true;
+  waitFor(2.0);  // then it ends by itself (it holds its own share of the state)
+}
+
+bool ToolsUpdater::finished() const { return s_ && s_->done.load(); }
+
+bool ToolsUpdater::waitFor(double seconds) const {
+  if (!s_) return true;
+  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int64_t>(std::max(0.0, seconds) * 1000.0));
+  while (!s_->done) {
+    if (std::chrono::steady_clock::now() >= until) return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  return true;
+}
+
+void ToolsUpdater::cancel() {
+  if (s_) s_->cancel = true;
+}
+
+int ToolsUpdater::step() const { return s_ ? s_->step.load() : 0; }
+int64_t ToolsUpdater::got() const { return s_ ? s_->got.load() : 0; }
+int64_t ToolsUpdater::total() const { return s_ ? s_->total.load() : -1; }
+
+ToolsResult ToolsUpdater::result() const {
+  if (!s_) return ToolsResult{};
+  std::lock_guard<std::mutex> lk(s_->mu);
+  return s_->result;
+}
+
 
 Net fakeNet(const std::string& toolPath, int stepMs) {
   const update::Target t = update::currentTarget();
@@ -498,6 +878,7 @@ Net fakeNet(const std::string& toolPath, int stepMs) {
   const std::string gSums = update::sha256Hex(zipBytes) + "  " + gName + "\n";
   const std::string yJson = update::releaseJson(y), gJson = "[" + update::releaseJson(g) + "]";
   Net n;
+  n.keys.clear();  // its checksum list is not signed
   n.fetch = [=](const std::string& url) {
     update::HttpResult r;
     r.status = 200;
@@ -612,6 +993,11 @@ Tool unblock(const Tool& t, const std::string& installDir, std::string* err) {
   if (!isFfmpeg) {  // the copy keeps its version for the update check
     const std::string v = recordedVersion(p.parent_path().u8string());
     if (!v.empty() && recordedVersion(installDir).empty()) writeText(d / "yt-dlp.version", v);
+  } else if (t.from == From::Bundled) {  // the copy is the app's ffmpeg: its version, the day's check kept
+    FfmpegRecord rec = readFfmpegRecord(p.parent_path().u8string());
+    rec.release.clear();
+    rec.checked = readFfmpegRecord(installDir).checked;
+    writeFfmpegRecord(installDir, rec);
   }
   return Tool{From::Installed, (d / p.filename()).u8string(), t.prefix};
 }

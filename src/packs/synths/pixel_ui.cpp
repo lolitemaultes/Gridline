@@ -1,6 +1,7 @@
 // Gridline — "synths" pack, J-33 group "pixel": Pixel Tone editor
-// (gl.pixeltone): the picture (red = left, green = right, blue = pitch bend),
-// span / length wheels, scale selector, switches and the row limit.
+// (gl.pixeltone, Dusk Grid): the picture tools, the picture (red = left,
+// green = right, blue = pitch bend), span / length / row limit knobs, scale
+// selector and switches on one five-column grid.
 // J-184: pictures from image files: "Load picture..." (file dialog), files
 // dropped on the picture (from the desktop or the browser; the plugin window
 // and a Pixel Tone channel row take them too, BrowserDrop.cpp), decoded on a
@@ -22,6 +23,7 @@
 #include "../../app/DevSignal.h"
 #include "../../core/I18n.h"
 #include "../../core/Platform.h"
+#include "../../app/DuskRowsUi.h"
 #include "../flc_kit.h"
 #include "pixel.h"
 #include "synths_widgets.h"
@@ -35,16 +37,6 @@ std::string pixelToneDefaultData();  // pixel_info.cpp
 bool loadPicture(App& a, const PluginTarget& t, const std::string& path);
 
 namespace {
-
-const skin::Skin& pixelSkin() {
-  static const skin::Skin k = [] {
-    skin::Skin s = skin::Skin::fl(0x26302E, 0x171E1C, 0x35423F, 0x6FD3C0, 0x40504C, 0xDDEBE8);
-    s.select = skin::hex(0x6FD3C0);
-    s.accent2 = skin::hex(0x6FD3C0);
-    return s;
-  }();
-  return k;
-}
 
 // ---- background picture loads (J-184)
 struct LoadJob {
@@ -178,20 +170,22 @@ void tickPictureLoads(App& a) {
   if (trace()) std::fflush(stdout);
 }
 
+// 636 x 448 design on one five-column grid (x 22 + 120 k, 112 wide): the title band; the picture tools (one
+// button per column); the picture (rows are partials, columns are time: red = left level, green = right level,
+// blue bends the pitch) with its source and size; then the span, column length and row limit knobs under the
+// first three columns, the scale and the four switches under the last two, and what one column lasts.
 void drawPixelToneEditor(App& a, const PluginTarget& t, float W) {
   const PluginState* sp = t.state(a.doc.song());
   if (!sp) return;
   const PluginState st = *sp;
-  const skin::Skin& K = pixelSkin();
-  constexpr float kW = 620, kH = 270;
+  constexpr float kW = 636, kH = 448;
   ImGui::PushID("gl.pixeltone");
-  skin::Form F = skin::Form::fit(W, kW);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::panel(dl, F.o, F.p(kW, kH), K, 4);
-  skin::Scope scope(K);
-  flk::Ctx c{a, t, F, K, dl};
-  if (!pui::titleWordmark(dl, "gl.pixeltone", F.p(12, 10), F.font(14)))  // J-136: the wordmark
-    skin::text(dl, F.p(12, 10), K.accent2C(), "PIXEL TONE", F.font(14));
+  const dusk::Canvas cv = dusk::begin(W, kW, kH);
+  const auto& C = cv.c;
+  const ImU32 col = duskx::familyColour("gl.pixeltone");
+  const duskr::Grid g{22, 592, 8, 5};
+  ImDrawList* dl = cv.dl;
+  duskx::titleBand(a, cv, "gl.pixeltone", 0, 0, kW);
   std::string traceLine;
   auto traceRect = [&](const char* name, ImVec2 p, ImVec2 q) {
     if (!trace()) return;
@@ -201,25 +195,25 @@ void drawPixelToneEditor(App& a, const PluginTarget& t, float W) {
     traceLine += b;
   };
 
-  // Picture tools (J-184).
+  // ---- picture tools (J-184), y 44..88
+  duskr::section(cv, 12, 44, 612, 44, "", col);
   {
     struct B {
       const char* id;
-      float x, w;
       const char* text;
       const char* hint;
     };
     static const B bs[] = {
-        {"##load", 318, 104, "LOAD PICTURE...", i18n::N_("Load a picture: PNG, JPEG, BMP, GIF, TGA, PSD or HDR (or drop one on the picture)")},
-        {"##rev", 426, 52, "REVERSE", i18n::N_("Play the picture right to left (mirror it)")},
-        {"##flip", 482, 36, "FLIP", i18n::N_("Turn the picture upside down (high rows become low)")},
-        {"##inv", 522, 44, "INVERT", i18n::N_("Colour negative: dark becomes loud, bright becomes quiet")},
-        {"##reset", 570, 42, "RESET", i18n::N_("Back to the built-in picture")},
+        {"##load", i18n::N_("Load picture..."), i18n::N_("Load a picture: PNG, JPEG, BMP, GIF, TGA, PSD or HDR (or drop one on the picture)")},
+        {"##rev", i18n::N_("Reverse"), i18n::N_("Play the picture right to left (mirror it)")},
+        {"##flip", i18n::N_("Flip"), i18n::N_("Turn the picture upside down (high rows become low)")},
+        {"##inv", i18n::N_("Invert"), i18n::N_("Colour negative: dark becomes loud, bright becomes quiet")},
+        {"##reset", i18n::N_("Reset"), i18n::N_("Back to the built-in picture")},
     };
-    for (const B& b : bs) {
-      const bool hit = flk::btn(c, b.id, b.x, 8, b.w, 16, b.text, false);
-      if (ImGui::IsItemHovered()) a.setHint(i18n::tr(b.hint));
-      traceRect(b.id + 2, F.p(b.x, 8), F.p(b.x + b.w, 24));
+    for (int k = 0; k < 5; ++k) {
+      const B& b = bs[k];
+      const bool hit = duskr::button(a, cv, b.id, g.left(k), 54, g.colW(), 24, i18n::tr(b.text), false, true, i18n::tr(b.hint));
+      traceRect(b.id + 2, cv.p(g.left(k), 54), cv.p(g.left(k) + g.colW(), 78));
       if (!hit) continue;
       const std::string id = b.id;
       if (id == "##load") openPictureDialog(a, t);
@@ -234,7 +228,7 @@ void drawPixelToneEditor(App& a, const PluginTarget& t, float W) {
     }
   }
 
-  // Picture.
+  // ---- picture, y 96..294
   static thread_local std::string cacheKey;
   static thread_local Picture pic;
   const std::string& data = st.data.empty() ? pixelToneDefaultData() : st.data;
@@ -242,12 +236,15 @@ void drawPixelToneEditor(App& a, const PluginTarget& t, float W) {
     cacheKey = data;
     if (!parsePicture(data, pic)) pic = Picture{};
   }
-  const float x0 = 8, y0 = 32, pw = 604, ph = 120;
-  ImVec2 p0 = F.p(x0, y0), p1 = F.p(x0 + pw, y0 + ph);
-  skin::graphWell(dl, p0, p1, K);
+  char dims[32];
+  std::snprintf(dims, sizeof dims, "%d x %d", pic.w, pic.h);
+  duskr::section(cv, 12, 96, 612, 198, "PICTURE", col, dims, col);
+  const auto wellRect = dusk::well(cv, 22, 122, 592, 144);
+  const ImVec2 p0 = wellRect.first, p1 = wellRect.second;
   traceRect("well", p0, p1);
   if (pic.w > 0 && pic.h > 0) {
-    // At most one cell per screen pixel row and two per column (nearest pixel).
+    // At most one cell per screen pixel row and two per column (nearest pixel); the cells are the
+    // picture's own colours (black cells are silent and left out).
     const int cols = std::max(1, std::min({pic.w, 302, static_cast<int>((p1.x - p0.x) * 0.5f)}));
     const int rows = std::max(1, std::min(pic.h, static_cast<int>(p1.y - p0.y)));
     const float cw = (p1.x - p0.x) / static_cast<float>(cols), rh = (p1.y - p0.y) / static_cast<float>(rows);
@@ -265,9 +262,20 @@ void drawPixelToneEditor(App& a, const PluginTarget& t, float W) {
   // Drops on the picture (desktop files and browser items): the plan of the
   // plugin window target (a picture loads; anything else says why not).
   bool dropHover = false;
+  auto banner = [&](const char* msg, float pt) {
+    ImGui::PushFont(a.fontBold, cv.font(pt));
+    const ImVec2 ts = ImGui::CalcTextSize(msg);
+    const ImVec2 c0((p0.x + p1.x - ts.x) * 0.5f, (p0.y + p1.y - ts.y) * 0.5f);
+    dl->AddRectFilled(ImVec2(c0.x - cv.d(10), c0.y - cv.d(6)), ImVec2(c0.x + ts.x + cv.d(10), c0.y + ts.y + cv.d(6)),
+                      theme::withAlpha(C.stageBg, 0.92f), cv.d(4));
+    dl->AddRect(ImVec2(c0.x - cv.d(10), c0.y - cv.d(6)), ImVec2(c0.x + ts.x + cv.d(10), c0.y + ts.y + cv.d(6)), C.cardBorder, cv.d(4));
+    dl->AddText(ImVec2(std::round(c0.x), std::round(c0.y)), C.text, msg);
+    ImGui::PopFont();
+  };
   {
     const ImGuiPayload* pl = ImGui::GetDragDropPayload();
-    const bool fileDrag = pl && (pl->IsDataType("GL_FILE") || pl->IsDataType("GL_ITEM") || pl->IsDataType("GL_FILES"));    ImGui::SetCursorScreenPos(p0);
+    const bool fileDrag = pl && (pl->IsDataType("GL_FILE") || pl->IsDataType("GL_ITEM") || pl->IsDataType("GL_FILES"));
+    ImGui::SetCursorScreenPos(p0);
     ImGui::InvisibleButton("##picture", ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)));
     if (ImGui::IsItemHovered() && !fileDrag)
       a.setHint(i18n::tr("Rows are sine partials (top = high), columns are time: red = left level, green = right level, blue bends the pitch. Drop a picture here to load it"));
@@ -282,52 +290,36 @@ void drawPixelToneEditor(App& a, const PluginTarget& t, float W) {
       ImGui::EndDragDropTarget();
       dropHover = fb.hovering;
     }
-    const ImU32 acc = K.select;
     if (dropHover) {
-      dl->AddRectFilled(p0, p1, theme::withAlpha(acc, 0.16f), 3 * F.s);
-      dl->AddRect(p0, p1, acc, 3 * F.s, 0, 2.0f);
-      const char* msg = i18n::tr("Drop to load this picture");
-      ImGui::PushFont(a.fontBold, F.font(13));
-      const ImVec2 ts = ImGui::CalcTextSize(msg);
-      const ImVec2 c0((p0.x + p1.x - ts.x) * 0.5f, (p0.y + p1.y - ts.y) * 0.5f);
-      dl->AddRectFilled(ImVec2(c0.x - 10, c0.y - 6), ImVec2(c0.x + ts.x + 10, c0.y + ts.y + 6), IM_COL32(10, 16, 15, 225), 4 * F.s);
-      dl->AddText(ImVec2(std::round(c0.x), std::round(c0.y)), K.text, msg);
-      ImGui::PopFont();
+      dl->AddRectFilled(p0, p1, theme::withAlpha(col, 0.16f), cv.d(3));
+      dl->AddRect(p0, p1, col, cv.d(3), 0, 2.0f);
+      banner(i18n::tr("Drop to load this picture"), 13);
     } else if (fileDrag) {
-      dl->AddRect(p0, p1, theme::withAlpha(acc, 0.55f), 3 * F.s, 0, 1.0f);
+      dl->AddRect(p0, p1, theme::withAlpha(col, 0.55f), cv.d(3), 0, 1.0f);
     }
   }
   const LoadJob* pending = pendingFor(t);
-  if (pending) {
-    const char* msg = i18n::tr("Loading picture...");
-    ImGui::PushFont(a.fontBold, F.font(12));
-    const ImVec2 ts = ImGui::CalcTextSize(msg);
-    const ImVec2 c0((p0.x + p1.x - ts.x) * 0.5f, (p0.y + p1.y - ts.y) * 0.5f);
-    dl->AddRectFilled(ImVec2(c0.x - 10, c0.y - 6), ImVec2(c0.x + ts.x + 10, c0.y + ts.y + 6), IM_COL32(10, 16, 15, 225), 4 * F.s);
-    dl->AddText(ImVec2(std::round(c0.x), std::round(c0.y)), K.text, msg);
-    ImGui::PopFont();
-  }
+  if (pending) banner(i18n::tr("Loading picture..."), 12);
 
-  // The picture's source and size (or the last load's outcome).
+  // The picture's source and size (or the last load's outcome), under the picture.
   {
     char size[96];
     if (pic.srcW > 0 && pic.srcH > 0 && (pic.srcW != pic.w || pic.srcH != pic.h))
-      std::snprintf(size, sizeof size, "%d x %d  (%s %d x %d)", pic.w, pic.h, i18n::tr("from"), pic.srcW, pic.srcH);
+      std::snprintf(size, sizeof size, "%s %d x %d", i18n::tr("from"), pic.srcW, pic.srcH);
     else
-      std::snprintf(size, sizeof size, "%d x %d", pic.w, pic.h);
+      std::snprintf(size, sizeof size, "%s", i18n::tr("full size"));
     std::string left = pic.name.empty() ? std::string(i18n::tr("Built-in picture")) : pic.name;
-    ImU32 leftCol = K.textDim;
+    ImU32 leftCol = C.textDim;
     auto it = statuses().find(t.key());
     if (it != statuses().end() && it->second.until < a.now) statuses().erase(it), it = statuses().end();
-    if (it != statuses().end() && it->second.error) left = it->second.text, leftCol = skin::hex(0xFF7A6B);
-    const float ty = 155, tyH = 12;
-    ImGui::PushFont(a.fontMono, F.font(8.5f));
+    if (it != statuses().end() && it->second.error) left = it->second.text, leftCol = C.danger;
+    ImGui::PushFont(a.fontMono, cv.font(9.5f));
     const float sizeW = ImGui::CalcTextSize(size).x;
-    const float room = std::max(10.0f, (pw - 8) * F.s - sizeW - 16 * F.s);
+    const float room = std::max(10.0f, cv.d(592) - sizeW - cv.d(16));
     const std::string fitted = theme::fitText(left.c_str(), room);
+    dl->AddText(cv.p(22, 272), leftCol, fitted.c_str());
+    dl->AddText(ImVec2(cv.p(614, 0).x - sizeW, cv.p(0, 272).y), C.textDim, size);
     ImGui::PopFont();
-    skin::textAt(dl, F.p(x0 + 2, ty), F.p(x0 + pw - 2, ty + tyH), leftCol, fitted.c_str(), F.font(8.5f), -1, true);
-    skin::textAt(dl, F.p(x0 + 2, ty), F.p(x0 + pw - 2, ty + tyH), K.textDim, size, F.font(8.5f), 1, true);
     if (trace()) {
       char b[160];
       std::snprintf(b, sizeof b, " pic=%dx%d src=%dx%d hover=%d loading=%d err=%d", pic.w, pic.h, pic.srcW, pic.srcH, dropHover ? 1 : 0, pending ? 1 : 0,
@@ -337,27 +329,31 @@ void drawPixelToneEditor(App& a, const PluginTarget& t, float W) {
     }
   }
 
-  flk::section(c, 4, 172, 612, 92, "");
-  flk::wheel(c, PxRange, 14, 182, 34, "Span");
-  flk::wheel(c, PxLength, 62, 182, 34, "Length");
+  // ---- sound, y 302..436: knobs under columns 1-3, scale and switches under columns 4-5
+  duskr::section(cv, 12, 302, 612, 134, "", col);
+  auto fmtInt = [](double v) { return std::to_string(static_cast<int>(std::lround(v))); };
+  dusk::tintKnob(a, t, cv, PxRange, g.centre(0), 316, 40, "Frequency span", g.colW(), col, false, fmtInt);
+  dusk::tintKnob(a, t, cv, PxLength, g.centre(1), 316, 40, "Column length", g.colW(), col, false, fmtInt);
+  dusk::tintKnob(a, t, cv, PxMaxHeight, g.centre(2), 316, 40, "Max rows", g.colW(), col, false, fmtInt);
+  static const char* scales[3] = {"Log", "Linear", "Harmonics"};
+  dusk::segSwitch(a, t, cv, PxScale, g.left(3), 316, g.spanW(3, 4), 26, scales, 3);
+  dusk::togglePill(a, t, cv, PxUseBlue, g.left(3), 350, g.colW(), 24, "Blue bends pitch", true, col);
+  dusk::togglePill(a, t, cv, PxGrainy, g.left(4), 350, g.colW(), 24, "Grainy", true, col);
+  dusk::togglePill(a, t, cv, PxLoop, g.left(3), 382, g.colW(), 24, "Loop", true, col);
+  dusk::togglePill(a, t, cv, PxWiden, g.left(4), 382, g.colW(), 24, "Widen", true, col);
   {
-    char b[32];
+    char b[160];
     const int n = columnSamples44(ival(st, PxLength));
-    std::snprintf(b, sizeof b, "%.1f ms / col", n / 44.1);
-    flk::lcd(c, 110, 186, 84, 16, b);
+    std::snprintf(b, sizeof b, "%.1f ms per column  \xC2\xB7  %s", n / 44.1, i18n::tr("red = left level, green = right level, blue = pitch bend"));
+    ImGui::PushFont(a.fontMono, cv.font(9.5f));
+    dl->AddText(cv.p(22, 414), C.textDim, b);
+    ImGui::PopFont();
   }
-  static const char* scales[3] = {"LOG", "LINEAR", "HARMONICS"};
-  flk::sw(c, PxScale, 206, 182, 120, 54, scales, 3);
-  flk::chk(c, PxUseBlue, 340, 184, 110, 14, "BLUE = PITCH");
-  flk::chk(c, PxGrainy, 340, 204, 110, 14, "GRAINY");
-  flk::chk(c, PxLoop, 460, 184, 80, 14, "LOOP");
-  flk::chk(c, PxWiden, 460, 204, 80, 14, "WIDEN");
-  flk::wheel(c, PxMaxHeight, 556, 182, 34, "Max rows");
   if (trace()) {
     std::printf("pixel-ui:%s\n", traceLine.c_str());
     std::fflush(stdout);
   }
-  F.end(kW, kH);
+  dusk::end(cv);
   ImGui::PopID();
 }
 

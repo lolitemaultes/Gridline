@@ -236,10 +236,10 @@ void drawPerformanceTracker(App& a) {
   gTrk.win = r;
   gTrk.need = performanceTrackerWidth(a);
   trackerview::bevelBox(dl, r.Min, r.Max, false);
-  const float load = a.engine.cpuLoad();
+  const float load = a.cpuLoadShown();
   if (gHistT < 0 || a.now - gHistT >= kHistStep || a.now < gHistT) {
     gHistT = a.now;
-    gHist[gHistAt] = load;
+    gHist[gHistAt] = std::max(0.0f, load);
     gHistAt = (gHistAt + 1) % kHistN;
     gHistCount = std::min(kHistN, gHistCount + 1);
   }
@@ -256,12 +256,15 @@ void drawPerformanceTracker(App& a) {
   dl->ChannelsSplit(2);
   dl->ChannelsSetCurrent(1);
   float ry = y + titleH;
-  std::snprintf(buf, sizeof buf, i18n::tr("%d%%   peak %.0f%%"), CpuMeter::displayPercent(load), a.perf.cpuPeak * 100.0f);
+  if (load < 0.0f)
+    std::snprintf(buf, sizeof buf, "%s", "--");  // c080-hype-bugs: no reading (no real-time device)
+  else
+    std::snprintf(buf, sizeof buf, i18n::tr("%d%%   peak %.0f%%"), CpuMeter::displayPercent(load), a.perf.cpuPeak * 100.0f);
   ry = readout(a, dl, ix0, fx, ix1, ry, kEngineLabels[0], buf, std::max(load, a.perf.cpuPeak) > 0.8f ? P.danger : trackerview::valueInk(),
                "Time spent rendering each audio buffer (on every thread, including waiting for worker threads) against the buffer's duration (same as the top bar)");
   ry += sp::kGap;
   const float mh = std::round(std::max(10.0f, fs * 0.85f));
-  loadMeter(dl, ImVec2(fx, ry), ImVec2(ix1, ry + mh), load, a.perf.cpuPeak);
+  loadMeter(dl, ImVec2(fx, ry), ImVec2(ix1, ry + mh), std::max(0.0f, load), a.perf.cpuPeak);
   ry += mh + sp::kGroup;
   {
     float sum = 0;
@@ -350,7 +353,7 @@ void drawPerformanceTracker(App& a) {
   if (rows.size() > 10) rows.resize(10);
   gTrk.rows = static_cast<int>(rows.size());
   if (rows.empty()) {
-    const char* msg = i18n::tr(a.engine.playing() ? "Measuring..." : "Start playback to measure.");
+    const char* msg = (a.engine.playing() ? i18n::tr("Measuring...") : i18n::tr("Start playback to measure."));
     noteFit("clip", msg, a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, msg).x, w1.x - w0.x - 2 * sp::kPad);
     theme::centreText(dl, a.fontRegular, fs, w0, w1, P.textFaint, msg);
     gListScroll = 0;
@@ -449,6 +452,7 @@ void updatePerformance(App& a) {
   const double dt = pf.lastT < 0 ? 0.0 : a.now - pf.lastT;
   pf.lastT = a.now;
   pf.cpuPeak = a.engine.takeCpuPeak();
+  if (!a.audioClockRealtime) pf.cpuPeak = 0;  // c080-hype-bugs: no deadline, no peak either
   const auto& prog = a.engine.program();
   if (!prog) return;
   std::map<App::PerfStats::Key, uint64_t> ns;
@@ -499,8 +503,11 @@ void drawPerformance(App& a) {
     ImGui::PopFont();
   };
   char buf[96];
-  const float load = a.engine.cpuLoad();
-  std::snprintf(buf, sizeof buf, "%d%%   peak %.0f%%", CpuMeter::displayPercent(load), a.perf.cpuPeak * 100.0f);
+  const float load = a.cpuLoadShown();
+  if (load < 0.0f)
+    std::snprintf(buf, sizeof buf, "%s", "--");  // c080-hype-bugs: no reading (no real-time device)
+  else
+    std::snprintf(buf, sizeof buf, "%d%%   peak %.0f%%", CpuMeter::displayPercent(load), a.perf.cpuPeak * 100.0f);
   stat("Audio load", buf, std::max(load, a.perf.cpuPeak) > 0.8f ? P.danger : P.text);
   {  // load meter: segmented lamp bar (green, amber above 60 %, red above 85 %) with a peak tick
     ImGui::SetCursorPosX(150);

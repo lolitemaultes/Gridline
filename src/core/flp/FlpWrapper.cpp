@@ -347,6 +347,43 @@ bool decodeWrapper(Context& c, const std::vector<Event>& evs, PluginMapping& m, 
       return true;
     }
   }
+  // K-399: Reference-synth fallback rule: before falling back to Plasma, prefer an installed
+  // Serum / Serum 2 in any format (VST3/AU/CLAP/VST2), and prefer installed Serum 2 for Serum 1
+  // material when Serum 1 is missing. Fall back to Plasma ONLY when no suitable counterpart is installed.
+  if (const standin::Family fam = standin::familyOf(w.savedType(), w.name, w.vendor);
+      fam == standin::Family::Serum1 || fam == standin::Family::Serum2) {
+    const standin::SerumResolution r = standin::resolveSerumReference(fam, w.savedType(), w.name, w.vendor);
+    if (!r.usedPlasma && !r.type.empty()) {
+      if (auto cls = host::hostedClass(r.type)) {
+        PluginState saved;
+        saved.type = w.savedType();
+        saved.data = w.data;
+        host::ident::Identity id;
+        id.type = saved.type;
+        id.name = w.name;
+        id.vendor = w.vendor;
+        id.instrument = 1;
+        host::xformat::Conversion cv;
+        if (host::xformat::convert(saved, id, *cls, host::ident::Confidence::High, cv)) {
+          if (r.upgradedToSerum2) {
+            cv.note.via = "upgrade";
+            cv.note.how = "Serum -> Serum 2" + (cv.note.how.empty() ? std::string() : " (" + cv.note.how + ")");
+          }
+          Json ij;
+          if (!cv.state.ident.empty() && jsonParse(cv.state.ident, ij) && ij.is(Json::Type::Object)) {
+            ij.object["load"] = host::xformat::toJson(cv.note);
+            cv.state.ident = jsonCompact(ij);
+          }
+          m.glType = r.type;
+          m.state = cv.state;
+          m.exact = false;
+          c.report.counts["hosted plugins: installed"]++;
+          c.report.warn(r.notice.empty() ? label + ": opened installed " + cls->name + " (" + cls->formatLabel() + ")" : r.notice);
+          return true;
+        }
+      }
+    }
+  }
   // Not installed, of a family with a built-in stand-in (Serum -> Plasma,
   // Kickstart -> Tideline, Kilohearts -> Gridline Suite Mini): the stand-in plays it, keeping the plugin and its
   // untouched state for when it is installed (core/PluginStandIn.h).

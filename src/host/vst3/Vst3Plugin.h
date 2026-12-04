@@ -95,6 +95,9 @@ class Plugin {
   // Re-reads the bus layout and latency after the plugin asked for it.
   void restart(int32_t flags);
   int latency() const { return latency_.load(std::memory_order_relaxed); }
+  // GitHub #92: getLatencySamples() now (latency(): at the last activation); -1 while not active.
+  int latencyNow() const;
+  int tailNow() const;
   int tailSamples() const { return tail_; }
   bool getState(std::string& component, std::string& controller);
   bool setState(const std::string& component, const std::string& controller);
@@ -132,6 +135,9 @@ class Plugin {
 
   // Called by the component handler (any thread).
   void pushHostEvent(const HostEvent& e);
+  // K-91: the component (ARA asks it for its plug-in entry point) and deactivation until the next prepare.
+  sb::FUnknown* componentUnknown() const { return component_.get(); }
+  void suspend() { deactivate(); }
 
  private:
   Plugin() = default;

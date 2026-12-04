@@ -35,6 +35,19 @@ A snap finer than a beat that the visible grid does not already show (triplets, 
 quintuplets, a 12-step pattern's steps) draws its own lines, so you can see what notes snap to.
 Hold Alt while dragging to place freely.
 
+### Snap in the event lanes
+
+Each event lane under the notes (velocity, pan, release, fine pitch, Mod X and Mod Y) has a snap
+grid of its own, picked from the small magnet chip in the lane's header and kept for that lane:
+
+- **Fine pitch:** Off, 1 semitone, 1/2 semitone (50 ct), 2 semitones, 3 semitones, Octave.
+- **Pan:** Off, 1/4 (50%), 1/8 (25%), 1/10 (20%).
+- **Velocity, release, Mod X and Mod Y:** Off, 1/4, 1/8, 1/16, 10%.
+
+With a grid on, the lane draws its lines and values you draw or drag land on them. Hold Alt while
+dragging to set a value freely. Velocity goes all the way down to 0%, here and in the note
+properties (useful with [slide notes](slide-notes.md#velocity) that fade a sound in).
+
 ## Resizing many notes
 
 Select notes and drag the end of any one of them: every selected note gets longer or shorter by
@@ -44,6 +57,35 @@ it was already shorter). The piano roll menu's **Note lengths** submenu does it 
 **All as long as the snap grid**, and **Note lengths...** opens a tool that scales the lengths,
 sets them all to one length or makes them longer or shorter by an amount, optionally with the new
 ends on the pattern's steps. With nothing selected, these change every note.
+
+## Doubling the pattern
+
+The pill beside the channel picker shows the pattern's length in bars with a **×2** at its end
+(only the **×2** in a narrow window and in Smooth). Click **×2**, or choose **Double pattern** in the
+piano roll menu (**Double the clip** in Clips), to make the pattern twice as long
+with its notes, steps and automation repeated in the new half. It is one undo step. In the Tracker
+the **+** beside **Expand** and **Shrink** does the same.
+
+## Hearing notes while the song plays
+
+Clicking, adding or dragging a note plays it so you hear what you picked, but only while the song
+is stopped: during playback the piano roll stays quiet. To hear notes while it plays too, tick
+**Preview notes while playing** in the piano roll menu's **View** submenu (also in
+**Settings > General**).
+
+## Chord tones
+
+When the song has chords in its chord lane, **Show chord tones** tints the rows of the tones of
+the chord over each part of the pattern, and **Snap to chord tones** puts each note you draw on
+the nearest tone of the chord above it. **Melody...** writes a melody over the chords as ghost
+notes until you keep one. In Clips these are in the notes editor toolbar's **More** menu.
+
+## Writing an instrument's sequence
+
+For an instrument with a sequencer of its own (Acid Bass, Step Bass and Plasma), **Tools > Write
+the sequence to the piano roll** writes one pass of its sequence into the pattern as notes and
+switches the sequencer off. See
+[docs/channel-rack.md](channel-rack.md#writing-a-sequencers-notes-into-the-pattern).
 
 ## Moving notes in Smooth and Clips
 
@@ -116,6 +158,11 @@ A wheel step glides to its place and a trackpad follows your fingers exactly. At
 view stretches a little and springs back. You can turn these off in **Settings > Interface**
 (Smooth scrolling, Elastic edges, Smooth zooming). They are also off when your system asks for
 reduced motion.
+
+On macOS and Windows a trackpad also takes gestures: pinch to zoom around the pointer, swipe with
+two fingers to move in both directions at once, and double-tap with two fingers for a smart zoom.
+They work the same in the playlist, the automation editor and Loupe. Turn them off with
+**Trackpad gestures** in **Settings > Interface**.
 
 The **auto scrolling** button beside the tools makes the view follow the playback position while
 the pattern plays.

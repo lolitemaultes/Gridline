@@ -291,6 +291,10 @@ bool Plugin::setupBuses() {
   for (int i = 0; i < nEv; ++i) component_->activateBus(kEvent, kInput, i, i == 0);
   const int nEvOut = component_->getBusCount(kEvent, kOutput);
   for (int i = 0; i < nEvOut; ++i) component_->activateBus(kEvent, kOutput, i, i == 0);
+  // GitHub #90: the event buses as they are now (a reload after a preset may change them): a
+  // plugin that gained its note input on a reload gets the notes, and none are sent to a bus gone.
+  eventInputs_ = std::max(0, nEv);
+  eventOutputs_ = std::max(0, nEvOut);
 
   storage_.assign(total * static_cast<size_t>(maxBlock_), 0.0f);
   float* cursor = storage_.data();
@@ -331,7 +335,7 @@ bool Plugin::prepare(double sampleRate, int maxBlock) {
   inParams_.resize(static_cast<int>(std::min<size_t>(std::max<size_t>(params_.size(), 16), 4096)));
   if (component_->setActive(true) != sb::kResultOk) return false;
   active_ = true;
-  latency_.store(static_cast<int>(processor_->getLatencySamples()));
+  latency_.store(static_cast<int>(std::min<sb::uint32>(processor_->getLatencySamples(), 1u << 30)));
   tail_ = static_cast<int>(std::min<sb::uint32>(processor_->getTailSamples(), 1u << 30));
   processor_->setProcessing(true);  // some plugins return kNotImplemented: not an error
   processingOn_ = true;
@@ -349,6 +353,16 @@ void Plugin::setOffline(bool offline) {
   prepare(sr, mb);
 }
 
+int Plugin::latencyNow() const {
+  if (!active_ || !processor_) return -1;  // (unknown until it is active)
+  return static_cast<int>(std::min<sb::uint32>(processor_->getLatencySamples(), 1u << 30));
+}
+
+int Plugin::tailNow() const {
+  if (!active_ || !processor_) return tail_;
+  return static_cast<int>(std::min<sb::uint32>(processor_->getTailSamples(), 1u << 30));
+}
+
 void Plugin::restart(int32_t flags) {
   if (flags & (sv::kReloadComponent | sv::kIoChanged)) {
     double sr = sampleRate_;
@@ -361,7 +375,7 @@ void Plugin::restart(int32_t flags) {
     int mb = maxBlock_;
     deactivate();
     if (sr > 0) prepare(sr, mb);
-    if (processor_) latency_.store(static_cast<int>(processor_->getLatencySamples()));
+    if (processor_) latency_.store(static_cast<int>(std::min<sb::uint32>(processor_->getLatencySamples(), 1u << 30)));
   }
   if (flags & (sv::kParamTitlesChanged | sv::kNoteExpressionChanged)) {
     readParams();

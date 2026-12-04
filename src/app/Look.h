@@ -106,6 +106,10 @@ void dropdown(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* text, int state)
 void menu(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* const* items, int n, int hover, int checked);
 // Value field / LCD (mono digits); `caret` >= 0 draws an edit caret after that many chars.
 void field(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* text, int state, int caret = -1, bool lcd = false);
+// K-452: the colours of the style's LCD (field(..., lcd = true)): its well and its digits, for displays
+// that draw several numbers in one well (the layouts' control bars).
+ImU32 lcdWell();
+ImU32 lcdInk();
 // "< value >" stepper.
 void stepper(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* text, int state, int hoverSide);
 // Sequencer step: vel 0..1, `playing` = the current step, alt = second 4-group.

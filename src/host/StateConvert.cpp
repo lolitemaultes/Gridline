@@ -144,6 +144,7 @@ std::string auClassInfoXml(uint32_t type, uint32_t subtype, uint32_t manufacture
       "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
       "<plist version=\"1.0\">\n<dict>\n";
   x += "\t<key>jucePluginState</key>\n\t<data>" + base64Encode(pluginState) + "</data>\n";
+  if (startsWith(pluginState, "XferJson")) x += "\t<key>Processor State</key>\n\t<data>" + base64Encode(pluginState) + "</data>\n";
   x += "\t<key>manufacturer</key>\n\t<integer>" + num(manufacturer) + "</integer>\n";
   x += "\t<key>name</key>\n\t<string>" + xmlEscape(name) + "</string>\n";
   x += "\t<key>subtype</key>\n\t<integer>" + num(subtype) + "</integer>\n";
@@ -201,6 +202,9 @@ bool unwrap(const std::string& data, Core& out) {
       out.bytes = inner;
       out.framework = "juce";
       out.source = "AU class info (JUCE state)";
+    } else if (plist::topValue(bytes, "Processor State", inner) && !inner.empty()) {
+      out.bytes = inner;
+      out.source = "AU class info (Processor State)";
     } else if (plist::topValue(bytes, "vstdata", program) && fxChunkPayload(program, inner, &out.vst2Id, &out.fxCount) && !inner.empty()) {
       out.bytes = inner;  // a VST2-based unit: its VST2 program chunk
       out.source = "AU class info (VST2 program)";

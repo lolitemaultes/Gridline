@@ -306,15 +306,21 @@ const md::Menu& windowDef() {
   static const md::Menu m = {
       // K-112B: the window keys (Cmd with a digit) as the reference's Window menu shows them; the
       // View menu keeps the single letters.
-      md::item(N_("Main window"), "view.playlist", [](App& a) { a.showPlaylist = true, a.focusWindow = "Playlist"; })
-          .keyText([](App&) { return keys::modLabel("view.playlist"); }),
+      // c080-pads-polish (user 2026-12-01): the two main views named as Clips names them (its Navigate menu), the
+      // one in front checked; the control bar's main-view button (Clips' own) flips between them.
+      md::item(N_("Arrangement"), "view.playlist", [](App& a) { layoutui::showPlaylist(a); })
+          .keyText([](App&) { return keys::modLabel("view.playlist"); })
+          .check([](App& a) { return !layoutui::padsInFront(a); }),
       md::item(N_("Mixer"), "view.mixer", [](App& a) { showLower(a, 2); }).keyText([](App&) { return keys::modLabel("view.mixer"); }),
       md::item(N_("LFO board"), "view.lfoBoard", [](App& a) { layoutui::setRegionVisible(a, "logic.lower", true), a.showLfoBoard = true, a.focusWindow = "LFO board"; }),  // K-247
       md::item(N_("Step sequencer"), "view.channelRack", [](App& a) { showLower(a, 1); }),
       md::item(N_("Piano roll"), "view.pianoRoll", [](App& a) { showLower(a, 0); }).keyText([](App&) { return keys::modLabel("view.pianoRoll"); }),
       md::item(N_("Smart controls"), [](App& a) { showLower(a, 3); }),
+      // K-100, c080-pads-polish: the Pads take the main area, in front of the arrangement
+      md::item(N_("Pads"), "view.pads", [](App& a) { layoutui::showPads(a); }).check([](App& a) { return layoutui::padsInFront(a); }),
       md::separator(),
       md::toggle(N_("Undo history"), "edit.history", [](App& a) { return &a.showHistory; }),
+      md::toggle(N_("History timeline"), nullptr, [](App& a) { return &a.showHistoryTimeline; }),  // K-98
       md::toggle(N_("Performance"), nullptr, [](App& a) { return &a.showPerformance; }),
       md::toggle(N_("Typing keyboard to piano"), "options.typingKeyboard", [](App& a) { return &a.typingKeyboard; }),
       md::separator(),
@@ -393,7 +399,7 @@ const md::Menu& clipsCreateDef() {
       md::item(N_("New audio track"), "track.newAudio", [](App& a) { a.later([&a] { livelook::newTrack(a, true); }); })
           .tip(N_("A track for audio clips and recording, on a mixer track of its own, after the selected track")),
       md::item(N_("New MIDI track"), "track.newMidi", [](App& a) { a.later([&a] { livelook::newTrack(a, false); }); })
-          .tip(N_("An empty track for pattern clips, after the selected track")),
+          .tip(N_("An empty track for MIDI clips, after the selected track")),  // clips-audit (F11)
       md::submenu(N_("New instrument track"), {md::provider([](App& a) { addChannelMenu(a); })}),
       // C44-16: a return track (every shown track sends to it, at zero), scenes and clips of the grid.
       md::item(N_("New return track"), "track.newReturn", [](App& a) { livelook::newReturnTrack(a); })

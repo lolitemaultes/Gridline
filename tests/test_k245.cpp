@@ -71,9 +71,10 @@ void testModel() {
   expect(describeParam(s, layerMacroParam(r.lead, 0)).has_value() && describeParam(s, layerMacroParam(r.track, 7)).has_value(),
          "a plain channel's and a mixer track's macros are parameters");
   expect(!describeParam(s, layerMacroParam(r.lead, 8)).has_value(), "only eight macros");
+  // K-100: the song has macros too now (the Pads view's eight performance macros).
   expect(isControllerSource(s, r.lead, kLayerMacroSlot) && isControllerSource(s, r.track, kLayerMacroSlot) &&
-             !isControllerSource(s, kSongId, kLayerMacroSlot),
-         "channels and mixer tracks are macro sources, the song is not");
+             isControllerSource(s, kSongId, kLayerMacroSlot),
+         "channels, mixer tracks and the song (performance macros) are macro sources");
   expect(macro::ownerFor(s, channelPluginParam(r.lead, 3)) == r.lead && macro::ownerFor(s, slotParam(r.track, 1, 0)) == r.track &&
              macro::ownerFor(s, songParam(SongParam::Tempo)) == kNoId,
          "a parameter's macros are its own wrapper's (the channel, the effect's mixer track)");

@@ -48,7 +48,7 @@ Shell studio() {
 }
 
 // Logic: two left columns (library, inspector), the browser column on the right (one of several
-// panels at a time), one lower pane under the tracks (editors or mixer, one at a time).
+// panels at a time), one lower pane along the window's foot (editors or mixer, one at a time).
 Shell logic() {
   Shell s;
   s.preset = Preset::Logic;
@@ -61,14 +61,19 @@ Shell logic() {
   // most of a small window.
   RegionSize lib = share(0.14f, 190, 0.22f);
   lib.maxPx = 300, lib.dragMaxPx = 420;
-  s.regions = {R("logic.library", "", Edge::Left, lib, false, false, TabStyle::None),
-               R("logic.inspector", "", Edge::Left, px(230, 0.2f, 180), true, false, TabStyle::None),  // K-112D (audit E7): 105 px strips
-               // K-112b8: the pads grid beside the tracks (hidden until shown; Tab or the tracks bar's grid switch)
-               R("logic.grid", "", Edge::Left, px(360, 0.3f, 220), false, false, TabStyle::None),
-               R("logic.right", "", Edge::Right, px(300, 0.3f, 220), false, true, TabStyle::Segmented),
+  // c080 (Smooth redesign A): the lower pane (editors, mixer) comes first, so it runs the window's full
+  // width under the Library and the inspector too: the piano roll and the mixer get the whole width.
+  s.regions = {R("logic.lower", "", Edge::Bottom, share(0.46f, 160, 0.62f), false, true, TabStyle::Segmented),  // K-112B cp40: closed until asked for
+               R("logic.library", "", Edge::Left, lib, false, false, TabStyle::None),
+               // c080: one channel card (level, pan, M S R, the chain, sends, output) instead of two tall strips
+               R("logic.inspector", "", Edge::Left, px(230, 0.2f, 180), true, false, TabStyle::None),
+               // (K-112b8's pads region beside the tracks is gone: c080-pads-dock, the pads share the centre with the
+               // tracks, a tab each; a saved state that names it is read as before and the name ignored)
+               // K-452: up to 31 % of what is left: with Studio's margins and gaps the 30 % cap took 2 px off the
+               // 300 at 1440 px wide, and gave them back whenever the Library was narrowed.
+               R("logic.right", "", Edge::Right, px(300, 0.31f, 220), false, true, TabStyle::Segmented),
                // R01-08: closed by default (Quick help is a floating window; the box shows when the Info box part is opened)
-               R("logic.help", "logic.right", Edge::Bottom, px(120, 0.4f, 72), false, false, TabStyle::None, true),
-               R("logic.lower", "", Edge::Bottom, share(0.5f, 160, 0.62f), false, true, TabStyle::Segmented)};  // K-112B cp40: closed until asked for
+               R("logic.help", "logic.right", Edge::Bottom, px(120, 0.4f, 72), false, false, TabStyle::None, true)};
   return s;
 }
 
@@ -91,21 +96,26 @@ Shell live() {
   Shell s;
   s.preset = Preset::Live;
   s.centre = "live.main";
-  s.regions = {R("live.browser", "", Edge::Left, px(292, 0.25f, 200)),
+  // c080-clips-c ("Stage tiles", the user's pick of the clips-audit concepts): the browser is a drawer on
+  // the left, closed until asked for (its info corner under it); one tall detail band under the grid holds
+  // the clip view, the devices or the mixer (with the Stage), one at a time, so every clip field shows
+  // (clips-audit P7, P10) and the mixer and the Stage get a real height (P8): about 330 px at 1440 x 900
+  // (40 % of the height under the bars, at most 460 px; 180 px on a short window). Before: the browser open, one 236 px spot for the
+  // clip view or the devices, and the mixer a band of its own.
+  RegionSize band = detailSize(0.6f);
+  band.share = 0.40f, band.minPx = 180.0f, band.maxPx = 460.0f;
+  s.regions = {R("live.browser", "", Edge::Left, px(292, 0.25f, 200), false),
                // Checkpoint 55 (gap 9): a small corner (the reference's Info View), shown or hidden by the
                // status bar's info button, View > Info View or Shift+?.
                R("live.info", "live.browser", Edge::Bottom, px(128, 0.3f, 80), true, false, TabStyle::None, true),
                R("live.side", "", Edge::Right, px(300, 0.3f, 200), false, false, TabStyle::Rail),  // K-237: its tools on a tab rail
-               // Checkpoint 57 (N56-08): the device band and the clip band are one detail view of one fixed
-               // height (about 230 at 1440 x 900, as in the refs), so the main view keeps its place when the
-               // selection moves between a clip and a device; a drag of either divider sizes both.
-               // 0.7.8: one spot of one size: both take the same rule (the clip view had a larger share
-               // on a short window, so the switch moved the main view's edge).
-               R("live.device", "", Edge::Bottom, detailSize(0.4f), true, false, TabStyle::None, true),
-               R("live.clip", "", Edge::Bottom, detailSize(0.4f), false, false, TabStyle::Dock, true),
-               R("live.mixer", "", Edge::Bottom, share(0.32f, 150, 0.5f), false)};
+               // Checkpoint 57 (N56-08), 0.7.8: one detail spot of one size, so the main view keeps its
+               // place when the selection moves between a clip, a device and the mixer.
+               R("live.device", "", Edge::Bottom, band, true, false, TabStyle::None, true),
+               R("live.clip", "", Edge::Bottom, band, false, false, TabStyle::Dock, true),
+               R("live.mixer", "", Edge::Bottom, band, false, false, TabStyle::Dock, true)};
   for (Region& r : s.regions)
-    if (std::string(r.id) == "live.device" || std::string(r.id) == "live.clip") r.group = "live.detail";
+    if (std::string(r.id) == "live.device" || std::string(r.id) == "live.clip" || std::string(r.id) == "live.mixer") r.group = "live.detail";
   return s;
 }
 
@@ -266,6 +276,14 @@ State fromJson(Preset p, const std::string& text) {
   if (const Json* m = o.find("moved"); m && m->is(Json::Type::Object))  // K-237: only moves the rules allow
     for (const auto& [k, v] : m->object)
       if (v.is(Json::Type::String) && canMoveTab(p, k, v.str) && v.str != windowHome(k, p).region) st.moved[k] = v.str;
+  // c080-clips-c: a group shows one region at a time. A state saved before a region joined its group (the
+  // Clips mixer band stood apart from the detail spot) may show two: the first one in the shell's order stays.
+  const Shell& sh = shell(p);
+  for (const Region& r : sh.regions) {
+    if (!*r.group || !visible(sh, st, r.id)) continue;
+    for (const Region& o : sh.regions)
+      if (&o != &r && std::string(o.group) == r.group && &o > &r && visible(sh, st, o.id)) setVisible(sh, st, o.id, false);
+  }
   return st;
 }
 

@@ -28,7 +28,11 @@ function(run tag layout script)
   file(WRITE "${cfg}/gridline/settings.json"
        "{\"format\": \"gridline-settings\", \"values\": {\"ui.layoutChosen\": true, \"ui.layoutDev\": true, \"ui.layout\": \"${layout}\", \"keys.profile\": \"${layout}\", \"ui.menuStyle\": \"${layout}\"}}\n")
   set(ENV{GRIDLINE_CONFIG_HOME} "${cfg}")
-  file(WRITE "${OUT}/${tag}.txt" "${script}")
+  if("${layout}" STREQUAL "live")  # c080-clips-c: Clips' browser is a drawer, closed on a new start: these checks open it first.
+    file(WRITE "${OUT}/${tag}.txt" "2 layout show live.browser\n${script}")
+  else()
+    file(WRITE "${OUT}/${tag}.txt" "${script}")
+  endif()
   execute_process(COMMAND "${APP}" "${OUT}/fixture.gridline.json" --hidden --no-ui-sounds --fixed-dt 16 --size 1440x900
                           --frames 90 --screenshot "${OUT}/${tag}.ppm" --dev-input "${OUT}/${tag}.txt"
                   RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)

@@ -180,6 +180,36 @@ void testPluginKeys() {
   expect(!x11WatchesKeys(1L << 2) && !x11WatchesKeys(0), "a window nobody takes keys on is not (its keys reach Gridline's window)");
   // K-9: reading the masks again once Gridline selects key presses too: "all clients minus Gridline's" no longer shows them.
   expect(x11WatchesKeys(0, true), "a window already watched stays watched at the next reading");
+
+  // GitHub #90: with the typing keyboard playing, its keys typed into an interface reach Gridline too.
+  expect(forwardsToHost(29, 0, true) && forwardsToHost(6, kKeyShift, true), "typing keyboard on: plain letters (Shift too) are copied to Gridline");
+  expect(forwardsToHost(31, 0, true) && forwardsToHost(54, 0, true) && forwardsToHost(47, 0, true) && forwardsToHost(87, 0, true),
+         "typing keyboard on: digits, punctuation (octave keys) and keypad + are copied");
+  expect(!forwardsToHost(29, 0, false) && !forwardsToHost(31, 0, false), "typing keyboard off: letters and digits stay with the plugin");
+  expect(forwardsToHost(29, kKeyCtrl, true) && !forwardsToHost(40, 0, true) && !forwardsToHost(42, 0, true) && !forwardsToHost(80, 0, true),
+         "typing keyboard on: Return, Backspace and the arrows stay with the plugin (Ctrl chords still go)");
+  expect(!forwardsToHost(29, kKeyCmd, true), "a Cmd / Win chord is not a typed note");
+  expect(forwardsToHost(hidUsageOfWinVk('Z'), 0, true) && forwardsToHost(hidUsageOfWinVk(0x6B), 0, true), "Windows: VK Z and VK_ADD copied while the typing keyboard plays");
+  expect(hidUsageOfWinVk(0x60) == 98 && hidUsageOfWinVk(0x65) == 93 && hidUsageOfWinVk(0x6F) == 84 && hidUsageOfWinVk(0xE2) == 100, "Windows keypad and ISO key codes");
+  expect(forwardsToHost(hidUsageOfX11Keysym(0x7A), 0, true), "X11: XK_z copied while the typing keyboard plays");
+  setTypingKeysOn(true);
+  expect(typingKeysOn(), "the typing keyboard's state reaches the key watchers");
+  setTypingKeysOn(false);
+  expect(!typingKeysOn(), "... and its going off");
+  {
+    KeyCopies c;
+    expect(c.copy(29, 0, true, false, true) && c.held(29), "a copied key-down is held");
+    expect(c.copy(29, 0, true, false, true), "its repeats are copied");
+    expect(c.copy(29, kKeyCtrl, false, true, false) && !c.held(29), "its key-up follows whatever changed meanwhile (typing off, a modifier, a text field)");
+    expect(!c.copy(29, 0, false, false, false), "a key-up never copied down is not copied with the typing keyboard off");
+    expect(!c.copy(29, 0, true, true, true) && !c.held(29), "a text field keeps every key, the typing keyboard's too");
+    expect(!c.copy(22, kKeyCtrl, true, true, true), "... even Ctrl+S (the text field's own)");
+    expect(c.copy(44, 0, true, false, false) && c.copy(44, 0, false, false, false), "Space down and up are copied (play / pause) without the typing keyboard");
+    expect(!c.copy(0, 0, true, false, true) && !c.copy(300, 0, true, false, true), "unknown usages are never copied");
+    expect(c.copy(6, 0, true, false, true), "C down copied");
+    c.clear();
+    expect(!c.held(6), "clear forgets the held keys");
+  }
 }
 
 // ------------------------------------------------------------------ Auto Pan pad

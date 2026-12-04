@@ -27,11 +27,11 @@ set(steps
   "click 934 23|settings"
   "click 1069 71|main"               # the sheet's close cross
   "click 934 23|settings"
-  "click 122 491|glitter"            # a click outside: closes the sheet and opens Sparkle's page
+  "click 120 473|glitter"            # a click outside: closes the sheet and opens Sparkle's page (its chevron)
   "click 1069 339|main"              # the page's close cross
-  "click 122 491|glitter"
+  "click 120 473|glitter"
   "key escape|main"                  # Escape on a page
-  "click 122 491|glitter"
+  "click 120 473|glitter"
   "click 40 240|main"                # the open tile again
   "click 842 23|motion"              # Motion toggles
   "click 842 23|main"

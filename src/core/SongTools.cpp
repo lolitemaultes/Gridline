@@ -20,6 +20,13 @@ KeyAt keyAt(const Song& s, Tick t) {
       k.marker = static_cast<int>(i);
     }
   }
+  if (const HarmonyKey* hk = harmony::keyAt(s.harmony, t);
+      hk && (k.marker < 0 || hk->pos >= s.markers[static_cast<size_t>(k.marker)].pos)) {
+    k.root = hk->root;
+    k.scale = hk->scale;
+    k.marker = -1;
+    k.key = hk->id;
+  }
   return k;
 }
 

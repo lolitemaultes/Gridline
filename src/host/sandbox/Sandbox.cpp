@@ -457,6 +457,7 @@ class RemoteEditor final : public Editor {
   bool isOpen() const override;
   bool opening() const override;
   bool windowFrame(int& x, int& y, int& w, int& h) const override;
+  int externalInUse() const override;
   bool popKey(KeyEvent& e) override;
   SandboxBackend* b_;
   bool resizable = false;
@@ -719,6 +720,13 @@ class SandboxBackend final : public Backend {
     const uint32_t sent = stSent_.load(std::memory_order_relaxed);
     const auto now = std::chrono::steady_clock::now();
     if (!editor_ && !editorOpen_ && !idleDue_.load(std::memory_order_relaxed) && sent == idleSeq_ && now - idleAt_ < kIdleQuiet) return;
+    // 0.7.9 E3: when an open external sandbox window reports idle via the shared-memory flag
+    // (neither focused nor under the mouse pointer) and no audio/RPC activity occurred, pace down
+    // the RPC poll so an idle open sandbox window lets the host rest; the instant the child sets
+    // editorInUse = Active (2), the very next frame resumes full-rate polling with zero wake delay.
+    if (editorOpen_ && !embedsEditors() && shm_ && shm_->editorInUse.load(std::memory_order_acquire) == kSandboxInUseIdle &&
+        !idleDue_.load(std::memory_order_relaxed) && sent == idleSeq_ && now - idleAt_ < kIdleEditorQuiet)
+      return;
     idleSeq_ = sent;
     idleAt_ = now;
     idleDue_.store(false, std::memory_order_relaxed);
@@ -902,6 +910,13 @@ class SandboxBackend final : public Backend {
   }
   bool editorOpen() const { return (editorOpen_ || opening_) && !crashed_.load(); }
   bool editorOpening() const { return opening_ && !crashed_.load(); }
+  int editorExternalInUse() const {
+    if (!shm_ || crashed_.load()) return -1;
+    const uint32_t v = shm_->editorInUse.load(std::memory_order_acquire);
+    if (v == kSandboxInUseActive) return 1;
+    if (v == kSandboxInUseIdle) return 0;
+    return -1;
+  }
   bool editorFrame(int& x, int& y, int& w, int& h) const {
     if (!editorOpen() || !hasFrame_) return false;
     x = frame_[0], y = frame_[1], w = frame_[2], h = frame_[3];
@@ -1070,6 +1085,7 @@ class SandboxBackend final : public Backend {
     shm_->version = kShmVersion;
     shm_->request.store(0);
     shm_->done.store(0);
+    shm_->editorInUse.store(kSandboxInUseUnknown);
 
     std::vector<std::string> args = {exe, "--plugin-sandbox", shmName_};
     std::vector<std::intptr_t> inherit;
@@ -1324,6 +1340,7 @@ class SandboxBackend final : public Backend {
   bool editorOpen_ = false;
   // K-142: the idle poll's pace (UI thread; idleDue_ is set by a call from any thread).
   static constexpr std::chrono::milliseconds kIdleQuiet{1000};
+  static constexpr std::chrono::milliseconds kIdleEditorQuiet{250};  // 0.7.9 E3: open sandbox window while SHM flag reports idle
   uint32_t idleSeq_ = 0;  // blocks sent at the last poll
   std::chrono::steady_clock::time_point idleAt_{};
   std::atomic<bool> idleDue_{true};
@@ -1374,6 +1391,7 @@ bool RemoteEditor::hostKey(bool down, int usage, uint32_t ch, uint32_t mods) {
 bool RemoteEditor::isOpen() const { return b_ && b_->editorOpen(); }
 bool RemoteEditor::opening() const { return b_ && b_->editorOpening(); }
 bool RemoteEditor::windowFrame(int& x, int& y, int& w, int& h) const { return b_ && b_->editorFrame(x, y, w, h); }
+int RemoteEditor::externalInUse() const { return b_ ? b_->editorExternalInUse() : -1; }
 bool RemoteEditor::popKey(KeyEvent& e) { return b_ && b_->popKey(e); }
 
 // ---------------------------------------------------------------- child side
@@ -1748,6 +1766,7 @@ int sandboxChildMain(const std::string& arg) {
   auto* child = new Child;  // never destroyed: the process leaves with _exit
   child->shm = static_cast<Shm*>(map.mem);
   if (child->shm->magic != kShmMagic || child->shm->version != kShmVersion) return 5;
+  sandboxSetInUseFlag(&child->shm->editorInUse);  // 0.7.9 E3: publish live window in-use state lock-free
 #if !defined(_WIN32)
   const int doneFd = ::fcntl(kDoneFd, F_GETFD) != -1 ? kDoneFd : -1;  // K-277
 #else
@@ -1839,6 +1858,8 @@ void sandboxResizeWindow(int, int) {}
 bool sandboxWindowOpen() { return false; }
 void sandboxCloseWindow() {}
 void sandboxPumpEvents() {}
+void sandboxSetInUseFlag(std::atomic<uint32_t>*) {}
+bool sandboxWindowInUse() { return false; }
 void* offscreenEditorParent(int, int) { return nullptr; }
 void closeOffscreenEditorParent() {}
 void pumpOffscreenEvents(double) {}

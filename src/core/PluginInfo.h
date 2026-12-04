@@ -133,6 +133,9 @@ struct PluginInfo {
   // K-164: the editor has its own name, preset picker and save in its top bar: the plugin
   // window's header leaves out its wordmark, preset arrows, picker and save (A/B stays).
   bool ownPresetBar = false;
+  // K-451 (plugin header standard): the editor draws the plugin's title band (wordmark and tagline)
+  // itself, so the plugin window's header leaves out its wordmark (the name is shown once, in the band).
+  bool ownTitleBand = false;
   // K-223: a large editor whose type is designed for 100 %: its window opens at full size
   // whatever the global plugin window size (Settings > Interface), smaller only when the screen
   // has no room for it. A size picked for the plugin in its window menu still wins.
@@ -220,10 +223,14 @@ struct PluginState {
   // Loupe's warp markers on this instrument's sample (or this Loupe slot's audio), placed and not
   // applied yet (core/SampleWarp.h's text, markers only; empty = none). Saved only when set.
   std::string loupeWarp = {};  // (a default: the older aggregate initialisers leave it out)
+  // K-84 (Scribe): the plugin's structured document (compact JSON object; empty = none). Saved as an
+  // object under "model", so a collaborative project merges it key by key (two people editing different
+  // notes both keep theirs) instead of as one string. Saved only when set.
+  std::string model = {};
 
   bool operator==(const PluginState& o) const {
     return type == o.type && params == o.params && data == o.data && ins == o.ins && original == o.original && shown == o.shown &&
-           warp == o.warp && loupeWarp == o.loupeWarp;
+           warp == o.warp && loupeWarp == o.loupeWarp && model == o.model;
   }
   bool empty() const { return type.empty(); }
 };

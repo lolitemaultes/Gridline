@@ -6,6 +6,7 @@
 #include <cctype>
 #include "PluginEditorsCommon.h"
 #include "PluginEditorsK3.h"
+#include "NoteRefs.h"
 
 namespace gl {
 
@@ -46,7 +47,15 @@ bool drawInstrumentEditorJ2(App& a, const PluginTarget& t, float width);  // Plu
 bool drawFlEditor(App& a, const PluginTarget& t, float width);       // PluginEditorsFl.cpp (J-19 effects)
 bool drawFlSynthEditor(App& a, const PluginTarget& t, float width);  // PluginEditorsFlSynth.cpp (J-19 instruments)
 
+bool drawCustomEditorImpl(App& a, const PluginTarget& t, float width);
+
 bool drawCustomEditor(App& a, const PluginTarget& t, float width) {
+  const bool drawn = drawCustomEditorImpl(a, t, width);
+  noteref::editorDrawn(t);  // c080: drags out of this editor can become note references
+  return drawn;
+}
+
+bool drawCustomEditorImpl(App& a, const PluginTarget& t, float width) {
   const PluginState* st = t.state(a.doc.song());
   if (!st) return false;
   drawStandInNote(a, t, width);  // a missing Serum / Kickstart played by a built-in (PluginStandIn.h)

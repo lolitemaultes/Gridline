@@ -57,6 +57,8 @@ Both speak the same protocol and offer the same tools, resources and prompts.
 * Files are written only inside the project's folder and the export folder you choose in
   Settings > Integrations. Paths that leave those folders (`..`, links pointing elsewhere) are refused, and
   each tool only writes its own file types (`.wav`, `.mid`, `.flp`, `.zip`, `.json`).
+* Audio files an assistant loads (`add_channel` with `sample`) must exist inside the project's
+  folder, the export folder or a folder of the browser's library, with the same checks.
 * There is no shell access. Lua scripts run in the same sandbox as Tools > Composing > Project scripts (no
   `io`, `os`, file or network access) with the time and instruction limits of Settings > Files.
 * Calls are rate limited (bursts of 60, then 10 per second) and request sizes are bounded
@@ -199,13 +201,14 @@ Reading (always allowed):
 | `list_swing_presets` | swing presets (factory and the user's), the one in use and the song's groove |
 | `get_history` | latest undo steps |
 | `analyze_loudness` | renders in memory and reports LUFS, peak, RMS, clipping |
+| `browse` | searches the browser's library like its search box (words, `type:audio`, `bpm:120-130`, `key:Am`, `tag:...`) and returns paths with length, tempo, key and tags (in the app) |
 
 Editing (one undo step each; needs "Allow assistants to change the project"):
 
 | Tool | What it does |
 |---|---|
 | `set_song` | tempo, time signature, swing, a swing preset or groove, master pitch, title and other song info |
-| `add_channel`, `edit_channel`, `remove_channel` | channels, instruments, presets, routing |
+| `add_channel`, `edit_channel`, `remove_channel` | channels, instruments, presets, routing; `add_channel` with `sample` makes a Sampler playing an audio file, as a file dropped on the rack does |
 | `add_pattern`, `edit_pattern`, `remove_pattern` | patterns |
 | `set_notes` | piano-roll notes of a channel in a pattern (replace or add) |
 | `set_steps` | step-sequencer row of a channel in a pattern |
@@ -223,6 +226,9 @@ Editing (one undo step each; needs "Allow assistants to change the project"):
 | `set_send` | sends between mixer tracks: level, sidechain only, pre-fader, Stage room send |
 | `stage_room` | Stage rooms: add, rename, colour, move, delete, move tracks into a room, the room's space |
 | `arrangement` | playlist arrangements: list, add, select, rename, remove |
+| `chord_lane` | the song's chord lane and key track: set or remove a key, add, type, edit, transpose or remove chords, generate a progression in the key, read the chords of a pattern's notes, write the lane's chords into a pattern as notes |
+| `notes` | the project's notes, a channel's track notes and the pages of a Notes plugin: read, write, append, list every to-do, tick one, and make a reference (the `[label](gl:...)` chip that opens a channel, pattern, mixer track, plugin, clip, marker, playlist track, scene, LFO, Stage room, chord or time) |
+| `layout` | the four window layouts (Studio, Clips, Smooth, Tracker): which one is on screen, which are Beta, and switching (the user's own setting, never part of the project; in the app) |
 | `run_script` | a Lua project script (see `gridline://docs/scripting`) |
 | `undo`, `redo` | undo or redo the latest assistant step (never the user's own edits) |
 
@@ -262,6 +268,8 @@ reads them back the same way.
 | `room/N` | a Stage room (`room/1` is the first) |
 | `arrangement/N` | a playlist arrangement (its name) |
 | `link/N`, `modlink/N` | controller links and modulation links |
+| `lfo/N` | an LFO of the LFO board (its shape, rate, depth; its targets are `modlink/N` with source slot -3) |
+| `scene/N` | a scene of the clip grid (Pads, Clips): name, colour, tempo, time signature, follow action |
 
 A path can go on into a field (`channel/2/echo/count`); `patch` then takes `value` instead of
 `set`. `patch` merges `set` into the object: nested objects merge, lists and plain values replace,
@@ -269,7 +277,13 @@ A path can go on into a field (`channel/2/echo/count`); `patch` then takes `valu
 fields that are not part of the object (ignored) and values that were corrected to their range
 (adjusted). Ids, the lists that make up the song and a frozen state cannot be patched; use the
 dedicated tools or the app's commands for those. `help` with topic `objects` describes the fields
-of every kind of object.
+of every kind of object. Through `song` an assistant also reaches the Pads view (`perform`: the
+crossfader, its curve and the song macros), the clip grid area (`live`), the loop range
+(`cycle`), the project end, the LFO board (`lfos`, new LFOs get their id), the chord lane
+(`harmony`; `chord_lane` is easier), the Smooth layout's Smart Controls and the Tracker's .xm
+limits. Some song fields are read only, with the reason in the reply: ARA plug-in documents,
+history checkpoints, plugin windows, workspaces, this computer's audio port links and the
+collaboration chat.
 
 Parameter paths for `get_values` and `set_parameters`: `song/tempo`, `channel/2/volume`,
 `channel/2/Cutoff` (an instrument parameter by name or number), `mixer/3/pan`,
@@ -296,7 +310,9 @@ In the app, `list_commands` returns every row of the command palette with its id
 in the menus, its shortcut, whether it is on and, when it cannot run now, why. `run_command` runs
 one row as if the user chose it, so anything the menus can do is reachable, and its edits are one
 undo step. Commands that close, replace or reopen the project (new, open, revert, quit and the
-like) are refused: ask the user to do those. Keyboard commands of an editor run once that editor
+like) are refused in every layout's menus, among them New from template, Open recent, Welcome
+screen, Load demo song, Close project and the DAWproject import (which opens a new project):
+ask the user to do those. `list_commands` marks them `blocked`. Keyboard commands of an editor run once that editor
 has the focus; the reply says so.
 
 `get_settings` lists every setting with its type, value, default and access. `set_setting`

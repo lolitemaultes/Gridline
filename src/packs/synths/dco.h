@@ -67,6 +67,17 @@ inline constexpr int kDcSources = 24;  // matrix sources (choice index 1..24)
 inline constexpr int kDcDestDco1Pitch = kDcTags + 1, kDcDestDco2Pitch = kDcTags + 2, kDcDestCount = kDcTags + 3;
 enum DcPanelKind { PanelTwo, PanelOne };
 
+// The engine's own laws for the editor's graphs (cleanup-079; dcosynth_dsp.cpp, the same tables and
+// formulas the voices use). The filter's cutoff in Hz at `note` (positions 0..1; `ref`: the reference
+// engine, else the J-22 one), clamped as the voice clamps it at `sr`.
+double filterCutoffHz(double cutoff01, double keyFollow01, double note, bool ref, double sr);
+// The ladder's small-signal magnitude (dB) at `hz` for that cutoff, resonance (0..1) and slope tap
+// (0 = 6 dB .. 3 = 24 dB), its feedback and input gain included (the saturation left out).
+double filterMagDb(double hz, double fc, double reso01, int slope, bool ref, double sr);
+// The saturation's transfer: input -> output at amount 0..1 (the reference's normalised Pade tanh, or
+// the J-22 soft clip with its make-up gain).
+double satCurve(double x, double amount01, bool ref);
+
 // ================================================================ Warm Trio
 // Indices 0..57 are the reference's control tags.
 enum WarmParam {

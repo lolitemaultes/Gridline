@@ -9,9 +9,12 @@
 //                link survives a save / load (the form collab sends)
 //   takes        a new take keeps the chop
 //   editor keys  each key the editor takes is free in every key set
+//   old states   a state the 0.7.9 editor saved loads, saves back byte for byte and plays the same
+//                (0.8.0: the Library column form is a layout change only)
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -72,8 +75,8 @@ void testHeights() {
   expect(heightClassFor(0, -1) == HeightFull, "heights: a floating editor is Full");
   expect(heightClassFor(168, -1) == HeightCompact, "heights: a 168 px band is Compact");
   expect(heightClassFor(299, -1) == HeightCompact && heightClassFor(300, -1) == HeightStandard, "heights: Compact below 300 px");
-  expect(heightClassFor(420, -1) == HeightStandard, "heights: a 420 px pane is Standard");
-  expect(heightClassFor(kStandardBelow, -1) == HeightFull && heightClassFor(900, -1) == HeightFull, "heights: Full from 440 px");
+  expect(heightClassFor(420, -1) == HeightStandard && heightClassFor(470, -1) == HeightStandard, "heights: a 420 or 470 px pane is Standard");
+  expect(heightClassFor(kStandardBelow, -1) == HeightFull && heightClassFor(900, -1) == HeightFull, "heights: Full from 480 px");
   expect(heightClassFor(900, HeightCompact) == HeightCompact && heightClassFor(120, HeightFull) == HeightFull && heightClassFor(0, HeightStandard) == HeightStandard,
          "heights: the person's choice wins over the room");
   bool round = true;
@@ -344,6 +347,79 @@ void testKeys() {
   expect(free >= 1, "editor keys: some of the editor keys are free");
 }
 
+// ------------------------------------------------------------------ old states (0.8.0 Library column)
+// The editor's new form changes the layout only: a state saved by the 0.7.9 editor (frozen below:
+// a chop on the hits, a factory layout, a pitched region, a step's own pitch and another's own length)
+// loads into the same model, saves back byte for byte, keeps its parameters, and plays the same.
+const char* const kOldState =
+    "/old/Break 96.wav\n"
+    "seltmann 1\n"
+    "src 220500 44100\n"
+    "analysed 1\n"
+    "rate 44100 frames 220500\n"
+    "tempo 96 0.6191388498 0.2641514826 0.6909108867\n"
+    "meter 4 0 0 0.8 1\n"
+    "key 9 1 0.7163286983\n"
+    "kind 1 397 215410 1 0\n"
+    "beats 8 0.0000 27562.5000 27562.5000 27562.5000 27562.5000 27562.5000 27562.5000 27562.5000\n"
+    "sections 1 0 8 0\n"
+    "loops 1 0 1 0.569991\n"
+    "region 1 110250\n"
+    "chop 0 6 0.5 8 60 1 1 0 1\n"
+    "slices 8\n"
+    "s 1 14178 0 0 0 0 0 0 1 0\n"
+    "s 14178 27960 0 0 0 0 0 0 1 0\n"
+    "s 27960 41742 3 0 0 0 0 0 1 0\n"
+    "s 41742 55522 0 0 0 0 0 0 1 0\n"
+    "s 55522 69303 0 0 0 0 0 0 1 0\n"
+    "s 69303 83085 0 0 0 0 0 0 1 0\n"
+    "s 83085 96866 0 0 0 0 0 0 1 0\n"
+    "s 96866 110250 0 0 0 0 0 0 1 0\n"
+    "pattern 0.5 Instant Flip\n"
+    "slots 0 1 2 3 4 5 6 7 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1\n"
+    "steps 1 2:p-2.50 5 6 3:b0.75 4 7 8\n"
+    "preset Instant Flip\n";
+
+void testOldState() {
+  Fixture& f = fixture();
+  if (!f.src) {
+    expect(false, "old state: test audio");
+    return;
+  }
+  if (std::getenv("SELT_PRINT_STATE")) {  // (how the literal was made, on the 0.7.9 editor's code)
+    sm::Model m = f.base;
+    const sm::Preset* lay = nullptr;
+    for (const auto& p : sm::factoryPresets())
+      if (!p.gen && !lay && p.name == "Instant Flip") lay = &p;
+    if (lay) sm::applyPreset(m, f.src.get(), *lay, 3);
+    sm::resolveSlots(m);
+    if (m.slices.size() > 2) m.slices[2].pitch = 3.0f;
+    if (m.pattern.steps.size() > 4) m.pattern.steps[1].pitch = -2.5f, m.pattern.steps[4].beats = 0.75;
+    std::printf("%s\n", sm::formatData("/old/Break 96.wav", m).c_str());
+  }
+  std::string path;
+  sm::Model m;
+  const bool parsed = sm::parseData(kOldState, path, m);
+  expect(parsed && path == "/old/Break 96.wav" && m.slices.size() > 4 && !m.pattern.steps.empty(), "old state: a 0.7.9 state loads (the file, the regions, the sequence)");
+  expect(sm::formatData(path, m) == kOldState, "old state: it saves back byte for byte");
+  std::string path2;
+  sm::Model m2;
+  expect(sm::parseData(sm::formatData(path, m), path2, m2) && sm::modelToText(m2) == sm::modelToText(m), "old state: loaded again, the same model");
+  PluginState st = defaultPluginState(sm::kType);
+  st.data = kOldState;
+  const std::vector<float> params = st.params;
+  normalizePluginState(st);
+  expect(st.params == params && st.data == kOldState, "old state: its parameters and data stay as saved");
+  sm::RenderOpts ro;
+  ro.sampleRate = 44100;
+  ro.tempo = 96;
+  ro.sync = sm::SyncOriginal;
+  std::vector<float> L1, R1, L2, R2;
+  sm::renderPatternLoop(m, f.src, ro, L1, R1);
+  sm::renderPatternLoop(m2, f.src, ro, L2, R2);
+  expect(!L1.empty() && sameAudio(L1, L2) && sameAudio(R1, R2), "old state: it plays bit-identical after a save and load");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -355,5 +431,6 @@ int main(int argc, char** argv) {
   if (only.empty() || only == "linked") testLinked();
   if (only.empty() || only == "takes") testTakes();
   if (only.empty() || only == "keys") testKeys();
+  if (only.empty() || only == "oldstate") testOldState();
   return finish();
 }

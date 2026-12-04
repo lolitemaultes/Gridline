@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
@@ -15,6 +18,7 @@
 #include "../Check.h"
 #include "core/AudioBuffer.h"
 #include "core/Document.h"
+#include "core/Json.h"
 #include "core/PluginInfo.h"
 #include "core/Project.h"
 #include "core/Song.h"
@@ -682,7 +686,56 @@ void testBlocksAndExtremes() {
 
 }  // namespace
 
+// The Columns editor (c080) changed the editor only. A Terrace saved by the editor before it (a factory
+// sound, every parameter set, routes, a chain, repeats and chances) loads with every parameter
+// bit-identical, keeps its step text, re-saves unchanged and renders the samples the build before the
+// change rendered.
+uint64_t fnv(const std::vector<float>& v) {
+  uint64_t h = 1469598103934665603ull;
+  for (float x : v) {
+    uint32_t b;
+    std::memcpy(&b, &x, 4);
+    for (int k = 0; k < 4; ++k) h = (h ^ ((b >> (8 * k)) & 0xFF)) * 1099511628211ull;
+  }
+  return h;
+}
+// tests/fixtures/c080_terrace_saved.json is the plugin state as the build before the change saved it: the
+// factory sound 3 with Smooth 2.5 ms, Output +1.5 dB, Mix 80 %, a route LFO 1 -> low mid cutoff at +45 %,
+// the chain on (patterns 1, 3, 2), three hits on a low step and a 40 % chance on a high mid step. The
+// reference hashes are that build's render of four beats of noise (the engine is untouched).
+void testEditorRedesignOldState() {
+  std::string text;
+  if (FILE* f = std::fopen("tests/fixtures/c080_terrace_saved.json", "rb")) {
+    char buf[4096];
+    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) text.append(buf, n);
+    std::fclose(f);
+  }
+  while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
+  Json j;
+  expect(!text.empty() && jsonParse(text, j), "old Terrace state: the saved text parses");
+  PluginState st = pluginStateFromJson(j);
+  normalizePluginState(st);
+  const Json* ps = j.find("params");
+  bool same = st.type == tr::kType && ps && ps->array.size() == st.params.size() && static_cast<int>(st.params.size()) == tr::TrCount;
+  for (size_t k = 0; same && k < st.params.size(); ++k) {
+    const float want = static_cast<float>(ps->array[k].number);
+    same = std::memcmp(&want, &st.params[k], sizeof(float)) == 0;
+  }
+  expect(same, "old Terrace state: every parameter loads bit-identical");
+  expect(jsonCompact(pluginStateToJson(st)) == text, "old Terrace state: re-saves byte for byte");
+  auto b = std::make_unique<tr::Bank>();
+  tr::parse(st.data.c_str(), *b);
+  expect(tr::withBank(st.data, *b) == st.data, "old Terrace state: the step text re-writes unchanged");
+  expect(b->chain[0] == 0 && b->chain[1] == 2 && b->chain[2] == 1 && b->hits[0][0][tr::LnVol][3] == 3 && b->chance[0][2][tr::LnVol][5] == 40,
+         "old Terrace state: the chain, repeats and chances read back");
+  const Out o = render(st, noise(kBeat * 4, 7));
+  char h[48];
+  std::snprintf(h, sizeof h, "%016llx %016llx", static_cast<unsigned long long>(fnv(o.L)), static_cast<unsigned long long>(fnv(o.R)));
+  expect(o.L.size() == 96000 && std::string(h) == "d597b27d49950ff9 d597b27d49950ff9", (std::string("old Terrace state: renders the reference samples (") + h + ")").c_str());
+}
+
 int main() {
+  testEditorRedesignOldState();
   const PluginInfo* in = findPlugin(tr::kType);
   expect(in && static_cast<int>(in->params.size()) == tr::TrCount, "Terrace is registered with its parameters");
   expect(in && in->kind == PluginKind::Effect && !in->midiInput && in->sideInParam == tr::TrScIn, "an effect, no MIDI input, the sidechain input parameter");

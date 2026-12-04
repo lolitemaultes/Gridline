@@ -83,6 +83,8 @@ ObjectId freeMixer(const Song& s);
 // First playlist track at or after `from` without clips and without a mode
 // (-1 = none; the track list may need to grow, see makeRoom).
 int freeTrack(const Song& s, int from = 0);
+// A track back to its defaults, keeping its id (notes refer to the track by it).
+void resetTrack(PlaylistTrack& t);
 // The tracks in use: up to the last track with clips, a mode or a name, and never fewer than
 // kShownTracks (a new set shows that many empty tracks). The Clips layout's arrangement rows and
 // clip grid columns are exactly these, in the song's order (the empty tracks after them stay in

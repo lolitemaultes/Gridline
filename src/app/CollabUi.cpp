@@ -2708,7 +2708,9 @@ void banner(App& a) {
   ImGuiViewport* vp = ImGui::GetMainViewport();
   const std::string text = fmt1(tr("Gridline %s is out. You'll need it next time you open this project."), g.latest);
   const float w = std::min(vp->WorkSize.x - 40, ImGui::CalcTextSize(text.c_str()).x + 220);
-  ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + (vp->WorkSize.x - w) * 0.5f, vp->WorkPos.y + theme::kTopBarH + 8));
+  ImVec2 wa0, wa1;  // clips-audit: under the bars as the layout draws them (it covered Clips' control bar)
+  ui::WorkArea(wa0, wa1);
+  ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + (vp->WorkSize.x - w) * 0.5f, wa0.y + 8));
   ImGui::SetNextWindowSize(ImVec2(w, 0));
   ImGui::PushStyleColor(ImGuiCol_WindowBg, theme::vec(P.surface800));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS3, theme::kS2));
@@ -3590,6 +3592,15 @@ std::string devReport(App& a) {
         o.object["p0"] = Json::makeNumber(c.plugin.params.empty() ? -1.0 : static_cast<double>(c.plugin.params[0]));
         o.object["data"] = Json::makeString(update::sha256Hex(c.plugin.data));
         o.object["running"] = Json::makeNumber(hostedInstanceFor(a, PluginTarget{c.id, -1}) ? 1 : 0);
+        states.object[c.name] = std::move(o);
+      } else if (!c.plugin.type.empty()) {  // a built-in: its state and every parameter, as fingerprints
+        Json o = Json::makeObject();
+        o.object["type"] = Json::makeString(c.plugin.type);
+        o.object["p0"] = Json::makeNumber(c.plugin.params.empty() ? -1.0 : static_cast<double>(c.plugin.params[0]));
+        o.object["data"] = Json::makeString(update::sha256Hex(c.plugin.data));
+        std::string pv;
+        for (float v : c.plugin.params) pv += std::to_string(v) + ",";
+        o.object["params"] = Json::makeString(update::sha256Hex(pv));
         states.object[c.name] = std::move(o);
       }
     r.object["pluginStates"] = std::move(states);
@@ -4734,6 +4745,38 @@ static_assert(canchor::PlaylistTrack == 2 && canchor::PlaylistHeader == 3 && can
                   canchor::RackRow == 9 && canchor::MixerStrip == 10 && canchor::StageTrack == 11,
               "core/SemanticAnchor.cpp mirrors these");
 
+namespace {
+uint32_t gScribeObj = 0;
+std::string gScribeSel;
+int gScribeFrame = -10;
+}  // namespace
+
+void setScribeSelection(uint32_t object, const std::string& ids) {
+  gScribeObj = object, gScribeSel = ids.substr(0, 1024);
+  gScribeFrame = ImGui::GetFrameCount();
+}
+
+std::vector<PeerScribe> peerScribeSelections(App& a) {
+  std::vector<PeerScribe> out;
+  Session* s = a.embedded ? nullptr : session(a);
+  if (!s) return out;
+  for (const auto& [site, pv] : s->peers()) {
+    if (!pv.connected || !pv.presence.scribeObj) continue;
+    PeerScribe ps;
+    ps.object = pv.presence.scribeObj;
+    ps.color = pv.profile.color;
+    ps.name = pv.profile.name;
+    const std::string& t = pv.presence.scribeSel;
+    for (size_t i = 0; i <= t.size();) {
+      const size_t j = std::min(t.find(',', i), t.size());
+      if (j > i) ps.ids.push_back(t.substr(i, j - i));
+      i = j + 1;
+    }
+    out.push_back(std::move(ps));
+  }
+  return out;
+}
+
 void setEditCursor(const EditCursor& c) {
   if (gEditDev) return;
   gEdit = c;
@@ -4760,6 +4803,17 @@ std::vector<PeerEdit> peerEdits(App& a) {
       continue;
     }
     out.push_back(std::move(e));
+  }
+  return out;
+}
+
+std::vector<PeerLane> peerLanePointers(App& a) {
+  std::vector<PeerLane> out;
+  Session* s = a.embedded ? nullptr : session(a);
+  if (!s) return out;
+  for (const auto& [site, pv] : s->peers()) {
+    if (!pv.connected || pv.presence.kind != canchor::ChordLane) continue;
+    out.push_back({std::max(0.0, static_cast<double>(pv.presence.cx)), pv.profile.color ? pv.profile.color : 0x8FA0B5u, pv.profile.name});
   }
   return out;
 }
@@ -4812,6 +4866,7 @@ void drawCursors(App& a) {
       p.editPattern = gEdit.pattern, p.editChannel = gEdit.channel, p.editTick = gEdit.tick;
       p.selChannel0 = gEdit.selChannel0, p.selChannel1 = gEdit.selChannel1, p.selTick0 = gEdit.selTick0, p.selTick1 = gEdit.selTick1;
     }
+    if (ImGui::GetFrameCount() - gScribeFrame <= 2) p.scribeObj = gScribeObj, p.scribeSel = gScribeSel;  // K-84 phase 6
     u.presence = p;
   }
   Session* s = session(a);

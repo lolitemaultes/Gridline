@@ -165,9 +165,9 @@ endfunction()
 
 set(zlo 1.5)
 set(zhi 2.4)
-if(LAYOUT STREQUAL "live")  # (zoomed further in, Clips' view keeps its centre, past the clip)
-  set(zlo 1.0)
-  set(zhi 1.5)
+if(LAYOUT STREQUAL "live")  # (zoomed further in, Clips' view keeps its centre, past the clip; c080-clips-arr: with
+  set(zlo 0.8)              # the browser a closed drawer the arrangement is wider, its centre further right, so
+  set(zhi 1.0)              # 1.5 put the clip's start out of view)
 endif()
 run(zlo_s100 100 ${zlo})
 run(zlo_s200 200 ${zlo})

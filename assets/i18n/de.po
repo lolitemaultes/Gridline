@@ -1,0 +1,1681 @@
+# Gridline interface translations (Deutsch).
+# Generated for K-88 from assets/i18n/gridline.pot.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: de\n"
+"Language-Name: Deutsch\n"
+
+msgid "%d samples (%.1f ms)"
+msgstr "%d Samples (%.1f ms)"
+
+msgid "%lld h %02lld min"
+msgstr "%lld Std. %02lld Min."
+
+msgid "%s changed %s"
+msgstr "%s änderte %s"
+
+msgid "%zu sample(s) / file(s) could not be found"
+msgstr "%zu Sample(s) / Datei(en) nicht gefunden"
+
+msgid "1  Files"
+msgstr "1  Dateien"
+
+msgid "1 clip copied"
+msgstr "1 Clip kopiert"
+
+msgid "1 region copied"
+msgstr "1 Region kopiert"
+
+msgid "2  Calculate"
+msgstr "2  Berechnen"
+
+msgid "2 bars"
+msgstr "2 Takte"
+
+msgid "3  Results"
+msgstr "3  Ergebnisse"
+
+msgid "4 bars"
+msgstr "4 Takte"
+
+msgid "A full path, for example on an external drive"
+msgstr "Ein vollständiger Pfad, z. B. auf einem externen Laufwerk"
+
+msgid "A new pattern takes the colour of the selected channel"
+msgstr "Ein neues Muster übernimmt die Farbe des gewählten Kanals"
+
+msgid "A spreadsheet for your license: Licenses, Usage, Release, Splits"
+msgstr "Tabelle für Lizenzen: Lizenzen, Nutzung, Release, Anteile"
+
+msgid "AI assistant activity"
+msgstr "KI-Assistent-Aktivität"
+
+msgid "APPEARANCE"
+msgstr "ERSCHEINUNGSBILD"
+
+msgid "ASIO CHANNELS"
+msgstr "ASIO-KANÄLE"
+
+msgid "AUTOSAVE"
+msgstr "AUTOM. SPEICHERN"
+
+msgid "About Gridline"
+msgstr "Über Gridline"
+
+msgid "Accept"
+msgstr "Übernehmen"
+
+msgid "Action"
+msgstr "Aktion"
+
+msgid "Activate"
+msgstr "Aktivieren"
+
+msgid "Add"
+msgstr "Hinzufügen"
+
+msgid "Add a marker at the playhead (its nearest bar)"
+msgstr "Marker an der Abspielposition hinzufügen (nächster Takt)"
+
+msgid "Add channel"
+msgstr "Kanal hinzufügen"
+
+msgid "Add loop marker here"
+msgstr "Loop-Marker hier hinzufügen"
+
+msgid "Add marker at the song position"
+msgstr "Marker an Song-Position hinzufügen"
+
+msgid "Add marker here"
+msgstr "Marker hier hinzufügen"
+
+msgid "Add meter change"
+msgstr "Taktartwechsel hinzufügen"
+
+msgid "Add to group"
+msgstr "Zur Gruppe hinzufügen"
+
+msgid "Adds a second shortcut for this command"
+msgstr "Fügt ein zweites Tastenkürzel hinzu"
+
+msgid "All"
+msgstr "Alle"
+
+msgid "All channels"
+msgstr "Alle Kanäle"
+
+msgid "All effect slots are in use"
+msgstr "Alle Effekt-Slots sind belegt"
+
+msgid "All playlist track groups..."
+msgstr "Alle Playlist-Spurgruppen..."
+
+msgid "All playlist tracks..."
+msgstr "Alle Playlist-Spuren..."
+
+msgid "All shortcuts are back to their defaults."
+msgstr "Alle Tastenkürzel sind wieder auf Standard."
+
+msgid "All tracks as audio files..."
+msgstr "Alle Spuren als Audiodateien..."
+
+msgid "All windows"
+msgstr "Alle Fenster"
+
+msgid "Allow threaded processing"
+msgstr "Multithread-Verarbeitung erlauben"
+
+msgid "Allow windows outside the main window"
+msgstr "Fenster außerhalb des Hauptfensters erlauben"
+
+msgid "Also change the meter of existing patterns"
+msgstr "Taktart bestehender Muster ebenfalls ändern"
+
+msgid "Always docked"
+msgstr "Immer angedockt"
+
+msgid "Animations"
+msgstr "Animationen"
+
+msgid "Another export is still running. Wait for it, or cancel it first."
+msgstr "Ein anderer Export läuft noch. Warten Sie oder brechen Sie ihn ab."
+
+msgid "Apply"
+msgstr "Anwenden"
+
+msgid "Arm for disk recording"
+msgstr "Für Festplattenaufnahme scharfschalten"
+
+msgid "Arm selected tracks"
+msgstr "Ausgewählte Spuren scharfschalten"
+
+msgid "Arpeggiate..."
+msgstr "Arpeggieren..."
+
+msgid "Arrangement"
+msgstr "Arrangement"
+
+msgid "Arrangements"
+msgstr "Arrangements"
+
+msgid "Articulate..."
+msgstr "Artikulieren..."
+
+msgid "Artist"
+msgstr "Künstler"
+
+msgid "Audio"
+msgstr "Audio"
+
+msgid "Audio file as a region..."
+msgstr "Audiodatei als Region..."
+
+msgid "Audio file as playlist clip..."
+msgstr "Audiodatei als Playlist-Clip..."
+
+msgid "Audio file into a sampler..."
+msgstr "Audiodatei in Sampler..."
+
+msgid "Audio output"
+msgstr "Audioausgang"
+
+msgid "Author"
+msgstr "Autor"
+
+msgid "Auto"
+msgstr "Auto"
+
+msgid "Auto colour group"
+msgstr "Gruppe automatisch färben"
+
+msgid "Auto scrolling"
+msgstr "Automatisches Scrollen"
+
+msgid "Automatic"
+msgstr "Automatisch"
+
+msgid "Automatic backups, autosave and restoring a backup"
+msgstr "Automatische Sicherungen, Autosave und Wiederherstellung"
+
+msgid "BPM"
+msgstr "BPM"
+
+msgid "Back"
+msgstr "Zurück"
+
+msgid "Back to the default shortcut"
+msgstr "Zurück zum Standardkürzel"
+
+msgid "Backup"
+msgstr "Sicherung"
+
+msgid "Backups"
+msgstr "Sicherungen"
+
+msgid "Backups kept"
+msgstr "Behaltene Sicherungen"
+
+msgid "Bar"
+msgstr "Takt"
+
+msgid "Beat"
+msgstr "Schlag"
+
+msgid "Beats and project"
+msgstr "Takte und Projekt"
+
+msgid "Beats and time"
+msgstr "Takte und Zeit"
+
+msgid "Browse templates..."
+msgstr "Vorlagen durchsuchen..."
+
+msgid "Browser"
+msgstr "Browser"
+
+msgid "Buffer size"
+msgstr "Puffergröße"
+
+msgid "Builds the default arrangement of the layout in use again"
+msgstr "Stellt die Standardanordnung des aktiven Layouts wieder her"
+
+msgid "Bundled"
+msgstr "Enthalten"
+
+msgid "CONTENTS"
+msgstr "INHALT"
+
+msgid "CRASH REPORTS"
+msgstr "ABSTURZBERICHTE"
+
+msgid "Calculate"
+msgstr "Berechnen"
+
+msgid "Cancel"
+msgstr "Abbrechen"
+
+msgid "Cannot decode"
+msgstr "Dekodierung fehlgeschlagen"
+
+msgid "Change PPQ"
+msgstr "PPQ ändern"
+
+msgid "Changed"
+msgstr "Geändert"
+
+msgid "Channel"
+msgstr "Kanal"
+
+msgid "Channel rack"
+msgstr "Kanal-Rack"
+
+msgid "Channel settings"
+msgstr "Kanaleinstellungen"
+
+msgid "Channels"
+msgstr "Kanäle"
+
+msgid "Check for updates..."
+msgstr "Nach Updates suchen..."
+
+msgid "Chop and stutter..."
+msgstr "Zerhacken und Stottern..."
+
+msgid "Chord progression"
+msgstr "Akkordfolge"
+
+msgid "Classic"
+msgstr "Klassisch"
+
+msgid "Clean up"
+msgstr "Aufräumen"
+
+msgid "Clear"
+msgstr "Leeren"
+
+msgid "Click to copy"
+msgstr "Zum Kopieren klicken"
+
+msgid "Click to copy the message (with its details) to the clipboard"
+msgstr "Klicken, um Meldung und Details zu kopieren"
+
+msgid "Clip"
+msgstr "Clip"
+
+msgid "Clips"
+msgstr "Clips"
+
+msgid "Clone"
+msgstr "Klonen"
+
+msgid "Close"
+msgstr "Schließen"
+
+msgid "Close plugin windows"
+msgstr "Plugin-Fenster schließen"
+
+msgid "Collaboration"
+msgstr "Zusammenarbeit"
+
+msgid "Colour"
+msgstr "Farbe"
+
+msgid "Command"
+msgstr "Befehl"
+
+msgid "Commands whose shortcut you changed"
+msgstr "Befehle mit geändertem Kürzel"
+
+msgid "Commands with a shortcut"
+msgstr "Befehle mit Tastenkürzel"
+
+msgid "Commands without a shortcut"
+msgstr "Befehle ohne Tastenkürzel"
+
+msgid "Compact strips"
+msgstr "Kompakte Kanalzüge"
+
+msgid "Composing"
+msgstr "Komposition"
+
+msgid "Confirm changes"
+msgstr "Änderungen bestätigen"
+
+msgid "Consolidate"
+msgstr "Konsolidieren"
+
+msgid "Contents"
+msgstr "Inhalt"
+
+msgid "Controller"
+msgstr "Controller"
+
+msgid "Controllers, keyboards and MIDI out"
+msgstr "Controller, Keyboards und MIDI-Ausgang"
+
+msgid "Copied to clipboard"
+msgstr "In Zwischenablage kopiert"
+
+msgid "Copy"
+msgstr "Kopieren"
+
+msgid "Copy all"
+msgstr "Alles kopieren"
+
+msgid "Copy my data there and use it"
+msgstr "Daten dorthin kopieren und verwenden"
+
+msgid "Copy value"
+msgstr "Wert kopieren"
+
+msgid "Copying"
+msgstr "Kopiere"
+
+msgid "Could not read the backup"
+msgstr "Sicherung konnte nicht gelesen werden"
+
+msgid "Could not write"
+msgstr "Konnte nicht schreiben"
+
+msgid "Count-in"
+msgstr "Vorzähler"
+
+msgid "Count-in before recording"
+msgstr "Vorzähler vor der Aufnahme"
+
+msgid "Coverage"
+msgstr "Abdeckung"
+
+msgid "Create"
+msgstr "Erstellen"
+
+msgid "Created"
+msgstr "Erstellt"
+
+msgid "Crop clip"
+msgstr "Clip zuschneiden"
+
+msgid "Current project"
+msgstr "Aktuelles Projekt"
+
+msgid "Custom"
+msgstr "Benutzerdefiniert"
+
+msgid "Cut"
+msgstr "Ausschneiden"
+
+msgid "DATA FOLDER"
+msgstr "DATENORDNER"
+
+msgid "DAWproject (.dawproject)..."
+msgstr "DAWproject (.dawproject)..."
+
+msgid "DAWproject exported"
+msgstr "DAWproject exportiert"
+
+msgid "DAWproject file..."
+msgstr "DAWproject-Datei..."
+
+msgid "DAWproject opened"
+msgstr "DAWproject geöffnet"
+
+msgid "DRAWING"
+msgstr "ZEICHNEN"
+
+msgid "Dark, light or follow the system, accent colour, contrast"
+msgstr "Dunkel, hell oder System, Akzentfarbe, Kontrast"
+
+msgid "Deactivate"
+msgstr "Deaktivieren"
+
+msgid "Debug"
+msgstr "Diagnose"
+
+msgid "Default template"
+msgstr "Standardvorlage"
+
+msgid "Defaults for new projects"
+msgstr "Standardwerte für neue Projekte"
+
+msgid "Delay compensation"
+msgstr "Latenzausgleich"
+
+msgid "Delete"
+msgstr "Löschen"
+
+msgid "Delete unused MIDI clips"
+msgstr "Ungenutzte MIDI-Clips löschen"
+
+msgid "Delete unused patterns"
+msgstr "Ungenutzte Muster löschen"
+
+msgid "Demo song"
+msgstr "Demo-Song"
+
+msgid "Deselect"
+msgstr "Auswahl aufheben"
+
+msgid "Detail"
+msgstr "Detail"
+
+msgid "Detect automatically"
+msgstr "Automatisch erkennen"
+
+msgid "Dismiss"
+msgstr "Schließen"
+
+msgid "Dismiss this notification"
+msgstr "Diese Benachrichtigung schließen"
+
+msgid "Display language"
+msgstr "Anzeigesprache"
+
+msgid "Display mode"
+msgstr "Anzeigemodus"
+
+msgid "Div"
+msgstr "Teilung"
+
+msgid "Don't save"
+msgstr "Nicht speichern"
+
+msgid "Double-click an audio clip"
+msgstr "Doppelklick auf einen Audioclip"
+
+msgid "Dragging"
+msgstr "Ziehen"
+
+msgid "Draw"
+msgstr "Zeichnen"
+
+msgid "Draw tool"
+msgstr "Zeichenwerkzeug"
+
+msgid "Duplicate"
+msgstr "Duplizieren"
+
+msgid "Each layout remembers your own changes to it."
+msgstr "Jedes Layout merkt sich Ihre eigenen Anpassungen."
+
+msgid "Each new pattern takes the next colour of the palette"
+msgstr "Jedes neue Muster erhält die nächste Farbe der Palette"
+
+msgid "Edit"
+msgstr "Bearbeiten"
+
+msgid "Edit audio"
+msgstr "Audio bearbeiten"
+
+msgid "Editor"
+msgstr "Editor"
+
+msgid "Editors"
+msgstr "Editoren"
+
+msgid "Elastic edges"
+msgstr "Elastische Ränder"
+
+msgid "Empty slot"
+msgstr "Leerer Slot"
+
+msgid "Esc cancels"
+msgstr "Esc bricht ab"
+
+msgid "Every channel is used in a pattern"
+msgstr "Jeder Kanal wird in einem Muster verwendet"
+
+msgid "Every command"
+msgstr "Jeder Befehl"
+
+msgid "Every keyboard shortcut: search, change, reset"
+msgstr "Alle Tastaturkürzel: suchen, ändern, zurücksetzen"
+
+msgid "Every new channel takes the colour beside this choice"
+msgstr "Jeder neue Kanal übernimmt die Farbe daneben"
+
+msgid "Every new pattern takes the colour beside this choice"
+msgstr "Jedes neue Muster übernimmt die Farbe daneben"
+
+msgid "Every shortcut back to the default map"
+msgstr "Alle Tastenkürzel auf Standard zurücksetzen"
+
+msgid "Export"
+msgstr "Exportieren"
+
+msgid "Export MIDI clip..."
+msgstr "MIDI-Clip exportieren..."
+
+msgid "Export audio..."
+msgstr "Audio exportieren..."
+
+msgid "Export each track group..."
+msgstr "Jede Spurgruppe exportieren..."
+
+msgid "Export each track..."
+msgstr "Jede Spur exportieren..."
+
+msgid "Export failed"
+msgstr "Export fehlgeschlagen"
+
+msgid "Export the arrangement as MIDI..."
+msgstr "Arrangement als MIDI exportieren..."
+
+msgid "Exported MIDI"
+msgstr "MIDI exportiert"
+
+msgid "Exporting project bones"
+msgstr "Projekt-Elemente werden exportiert"
+
+msgid "Exporting project data files"
+msgstr "Projektdaten werden exportiert"
+
+msgid "FL STUDIO EXPORT"
+msgstr "FL-STUDIO-EXPORT"
+
+msgid "FL STUDIO IMPORT"
+msgstr "FL-STUDIO-IMPORT"
+
+msgid "FL Studio export report..."
+msgstr "FL-Studio-Exportbericht..."
+
+msgid "FL Studio presets..."
+msgstr "FL-Studio-Presets..."
+
+msgid "FL Studio project (.flp)..."
+msgstr "FL-Studio-Projekt (.flp)..."
+
+msgid "FL Studio zipped loop package (.zip)..."
+msgstr "FL-Studio-Zip-Paket (.zip)..."
+
+msgid "FOLDERS"
+msgstr "ORDNER"
+
+msgid "File"
+msgstr "Datei"
+
+msgid "File > New from template"
+msgstr "Datei > Neu aus Vorlage"
+
+msgid "Files"
+msgstr "Dateien"
+
+msgid "Filled into Project info of new projects"
+msgstr "Wird in den Projektinfos neuer Projekte eingetragen"
+
+msgid "Floating"
+msgstr "Schwebend"
+
+msgid "Folder"
+msgstr "Ordner"
+
+msgid "Folders and scripting"
+msgstr "Ordner und Skripting"
+
+msgid "Follow system"
+msgstr "System folgen"
+
+msgid "Follow the playhead while playing"
+msgstr "Abspielposition während der Wiedergabe folgen"
+
+msgid "Follow the system's display scale (%d%%)"
+msgstr "Systemskalierung folgen (%d%%)"
+
+msgid "Freeze"
+msgstr "Einfrieren"
+
+msgid "Freeze and hibernate"
+msgstr "Einfrieren und ruhen lassen"
+
+msgid "Frequently (5 minutes + before risky edits)"
+msgstr "Häufig (5 Min. + vor größeren Eingriffen)"
+
+msgid "GAME CONTROLLER"
+msgstr "GAMECONTROLLER"
+
+msgid "General"
+msgstr "Allgemein"
+
+msgid "Global backup folder: %s"
+msgstr "Globaler Sicherungsordner: %s"
+
+msgid "Go on using the folders in use now"
+msgstr "Aktuelle Ordner weiterverwenden"
+
+msgid "Graphite"
+msgstr "Graphit"
+
+msgid "Gridline plugins"
+msgstr "Gridline-Plugins"
+
+msgid "Gridline uses the default folders from the next start"
+msgstr "Gridline nutzt ab dem nächsten Start die Standardordner"
+
+msgid "Gridline zipped project (.gridlinez)..."
+msgstr "Komprimiertes Gridline-Projekt (.gridlinez)..."
+
+msgid "Gridline: settings, shortcuts, the welcome screen"
+msgstr "Gridline: Einstellungen, Tastenkürzel, Startbildschirm"
+
+msgid "Groove editor"
+msgstr "Groove-Editor"
+
+msgid "Group"
+msgstr "Gruppe"
+
+msgid "Group tracks"
+msgstr "Spuren gruppieren"
+
+msgid "HOW OFTEN"
+msgstr "HÄUFIGKEIT"
+
+msgid "Hairline"
+msgstr "Haarlinie"
+
+msgid "Half as long"
+msgstr "Halb so lang"
+
+msgid "Help"
+msgstr "Hilfe"
+
+msgid "Home: recent projects and templates"
+msgstr "Start: letzte Projekte und Vorlagen"
+
+msgid "INPUT & RECORDING"
+msgstr "EINGANG & AUFNAHME"
+
+msgid "INPUT / OUTPUT"
+msgstr "EINGANG / AUSGANG"
+
+msgid "Import"
+msgstr "Importieren"
+
+msgid "Import FL Studio presets"
+msgstr "FL-Studio-Presets importieren"
+
+msgid "Import from URL..."
+msgstr "Von URL importieren..."
+
+msgid "In their own windows"
+msgstr "In eigenen Fenstern"
+
+msgid "In use"
+msgstr "In Verwendung"
+
+msgid "Insert one before"
+msgstr "Davor einfügen"
+
+msgid "Inside Gridline"
+msgstr "Innerhalb von Gridline"
+
+msgid "Instruction limit"
+msgstr "Befehlslimit"
+
+msgid "Instrument"
+msgstr "Instrument"
+
+msgid "Integrations"
+msgstr "Integrationen"
+
+msgid "Interface"
+msgstr "Oberfläche"
+
+msgid "Interface animations"
+msgstr "Oberflächen-Animationen"
+
+msgid "Interface scale"
+msgstr "Oberflächenskalierung"
+
+msgid "Interface size"
+msgstr "Oberflächengröße"
+
+msgid "Invert"
+msgstr "Umkehren"
+
+msgid "Invert selection"
+msgstr "Auswahl umkehren"
+
+msgid "Join"
+msgstr "Verbinden"
+
+msgid "Join the selected regions into one"
+msgstr "Ausgewählte Regionen zu einer verbinden"
+
+msgid "Just the next chord"
+msgstr "Nur den nächsten Akkord"
+
+msgid "Keep"
+msgstr "Behalten"
+
+msgid "Keep these audio settings?"
+msgstr "Diese Audio-Einstellungen behalten?"
+
+msgid "Keep this language?"
+msgstr "Diese Sprache behalten?"
+
+msgid "Keep this theme?"
+msgstr "Dieses Design behalten?"
+
+msgid "Keyboard shortcuts"
+msgstr "Tastaturkürzel"
+
+msgid "Keyboard shortcuts..."
+msgstr "Tastaturkürzel..."
+
+msgid "LANGUAGE"
+msgstr "SPRACHE"
+
+msgid "LAYOUT"
+msgstr "LAYOUT"
+
+msgid "LFO board"
+msgstr "LFO-Board"
+
+msgid "LOG"
+msgstr "PROTOKOLL"
+
+msgid "Layout"
+msgstr "Layout"
+
+msgid "Layouts"
+msgstr "Layouts"
+
+msgid "Length"
+msgstr "Länge"
+
+msgid "Let AI assistants (MCP clients) inspect and edit the project"
+msgstr "KI-Assistenten (MCP-Clients) erlauben, das Projekt zu prüfen und zu bearbeiten"
+
+msgid "Library: instruments and effects"
+msgstr "Bibliothek: Instrumente und Effekte"
+
+msgid "Licensed samples used (receipt)..."
+msgstr "Verwendete lizenzierte Samples (Nachweis)..."
+
+msgid "Lists"
+msgstr "Listen"
+
+msgid "Live mode"
+msgstr "Live-Modus"
+
+msgid "Load demo song"
+msgstr "Demo-Song laden"
+
+msgid "Locate missing samples..."
+msgstr "Fehlende Samples suchen..."
+
+msgid "Lock"
+msgstr "Sperren"
+
+msgid "Log and script console"
+msgstr "Protokoll und Skript-Konsole"
+
+msgid "Log file"
+msgstr "Protokolldatei"
+
+msgid "Loop starter..."
+msgstr "Loop-Starter..."
+
+msgid "Lumen"
+msgstr "Lumen"
+
+msgid "MIDI"
+msgstr "MIDI"
+
+msgid "MIDI export failed"
+msgstr "MIDI-Export fehlgeschlagen"
+
+msgid "MIDI file..."
+msgstr "MIDI-Datei..."
+
+msgid "MIDI import"
+msgstr "MIDI-Import"
+
+msgid "MIDI import failed"
+msgstr "MIDI-Import fehlgeschlagen"
+
+msgid "MISSING FILES"
+msgstr "FEHLENDE DATEIEN"
+
+msgid "MIXER"
+msgstr "MIXER"
+
+msgid "MOTION"
+msgstr "BEWEGUNG"
+
+msgid "Macros"
+msgstr "Makros"
+
+msgid "Markers"
+msgstr "Marker"
+
+msgid "Master chain"
+msgstr "Master-Kette"
+
+msgid "Master volume"
+msgstr "Master-Lautstärke"
+
+msgid "Menus, dialogs, settings, hints and editor labels follow the language. To add one, copy assets/i18n/gridline.pot to a file named after the language's code (de.po for German) and translate it."
+msgstr "Menüs, Dialoge, Einstellungen, Hinweise und Beschriftungen folgen der Sprache. Um eine hinzuzufügen, kopieren Sie assets/i18n/gridline.pot als <Code>.po (z. B. de.po) und übersetzen Sie sie."
+
+msgid "Metronome"
+msgstr "Metronom"
+
+msgid "Metronome (%s)"
+msgstr "Metronom (%s)"
+
+msgid "Mix"
+msgstr "Mix"
+
+msgid "Mixer"
+msgstr "Mixer"
+
+msgid "Mixer layout"
+msgstr "Mixer-Layout"
+
+msgid "Mixer track"
+msgstr "Mixer-Spur"
+
+msgid "Mixer tracks (stems)..."
+msgstr "Mixer-Spuren (Stems)..."
+
+msgid "More controls"
+msgstr "Weitere Regler"
+
+msgid "Move down"
+msgstr "Nach unten"
+
+msgid "Move left"
+msgstr "Nach links"
+
+msgid "Move right"
+msgstr "Nach rechts"
+
+msgid "Move to"
+msgstr "Verschieben nach"
+
+msgid "Move up"
+msgstr "Nach oben"
+
+msgid "Multilink to controllers"
+msgstr "Mehrfach-Verknüpfung mit Controllern"
+
+msgid "Multisample instrument (.sfz, .sf2)..."
+msgstr "Multisample-Instrument (.sfz, .sf2)..."
+
+msgid "Mute"
+msgstr "Stumm"
+
+msgid "Mute or unmute the selected regions"
+msgstr "Ausgewählte Regionen stummschalten oder aktivieren"
+
+msgid "My keys say"
+msgstr "Tastaturlayout"
+
+msgid "Name"
+msgstr "Name"
+
+msgid "New"
+msgstr "Neu"
+
+msgid "New channels"
+msgstr "Neue Kanäle"
+
+msgid "New from loop starter..."
+msgstr "Neu aus Loop-Starter..."
+
+msgid "New from template"
+msgstr "Neu aus Vorlage"
+
+msgid "New pattern"
+msgstr "Neues Muster"
+
+msgid "New pattern (F4)"
+msgstr "Neues Muster (F4)"
+
+msgid "New patterns"
+msgstr "Neue Muster"
+
+msgid "No backups yet: they are written while you work."
+msgstr "Noch keine Sicherungen: sie werden während der Arbeit erstellt."
+
+msgid "No change."
+msgstr "Keine Änderung."
+
+msgid "No recent projects"
+msgstr "Keine letzten Projekte"
+
+msgid "No scale"
+msgstr "Keine Tonleiter"
+
+msgid "No shortcut for this command"
+msgstr "Kein Tastenkürzel für diesen Befehl"
+
+msgid "None"
+msgstr "Keine"
+
+msgid "Normal strips"
+msgstr "Normale Kanalzüge"
+
+msgid "Normalize"
+msgstr "Normalisieren"
+
+msgid "Not found, so the default folders are in use:"
+msgstr "Nicht gefunden, daher werden die Standardordner genutzt:"
+
+msgid "Notes"
+msgstr "Noten"
+
+msgid "Nothing logged yet."
+msgstr "Noch nichts protokolliert."
+
+msgid "Nothing to export: no notes"
+msgstr "Nichts zu exportieren: keine Noten"
+
+msgid "Nothing to redo"
+msgstr "Nichts zu wiederholen"
+
+msgid "Nothing to render"
+msgstr "Nichts zu rendern"
+
+msgid "Nothing to undo"
+msgstr "Nichts rückgängig zu machen"
+
+msgid "ON STARTUP"
+msgstr "BEIM START"
+
+msgid "Off"
+msgstr "Aus"
+
+msgid "On"
+msgstr "Ein"
+
+msgid "One colour"
+msgstr "Eine Farbe"
+
+msgid "Open as new project"
+msgstr "Als neues Projekt öffnen"
+
+msgid "Open recent"
+msgstr "Zuletzt geöffnet"
+
+msgid "Open recovery folder"
+msgstr "Wiederherstellungsordner öffnen"
+
+msgid "Open reports folder"
+msgstr "Berichtsordner öffnen"
+
+msgid "Open the default template"
+msgstr "Standardvorlage öffnen"
+
+msgid "Open..."
+msgstr "Öffnen..."
+
+msgid "Opens the backup as a separate, unsaved project"
+msgstr "Öffnet die Sicherung als separates, ungespeichertes Projekt"
+
+msgid "Options"
+msgstr "Optionen"
+
+msgid "Output channels"
+msgstr "Ausgangskanäle"
+
+msgid "Output device"
+msgstr "Ausgabegerät"
+
+msgid "Output latency"
+msgstr "Ausgangslatenz"
+
+msgid "Pads"
+msgstr "Pads"
+
+msgid "Pan"
+msgstr "Panorama"
+
+msgid "Paste"
+msgstr "Einfügen"
+
+msgid "Paste value"
+msgstr "Wert einfügen"
+
+msgid "Pattern"
+msgstr "Muster"
+
+msgid "Pattern as MIDI file..."
+msgstr "Muster als MIDI-Datei..."
+
+msgid "Pattern length"
+msgstr "Musterlänge"
+
+msgid "Pattern mode: play the selected pattern (%s)"
+msgstr "Muster-Modus: spielt das gewählte Muster ab (%s)"
+
+msgid "Patterns"
+msgstr "Muster"
+
+msgid "Performance"
+msgstr "Leistung"
+
+msgid "Piano roll"
+msgstr "Pianorolle"
+
+msgid "Piano roll selection"
+msgstr "Pianorollen-Auswahl"
+
+msgid "Piano roll tools"
+msgstr "Pianorollen-Werkzeuge"
+
+msgid "Pitch"
+msgstr "Tonhöhe"
+
+msgid "Play"
+msgstr "Abspielen"
+
+msgid "Play / pause (Space)"
+msgstr "Wiedergabe / Pause (Leertaste)"
+
+msgid "Playback"
+msgstr "Wiedergabe"
+
+msgid "Playlist"
+msgstr "Playlist"
+
+msgid "Plays the project offline and measures the parts used"
+msgstr "Spielt das Projekt offline ab und misst verwendete Teile"
+
+msgid "Plugin database"
+msgstr "Plugin-Datenbank"
+
+msgid "Plugin delay compensation"
+msgstr "Plugin-Latenzausgleich"
+
+msgid "Plugin picker"
+msgstr "Plugin-Auswahl"
+
+msgid "Plugin windows"
+msgstr "Plugin-Fenster"
+
+msgid "Plugins"
+msgstr "Plugins"
+
+msgid "Position"
+msgstr "Position"
+
+msgid "Preparing"
+msgstr "Vorbereitung"
+
+msgid "Presets"
+msgstr "Presets"
+
+msgid "Press the new key combination next"
+msgstr "Drücken Sie die neue Tastenkombination"
+
+msgid "Press the new shortcut for"
+msgstr "Neues Tastenkürzel drücken für"
+
+msgid "Project"
+msgstr "Projekt"
+
+msgid "Project bones..."
+msgstr "Projekt-Elemente..."
+
+msgid "Project data files..."
+msgstr "Projektdaten-Dateien..."
+
+msgid "Project info..."
+msgstr "Projektinfo..."
+
+msgid "Project scripts"
+msgstr "Projekt-Skripte"
+
+msgid "Project scripts may start, stop and move playback"
+msgstr "Projektskripte dürfen die Wiedergabe steuern"
+
+msgid "Quick help: what the item under the pointer does"
+msgstr "Kurzhilfe: erklärt das Element unter dem Mauszeiger"
+
+msgid "Quit"
+msgstr "Beenden"
+
+msgid "RESTORE"
+msgstr "WIEDERHERSTELLEN"
+
+msgid "Random"
+msgstr "Zufällig"
+
+msgid "Random colour"
+msgstr "Zufällige Farbe"
+
+msgid "Re-enable automation"
+msgstr "Automation wieder aktivieren"
+
+msgid "Reassign"
+msgstr "Neu zuweisen"
+
+msgid "Record automation"
+msgstr "Automation aufnehmen"
+
+msgid "Recording"
+msgstr "Aufnahme"
+
+msgid "Redo"
+msgstr "Wiederholen"
+
+msgid "Redo the next step"
+msgstr "Nächsten Schritt wiederholen"
+
+msgid "Reference language"
+msgstr "Referenzsprache"
+
+msgid "Remove"
+msgstr "Entfernen"
+
+msgid "Rename"
+msgstr "Umbenennen"
+
+msgid "Rename pattern"
+msgstr "Muster umbenennen"
+
+msgid "Rename..."
+msgstr "Umbenennen..."
+
+msgid "Render"
+msgstr "Rendern"
+
+msgid "Render cancelled"
+msgstr "Rendern abgebrochen"
+
+msgid "Render channel to sampled instrument..."
+msgstr "Kanal als Sample-Instrument rendern..."
+
+msgid "Render clip in place..."
+msgstr "Clip an Ort und Stelle rendern..."
+
+msgid "Render clip to audio..."
+msgstr "Clip als Audio rendern..."
+
+msgid "Render clip to file..."
+msgstr "Clip in Datei rendern..."
+
+msgid "Render clips to files"
+msgstr "Clips in Dateien rendern"
+
+msgid "Render to file (WAV, FLAC, MP3, Ogg)..."
+msgstr "In Datei rendern (WAV, FLAC, MP3, Ogg)..."
+
+msgid "Rendering to audio"
+msgstr "Audio wird gerendert"
+
+msgid "Rendering tracks to wave files"
+msgstr "Spuren werden als WAV gerendert"
+
+msgid "Reopen the last project"
+msgstr "Letztes Projekt wieder öffnen"
+
+msgid "Repeat"
+msgstr "Wiederholen"
+
+msgid "Repeat the selected regions after themselves"
+msgstr "Ausgewählte Regionen direkt dahinter wiederholen"
+
+msgid "Replace the project with the selected backup (undoable)"
+msgstr "Projekt durch gewählte Sicherung ersetzen (rückgängig machbar)"
+
+msgid "Rescan scripts"
+msgstr "Skripte neu einlesen"
+
+msgid "Reset"
+msgstr "Zurücksetzen"
+
+msgid "Reset all"
+msgstr "Alle zurücksetzen"
+
+msgid "Restore"
+msgstr "Wiederherstellen"
+
+msgid "Restored"
+msgstr "Wiederhergestellt"
+
+msgid "Reverse"
+msgstr "Umkehren"
+
+msgid "Revert"
+msgstr "Zurücksetzen"
+
+msgid "Revert to last backup"
+msgstr "Zur letzten Sicherung zurückkehren"
+
+msgid "Riff from progression"
+msgstr "Riff aus Akkordfolge"
+
+msgid "Root note"
+msgstr "Grundton"
+
+msgid "Route channels to free mixer tracks"
+msgstr "Kanäle auf freie Mixer-Spuren legen"
+
+msgid "Route every channel to its own mixer track"
+msgstr "Jeden Kanal auf eine eigene Mixer-Spur legen"
+
+msgid "Run piano roll and controller scripts"
+msgstr "Pianorollen- und Controller-Skripte ausführen"
+
+msgid "SCRIPT CONSOLE"
+msgstr "SKRIPT-KONSOLE"
+
+msgid "SCRIPTS"
+msgstr "SKRIPTE"
+
+msgid "Sample rate"
+msgstr "Abtastrate"
+
+msgid "Samples"
+msgstr "Samples"
+
+msgid "Save"
+msgstr "Speichern"
+
+msgid "Save Track Receipt"
+msgstr "Spur-Nachweis speichern"
+
+msgid "Save as template..."
+msgstr "Als Vorlage speichern..."
+
+msgid "Save as..."
+msgstr "Speichern unter..."
+
+msgid "Save new version"
+msgstr "Neue Version speichern"
+
+msgid "Save the project file itself every"
+msgstr "Projektdatei speichern alle"
+
+msgid "Saved"
+msgstr "Gespeichert"
+
+msgid "Saves the results as a PDF and opens it"
+msgstr "Speichert die Ergebnisse als PDF und öffnet sie"
+
+msgid "Saving into a new project folder"
+msgstr "In neuem Projektordner speichern"
+
+msgid "Saving the zipped project"
+msgstr "Komprimiertes Projekt wird gespeichert"
+
+msgid "Scale levels..."
+msgstr "Pegel skalieren..."
+
+msgid "Script editor"
+msgstr "Skript-Editor"
+
+msgid "Scripting"
+msgstr "Skripting"
+
+msgid "Search commands or keys"
+msgstr "Befehle oder Tasten suchen"
+
+msgid "Select"
+msgstr "Auswählen"
+
+msgid "Select a channel and a pattern first"
+msgstr "Wählen Sie zuerst einen Kanal und ein Muster"
+
+msgid "Select all"
+msgstr "Alles auswählen"
+
+msgid "Select in playlist"
+msgstr "In Playlist auswählen"
+
+msgid "Select unused channels"
+msgstr "Ungenutzte Kanäle auswählen"
+
+msgid "Select unused instruments"
+msgstr "Ungenutzte Instrumente auswählen"
+
+msgid "Selected pattern: click to choose"
+msgstr "Gewähltes Muster: zum Auswählen klicken"
+
+msgid "Set the cycle to the selected regions"
+msgstr "Cycle auf die ausgewählten Regionen setzen"
+
+msgid "Settings"
+msgstr "Einstellungen"
+
+msgid "Shortcut set"
+msgstr "Tastenkürzel-Set"
+
+msgid "Shortcuts"
+msgstr "Tastenkürzel"
+
+msgid "Show"
+msgstr "Anzeigen"
+
+msgid "Show automation"
+msgstr "Automation anzeigen"
+
+msgid "Show collaborators' edits"
+msgstr "Änderungen von Mitarbeitern anzeigen"
+
+msgid "Show folder"
+msgstr "Ordner anzeigen"
+
+msgid "Show or hide the selected tracks' automation"
+msgstr "Automation der gewählten Spuren ein-/ausblenden"
+
+msgid "Show settings folder"
+msgstr "Einstellungsordner anzeigen"
+
+msgid "Show the welcome screen"
+msgstr "Startbildschirm anzeigen"
+
+msgid "Silence"
+msgstr "Stille"
+
+msgid "Slate"
+msgstr "Schiefer"
+
+msgid "Slice"
+msgstr "Schneiden"
+
+msgid "Slip"
+msgstr "Verschieben"
+
+msgid "Smart controls: the selected track's main controls"
+msgstr "Smart Controls: Hauptregler der gewählten Spur"
+
+msgid "Smooth"
+msgstr "Glätten"
+
+msgid "Smooth snapping"
+msgstr "Sanftes Einrasten"
+
+msgid "Snap"
+msgstr "Raster"
+
+msgid "Solo"
+msgstr "Solo"
+
+msgid "Song"
+msgstr "Song"
+
+msgid "Song as MIDI file..."
+msgstr "Song als MIDI-Datei..."
+
+msgid "Song mode: play the playlist arrangement (%s)"
+msgstr "Song-Modus: spielt das Arrangement ab (%s)"
+
+msgid "Song position (right-click for the time format)"
+msgstr "Song-Position (Rechtsklick für Zeitformat)"
+
+msgid "Split"
+msgstr "Teilen"
+
+msgid "Split by channel"
+msgstr "Nach Kanal teilen"
+
+msgid "Split the selected regions at the playhead"
+msgstr "Ausgewählte Regionen an der Abspielposition teilen"
+
+msgid "Start"
+msgstr "Start"
+
+msgid "Start of history"
+msgstr "Beginn des Verlaufs"
+
+msgid "Start of shared history"
+msgstr "Beginn des geteilten Verlaufs"
+
+msgid "Start with an empty project"
+msgstr "Mit leerem Projekt starten"
+
+msgid "Starter kit (built in)"
+msgstr "Starter-Kit (integriert)"
+
+msgid "Startup, default template, language and updates"
+msgstr "Start, Standardvorlage, Sprache und Updates"
+
+msgid "Step"
+msgstr "Schritt"
+
+msgid "Stop"
+msgstr "Stopp"
+
+msgid "Stop (right-click: options)"
+msgstr "Stopp (Rechtsklick: Optionen)"
+
+msgid "Stop all sound"
+msgstr "Alle Klänge stoppen"
+
+msgid "Stop recording to undo"
+msgstr "Aufnahme stoppen zum Rückgängigmachen"
+
+msgid "Style"
+msgstr "Stil"
+
+msgid "Swing presets"
+msgstr "Swing-Vorlagen"
+
+msgid "Synthetic layout test"
+msgstr "Synthetischer Layout-Test"
+
+msgid "System default"
+msgstr "Systemstandard"
+
+msgid "System default text editor"
+msgstr "Standard-Texteditor des Systems"
+
+msgid "Tap"
+msgstr "Tippen"
+
+msgid "Tempo"
+msgstr "Tempo"
+
+msgid "Tempo tapper"
+msgstr "Tempo tippen"
+
+msgid "The channel's colour"
+msgstr "Die Farbe des Kanals"
+
+msgid "The default folders"
+msgstr "Standardordner"
+
+msgid "The stamp turns itself off after placing one chord"
+msgstr "Der Stempel schaltet sich nach einem Akkord ab"
+
+msgid "Theme"
+msgstr "Design"
+
+msgid "Theme settings..."
+msgstr "Design-Einstellungen..."
+
+msgid "Tick"
+msgstr "Tick"
+
+msgid "Time"
+msgstr "Zeit"
+
+msgid "Time and project"
+msgstr "Zeit und Projekt"
+
+msgid "Time limit"
+msgstr "Zeitlimit"
+
+msgid "Time selection as MIDI file..."
+msgstr "Zeitauswahl als MIDI-Datei..."
+
+msgid "Time signature"
+msgstr "Taktart"
+
+msgid "Title"
+msgstr "Titel"
+
+msgid "Tools"
+msgstr "Werkzeuge"
+
+msgid "Tooltip delay"
+msgstr "Hinweis-Verzögerung"
+
+msgid "Track"
+msgstr "Spur"
+
+msgid "Track Receipt"
+msgstr "Spur-Nachweis"
+
+msgid "Track Receipt..."
+msgstr "Spur-Nachweis..."
+
+msgid "Tracks"
+msgstr "Spuren"
+
+msgid "Transport"
+msgstr "Transport"
+
+msgid "Transpose"
+msgstr "Transponieren"
+
+msgid "Trim"
+msgstr "Zuschneiden"
+
+msgid "Trim unused mixer tracks"
+msgstr "Ungenutzte Mixer-Spuren entfernen"
+
+msgid "Twice as long"
+msgstr "Doppelt so lang"
+
+msgid "Typing keyboard"
+msgstr "Computertastatur"
+
+msgid "Typing keyboard to piano (%s, right-click: options)"
+msgstr "Tastatur als Klaviatur (%s, Rechtsklick: Optionen)"
+
+msgid "Undo"
+msgstr "Rückgängig"
+
+msgid "Undo history"
+msgstr "Verlauf"
+
+msgid "Undo the last step"
+msgstr "Letzten Schritt rückgängig machen"
+
+msgid "Ungroup tracks"
+msgstr "Gruppierung aufheben"
+
+msgid "Unmute all channels"
+msgstr "Alle Kanäle entstummen"
+
+msgid "Unsolo all mixer tracks"
+msgstr "Alle Mixer-Solos aufheben"
+
+msgid "Unsolo all tracks"
+msgstr "Alle Spur-Solos aufheben"
+
+msgid "Untitled"
+msgstr "Unbenannt"
+
+msgid "Unused"
+msgstr "Ungenutzt"
+
+msgid "Use it for"
+msgstr "Verwenden für"
+
+msgid "Use the default folders"
+msgstr "Standardordner verwenden"
+
+msgid "Used"
+msgstr "Verwendet"
+
+msgid "Used by File > New (%s) and at startup"
+msgstr "Verwendet von Datei > Neu (%s) und beim Start"
+
+msgid "Varied colours"
+msgstr "Abwechselnde Farben"
+
+msgid "Velocity"
+msgstr "Anschlagstärke"
+
+msgid "View"
+msgstr "Ansicht"
+
+msgid "View results"
+msgstr "Ergebnisse anzeigen"
+
+msgid "Volume"
+msgstr "Lautstärke"
+
+msgid "WITHOUT THE WELCOME SCREEN"
+msgstr "OHNE STARTBILDSCHIRM"
+
+msgid "Warp"
+msgstr "Warpen"
+
+msgid "Welcome screen"
+msgstr "Startbildschirm"
+
+msgid "Window"
+msgstr "Fenster"
+
+msgid "Window layout"
+msgstr "Fensterlayout"
+
+msgid "Windows"
+msgstr "Fenster"
+
+msgid "Your name"
+msgstr "Ihr Name"
+
+msgid "Zipped projects leave out frozen audio"
+msgstr "Eingefrorenes Audio aus Zip-Projekten auslassen"
+
+msgid "Zoom"
+msgstr "Zoom"
+
+msgid "Zoom in"
+msgstr "Vergrößern"
+
+msgid "Zoom out"
+msgstr "Verkleinern"
+
+msgid "Zoom the tracks area to fit the project"
+msgstr "Spurbereich an das Projekt anpassen"
+
+msgid "about %d min left"
+msgstr "ca. %d Min. verbleibend"
+
+msgid "about %d s left"
+msgstr "ca. %d Sek. verbleibend"
+
+msgid "changed by %s"
+msgstr "geändert von %s"
+
+msgid "default shortcut restored."
+msgstr "Standardkürzel wiederhergestellt."
+
+msgid "is already used by"
+msgstr "wird bereits verwendet von"
+
+msgid "no shortcut."
+msgstr "kein Kürzel."
+
+msgid "nothing left to redo"
+msgstr "nichts mehr zu wiederholen"
+
+msgid "nothing left to undo"
+msgstr "nichts mehr rückgängig zu machen"
+
+msgid "partly redone"
+msgstr "teilweise wiederholt"
+
+msgid "partly undone"
+msgstr "teilweise rückgängig"
+
+msgid "portable: beside the program"
+msgstr "portabel: neben dem Programm"
+
+msgid "strings"
+msgstr "Zeichenketten"
+
+msgid "the project"
+msgstr "das Projekt"
+
+msgid "untranslated text falls back to English"
+msgstr "unübersetzter Text fällt auf Englisch zurück"

@@ -198,6 +198,10 @@ struct LinkShape {
   uint8_t mode = kModAround, direction = kModBothWays;
   bool invert = false, unipolar = false;
   ModCurve curve = ModCurve::Linear;
+  // 0.7.9: the curve's settings (a drawn curve: its baked table, else a straight line).
+  int steps = kCurveDefaultSteps;
+  float bend = kCurveDefaultBend;
+  const CurveTable* table = nullptr;
 };
 double linkValue(const LinkShape& k, float v);
 

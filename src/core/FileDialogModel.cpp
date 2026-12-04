@@ -544,7 +544,7 @@ FileKind kindOf(const std::string& name, bool isDir) {
     if (ends(e)) return FileKind::Audio;
   for (const char* e : {".mid", ".midi", ".rmi"})
     if (ends(e)) return FileKind::Midi;
-  for (const char* e : {".fst", ".fxp", ".fxb", ".vstpreset", ".aupreset", ".gllayer", ".gltrack", ".nki", ".sfz", ".sf2", ".sf3"})
+  for (const char* e : {".fst", ".fxp", ".fxb", ".vstpreset", ".aupreset", ".gllayer", ".gltrack", ".nki", ".sfz", ".sf2", ".sf3", ".vital", ".vitalbank"})
     if (ends(e)) return FileKind::Preset;
   return FileKind::Other;
 }

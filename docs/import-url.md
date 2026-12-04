@@ -12,15 +12,15 @@ clear message.
 1. **Paste the link.** The field is focused when the popup opens; if the clipboard holds a link it
    is filled in already. **Paste** takes the link from the clipboard.
 2. **Fetch** reads the link: title, uploader or site, length, and for a playlist its items.
-3. Choose where the audio goes:
-   * **Clip on a new track at the playhead** (the default): a sampler channel plus an audio clip
-     on the first free playlist track, at the playhead.
+3. Choose where the audio goes (**Place**):
+   * **Clip on a new track** (the default): a sampler channel plus an audio clip on the first
+     free playlist track, at the playhead.
    * **Browser only**: the file is saved and listed, nothing is placed. In a collaborative project
      each file also gets a channel (no clip), because collaborators receive only the files the
      project uses: the file joins the shared project audio for everyone.
 4. **Only part** keeps a range (minutes:seconds, like `1:30` to `2:05`); the rest is never
    written.
-5. Playlists: the first item, or **chosen items** (with All / None). A playlist's own link opens
+5. Playlists: **First item**, or **Choose items** (with All / None). A playlist's own link opens
    the playlist; a video link opened from inside a playlist (it has both the video and the list
    in it) imports that video only.
 6. **Import** downloads the best audio the site offers and converts it once, without loss, to a
@@ -81,10 +81,12 @@ and [FFmpeg](https://ffmpeg.org) (converts it; LGPL). Gridline uses the first co
    `Gridline.app/Contents/Resources/tools` (macOS), `tools\` beside `gridline-app.exe` (Windows)
    and `share/gridline/tools` (Linux AppImage, `.deb`, `.rpm` and `.tar.gz`). Their licences and
    sources are listed in `tools/LICENSES` and `tools/SOURCES.txt`.
-2. The copy Gridline installed (in `gridline/tools` in the system's application data folder).
+2. The copy Gridline installed or updated (in `gridline/tools` in the system's application data folder).
 3. The system's copy (on the `PATH`, or where Homebrew, pkgsrc, WinGet, Scoop or Chocolatey put it).
 
-yt-dlp prefers the copy Gridline installed over the one that came with it, so updates win. With
+The copies Gridline installed or updated come before the ones that came with it, so updates win
+(for FFmpeg only while the update is at least as new as the copy in the app: after the app itself
+is updated with a newer FFmpeg, that one is used). With
 the environment variables `GRIDLINE_YTDLP` and `GRIDLINE_FFMPEG` a program of your own is used
 instead (nothing else is tried).
 
@@ -122,16 +124,23 @@ the popup names the packages to install (for example `pkg install yt-dlp ffmpeg`
 
 ### Updates
 
-Sites change often, so yt-dlp is kept up to date: when the popup is used, Gridline checks in the
-background at most once a day for a newer yt-dlp release, checks it the same way, and only then
-replaces its copy in one step (the previous copy is kept and used again if anything fails). The
-copy that came with Gridline is never changed; the update goes into Gridline's own folder.
-**Settings > File > Import from URL** turns this off ("Keep yt-dlp up to date automatically"),
-shows which copy of each program is used, and has **Update yt-dlp now** and **Reinstall the
-tools** (downloads yt-dlp, and FFmpeg unless the copy that came with Gridline is used, again
-into Gridline's own folder, checked the same way). When a program is missing, **Set up now**
-installs what is missing. A copy given by `GRIDLINE_YTDLP` or the system's copy is never updated
-by Gridline.
+Sites change often, so Gridline keeps its own copies of yt-dlp and FFmpeg up to date, at most once
+a day: while it starts (behind the start screen, in the background, never holding up the start)
+and when the popup is used. yt-dlp comes from its newest release, FFmpeg from the newest Gridline
+release that has a newer one, each checked the same way as on first use and run once before it
+replaces anything. The previous copy is kept, and anything that goes wrong leaves the copy in use
+as it was (the next start tries again). The copy that came with Gridline is never changed; the
+update goes into Gridline's own folder and is used from then on. See
+[docs/updates.md](updates.md#yt-dlp-and-ffmpeg).
+
+**Settings > Files > Import from URL** shows which copy of each program is used and its version,
+when the programs were last checked, and has **Update now** and **Reinstall the tools** (downloads
+yt-dlp, and FFmpeg unless the copy that came with Gridline is used, again into Gridline's own
+folder, checked the same way). "Keep yt-dlp and FFmpeg up to date automatically" turns the daily
+check off. When a program is missing, **Set up now** installs what is missing. A copy given by
+`GRIDLINE_YTDLP` or `GRIDLINE_FFMPEG`, and the system's own copy (installed with a package manager,
+for example), are never updated by Gridline: Settings says so, and your package manager keeps them
+current.
 
 ## When an import fails
 
@@ -148,7 +157,7 @@ The popup says what went wrong and what to try:
 * **The connection**: the site could not be reached or stopped answering. Check the internet
   connection and try again.
 * **The site changed**: sites change often and an older yt-dlp no longer understands them (for
-  example "Unable to extract" or no audio stream found). Press **Update yt-dlp now** in Settings
+  example "Unable to extract" or no audio stream found). Press **Update now** in Settings
   and try again. A site that asks to confirm you are not a bot usually lets you in again after a
   while.
 * **The programs**: a program that is missing, cannot run on this computer or is stopped by the

@@ -62,7 +62,8 @@ PluginInfo convolver() {
                {"Spring tank", {{CvSource, SrcSpring}, {CvSize, 0.5f}, {CvWet, 0.4f}, {CvStereo, 0.f}}},
                {"Speaker box", {{CvSource, SrcCabinet}, {CvSize, 0.4f}, {CvDry, 0.f}, {CvWet, 1.f}, {CvStereo, 2.f}}},
                {"Backwards swell", {{CvSource, SrcReverse}, {CvSize, 0.6f}, {CvPreDelay, 0.f}, {CvWet, 0.45f}}}};
-  p.editorWidth = 780;
+  p.editorWidth = 920;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   return p;
 }
 
@@ -133,7 +134,8 @@ PluginInfo multiDelay() {
                        {mdExt(2, MdxLeaveFirst), 1.f}, {mdExt(3, MdxLeaveFirst), 1.f}, {mdExt(4, MdxLeaveFirst), 1.f}}},
       {"Filtered bank", {F(0, MdFbMode, 1), F(0, MdFbFType, 3), F(0, MdFbCut, 1200.f), F(0, MdFbRes, 0.45f), {mdExt(0, MdxFbStages), 2.f},
                          F(1, MdFbFType, 6), F(1, MdFbCut, 3000.f), {mdExt(1, MdxFbGain), 1.6f}, F(1, MdSep, -0.5f), {MdOversample, 1.f}}}};
-  p.editorWidth = 840;
+  p.editorWidth = 960;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   // K-2 round 3: new instances start at the reference plugin's defaults (one centred tap at 3 steps, full wet,
   // 1.29 kHz / 27 % filters, feedback filters off); the factory presets keep their former values.
   std::vector<std::pair<int, double>> defs = {{MdWet, 1}, {mdParam(1, MdOn), 0}};
@@ -186,7 +188,8 @@ PluginInfo bandDelay() {
                {"Halfway morph", {{BdMorph, 0.5f}, {BdFeedback, 0.75f}}},
                {"Synced shimmer", {{BdSync, 1.f}, {BdSyncTime, 5.f}, {BdFeedback, 0.8f}, {BdSmooth, 0.6f}, {BdKeepPitch, 0.f}}},
                {"Short smear", {{BdMaxTime, 0.12f}, {BdFeedback, 0.4f}, {BdWet, 0.6f}}}};
-  p.editorWidth = 760;
+  p.editorWidth = 780;
+  p.ownTitleBand = true;
   return p;
 }
 
@@ -266,7 +269,8 @@ PluginInfo hall() {
                {"Frozen pad", {{HvSize, 1.f}, {HvDecay, 20.f}, {HvFreeze, HfSustain}, {HvModDepth, 0.5f}, {HvWet, -10.f}}},
                {"Choir voices", {{HvFbOn, 1.f}, {HvFbMode, 1.f}, {HvFfDirect, 0.6f}, {HvFfPitch1, 12.f}, {HvFfAmp1, 0.35f}, {HvFfPitch2, 7.f},
                                  {HvFfAmp2, 0.25f}, {HvDecay, 5.f}, {HvSize, 0.7f}}}};
-  p.editorWidth = 860;
+  p.editorWidth = 980;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   // K-2: new instances start at the reference plugin's defaults.
   setReferenceDefaults(p, {{HvInGain, -0.515608}, {HvInHighCut, 15000}, {HvPreDelay, 2.12552}, {HvSize, 0.191919}, {HvDecay, 5.22196},
                            {HvCharacter, 0.4}, {HvDiffusion, 0.403}, {HvFbGain, 0}, {HvFbDelay, 298.8}, {HvFbLowCut, 118.394},
@@ -305,6 +309,7 @@ PluginInfo ensemble() {
                {"Bright shimmer", {{EnK8, 0.55f}, {EnK1, 0.7f}, {EnK2, 0.3f}, {EnK9, 0.5f}}},
                {"Legacy metal swirl", {{EnModel, 0.f}, {EnDelay, 3.f}, {EnFeedback, 0.7f}, {EnModAmount, 0.5f}, {EnModRate, 0.15f}}}};
   p.editorWidth = 760;
+  p.ownTitleBand = true;
   return p;
 }
 
@@ -337,7 +342,8 @@ PluginInfo bbdChorus() {
                {"Slow wide", {{BcMode, 3.f}, {BcRate, 0.18f}, {BcTime1, 3.f}, {BcTime2, 12.f}, {BcWave, 0.f}, {BcMonoIn, 0.f}}},
                {"Clean", {{BcHiss, 0.f}, {BcMode, 1.f}}},
                {"Static doubler", {{BcMode, 3.f}, {BcRate, 0.f}, {BcTime1, 7.5f}, {BcTime2, 7.5f}, {BcMix, 0.5f}, {BcMonoIn, 0.f}}}};
-  p.editorWidth = 760;
+  p.editorWidth = 780;
+  p.ownTitleBand = true;
   // K-2: new instances start at the reference plugin's defaults.
   // The reference starts with its hiss gate off; Gridline keeps it on so a new
   // instance stays silent on silence (quality rule).
@@ -370,7 +376,8 @@ PluginInfo swirl() {
                {"Deep ensemble", {{SwOrder, 7.f}, {SwSpeedK, 0.5f}, {SwDelayK, 1.f}, {SwCrossK, 0.4f}, {SwDryK, 0.95f}, {SwWetK, 0.7f}}},
                {"Wobble", {{SwOrder, 1.f}, {SwDepthK, 0.05f}, {SwSpeedK, 0.95f}, {SwDelayK, 0.f}, {SwSpreadK, 0.f}, {SwDryK, 0.f}, {SwWetK, 1.f}}},
                {"Legacy swirl", {{SwModel, 0.f}}}};
-  p.editorWidth = 600;
+  p.editorWidth = 640;
+  p.ownTitleBand = true;
   return p;
 }
 
@@ -429,6 +436,7 @@ PluginInfo phaser() {
                {"Echo phase", {{VpDelayOn, 1.f}, {VpFeedback, 0.5f}, {VpDelayKeep, 1.f}}},
                {"Hot analog", {{VpEngine, 1.f}, {VpHq, 1.f}, {VpDrive, 9.f}, {VpFeedback, 0.7f}, {VpColorGain, 6.f}, {VpRate, 0.2f}}}};
   p.editorWidth = 820;
+  p.ownTitleBand = true;
   // K-2: new instances start at the reference plugin's defaults (echo time and mix keep
   // Gridline's, inaudible while the echo is off as in the reference, so Echo on works alone).
   setReferenceDefaults(p, {{VpFreqMax, 2326.61}, {VpManualFreq, 1.25}, {VpFeedback, 0.45}, {VpWave, 1}, {VpTension, 0}, {VpPhaseLR, 0},

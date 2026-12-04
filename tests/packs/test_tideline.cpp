@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -676,6 +677,32 @@ int main() {
     bool loaded = saved && loadProject(path, back, &err);
     expect(loaded && back.mixer.size() > 1 && back.mixer[1].slots[0].plugin == st, "project save / load keeps every parameter");
     std::filesystem::remove(path);
+  }
+  // ---------------------------------------------------------------- c080: an old (short) state through a project, bit for bit
+  {
+    // A state saved before the later parameters existed (shape, rate, amount and a few more only):
+    // the new editor changes no parameter, so it loads, pads with the defaults and plays exactly as
+    // the same state padded directly.
+    PluginState old;
+    old.type = "gl.tideline";
+    old.params = {0.66f, 5, 3, 0.25f, 1, 0.4f};
+    PluginState direct = old;
+    normalizePluginState(direct);
+    Song s = makeEmptySong();
+    ensureMixer(s, 2);
+    s.mixer[1].slots[0].plugin = old;
+    const std::string path = (std::filesystem::temp_directory_path() / "gridline_test_tideline_old.glp").string();
+    std::string err;
+    Song back;
+    const bool ok = saveProject(path, s, &err) && loadProject(path, back, &err) && back.mixer.size() > 1;
+    std::filesystem::remove(path);
+    PluginState loaded = ok ? back.mixer[1].slots[0].plugin : PluginState{};
+    normalizePluginState(loaded);
+    bool same = ok && loaded.params.size() == direct.params.size();
+    for (size_t k = 0; same && k < direct.params.size(); ++k) same = std::memcmp(&loaded.params[k], &direct.params[k], sizeof(float)) == 0;
+    expect(same, "an old short state loads from a project with bit-identical parameters");
+    const Run ra = render(direct, 128, 30000, 256, 0.5f, -0.25f), rb = render(loaded, 128, 30000, 256, 0.5f, -0.25f);
+    expect(same && ra.L == rb.L && ra.R == rb.R, "and plays bit-identical to the state it was saved from");
   }
   // ---------------------------------------------------------------- FLP export stand-in (Gross Beat volume envelope)
   {

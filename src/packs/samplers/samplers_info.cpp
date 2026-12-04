@@ -26,7 +26,8 @@ PluginInfo multisampler() {
   p.category = "Samplers";
   p.kind = PluginKind::Generator;
   p.usesSample = false;  // data holds a zone map, not a path
-  p.editorWidth = 740;
+  p.editorWidth = 980;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark)
   p.params.resize(MsCount);
   p.params[MsVolume] = lin("Volume", "%", 0, 1, 0.8);
   p.params[MsTranspose] = lin("Transpose", "st", -24, 24, 0);

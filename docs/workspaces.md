@@ -8,7 +8,42 @@ Gridline keeps two kinds of tabs apart:
 * **Workspaces**: named arrangements of a whole layout (which windows are open, the pane sizes and
   the pane tabs), switched with one click or one key.
 
-Free-floating and docked windows keep their own tab bars as described in `detachable-windows.md`.
+Free-floating and docked windows keep their own tab bars as described in
+[detachable-windows.md](detachable-windows.md).
+
+## The four layouts
+
+**View > Window layout** (also **Layout** on the welcome screen and Settings > Interface) arranges
+the main window as **Studio**, **Clips**, **Smooth** or **Tracker**, four views of the same project.
+Clips and Smooth carry a small **Beta** tag (in that menu, on the layout cards, in Settings and in
+their own top bar) while they are being finished. On first start the
+[setup wizard](setup-wizard.md) asks which one you want; the welcome screen shows on every start in
+every layout when **Settings > General > Show the welcome screen** is on.
+
+* **Studio**: the playlist, channel rack, mixer and piano roll as docking windows. The
+  [Pads](pads.md) open as a tab beside the Playlist and the Piano roll, and the
+  [Device chain](device-chain.md) shows the selected channel's plugins side by side.
+* **Clips**: clips are tiles on a stage, with a scene column and level meters in the track headers.
+  The Browser opens as a drawer, and one detail band below holds the clip, the devices or the mixer
+  (see [The detail area](#the-detail-area-clips)); plugin editors open in the room above that band.
+  The view button beside Draw and Typing (or **Tab**) switches between the clip grid and the
+  arrangement. The Main column always sits at the right edge of the grid, and the space between the
+  tracks and Main is where you drop files and instruments to make new tracks. In the arrangement a
+  right-click on a clip deletes it, and holding the right button while sweeping deletes each clip it
+  touches; the clip menu opens from the arrow at the start of a clip's title bar or a right-click on
+  its name. Clips has no channel rack: its menus speak of clips, tracks, the notes editor and the
+  arrangement.
+* **Smooth**: tracks in tall rows over a lower editor that spans the whole width, and an inspector
+  with one channel card. Its control bar starts with the same view button as Clips, which shows the
+  Pads in the arrangement's place and back (the **Window** menu names the two views **Arrangement**
+  and **Pads**). The Lists drawer has an Event list (events, markers, tempo and signature), the Notes
+  drawer has Project and Track notes, and the lower pane has a **Score** editor beside the piano roll.
+* **Tracker**: a header band and one page at a time (see below).
+
+Every layout has an arrangement switcher in its header (which arrangement plays, how many bars each
+has; add, duplicate, rename, reorder and delete them), a [chord lane](chord-lane.md) under the ruler
+in Studio, Smooth and the Clips arrangement (**View > Panels > Chord lane**), and the [Pads](pads.md)
+performance view.
 
 ## Pane tabs
 
@@ -29,7 +64,7 @@ Free-floating and docked windows keep their own tab bars as described in `detach
   maximise the pane (it takes most of the window, the main area keeps the rest; again to restore)
   and close it. A double-click on an empty part of the strip also maximises or restores.
 
-Keys (change them in Settings > Keyboard shortcuts):
+Keys (change them in Settings > Shortcuts):
 
 | Command | Default key |
 |---|---|
@@ -71,12 +106,16 @@ the plugin picker and the automation clip editor.
 
 ### The detail area (Clips)
 
-Under the clip grid or the arrangement, the Clips layout has one detail area. It shows one of two
-things at a time, always in the same place and at the same size:
+Under the clip grid or the arrangement, the Clips layout has one detail area. It shows one thing at
+a time, always in the same place and at the same size:
 
 * the **clip band**: the selected clip's editor (the piano roll for a MIDI clip, the audio clip's
   settings and waveform for an audio clip);
-* the **device band**: the selected track's instrument and its effects.
+* the **device band**: the selected track's instrument and its effects;
+* the **mixer** (with the Stage), from the **Mixer** button or Ctrl+Alt+M.
+
+Plugin editors open in the room above the area. One that does not fit there uses the whole height,
+in front of the area, so it opens at its full size.
 
 What you click decides which one shows. Clicking a clip, in the clip grid or the arrangement, shows
 the clip band; clicking a track (its title in the clip grid, its header in the arrangement, an empty
@@ -84,9 +123,10 @@ slot or an empty part of its lane, or Main or a return track) shows the device b
 when the clip or track was already selected. Double-clicking a clip shows the clip band and gives it
 the keyboard.
 
-**Shift+Tab** switches between the two and gives the keyboard to the one shown. The **Clip** and
-**Devices** buttons at the right end of the status bar do the same and stay lit for the one shown;
-clicking the lit button hides the detail area, and Shift+Tab (or either button) brings it back.
+**Shift+Tab** switches between the clip band and the device band and gives the keyboard to the one
+shown. The **Mixer**, **Devices** and **Clip** buttons at the right end of the status bar pick what
+shows and stay lit for the one shown; clicking the lit button hides the detail area, and Shift+Tab
+(or a button) brings it back.
 **Navigate > Clip band** and **Navigate > Device band** work the same way, and **Navigate > Clip and
 device bands** (Ctrl+Alt+L) hides or shows the area. Plain Tab is not used for this in Clips: it switches between
 the clip grid and the arrangement.
@@ -94,8 +134,8 @@ the clip grid and the arrangement.
 Which one was shown is kept for the layout, and also with each Set you save: opening that Set again
 shows the same one.
 
-The Tracker's page tabs (Pattern, Song, Roll, Steps, Mix, Stage, LFO, Pads, Audio) show one page at
-a time under the band; the View menu's keys pick them too (Ctrl+Alt+5 Mix, Ctrl+Alt+G Stage). The
+The Tracker's page tabs (Pattern, Song, Roll, Steps, Mix, Stage, LFO, Pads, Audio, and Chop while
+the project has a Seltmann) show one page at a time under the band; the View menu's keys pick them too (Ctrl+Alt+5 Mix, Ctrl+Alt+G Stage). The
 [Stage page](stage-view.md#in-the-tracker) is the mixer's Stage view in the Tracker's look.
 
 ## Workspaces

@@ -169,5 +169,21 @@ int main() {
     }
   expect(notes, "every note key has a name on every listed layout");
   std::filesystem::remove_all(dir);
+  // K-452: one notation, the system's own: glyphs on macOS (Control, Option, Shift, Command, then the
+  // key), the text elsewhere; text that is no chord comes back as it was.
+  {
+    using keys::Chord;
+    const Chord undo{keys::Key::Z, keys::kCtrl | keys::kShift};
+    const Chord alt{keys::Key::Enter, keys::kAlt};
+    if (keycaps::glyphNotation()) {
+      expect(keycaps::display(undo) == "\xE2\x87\xA7\xE2\x8C\x98Z", "macOS: Ctrl+Shift+Z shows as Shift Command Z");
+      expect(keycaps::display(alt) == "\xE2\x8C\xA5\xE2\x86\xA9", "macOS: Alt+Enter shows as Option Return");
+      expect(keycaps::displayText("Ctrl+S") == "\xE2\x8C\x98S" && keycaps::displayText("F5") == "F5", "macOS: chord text in glyphs");
+    } else {
+      expect(keycaps::display(undo) == "Ctrl+Shift+Z" && keycaps::display(alt) == "Alt+Enter", "text notation: as written");
+    }
+    expect(keycaps::displayText("Double-click") == "Double-click" && keycaps::displayText("Ctrl+S, Ctrl+O") == "Ctrl+S, Ctrl+O",
+           "text that is no chord stays");
+  }
   return finish();
 }

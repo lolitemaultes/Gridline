@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include "../src/collab/LocalState.h"
+#include "../src/core/PluginInfo.h"
 #include "../src/core/PluginParams.h"
 #include "../src/core/Project.h"
 #include "../src/core/RecordInfo.h"
@@ -141,6 +142,34 @@ void testLowLatency() {
   r.build();
   r.run(8192);
   expect(r.outL.back() > 0.05f, "low latency: unarmed tracks keep their effects");
+}
+
+// K-400b: an effect fit for live monitoring (Autox's Live engine, a few ms) stays in the path of a
+// low-latency take; the same plugin on a latent engine (Autox Studio) is still skipped.
+void testLowLatencyLiveSafe() {
+  for (int studio = 0; studio < 2; ++studio) {
+    Rig r;
+    MixerTrack& m = r.song.mixer[1];
+    m.input = 0;
+    m.armed = true;
+    m.monitor = static_cast<uint8_t>(InputMonitor::On);
+    m.slots[0].plugin = defaultPluginState("gl.autox");
+    const PluginInfo* in = findPlugin("gl.autox");
+    for (size_t k = 0; in && k < in->params.size(); ++k)
+      if (in->params[k].name == "Output") m.slots[0].plugin.params[k] = -24.0f;
+      else if (in->params[k].name == "Engine") m.slots[0].plugin.params[k] = static_cast<float>(studio);
+    r.build();
+    r.eng.setLowLatencyMonitoring(true);
+    r.eng.setRecording(true);
+    r.eng.setMonitorInputOnly(true);
+    r.eng.play();
+    r.run(16384);
+    const float out = std::fabs(r.outL.back());
+    if (studio) expect(out > 0.2f, "low latency take: Autox Studio (tens of ms) is skipped, the input passes");
+    else expect(out > 0.005f && out < 0.03f, "low latency take: Autox Live (a few ms, fit for live monitoring) stays in the path");
+    r.eng.setRecording(false);
+    r.eng.stop();
+  }
 }
 
 // Record safe: saved, shared with collaborators, and a safe track can't be armed.
@@ -280,6 +309,7 @@ int main() {
   testTrimAndPolarity();
   testMonitorRules();
   testLowLatency();
+  testLowLatencyLiveSafe();
   testSavedAndLocal();
   testRecordSafe();
   testCardTexts();

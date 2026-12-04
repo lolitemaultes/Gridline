@@ -50,6 +50,10 @@ int gDepth = 0;
 
 theme::Palette paletteFor(const Skin& k, const theme::Palette& base) {
   theme::Palette p = base;
+  if (!base.dark) {  // K-457: Light keeps the theme's own roles; only the plugin's lit colour carries through
+    p.accent = k.fill, p.stepOn = k.fill, p.playhead = k.fill;
+    return p;
+  }
   p.surface950 = k.lcdBg;
   p.surface900 = k.panelLo;
   p.surface800 = k.well ? k.well : lerpCol(k.panel, k.bevel, 0.4f);
@@ -82,7 +86,10 @@ std::unordered_map<uint64_t, float>& backdropHeights() {
 
 const Skin* active() { return gDepth > 0 && gDepth <= 8 ? gActive[gDepth - 1] : nullptr; }
 
-Scope::Scope(const Skin& k) {
+Scope::Scope(const Skin& k_in) {
+  // K-457: the scope's skin as drawn now (a copy: the themed skin outlives this constructor).
+  static Skin store[8];
+  const Skin& k = gDepth < 8 ? (store[gDepth] = themed(k_in)) : k_in;
   if (gDepth < 8) gActive[gDepth] = &k;
   ++gDepth;
   theme::pushPalette(paletteFor(k, theme::pal()));
@@ -123,7 +130,8 @@ Backdrop::~Backdrop() {
   backdropHeights()[key_] = std::max(0.0f, h);
 }
 
-void well(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, float rounding) {
+void well(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k_in, float rounding) {
+  const Skin k = themed(k_in);
   ImU32 w = k.wellC();
   audit::frame(p0, p1, "well");
   noteFrame(p0, p1);
@@ -134,7 +142,7 @@ void well(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, float rounding) {
 }
 
 float text(ImDrawList* dl, ImVec2 p, ImU32 col, const char* s, float size) {
-  ImGui::PushFont(app().fontMonoBold, size);
+  ImGui::PushFont(app().fontMonoBold, minCaption(size));
   float w = ui::TextSizeExact(s).x;
   ImVec2 q1(p.x + w, p.y + size);
   placeKitFrame(p, q1);  // Q-7: off the panel's edges
@@ -144,7 +152,8 @@ float text(ImDrawList* dl, ImVec2 p, ImU32 col, const char* s, float size) {
   return w;
 }
 
-void pill(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, const char* s, float font) {
+void pill(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k_in, const char* s, float font) {
+  const Skin k = themed(k_in);
   placeKitFrame(p0, p1);
   float h = p1.y - p0.y;
   audit::control(p0, p1, "pill");
@@ -156,7 +165,7 @@ void pill(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, const char* s, fl
   }
   if (!s || !*s) return;
   float fs = font > 0 ? font : std::clamp(h * 0.66f, 9.0f, 13.0f);
-  ImGui::PushFont(app().fontMonoBold, fs);
+  ImGui::PushFont(app().fontMonoBold, minCaption(fs));
   ImVec2 ts = ui::TextSizeExact(s);
   dl->PushClipRect(p0, p1, true);
   dl->AddText(ImVec2(std::round(std::max(p0.x + 3, (p0.x + p1.x - ts.x) * 0.5f)), std::round((p0.y + p1.y - ts.y) * 0.5f)), k.pillTextC(), s);
@@ -164,7 +173,8 @@ void pill(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, const char* s, fl
   ImGui::PopFont();
 }
 
-void valueStrip(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, const char* s, float font) {
+void valueStrip(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k_in, const char* s, float font) {
+  const Skin k = themed(k_in);
   placeKitFrame(p0, p1);
   float h = p1.y - p0.y;
   audit::control(p0, p1, "value");
@@ -178,7 +188,7 @@ void valueStrip(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, const char*
   else insetField(dl, p0, p1, darken(k.valueBgC(), 0.25f), 3);
   if (!s || !*s) return;
   float fs = font > 0 ? font : std::clamp(h * 0.72f, 9.0f, 13.0f);
-  ImGui::PushFont(app().fontMono, fs);
+  ImGui::PushFont(app().fontMono, minCaption(fs));
   ImVec2 ts = ui::TextSizeExact(s);
   dl->PushClipRect(p0, p1, true);
   dl->AddText(ImVec2(std::round(std::max(p0.x + 3, (p0.x + p1.x - ts.x) * 0.5f)), std::round((p0.y + p1.y - ts.y) * 0.5f)),
@@ -187,11 +197,12 @@ void valueStrip(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, const char*
   ImGui::PopFont();
 }
 
-void groupCaption(ImDrawList* dl, const Form& F, float x0, float x1, float y, const Skin& k, const char* s) {
+void groupCaption(ImDrawList* dl, const Form& F, float x0, float x1, float y, const Skin& k_in, const char* s) {
+  const Skin k = themed(k_in);
   float fs = F.font(8.0f);
   ImVec2 c = F.p((x0 + x1) * 0.5f, y + 4);
   dl->AddLine(F.p(x0, y + 4), F.p(x1, y + 4), darken(k.panel, 0.25f), 1.0f);
-  ImGui::PushFont(app().fontMonoBold, fs);
+  ImGui::PushFont(app().fontMonoBold, minCaption(fs));
   ImVec2 ts = ui::TextSizeExact(s);
   float top = c.y - ts.y * 0.5f;
   dl->AddRectFilled(ImVec2(c.x - ts.x * 0.5f - 4, top), ImVec2(c.x + ts.x * 0.5f + 4, top + ts.y), k.panel);
@@ -199,7 +210,8 @@ void groupCaption(ImDrawList* dl, const Form& F, float x0, float x1, float y, co
   ImGui::PopFont();
 }
 
-bool labeledWheel(App& a, const PluginTarget& t, int param, const Form& F, float x, float y, float size, const Skin& k, const char* lbl, int flags) {
+bool labeledWheel(App& a, const PluginTarget& t, int param, const Form& F, float x, float y, float size, const Skin& k_in, const char* lbl, int flags) {
+  const Skin k = themed(k_in);
   bool ch = wheel(a, t, param, F.p(x, y), size * F.s, k, flags);
   if (lbl && *lbl) label(ImGui::GetWindowDrawList(), F.p(x + size * 0.5f, 0).x, F.p(0, y + size + 1.5f).y, lbl, k.textDim, F.font(8.0f));
   return ch;
@@ -220,16 +232,18 @@ Module module(const Form& F, float x, float y, float w, float h, float pillH, fl
   return m;
 }
 
-Module captionWell(ImDrawList* dl, const Form& F, float x, float y, float w, float h, const Skin& k, const char* caption, float font,
+Module captionWell(ImDrawList* dl, const Form& F, float x, float y, float w, float h, const Skin& k_in, const char* caption, float font,
                    float textX, float pillH) {
+  const Skin k = themed(k_in);
   const Module m = module(F, x, y, w, h, pillH, 14, textX);
   well(dl, m.b0, m.b1, k, 4 * F.s);
   pill(dl, m.pill0, m.pill1, k, caption, font);
   return m;
 }
 
-bool paramBox(App& a, const PluginTarget& t, int param, const Form& F, float x, float y, float w, float h, const Skin& k, const char* caption,
+bool paramBox(App& a, const PluginTarget& t, int param, const Form& F, float x, float y, float w, float h, const Skin& k_in, const char* caption,
               const char* value, int flags) {
+  const Skin k = themed(k_in);
   Bound b = bind(a, t, param);
   if (!b.ok) return false;
   ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -245,7 +259,8 @@ bool paramBox(App& a, const PluginTarget& t, int param, const Form& F, float x, 
   return ch;
 }
 
-bool toggle(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, const Skin& k, const char* s, float font) {
+bool toggle(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, const Skin& k_in, const char* s, float font) {
+  const Skin k = themed(k_in);
   Bound b = bind(a, t, param);
   if (!b.ok) return false;
   ImGui::PushID(param);
@@ -258,7 +273,8 @@ bool toggle(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, co
   return pressed;
 }
 
-bool menuBox(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, const Skin& k, float font) {
+bool menuBox(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, const Skin& k_in, float font) {
+  const Skin k = themed(k_in);
   Bound b = bind(a, t, param);
   if (!b.ok) return false;
   {  // Q-7 shared inset
@@ -287,7 +303,7 @@ bool menuBox(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, c
   dl->AddRect(tl, p1, darken(k.panel, 0.6f), 2, 0, 1.0f);
   float fs = font > 0 ? font : std::clamp(size.y * 0.62f, 9.0f, 13.0f);
   std::string v = b.d.format(b.d.min + cur);
-  ImGui::PushFont(app().fontMono, fs);
+  ImGui::PushFont(app().fontMono, minCaption(fs));
   ImVec2 ts = ui::TextSizeExact(v.c_str());
   float aw = std::min(size.y * 0.8f, 14.0f);
   dl->PushClipRect(tl, ImVec2(p1.x - aw, p1.y), true);
@@ -308,8 +324,9 @@ bool menuBox(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, c
   return changed;
 }
 
-bool iconSel(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, const Skin& k, int count,
+bool iconSel(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, const Skin& k_in, int count,
              void (*drawIcon)(ImDrawList*, int, ImVec2, float, float, ImU32), bool horizontal) {
+  const Skin k = themed(k_in);
   Bound b = bind(a, t, param);
   if (!b.ok || count <= 0) return false;
   ImGui::PushID(param);
@@ -350,7 +367,8 @@ bool iconSel(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, c
   return changed;
 }
 
-bool stepGrid(App& a, const PluginTarget& t, int first, int count, ImVec2 tl, ImVec2 size, const Skin& k, int stride, int current, int groupOf) {
+bool stepGrid(App& a, const PluginTarget& t, int first, int count, ImVec2 tl, ImVec2 size, const Skin& k_in, int stride, int current, int groupOf) {
+  const Skin k = themed(k_in);
   if (count <= 0) return false;
   ImGui::PushID(first + 77000);
   ImGui::SetCursorScreenPos(tl);
@@ -412,7 +430,8 @@ bool stepGrid(App& a, const PluginTarget& t, int first, int count, ImVec2 tl, Im
   return changed;
 }
 
-bool xyPad(App& a, const PluginTarget& t, int px, int py, ImVec2 tl, ImVec2 size, const Skin& k, const char* lbl) {
+bool xyPad(App& a, const PluginTarget& t, int px, int py, ImVec2 tl, ImVec2 size, const Skin& k_in, const char* lbl) {
+  const Skin k = themed(k_in);
   Bound bx = bind(a, t, px), by = bind(a, t, py);
   if (!bx.ok || !by.ok) return false;
   ImGui::PushID(px * 131 + py);
@@ -453,7 +472,8 @@ bool xyPad(App& a, const PluginTarget& t, int px, int py, ImVec2 tl, ImVec2 size
   return changed;
 }
 
-bool envelope(App& a, const PluginTarget& t, const EnvParams& e, ImVec2 tl, ImVec2 size, const Skin& k) {
+bool envelope(App& a, const PluginTarget& t, const EnvParams& e, ImVec2 tl, ImVec2 size, const Skin& k_in) {
+  const Skin k = themed(k_in);
   // Segment widths follow each time knob's normalised position (as in the
   // reference envelope editors), so each handle drives exactly one knob.
   const int segs[5] = {e.del, e.att, e.hold, e.dec, e.rel};
@@ -557,7 +577,8 @@ bool envelope(App& a, const PluginTarget& t, const EnvParams& e, ImVec2 tl, ImVe
   return changed;
 }
 
-int keyboard(const char* id, ImVec2 tl, ImVec2 size, int lo, int hi, const Skin& k, const bool* lit, int markLo, int markHi, int root, int* under) {
+int keyboard(const char* id, ImVec2 tl, ImVec2 size, int lo, int hi, const Skin& k_in, const bool* lit, int markLo, int markHi, int root, int* under) {
+  const Skin k = themed(k_in);
   if (under) *under = -1;
   if (hi < lo) return -1;
   auto isBlack = [](int n) {
@@ -599,7 +620,8 @@ int keyboard(const char* id, ImVec2 tl, ImVec2 size, int lo, int hi, const Skin&
         }
       }
   if (under) *under = hovered;
-  const ImU32 whiteC = lerpCol(k.text, IM_COL32(255, 255, 255, 255), 0.6f), blackC = darken(k.panel, 0.55f);
+  const ImU32 whiteC = light::pick(lerpCol(k.text, IM_COL32(255, 255, 255, 255), 0.6f), theme::pal().keyWhite),
+              blackC = light::pick(darken(k.panel, 0.55f), theme::pal().keyBlack);  // K-457: the theme's keys in Light
   for (int pass = 0; pass < 2; ++pass)
     for (int n = lo; n <= hi; ++n) {
       const bool black = isBlack(n);
@@ -618,7 +640,7 @@ int keyboard(const char* id, ImVec2 tl, ImVec2 size, int lo, int hi, const Skin&
       if (!black && n % 12 == 0 && a1.x - a0.x > 9) {
         char buf[32];
         std::snprintf(buf, sizeof buf, "%d", n / 12 - 1);
-        ImGui::PushFont(app().fontMono, std::clamp(ww * 0.7f, 8.0f, 10.0f));
+        ImGui::PushFont(app().fontMono, minCaption(std::clamp(ww * 0.7f, 8.0f, 10.0f)));
         ImVec2 ts = ui::TextSizeExact(buf);
         dl->AddText(ImVec2((a0.x + a1.x - ts.x) * 0.5f, a1.y - ts.y - 2), darken(k.panel, 0.3f), buf);
         ImGui::PopFont();
@@ -627,7 +649,8 @@ int keyboard(const char* id, ImVec2 tl, ImVec2 size, int lo, int hi, const Skin&
   return clicked ? hovered : -1;
 }
 
-void meter(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, float db, float rangeDb, bool reduction) {
+void meter(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k_in, float db, float rangeDb, bool reduction) {
+  const Skin k = themed(k_in);
   if (look::styled()) {  // J-129 control style
     look::Meter m;
     m.reduction = reduction, m.l = reduction ? std::clamp(-db / rangeDb, 0.0f, 1.0f) : look::dbNorm(db, rangeDb);
@@ -650,7 +673,8 @@ void meter(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, float db, float 
   }
 }
 
-void ledDot(ImDrawList* dl, ImVec2 c, float r, bool on, const Skin& k, ImU32 onCol) {
+void ledDot(ImDrawList* dl, ImVec2 c, float r, bool on, const Skin& k_in, ImU32 onCol) {
+  const Skin k = themed(k_in);
   if (look::styled()) return look::led(dl, c, r, on, 0, onCol);  // J-129 control style
   ImU32 col = onCol ? onCol : k.fill;
   if (on) dl->AddCircleFilled(c, r * 1.9f, theme::withAlpha(col, 0.22f), 16);

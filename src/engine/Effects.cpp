@@ -294,14 +294,22 @@ class EqFx final : public Effect {
 };
 
 // ---------------------------------------------------------------------------
-class PassFx final : public Effect {  // analyzer: display only (publishes stereo statistics)
+class PassFx final : public Effect {  // analyzer: display only (publishes stereo statistics & lock-free L/R ring)
  public:
+  static constexpr size_t kRingSize = 4096;  // power of two, fixed-size (zero audio-thread allocations)
   void process(const PluginState&, const ProcessContext&, float* L, float* R, int n) override {
     double pl = 0, pr = 0, sl = 0, sr = 0, slr = 0;
+    const size_t w = ringPos_.load(std::memory_order_relaxed);
     for (int i = 0; i < n; ++i) {
-      pl = std::max(pl, static_cast<double>(std::fabs(L[i]))), pr = std::max(pr, static_cast<double>(std::fabs(R[i])));
-      sl += static_cast<double>(L[i]) * L[i], sr += static_cast<double>(R[i]) * R[i], slr += static_cast<double>(L[i]) * R[i];
+      const float lv = L[i], rv = R[i];
+      const size_t idx = (w + static_cast<size_t>(i)) & (kRingSize - 1);
+      ringL_[idx] = lv;
+      ringR_[idx] = rv;
+      pl = std::max(pl, static_cast<double>(std::fabs(lv))), pr = std::max(pr, static_cast<double>(std::fabs(rv)));
+      sl += static_cast<double>(lv) * lv, sr += static_cast<double>(rv) * rv, slr += static_cast<double>(lv) * rv;
     }
+    ringZeros_ = 0;
+    ringPos_.store(w + static_cast<size_t>(n), std::memory_order_release);
     // Smoothed statistics: [0] peak L dB, [1] peak R dB, [2] correlation -1..1, [3] RMS dB.
     accL_ = accL_ * 0.9 + sl, accR_ = accR_ * 0.9 + sr, accLR_ = accLR_ * 0.9 + slr, accN_ = accN_ * 0.9 + n;
     m_[0] = static_cast<float>(gainToDb(pl)), m_[1] = static_cast<float>(gainToDb(pr));
@@ -309,17 +317,44 @@ class PassFx final : public Effect {  // analyzer: display only (publishes stere
     m_[2] = den > 1e-12 ? static_cast<float>(accLR_ / den) : 1.f;
     m_[3] = static_cast<float>(10.0 * std::log10(std::max(1e-12, (accL_ + accR_) * 0.5 / std::max(1.0, accN_))));
   }
-  void reset() override { accL_ = accR_ = accLR_ = accN_ = 0; }
+  void reset() override {
+    accL_ = accR_ = accLR_ = accN_ = 0;
+    ringL_.fill(0.f);
+    ringR_.fill(0.f);
+    ringZeros_ = kRingSize;
+  }
   int meters(float* out, int max) const override {
     int k = std::min(max, 4);
     for (int i = 0; i < k; ++i) out[i] = m_[i];
     return k;
   }
+  bool readStereo(float* outL, float* outR, size_t n, size_t* written) const {
+    const size_t w = ringPos_.load(std::memory_order_acquire);
+    if (w == 0) return false;
+    const size_t count = std::min(n, kRingSize);
+    for (size_t i = 0; i < count; ++i) {
+      const size_t idx = (w - count + i) & (kRingSize - 1);
+      outL[i] = ringL_[idx];
+      outR[i] = ringR_[idx];
+    }
+    if (written) *written = w;
+    return true;
+  }
   // K-142 (0.7.8): it passes the sound untouched, so it rests by the hosted rule; its display reads
-  // the slot's scope tap, which the engine fills with the silence it passes at rest. Its smoothed
+  // the slot's scope tap and stereo ring, both filled with silence while resting. Its smoothed
   // statistics take each left-out block as silence (what process() would do with it).
   bool restsWhenFaint() const override { return true; }
   void rested(const PluginState&, const ChannelAux&, const ProcessContext&, int n) override {
+    const size_t w = ringPos_.load(std::memory_order_relaxed);
+    if (ringZeros_ < kRingSize) {
+      for (int i = 0; i < n; ++i) {
+        const size_t idx = (w + static_cast<size_t>(i)) & (kRingSize - 1);
+        ringL_[idx] = 0.f;
+        ringR_[idx] = 0.f;
+      }
+      ringZeros_ += static_cast<size_t>(n);
+    }
+    ringPos_.store(w + static_cast<size_t>(n), std::memory_order_release);
     accL_ = accL_ * 0.9, accR_ = accR_ * 0.9, accLR_ = accLR_ * 0.9, accN_ = accN_ * 0.9 + n;
     m_[0] = m_[1] = static_cast<float>(gainToDb(0.0));
     double den = std::sqrt(accL_ * accR_);
@@ -330,9 +365,17 @@ class PassFx final : public Effect {  // analyzer: display only (publishes stere
  private:
   double accL_ = 0, accR_ = 0, accLR_ = 0, accN_ = 0;
   float m_[4] = {-120, -120, 1, -120};
+  std::array<float, kRingSize> ringL_{}, ringR_{};
+  std::atomic<size_t> ringPos_{0};
+  size_t ringZeros_ = kRingSize;
 };
 
 }  // namespace
+
+bool analyzerReadStereo(const Effect* fx, float* outL, float* outR, size_t n, size_t* written) {
+  const auto* p = dynamic_cast<const PassFx*>(fx);
+  return p && outL && outR && n > 0 ? p->readStereo(outL, outR, n, written) : false;
+}
 
 std::unique_ptr<Effect> createEffectW2(const std::string& type);  // Effects2.cpp
 std::unique_ptr<Effect> createEffectW3(const std::string& type);  // Effects3.cpp (dynamics)

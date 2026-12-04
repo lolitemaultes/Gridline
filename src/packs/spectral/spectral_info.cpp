@@ -105,7 +105,8 @@ PluginInfo vocoder() {
       {"Retro 16 band", V{{VxBands, 16.f}, {VxOrder, 0.f}, {VxTone, 1.f}, {VcRoot, 45.f}, {VxAttackMs, 8.f}, {VxReleaseMs, 90.f}}},
       {"Wide pad", V{{VxTone, 5.f}, {VcChord, 7.f}, {VxUnison, 3.f}, {VxUnisonPan, 1.f}, {VxReleaseMs, 250.f}, {VxBands, 80.f}}},
   };
-  p.editorWidth = 780;
+  p.editorWidth = 980;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   return p;
 }
 
@@ -147,6 +148,7 @@ PluginInfo pitch() {
       {"Chipmunk", V{{PsEngine, 1.f}, {PsPitch, 7.f}, {PsFormant, 5.f}, {PsCorrection, 1.f}}},
   };
   p.editorWidth = 760;
+  p.ownTitleBand = true;
   // K-2 round 3: new instances start at the reference plugin's defaults (keep formants, 85 ms window, density 2,
   // no jitter / randomize, 16-step delay); the engine stays Hi-fi (J-87). The delay time stays 0 ms: the Classic engines
   // apply it whatever the delay mode. Factory presets keep their values.
@@ -212,7 +214,8 @@ PluginInfo pitcher() {
                        {PcHarmPan1 + 2, -0.3f}, {PcHarmPan1 + 3, 0.3f}, {PcCorrSpeed, 0.9f}}},
       {"Chipmunk choir", V{{PcFormant, 6.f}, {PcVoice1Level, 0.5f}, {PcVoice2Level, 0.5f}, {PcVoice3Level, 0.4f}}},
   };
-  p.editorWidth = 680;
+  p.editorWidth = 940;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   return p;
 }
 
@@ -241,7 +244,8 @@ PluginInfo scratcher() {
       {"Transformer", V{{ScPattern, 4.f}, {ScRate, 3.f}, {ScCurve, 2.f}}},
       {"Power down", V{{ScMotor, 0.f}, {ScStop, 1.5f}}},
   };
-  p.editorWidth = 680;
+  p.editorWidth = 840;
+  p.ownTitleBand = true;  // the editor draws the title band (name and icon)
   return p;
 }
 
@@ -302,7 +306,8 @@ PluginInfo splitter() {
       {"Steep split", V{{SpSlopeA, 7.f}, {SpSlopeB, 7.f}}},
       {"Linear phase", V{{SpLinear, 1.f}, {SpSlopeA, 5.f}, {SpSlopeB, 5.f}}},
   };
-  p.editorWidth = 780;
+  p.editorWidth = 944;
+  p.ownTitleBand = true;
   return p;
 }
 
@@ -337,7 +342,8 @@ PluginInfo spreader() {
       {"Narrow", V{{SrSpread, 0.f}, {SrSeparation, -0.6f}}},
       {"Mono", V{{SrSpread, 0.f}, {SrSeparation, -1.f}}},
   };
-  p.editorWidth = 720;
+  p.editorWidth = 740;
+  p.ownTitleBand = true;
   // K-2: new instances start at the reference plugin's defaults.
   setReferenceDefaults(p, {{SrBassMono, 0}});
   return p;

@@ -60,6 +60,12 @@ int main() {
   }
   expect(missing.empty(), ("every built-in plugin editor has a home row" + missing).c_str());
   {
+    // clips-audit (F1, user decision): Clips has no channel rack, so its row says so (no live.clip dock)
+    const layout::Item* rack = layout::findWindow("Channel rack");
+    expect(rack && rack->home[static_cast<int>(Preset::Live)].kind == HomeKind::Absent && !*rack->home[static_cast<int>(Preset::Live)].region,
+           "the channel rack is absent from Clips");
+  }
+  {
     // K-379 part 2 (user 2026-11-22, k078-clipsnopanel): the panel above the Clips device band is
     // gone and every effect and instrument editor opened in Clips floats, as in Studio; only a
     // Sampler's settings stay in its card in the device band.
@@ -106,14 +112,18 @@ int main() {
     if (it.home[0].openByDefault) studioOpen.insert(it.window);
   expect(studioOpen == std::set<std::string>{"Browser", "Playlist", "Piano roll", "Channel rack", "Mixer"},
          "Studio opens the browser, playlist, piano roll, channel rack and mixer by default");
-  // The main windows are docked or hosted in every layout, never left without a place.
+  // The main windows are docked or hosted in every layout, never left without a place; the one
+  // exception is the channel rack in Clips (Live), which has none by the user's decision (clips-audit F1).
   for (const char* w : {"Browser", "Playlist", "Piano roll", "Mixer", "Channel rack"}) {
+    const bool rack = std::string(w) == "Channel rack";
     bool everywhere = true;
     for (int k = 1; k < layout::kLayoutCount; ++k) {
       const layout::Home h = layout::windowHome(w, static_cast<Preset>(k));
-      everywhere &= h.kind == HomeKind::Dock && *h.region;
+      if (rack && static_cast<Preset>(k) == Preset::Live) everywhere &= h.kind == HomeKind::Absent;
+      else everywhere &= h.kind == HomeKind::Dock && *h.region;
     }
-    expect(everywhere, (std::string(w) + " is docked in a region of Live, Logic and Tracker").c_str());
+    expect(everywhere, (std::string(w) + (rack ? " is docked in a region of Logic and Tracker (absent from Clips)"
+                                               : " is docked in a region of Live, Logic and Tracker")).c_str());
   }
   expect(layout::windowHome("Not a window", Preset::Logic).kind == HomeKind::Float, "windows the table does not list float");
   expect(std::string(layout::windowHome("Mixer", Preset::Studio).region) == "studio.mixer", "Studio's mixer stays on the right");

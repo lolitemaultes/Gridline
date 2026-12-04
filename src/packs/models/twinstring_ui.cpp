@@ -1,104 +1,64 @@
-// Gridline — Twin String editor on the reference physical string synth's
-// 855 × 532 grid and palette: top strip (title, read-out, transpose / tune /
-// level, meter); the exciter column (noise level rail, noise rate, high cut
-// with its envelope, drive, low cut); the strings block (per string: decay,
-// damping, damp shape and offset, invert switches; the damping view switched
-// between A and B; string-B ratio wheel; comb ratio rail, level and
-// feedback with polarity); mix / stereo / saturation; the amp envelope
-// column; the eight resonator bands; the modulation row (free envelope,
-// LFO rate, eight slots of source / amount / sign / target); the effects
-// row (delay, chorus, reverb). Every control is the shared skin kit's.
+// Gridline — Twin String editor (gl.twinstring), 1240 x 684 design, one page:
+//   title band: wordmark and tagline; Octave, Fine tune and the engine switch (Waveguide / Reference);
+//   row 1 (two knob rows, seventeen equal cells): Exciter (noise, rate, drive, low cut, its resonance; the
+//     high cut with its resonance and envelope), Strings (A and B: decay, damping, shape, offset, invert),
+//     Comb (level, feedback, ratio, their inverts, string B's ratio), Output (mix, spread, saturation,
+//     level; the amp envelope);
+//   row 2: the eight body bands (on, frequency, feedback);
+//   row 3: the eight modulation slots (source, amount, negative, target);
+//   row 4 (one knob row, twenty-one equal cells): the free envelope and LFO rate, Delay, Chorus, Reverb.
+// Times, levels and rates read out by the selected engine's own law (twinstring_dsp.cpp through
+// strings_laws.h; twinref_dsp.cpp); where an engine has no simple unit law the value shows as a percentage.
+// The spare parameter of the reference layout has no control.
 #include <cmath>
-#include <cstdio>
-#include "../flc_kit.h"
-#include "models_widgets.h"
+#include "../spacefx/hb2_row.h"
+#include "b21_ui.h"
 #include "strings.h"
 #include "strings_laws.h"
 
 namespace gl::packs::models {
 
-using namespace strs;
-using namespace ui2;
+void drawTwinString(App& a, const PluginTarget& t, float width);
 
 namespace {
 
-const skin::Skin& twinSkin() {
-  static const skin::Skin k = [] {
-    skin::Skin s = skin::Skin::fl(0x3B3836, 0x45413E, 0x393A3E, 0xD2B3A7, 0x958269, 0xCFC5A9);
-    s.handle = skin::hex(0x212121);
-    s.select = skin::hex(0xD2B3A7);
-    s.accent2 = skin::hex(0x7FB2D0);
-    s.lcdBg = skin::hex(0x262426);
-    s.lcdText = skin::hex(0xD3D2B5);
-    s.pillBg = skin::hex(0x2D383E);
-    s.pillText = skin::hex(0xB8BDC1);
-    s.graphBg = skin::hex(0x262426);
-    s.graphGrid = skin::hex(0x343133);
-    s.graphGridStrong = skin::hex(0x46423F);
-    s.graphCurve = skin::hex(0xE6CBBE);
-    return s;
-  }();
-  return k;
-}
+using namespace strs;
+using namespace b21;
 
-// Damping view: the loop's ring time across the string's harmonics for the
-// selected string (A or B), as set by decay / damping / offset / shape.
-void dampingView(const flk::Ctx& c, const PluginState& st, int string, float x, float y, float w, float h) {
-  ImDrawList* dl = c.dl;
-  ImVec2 p0 = c.F.p(x, y), p1 = c.F.p(x + w, y + h);
-  skin::graphWell(dl, p0, p1, c.K);
-  const int b = string ? TsS2Decay : TsS1Decay;
-  const double decay = val(st, b, 1), damp = val(st, b + 3, 0), ofs = val(st, b + 2, 0), shape = val(st, b + 4, 0);
-  const double f0 = 220.0, sr = 44100.0;
-  double corner = f0 * std::pow(64.0, 1.0 - ofs) * std::pow(0.02, damp * damp);
-  corner = std::clamp(corner, 30.0, sr * 0.45);
-  const double a = damp <= 0.0005 ? 0.0 : std::exp(-dsp::kTwoPi * corner / sr), a2 = a * std::clamp(shape, 0.0, 1.0);
-  const double t60 = strs::law::tsStringT60(decay);
-  // Grid: harmonics 1 .. 32 (log), ring time 10 ms .. 120 s (log).
-  for (int hmn : {1, 2, 4, 8, 16, 32}) {
-    float gx = p0.x + (p1.x - p0.x) * static_cast<float>(std::log2(hmn) / 5.0);
-    dl->AddLine(ImVec2(gx, p0.y + 2), ImVec2(gx, p1.y - 2), c.K.graphGrid, 1.0f);
-  }
-  ImVec2 prev;
-  for (int i = 0; i <= 96; ++i) {
-    double hmn = std::pow(2.0, 5.0 * i / 96.0), f = f0 * hmn, w2 = dsp::kTwoPi * f / sr;
-    double m = 1;
-    for (double aa : {a, a2})
-      if (aa > 0) m *= (1 - aa) / std::sqrt(1 - 2 * aa * std::cos(w2) + aa * aa);
-    // Fundamental is compensated to the decay knob; partials lose m / m(f0) per period.
-    double m0 = 1;
-    const double w0 = dsp::kTwoPi * f0 / sr;
-    for (double aa : {a, a2})
-      if (aa > 0) m0 *= (1 - aa) / std::sqrt(1 - 2 * aa * std::cos(w0) + aa * aa);
-    double perPeriod = std::pow(10.0, -3.0 / (t60 * f0)) * m / std::max(1e-9, m0);
-    double t = perPeriod < 1 ? -3.0 / (std::log10(std::max(1e-12, perPeriod)) * f0) : 120.0;
-    float ny = 0.85f * static_cast<float>(std::clamp(std::log(std::max(0.01, t) / 0.01) / std::log(120.0 / 0.01), 0.0, 1.0));
-    ImVec2 q(p0.x + (p1.x - p0.x) * i / 96.0f, p1.y - 3 - (p1.y - p0.y - 6) * ny);
-    if (i) dl->AddLine(prev, q, c.K.graphCurve, 1.6f * c.F.s);
-    prev = q;
-  }
-  char buf[48];
-  if (t60 >= 120)
-    std::snprintf(buf, sizeof buf, "STRING %c  RINGS ON", string ? 'B' : 'A');
-  else
-    std::snprintf(buf, sizeof buf, "STRING %c  RING %.2f s", string ? 'B' : 'A', t60);
-  skin::text(dl, ImVec2(p0.x + 5 * c.F.s, p0.y + 3 * c.F.s), c.K.graphText, buf, c.F.font(7.5f));
-}
+constexpr float kW = 1240.0f, kH = 684.0f;
+constexpr const char* kType = "gl.twinstring";
+using Fmt = std::function<std::string(double)>;
 
-void meterBox(const flk::Ctx& c, const PluginTarget& t, float x, float y, float w, float h) {
-  float pk = 0;
-  if (const ScopeTap* tap = t.tap(c.a)) {
-    static float buf[512];
-    if (tap->read(buf, 512))
-      for (float v : buf) pk = std::max(pk, std::fabs(v));
-  }
-  float db = pk > 1e-6f ? 20.0f * std::log10(pk) : -120.0f;
-  ImVec2 p0 = c.F.p(x, y), p1 = c.F.p(x + w, y + h);
-  skin::graphWell(c.dl, p0, p1, c.K);
-  float f = std::clamp((db + 48) / 48, 0.0f, 1.0f);
-  c.dl->AddRectFilled(ImVec2(p0.x + 3, p1.y - 10 * c.F.s), ImVec2(p0.x + 3 + (p1.x - p0.x - 6) * f, p1.y - 4 * c.F.s), c.K.fill, 2);
-  flk::text(c, x + 5, y + 5, "OUT", c.K.graphText, 7);
+double p5(double v) { return v * v * v * v * v; }
+
+constexpr float kTy = 7, kEngW = 220, kFineW = 160, kOctW = 112;
+constexpr float kEngX = kW - kPad - kEngW, kFineX = kEngX - kGap - kFineW, kOctX = kFineX - kGap - kOctW;
+// The band's right slot before the engine: Octave and Fine tune.
+void tuneSlot(App& a, const PluginTarget& t, const Canvas& cv, bool ref) {
+  const ImU32 outCol = theme::litRole(theme::role::kSnap);
+  const Fmt fine = [ref](double v) {
+    return fmt("%+.2f st", ref ? std::clamp(static_cast<int>(v * 198.0 - 99.0), -99, 99) * 0.01 : law::tsFineSemis(v));
+  };
+  k401fx::combo(a, t, cv, TsTranspose, kOctX, kTy, kOctW, kCtl);
+  hintOver(a, cv, kOctX, kTy, kOctW, kCtl, "Octave: transposes the instrument in octaves   (click for the list · right-click for menu)");
+  lg::valueBar(a, t, cv, TsTune, kFineX, kTy, kFineW, kCtl, "Fine", outCol, fine);
 }
+// B2: Octave, Fine tune and the engine on the plugin header row.
+pui::HeaderParts twinHeader(App& a, const PluginTarget& t) {
+  pui::HeaderParts p;
+  hb2::Row()
+      .slot(kOctX, kFineX + kFineW, kTy, kCtl,
+            [](App& a2, const PluginTarget& t2, const Canvas& cv) {
+              const PluginState* sp = t2.state(a2.doc.song());
+              if (sp) tuneSlot(a2, t2, cv, k401fx::pv(*sp, TsEngine, 1) >= 0.5f);
+            })
+      .choice(a, t, TsEngine, i18n::N_("Engine"),
+              i18n::N_("Engine: waveguide (two delay-line strings with their own filters; older projects and the factory presets) or "
+                       "reference (the reference string model; new instances and imported files)"))
+      .into(p);
+  return p;
+}
+const pui::HeaderPartsReg kTwinHeader(kType, twinHeader);
 
 }  // namespace
 
@@ -106,145 +66,207 @@ void drawTwinString(App& a, const PluginTarget& t, float width) {
   const PluginState* sp = t.state(a.doc.song());
   if (!sp) return;
   const PluginState st = *sp;
-  const skin::Skin& K = twinSkin();
-  constexpr float kW = 855, kH = 532;
-  skin::Form F = skin::Form::fit(width, kW);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::panel(dl, F.o, F.p(kW, kH), K, 4);
-  skin::Scope scope(K);
-  flk::Ctx c{a, t, F, K, dl};
-  ImGui::PushID("gl.twinstring");
-  static int shownString = 0;  // damping view: A / B (editor-only)
+  const bool ref = k401fx::pv(st, TsEngine, 1) >= 0.5f;
+  ImGui::PushID(kType);
+  // B2: under the plugin header Octave, Fine tune and the engine are on its row (twinHeader) and the band is left
+  // out; drawn alone (a device chain card) the editor keeps its band with them.
+  const bool hdr = pui::headerDrawn(t);
+  hb2::trace(t, kType, !hdr);
+  const Canvas cv = dusk::begin(width, kW, kH, hdr ? 40.0f : 0.0f);
+  lg::traceCanvas(cv);
+  const ImU32 excCol = theme::litRole(theme::role::kSelect), strA = theme::litRole(theme::role::kLfo[0]), strB = theme::litRole(theme::role::kLfo[1]);
+  const ImU32 combCol = theme::litRole(theme::role::kGraph), outCol = theme::litRole(theme::role::kSnap), bandCol = theme::litRole(theme::role::kDraw);
+  const ImU32 modCol = theme::litRole(theme::role::kLfo[5]), fxCol = theme::litRole(theme::role::kLfo[2]);
 
-  // ---- top strip
-  if (!pui::titleWordmark(dl, "gl.twinstring", F.p(16, 20), F.font(14)))  // J-136: the wordmark
-    skin::text(dl, F.p(16, 20), K.select, "TWIN STRING", F.font(14));
-  {
-    char buf[96];
-    auto rd = describeParam(a.doc.song(), t.pid(TsS2Ratio));
-    std::snprintf(buf, sizeof buf, "STRING %s   COMB %.2f PERIODS", rd ? rd->format(val(st, TsS2Ratio, 3)).c_str() : "B = A",
-                  law::tsCombPeriods(val(st, TsCombRatio, 0.5f)));
-    flk::lcd(c, 274, 17, 207, 36, buf);
-  }
-  {
-    const flk::Row row(c, 12, 36);  // J-128: one centre line, one label line
-    flk::wheel(c, TsTranspose, 574, 18, 28, "Transp", skin::WheelBigLine | skin::WheelCentered);
-    flk::wheel(c, TsTune, 634, 18, 28, "Fine", skin::WheelBigLine | skin::WheelCentered);
-    flk::wheel(c, TsLevel, 695, 12, 36, "Level");
-  }
-  meterBox(c, t, 767, 17, 69, 37);
+  // Per-engine read-outs.
+  const Fmt pct = [](double v) { return pctText(v); };
+  const Fmt level = [ref](double v) { return fmt("%+.1f dB", ref ? 96.0 * v - 36.0 : -24.0 + 30.0 * std::clamp(v, 0.0, 1.0)); };
+  const Fmt fine = [ref](double v) {
+    return fmt("%+.2f st", ref ? std::clamp(static_cast<int>(v * 198.0 - 99.0), -99, 99) * 0.01 : law::tsFineSemis(v));
+  };
+  const Fmt ampA = [ref](double v) { return secText(ref ? p5(v) * 35.0 + 0.001 : law::tsAttack(v)); };
+  const Fmt ampD = [ref](double v) { return secText(ref ? p5(v) * 50.0 + 0.001 : law::tsDecay(v)); };
+  const Fmt sus = [ref](double v) { return pctText(ref ? v * v : v); };
+  const Fmt ampR = [ref](double v) { return secText(ref ? p5(v) * 10.0 + 0.1 : law::tsRelease(v)); };
+  const Fmt egA = [ref](double v) { return secText(ref ? v * v * v * 10.0 + 0.001 : law::tsAttack(v)); };
+  const Fmt egR = [ref](double v) { return secText(ref ? p5(v) * 50.0 + 0.1 : law::tsRelease(v)); };
+  const Fmt lfo = [ref](double v) { return hzText(ref ? v * v * v * 10.0 + 0.01 : law::tsLfoHz(v)); };
+  const Fmt ring = [ref](double v) {
+    if (ref) return pctText(v);
+    const double s = law::tsStringT60(v);
+    return s >= 120.0 ? std::string("on") : secText(s);
+  };
+  const Fmt combP = [ref](double v) { return ref ? pctText(v) : fmt("%.2f per", law::tsCombPeriods(v)); };
+  const Fmt dlyT = [ref](double v) { return ref ? pctText(v) : secText(law::tsDelaySec(v)); };
+  const Fmt revT = [ref](double v) { return ref ? pctText(v) : secText(law::tsReverbSec(v)); };
+  const Fmt bandF = [ref](double v) { return ref ? pctText(v) : hzText(law::tsResHz(v)); };
+  const char* pctNote = ref ? "shown as a share of its travel on the reference engine" : nullptr;
 
-  // ---- exciter column
-  flk::section(c, 4, 64, 196, 290, "EXCITER");
-  flk::vsl(c, TsNoiseLevel, 18, 100, 27, 150, "Noise");
-  flk::wheel(c, TsHiCut, 86, 84, 45, "Hi cut");
-  flk::wheel(c, TsHiRes, 86, 150, 45, "Reso");
-  flk::wheel(c, TsDrive, 86, 216, 45, "Drive");
-  flk::wheel(c, TsHiAtk, 146, 84, 45, "Attack");
-  flk::wheel(c, TsHiDec, 146, 150, 45, "Decay");
-  flk::wheel(c, TsHiSus, 146, 216, 45, "Sustain");
-  {
-    const flk::Row row(c, 282, 45);  // J-128: the noise rate on the bottom row's centre line
-    flk::wheel(c, TsNoiseRate, 19, 290, 26, "Rate");
-    flk::wheel(c, TsLoCut, 86, 282, 45, "Lo cut");
-    flk::wheel(c, TsLoRes, 146, 282, 45, "Reso");
+  // ---- title band: Octave, Fine tune, engine switch
+  k401fx::titleBand(a, cv, kType, kW, hdr ? 0 : kW - kOctX + 60);
+  if (!hdr) {
+    tuneSlot(a, t, cv, ref);
+    static const char* kEng[2] = {"Waveguide", "Reference"};
+    static const char* kEngHint[2] = {"two delay-line strings with their own filters (older projects and the factory presets)",
+                                      "the reference string model (new instances and imported files)"};
+    engineSwitch(a, t, cv, TsEngine, kEngX, kTy, kEngW, kEng, kEngHint);
   }
 
-  // ---- strings block
-  flk::section(c, 206, 64, 342, 290, "STRINGS");
-  static const char* inv[2] = {"+", "-"};
-  for (int s = 0; s < 2; ++s) {
-    const int b = s ? TsS2Decay : TsS1Decay;
-    const float y = s ? 296.0f : 84.0f;
-    flk::text(c, 214, s ? 286.0f : 74.0f + 10, s ? "B" : "A", K.select, 9);
+  constexpr float pad = 10, rowK = 70;
+  // ---- row 1: Exciter 5 | Strings 5 | Comb 3 | Output 4 (two knob rows)
+  {
+    constexpr float y = 44, h = kCapH + 2 * rowK + 6;
+    const float c = (kW - 2 * kPad - 3 * kGap - 8 * pad) / 17.0f;
+    float cx0 = kPad;
+    auto next = [&](int n, const char* title, ImU32 col, const char* right = nullptr) {
+      const float x0 = cx0, cw = n * c + 2 * pad;
+      card(cv, x0, y, cw, h, title, col, right);
+      cx0 += cw + kGap;
+      return x0 + pad;
+    };
+    auto X = [&](float x0, int i) { return x0 + c * (i + 0.5f); };
+    const float k0 = y + kCapH + 2, k1 = k0 + rowK;
     {
-      const flk::Row row(c, y, 36);  // J-128: shape / offset on the decay wheels' centre line
-      flk::wheel(c, b, 224, y, 36, "Decay");
-      flk::wheel(c, b + 3, 280, y, 36, "Damping");
-      flk::wheel(c, b + 4, 340, y + 6, 28, "Shape");
-      flk::wheel(c, b + 2, 392, y + 6, 28, "Offset");
+      const float x0 = next(5, "EXCITER", excCol, "noise burst through a high cut");
+      knob(a, t, cv, TsNoiseLevel, X(x0, 0), k0, "Noise", c, excCol, {}, "level of the noise burst that excites the strings");
+      knob(a, t, cv, TsNoiseRate, X(x0, 1), k0, "Rate", c, excCol, {}, "sample rate of the noise: lower is grainier");
+      knob(a, t, cv, TsDrive, X(x0, 2), k0, "Drive", c, excCol, {}, "drives the exciter into saturation");
+      knob(a, t, cv, TsLoCut, X(x0, 3), k0, "Low cut", c, excCol, {}, "high pass on the exciter, follows the key");
+      knob(a, t, cv, TsLoRes, X(x0, 4), k0, "Reso", c, excCol, {}, "resonance of the low cut");
+      knob(a, t, cv, TsHiCut, X(x0, 0), k1, "High cut", c, excCol, {}, "low pass on the exciter, follows the key and its envelope");
+      knob(a, t, cv, TsHiRes, X(x0, 1), k1, "Reso", c, excCol, {}, "resonance of the high cut");
+      knob(a, t, cv, TsHiAtk, X(x0, 2), k1, "Attack", c, excCol, ref ? Fmt{} : ampA, "rise of the high cut's envelope");
+      knob(a, t, cv, TsHiDec, X(x0, 3), k1, "Decay", c, excCol, ref ? Fmt{} : ampD, "fall of the high cut's envelope");
+      knob(a, t, cv, TsHiSus, X(x0, 4), k1, "Sustain", c, excCol, {}, "where the high cut's envelope holds");
     }
-    flk::sw(c, b + 1, 228, s ? 262.0f : 140.0f, 30, 14, inv, 2, true);
+    {
+      const float x0 = next(5, "STRINGS", strA, ref ? "A on top, B below" : "A on top, B below · ring time at A4");
+      for (int s = 0; s < 2; ++s) {
+        const int b = s ? TsS2Decay : TsS1Decay;
+        const ImU32 col = s ? strB : strA;
+        const float ky = s ? k1 : k0;
+        knob(a, t, cv, b, X(x0, 0), ky, s ? "B decay" : "A decay", c, col, ring, ref ? pctNote : "ring time of the string's fundamental");
+        knob(a, t, cv, b + 3, X(x0, 1), ky, "Damping", c, col, {}, "how much faster the upper harmonics die");
+        knob(a, t, cv, b + 4, X(x0, 2), ky, "Shape", c, col, {}, "how steeply the damping rises across the harmonics");
+        knob(a, t, cv, b + 2, X(x0, 3), ky, "Offset", c, col, {}, "moves where the damping starts");
+        toggleCell(a, t, cv, b + 1, X(x0, 4), ky, c, s ? "\xC2\xB1 B" : "\xC2\xB1 A", col, "Invert");
+        hintOver(a, cv, X(x0, 4) - c * 0.5f, ky, c, kKnob,
+                 std::string("Invert ") + (s ? "B" : "A") + ": the string's loop feeds back inverted (hollow, an octave down)   (click to switch · right-click for menu)");
+      }
+    }
+    {
+      const float x0 = next(3, "COMB", combCol, "between the strings");
+      knob(a, t, cv, TsCombLevel, X(x0, 0), k0, "Level", c, combCol, {}, "how much of the comb is heard");
+      knob(a, t, cv, TsCombFb, X(x0, 1), k0, "Fdbk", c, combCol, {}, "the comb's feedback");
+      knob(a, t, cv, TsCombRatio, X(x0, 2), k0, "Ratio", c, combCol, combP, ref ? pctNote : "comb delay in periods of the note");
+      toggleCell(a, t, cv, TsCombLevelInv, X(x0, 0), k1, c, "\xC2\xB1", combCol, "Invert lvl");
+      hintOver(a, cv, X(x0, 0) - c * 0.5f, k1, c, kKnob, "Comb level invert: the comb is mixed in with the opposite sign   (click to switch · right-click for menu)");
+      toggleCell(a, t, cv, TsCombFbInv, X(x0, 1), k1, c, "\xC2\xB1", combCol, "Invert fb");
+      hintOver(a, cv, X(x0, 1) - c * 0.5f, k1, c, kKnob, "Comb feedback invert: the comb feeds back with the opposite sign   (click to switch · right-click for menu)");
+      comboCell(a, t, cv, TsS2Ratio, X(x0, 2), k1, c, "B tuning");
+      hintOver(a, cv, X(x0, 2) - c * 0.5f, k1, c, kKnob, "String B ratio: B's pitch against A's   (click for the list · right-click for menu)");
+    }
+    {
+      const float x0 = next(4, "OUTPUT", outCol, "amp envelope below");
+      knob(a, t, cv, TsMix, X(x0, 0), k0, "A / B", c, outCol, {}, "mix between string A and string B");
+      knob(a, t, cv, TsStereo, X(x0, 1), k0, "Spread", c, outCol, {}, "spreads A and B across the stereo field");
+      knob(a, t, cv, TsSaturation, X(x0, 2), k0, "Saturate", c, outCol, {}, "soft saturation at the output");
+      knob(a, t, cv, TsLevel, X(x0, 3), k0, "Level", c, outCol, level, "output level");
+      knob(a, t, cv, TsAmpA, X(x0, 0), k1, "Attack", c, outCol, ampA, "amp envelope attack");
+      knob(a, t, cv, TsAmpD, X(x0, 1), k1, "Decay", c, outCol, ampD, "amp envelope decay");
+      knob(a, t, cv, TsAmpS, X(x0, 2), k1, "Sustain", c, outCol, sus, "amp envelope sustain level");
+      knob(a, t, cv, TsAmpR, X(x0, 3), k1, "Release", c, outCol, ampR, "amp envelope release");
+    }
   }
-  flk::text(c, 226, 202, "B RATIO");
-  flk::digi(c, TsS2Ratio, 226, 214, 40, 17);
+
+  // ---- row 2: body bands, eight columns of (on, frequency, feedback)
   {
-    // A / B selector for the damping view.
-    if (flk::btn(c, "##viewA", 280, 138, 96, 16, "VIEW STRING A", shownString == 0)) shownString = 0;
-    if (flk::btn(c, "##viewB", 380, 138, 96, 16, "VIEW STRING B", shownString == 1)) shownString = 1;
-    dampingView(c, st, shownString, 280, 158, 196, 94);
+    constexpr float y = 228, h = kCapH + kCtl + 6 + rowK + 4;
+    card(cv, kPad, y, kW - 2 * kPad, h, "BODY BANDS", bandCol, "eight resonant bands after the strings");
+    const float bw = (kW - 2 * kPad - 2 * pad) / 8.0f, c = bw * 0.5f;
+    for (int k = 0; k < kTsRes; ++k) {
+      const float x0 = kPad + pad + bw * k;
+      ImGui::PushID(k);
+      const std::string n = "Band " + std::to_string(k + 1);
+      lg::toggle(a, t, cv, TsResOn1 + k, x0 + 6, y + kCapH, bw - 12, kCtl, n.c_str(), bandCol);
+      const float ky = y + kCapH + kCtl + 6;
+      knob(a, t, cv, TsResFreq1 + k, x0 + c * 0.5f, ky, "Freq", c, bandCol, bandF, ref ? pctNote : "centre of the band");
+      knob(a, t, cv, TsResFb1 + k, x0 + c * 1.5f, ky, "Fdbk", c, bandCol, {}, "how long the band rings");
+      ImGui::PopID();
+    }
   }
-  // Comb filter column.
-  flk::text(c, 444, 74 + 10, "COMB");
-  flk::wheel(c, TsCombLevel, 494, 84, 36, "Level");
-  flk::sw(c, TsCombLevelInv, 497, 140, 30, 14, inv, 2, true);
-  flk::text(c, 444, 258, "RATIO");
-  flk::hsl(c, TsCombRatio, 280, 262, 196, 14);
-  flk::wheel(c, TsCombFb, 494, 296, 36, "Fdbk");
-  flk::sw(c, TsCombFbInv, 497, 262, 30, 14, inv, 2, true);
 
-  // ---- mix / stereo / saturation + amp envelope
-  flk::section(c, 554, 64, 140, 290, "OUTPUT");
-  flk::wheel(c, TsMix, 566, 84, 45, "A / B mix");
-  flk::vsl(c, TsStereo, 575, 160, 27, 92, "Spread");
-  flk::wheel(c, TsSaturation, 566, 282, 45, "Saturate");
-  flk::wheel(c, TsAmpA, 626, 84, 45, "Attack");
-  flk::wheel(c, TsAmpD, 626, 150, 45, "Decay");
-  flk::wheel(c, TsAmpS, 626, 216, 45, "Sustain");
-  flk::wheel(c, TsAmpR, 626, 282, 45, "Release");
-
-  // ---- resonators
-  flk::section(c, 698, 64, 153, 290, "BODY BANDS");
-  for (int k = 0; k < kTsRes; ++k) {
-    const float y = 92.0f + 30.0f * k;
-    char n[4];
-    std::snprintf(n, sizeof n, "%d", k + 1);
-    flk::text(c, 704, y + 6, n, K.textDim, 7.5f);
-    skin::wheel(a, t, TsResFb1 + k, F.p(712, y), 20 * F.s, K, skin::WheelBigLine);
-    flk::hsl(c, TsResFreq1 + k, 738, y + 2, 86, 16);
-    flk::chk(c, TsResOn1 + k, 830, y + 2, 16, 16, nullptr);  // J-128: centred on the band's wheel
-  }
-  flk::text(c, 706, 334, "FDBK      FREQUENCY      ON", K.textDim, 7);
-
-  // ---- modulation row
-  flk::section(c, 4, 360, 847, 96, "MODULATION");
+  // ---- row 3: modulation slots
   {
-  const flk::Row modRow(c, 390, 30);  // J-128: envelope wheels and mod amounts on one centre line
-  flk::wheel(c, TsEgA, 16, 392, 28, "A");
-  flk::wheel(c, TsEgD, 54, 392, 28, "D");
-  flk::wheel(c, TsEgS, 92, 392, 28, "S");
-  flk::wheel(c, TsEgR, 130, 392, 28, "R");
-  flk::wheel(c, TsLfoRate, 182, 392, 28, "LFO");
-  skin::groupCaption(dl, F, 12, 162, 381, K, "FREE ENVELOPE");
-  static const char* sign[2] = {"+", "-"};
-  for (int k = 0; k < kTsMods; ++k) {
-    const float x = 232.0f + 76.0f * k;
-    flk::menu(c, tsMod(k, TmSource), x, 372, 70, 13);
-    skin::wheel(a, t, tsMod(k, TmAmount), F.p(x + 4, 390), 30 * F.s, K, skin::WheelBigLine);  // (on modRow)
-    flk::sw(c, tsMod(k, TmNegative), x + 40, 398, 26, 14, sign, 2, true);
-    flk::menu(c, tsMod(k, TmDest), x, 430, 70, 13);
-  }
+    constexpr float y = 370, h = 182;
+    card(cv, kPad, y, kW - 2 * kPad, h, "MODULATION", modCol, "source, amount, negative, target");
+    const float sw = (kW - 2 * kPad - 2 * pad) / 8.0f;
+    for (int k = 0; k < kTsMods; ++k) {
+      const float x0 = kPad + pad + sw * k, w = sw - 12, xl = x0 + 6;
+      ImGui::PushID(100 + k);
+      const std::string n = std::to_string(k + 1);
+      lg::text(cv, app().fontMono, lg::kFCap, xl, y + kCapH - 2, cv.c.textDim, n.c_str());
+      k401fx::combo(a, t, cv, tsMod(k, TmSource), xl, y + kCapH + 12, w, kCtl);
+      hintOver(a, cv, xl, y + kCapH + 12, w, kCtl, "Mod " + n + " source   (click for the list · right-click for menu)");
+      const float ky = y + kCapH + 12 + kCtl + 6;
+      lg::knob(a, t, cv, tsMod(k, TmAmount), xl + w * 0.3f, ky, 30, "Amount", w * 0.55f, modCol);
+      lg::toggle(a, t, cv, tsMod(k, TmNegative), xl + w * 0.62f, ky + 2, w * 0.38f, kCtl, "Neg", modCol);
+      hintOver(a, cv, xl + w * 0.62f, ky + 2, w * 0.38f, kCtl, "Mod " + n + " negative: the source pushes the target down   (click to switch · right-click for menu)");
+      k401fx::combo(a, t, cv, tsMod(k, TmDest), xl, y + h - 10 - kCtl, w, kCtl);
+      hintOver(a, cv, xl, y + h - 10 - kCtl, w, kCtl, "Mod " + n + " target   (click for the list · right-click for menu)");
+      ImGui::PopID();
+    }
   }
 
-  // ---- effects row
-  flk::section(c, 4, 460, 847, 68, "EFFECTS");
-  flk::wheel(c, TsDlyTime, 22, 474, 34, "Time");
-  flk::digi(c, TsDlySync, 64, 484, 40, 16);
-  flk::wheel(c, TsDlyFb, 112, 474, 34, "Fdbk");
-  flk::wheel(c, TsDlySpeed, 160, 474, 34, "Mod rate");
-  flk::wheel(c, TsDlyDepth, 208, 474, 34, "Mod depth");
-  flk::wheel(c, TsDlyBlur, 256, 474, 34, "Blur");
-  flk::wheel(c, TsDlyWet, 304, 474, 34, "Wet");
-  flk::chk(c, TsDlyOn, 352, 482, 70, 16, "DELAY");
-  flk::wheel(c, TsChoDepth, 448, 474, 34, "Depth");
-  flk::wheel(c, TsChoRate, 496, 474, 34, "Rate");
-  flk::wheel(c, TsChoWet, 544, 474, 34, "Wet");
-  flk::chk(c, TsChoOn, 592, 482, 72, 16, "CHORUS");
-  flk::wheel(c, TsRevDecay, 690, 474, 34, "Decay");
-  flk::wheel(c, TsRevColor, 732, 474, 34, "Tone");
-  flk::wheel(c, TsRevMix, 774, 474, 34, "Wet");
-  flk::chk(c, TsRevOn, 812, 482, 34, 16, "REV");
-  F.end(kW, kH);
+  // ---- row 4: free envelope + LFO 5 | Delay 8 | Chorus 4 | Reverb 4 (one knob row)
+  {
+    constexpr float y = 560, h = kCapH + rowK + 12;
+    const float c = (kW - 2 * kPad - 3 * kGap - 8 * pad) / 21.0f;
+    float cx0 = kPad;
+    auto next = [&](int n, const char* title, ImU32 col) {
+      const float x0 = cx0, cw = n * c + 2 * pad;
+      card(cv, x0, y, cw, h, title, col);
+      cx0 += cw + kGap;
+      return x0 + pad;
+    };
+    auto X = [&](float x0, int i) { return x0 + c * (i + 0.5f); };
+    const float ky = y + kCapH + 4;
+    {
+      const float x0 = next(5, "FREE ENVELOPE", modCol);
+      knob(a, t, cv, TsEgA, X(x0, 0), ky, "Attack", c, modCol, egA, "the modulation envelope's attack");
+      knob(a, t, cv, TsEgD, X(x0, 1), ky, "Decay", c, modCol, ampD, "the modulation envelope's decay");
+      knob(a, t, cv, TsEgS, X(x0, 2), ky, "Sustain", c, modCol, sus, "the modulation envelope's sustain");
+      knob(a, t, cv, TsEgR, X(x0, 3), ky, "Release", c, modCol, egR, "the modulation envelope's release");
+      knob(a, t, cv, TsLfoRate, X(x0, 4), ky, "LFO", c, modCol, lfo, "rate of the modulation LFO");
+    }
+    {
+      const float x0 = next(8, "DELAY", fxCol);
+      toggleCell(a, t, cv, TsDlyOn, X(x0, 0), ky, c, "On", fxCol, "Delay");
+      knob(a, t, cv, TsDlyTime, X(x0, 1), ky, "Time", c, fxCol, dlyT, ref ? pctNote : "delay time when Sync is Free");
+      comboCell(a, t, cv, TsDlySync, X(x0, 2), ky, c, "Sync");
+      hintOver(a, cv, X(x0, 2) - c * 0.5f, ky, c, kKnob, "Delay sync: a note length, or Free to use Time   (click for the list · right-click for menu)");
+      knob(a, t, cv, TsDlyFb, X(x0, 3), ky, "Fdbk", c, fxCol, {}, "delay feedback");
+      knob(a, t, cv, TsDlySpeed, X(x0, 4), ky, "Rate", c, fxCol, {}, "rate of the delay's wobble");
+      knob(a, t, cv, TsDlyDepth, X(x0, 5), ky, "Depth", c, fxCol, {}, "depth of the delay's wobble");
+      knob(a, t, cv, TsDlyBlur, X(x0, 6), ky, "Blur", c, fxCol, {}, "smears the repeats");
+      knob(a, t, cv, TsDlyWet, X(x0, 7), ky, "Wet", c, fxCol, {}, "delay level");
+    }
+    {
+      const float x0 = next(4, "CHORUS", fxCol);
+      toggleCell(a, t, cv, TsChoOn, X(x0, 0), ky, c, "On", fxCol, "Chorus");
+      knob(a, t, cv, TsChoDepth, X(x0, 1), ky, "Depth", c, fxCol, {}, "chorus depth");
+      knob(a, t, cv, TsChoRate, X(x0, 2), ky, "Rate", c, fxCol, {}, "chorus rate");
+      knob(a, t, cv, TsChoWet, X(x0, 3), ky, "Wet", c, fxCol, {}, "chorus level");
+    }
+    {
+      const float x0 = next(4, "REVERB", fxCol);
+      toggleCell(a, t, cv, TsRevOn, X(x0, 0), ky, c, "On", fxCol, "Reverb");
+      knob(a, t, cv, TsRevDecay, X(x0, 1), ky, "Decay", c, fxCol, revT, ref ? pctNote : "reverb time");
+      knob(a, t, cv, TsRevColor, X(x0, 2), ky, "Tone", c, fxCol, {}, "darker to brighter");
+      knob(a, t, cv, TsRevMix, X(x0, 3), ky, "Wet", c, fxCol, {}, "reverb level");
+    }
+  }
+  dusk::end(cv);
   ImGui::PopID();
 }
 

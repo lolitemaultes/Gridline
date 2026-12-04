@@ -9,8 +9,10 @@
 #include <vector>
 #include "../../app/App.h"
 #include "../../app/HostedBodies.h"
+#include "../../app/PluginUI.h"
 #include "../../app/Theme.h"
 #include "../../app/Widgets.h"
+#include "../../app/Windows.h"
 #include "../../core/I18n.h"
 #include "seltmann_tracker.h"
 #include "seltmann_ui.h"
@@ -61,6 +63,12 @@ void drawPane(App& a) {
   }
   const PluginTarget t{id, -1};
   hostbody::drawn(hostbody::Body::ChannelSettings, id, -1);
+  {  // the plugin header (B2), as in the instrument window: menu, name, presets, compare, its switches
+    PluginHeaderOptions ho;
+    ho.menuHint = "Instrument menu: presets, state, channel";
+    ho.menu = [&a, id]() { pluginWindowMenu(a, id, -1); };
+    drawPluginHeader(a, t, ho);
+  }
   ImGui::BeginChild("##seltpane", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
   drawEditor(a, t, ImGui::GetContentRegionAvail().x);
   ImGui::EndChild();

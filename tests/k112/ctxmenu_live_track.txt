@@ -1,6 +1,6 @@
 Duplicate ( Ctrl+D )
 Duplicate without notes
-Copy to a new pattern
+Copy to a new clip
 Delete ( Del )
 --------------------------------
 Rename ( Ctrl+R )
@@ -11,14 +11,21 @@ New audio track ( Ctrl+T )
 New MIDI track ( Ctrl+Shift+T )
 New return track ( Ctrl+Alt+T )
 --------------------------------
+Lock
+Move left
+Move right
+--------------------------------
 
 ==== tree ====
 Duplicate
 Duplicate without notes
-Copy to a new pattern
+Copy to a new clip
 Delete
 Rename
 Group tracks
 New audio track
 New MIDI track
 New return track
+Lock
+Move left
+Move right

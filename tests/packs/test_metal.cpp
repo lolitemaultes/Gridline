@@ -184,7 +184,7 @@ void catalogue() {
     ex(packs::createGenerator(t) != nullptr, std::string(t) + " creates");
   }
   const PluginInfo* a = findPlugin("gl.alloy");
-  ex(a && a->params.size() == static_cast<size_t>(AlCount), "Alloy param count");
+  ex(a && a->params.size() == static_cast<size_t>(AlParamCount), "Alloy param count");
 }
 
 void alloyBehaviour() {
@@ -232,7 +232,7 @@ void alloyBehaviour() {
   sh.type = "gl.alloy";
   sh.params = {100, 0, 0};
   normalizePluginState(sh);
-  ex(sh.params.size() == static_cast<size_t>(AlCount) && render(sh).finite, "Alloy short state normalises");
+  ex(sh.params.size() == static_cast<size_t>(AlParamCount) && render(sh).finite, "Alloy short state normalises");
   // Drawn data round trip.
   AlloyData d;
   d.arts[AaVolume].env.enabled = true;

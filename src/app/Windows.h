@@ -14,6 +14,7 @@ namespace gl {
 class App;
 
 float drawTopBar(App& a);      // menu + transport; returns height used
+std::string devClipsKeyBox();  // c080-hype-bugs (dev): the Clips toolbar key box's text as last drawn
 // Dev checks (J-91): where the top bar drew a button last frame ("play", "stop", "rec", "metro"), in
 // logical pixels; false when it is not shown. `mirror`: the metronome glyph's last horizontal scale.
 bool topBarButtonRect(const char* name, float& x0, float& y0, float& x1, float& y1);
@@ -89,6 +90,16 @@ std::string filesLocked(App& a, const std::string& path, bool asParent);
 bool filesTrashMoved();
 void browserTrashDialog(App& a);
 void drawChannelRack(App& a);
+struct Channel;
+// The channel rack's drop targets, for views that draw the rack's channels their own way (the
+// Tracker's Steps page): a row (replace its sample, or a new channel above / below it) and the free
+// space below the rows (new channels after the last one). Audio files, clip sources, carried
+// arrangement clips, presets and instruments, as on the rack.
+void rackRowDropTarget(App& a, const Channel& c, int index, ImVec2 rp, float rowW, float rowH, float rowGap, float badgeX);
+void rackFreeDropTarget(App& a, ImVec2 min, ImVec2 max, float badgeX);
+// dev-input "rackdrop": the rack's drop state (filter, carried clips, the hovered plan, the last row) and
+// each channel's sampler start / end / reverse / pitch / stretch and display group.
+void rackDropDevDump(App& a, int frame);
 // J-84 dev checks: --rack <spec> (comma separated: steps<N> pattern length,
 // w<W> / h<H> floating rack size, dock = docked beside the browser, scroll<px>
 // step area scroll) and the --dev-input "rack" dump (layout, scroll, values).
@@ -386,6 +397,7 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid);
 // K-112c: the device title bar's save and hot-swap buttons. savePresetDialog: Save preset to file
 // for that plugin; swapDeviceItems: menu rows of the instruments (slot < 0) or effects to put in its place.
 void savePresetDialog(App& a, ObjectId owner, int slot);
+void loadPresetDialog(App& a, ObjectId owner, int slot);
 void swapDeviceItems(App& a, ObjectId owner, int slot);
 // Toolbar button (menu icon) that opens `body` as a popup.
 void menuButton(const char* id, const char* hint, const std::function<void()>& body);

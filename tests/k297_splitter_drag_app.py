@@ -177,17 +177,20 @@ def drag(tag, layout, setup, region, edge, keep=()):
 
 
 os.makedirs(OUT, exist_ok=True)
-clips = ["toasts clear", "layout open Mixer"]
+# c080-clips-c: the browser is a drawer (shown here), and the mixer band takes the detail band's place.
+clips = ["toasts clear", "layout show live.browser"]
 drag("clips_browser", "live", clips, "live.browser", "L")
 drag("clips_info", "live", clips, "live.info", "B")
-drag("clips_device", "live", clips, "live.device", "B", keep=("live.mixer",))
-drag("clips_mixer", "live", clips, "live.mixer", "B", keep=("live.device",))
+drag("clips_device", "live", clips, "live.device", "B", keep=("live.browser",))
+drag("clips_mixer", "live", clips + ["layout open Mixer"], "live.mixer", "B", keep=("live.browser",))
 drag("clips_side", "live", clips + ["layout show live.side"], "live.side", "R", keep=("live.browser",))
 smooth = ["toasts clear", "layout show logic.lower", "layout open Mixer", "layout show logic.library", "layout show logic.right"]
 drag("smooth_library", "logic", smooth, "logic.library", "L", keep=("logic.inspector", "logic.right"))
 drag("smooth_inspector", "logic", smooth, "logic.inspector", "L", keep=("logic.library", "logic.right"))
 drag("smooth_right", "logic", smooth, "logic.right", "R", keep=("logic.library", "logic.inspector"))
-drag("smooth_lower", "logic", smooth, "logic.lower", "B", keep=("logic.right", "logic.inspector"))
+# c080 (Smooth redesign A): the lower pane runs the window's full width, under the Library, inspector and
+# right column too, so its divider sets their heights with the tracks'; nothing above it keeps its height.
+drag("smooth_lower", "logic", smooth, "logic.lower", "B")
 
 if failures:
     print("%d failures" % len(failures))

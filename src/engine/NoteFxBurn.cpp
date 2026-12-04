@@ -288,7 +288,7 @@ bool printSequenceToPattern(Document& d, ObjectId pattern, ObjectId channel, Seq
   const PluginInfo* info = findPlugin(ch->plugin.type);
   std::vector<int> seq = info ? info->sequencerParams : std::vector<int>{};
   if (info && info->seqParts.outParam >= 0 && part == SeqPart::ClipPlayer && sequencerPartsOn(s, channel))
-    seq = {info->seqParts.clipOn};  // the arpeggiator goes on playing the written notes
+    seq.assign(1, info->seqParts.clipOn);  // the arpeggiator goes on playing the written notes
   const int processors = static_cast<int>(ch->noteFx.size());
   d.beginGroup("write the sequence to the piano roll");
   d.setSteps(pattern, channel, {});

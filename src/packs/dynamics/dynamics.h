@@ -344,7 +344,7 @@ enum HitLoop {
   HlSource,      // detection source: left / right / both
   HlStereo,      // 0 mono capture, 1 stereo (loop A = left, loop B = right)
   HlFlushOnStop, // clear the loops when the transport stops
-  HlLookahead,   // stored only (the engine always looks ahead)
+  HlLookahead,   // the detector looks 5 ms ahead (latency compensated); off: no delay
   HlSendTo,      // loops A / B to the hosting track's route n (0 = off)
   HlInput,       // detection from the hosting track's input route n (0 = own input, -1 = the track's sidechain)
   HlCount

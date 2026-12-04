@@ -158,8 +158,11 @@ pane it sits after the tab's modules instead). The mixer track box itself is in 
 
 Right-click any of the sampler's or the channel's controls (a knob, a switch, a segmented choice
 or a value field) for the same menu every plugin control has: **Reset to default**, **Type a
-value...**, the automation items, **Modulate** and the controller link. The clip's own settings
-are not parameters and have no such menu.
+value...**, the automation items, **Modulate** and the controller link. That includes the switches
+and choices (Loop, Ping-pong, Reverse, One shot, the stretch engine, the tempo it follows, Remove
+DC, Invert polarity, Swap stereo, the filter type, the LFO's target and shape, the FX switches, the
+room) and the sample's start and end, in every layout. The clip's own settings are not parameters
+and have no such menu.
 
 The tabs and their modules:
 
@@ -167,7 +170,8 @@ The tabs and their modules:
 
 - **Clip** tab: **Launch** (Clips, a clip of the clip grid: its launch settings and follow
   actions), **Clip** and **Fades**.
-- **Clip:** **Gain**, **Semitones** and **Cents**, **Normalize gain**, **Reverse** (this clip),
+- **Clip:** **Gain** and **Pan** (this clip only; the playlist shows a changed gain or pan in the
+  clip's name strip), **Semitones** and **Cents**, **Normalize gain**, **Reverse** (this clip),
   **Mute**, **Loop** and the loop's start. Its menu has **Reset loop start** and the takes (the
   take, its rating and **Show take lanes**). With several audio clips selected, a change moves
   every selected clip by the same amount, as one undo step.
@@ -198,7 +202,9 @@ plays)
 - **Playback:** **Loop** (forward or ping-pong), **One shot**, **Reverse sample** (its notes and
   every clip of it), **Loop start**, **Loop end**, **Crossfade** and **Declick**.
 - **Voice:** the root note, a keyboard to hear the sample at each note (right-click a key to make
-  it the root note), **Root**, **Fine**, **Pan**, **Voices**, **Glide** and **Volume**.
+  it the root note), **Root**, **Fine**, **Pan**, **Voices**, **Glide** and **Volume**. The root
+  note and fine tune also change the pitch of the channel's audio clips on the playlist: a clip
+  plays higher or lower exactly as the channel's notes on C5 do, and keeps its length.
 - **Envelope:** the notes' volume envelope (delay, attack, hold, decay, sustain, release,
   velocity).
 - **Filter:** the type, cutoff, resonance, envelope amount, key and velocity, and the filter's own

@@ -69,6 +69,7 @@
 #include "../core/Platform.h"
 #include "../host/HostedPlugins.h"
 #include "../packs/samplers/patchplayer.h"
+#include "../core/Harmony.h"
 
 namespace fs = std::filesystem;
 
@@ -1120,7 +1121,7 @@ void drawScopeDetails(App& a) {
       for (const auto& n : names) items.push_back(n.c_str());
       if (items.size() < 2) {
         rowLabel("");
-        ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr(livelook::active(a) || logicplug::active(a) ? "Add two markers first" : "Add two playlist markers first"));
+        ImGui::TextColored(theme::vec(P.textFaint), "%s", livelook::active(a) || logicplug::active(a) ? i18n::tr("Add two markers first") : i18n::tr("Add two playlist markers first"));
       } else {
         const float cw = ImGui::GetContentRegionAvail().x - kRowX;
         rowLabel("From marker");
@@ -1179,8 +1180,6 @@ void drawEnding(App& a) {
   const auto& P = pal();
   ExportSettings& s = dlg.s;
   ImGui::PushFont(a.fontBold, theme::kFontBody);
-  // Smooth draws its section headings at the panel's edge, a pad left of the rows: match them.
-  if (logicplug::active(a)) ImGui::SetCursorPosX(ImGui::GetCursorPosX() - 8.0f);
   ImGui::TextUnformatted(i18n::tr("Ending"));
   ImGui::PopFont();
   int tail = static_cast<int>(s.render.tail);
@@ -1340,7 +1339,7 @@ void drawRenderDialog(App& a) {
   }
   ExportSettings& s = dlg.s;
   const bool files = dlg.dest == static_cast<int>(Dest::Files);
-  ui::SetFormColumn(logicplug::active(a) ? kRowX : 0.0f, false);  // Smooth: labels end at the controls, groups under bold headings
+  ui::SetFormColumn(0.0f, false);  // K-452: Studio's form in every layout (Smooth's right-aligned label column is gone)
   ui::SetSectionBoldCaptions(true);
   ui::BeginDialogBody("##renderbody");
   bodySize = ImGui::GetWindowSize();
@@ -1423,8 +1422,7 @@ void drawRenderDialog(App& a) {
   drawEnding(a);
   rowLabel("Play it");
   ImGui::SetNextItemWidth(64);
-  if (livelook::active(a)) ImGui::DragInt("##loops", &s.render.loops, 0.1f, 1, 64);
-  else ImGui::InputInt("##loops", &s.render.loops, 0, 0);
+  ImGui::InputInt("##loops", &s.render.loops, 0, 0);  // K-452: Studio's field in every layout
   s.render.loops = std::clamp(s.render.loops, 1, 64);
   ImGui::SameLine(0, theme::kS2);
   ImGui::TextColored(theme::vec(P.textFaint), "%s", s.render.loops == 1 ? (dlg.areaMode ? i18n::tr("time (each area)") : i18n::tr("time"))
@@ -2417,7 +2415,7 @@ void exportMidiDialog(App& a, int scope) {
   const Song& s = a.doc.song();
   const Pattern* p = s.pattern(a.curPattern);
   const std::string name = (scope == 1 && p ? p->name : projectName(a)) + ".mid";
-  const char* title = scope == 1 ? "Export pattern as MIDI" : scope == 2 ? "Export time selection as MIDI" : "Export song as MIDI";
+  const char* title = scope == 1 ? "Export pattern as MIDI" : scope == 2 ? "Export time selection as MIDI" : scope == 3 ? "Export chord track as MIDI" : "Export song as MIDI";
   fileDialog(a, title, true, {".mid", ".midi"}, name, [&a, scope](const std::string& path) {
     const Song& s2 = a.doc.song();
     MidiFileData m;
@@ -2425,6 +2423,8 @@ void exportMidiDialog(App& a, int scope) {
       MidiExportOptions o;
       if (a.selChannels.size() > 1) o.channels = a.selChannels;
       m = patternToMidi(s2, a.curPattern, o);
+    } else if (scope == 3) {  // K-102: the chord track
+      m = harmony::chordTrackMidi(s2);
     } else if (scope == 2) {
       if (a.playlist.selEnd <= a.playlist.selStart) {
         a.notify("No time selection in the playlist", true);
@@ -2436,8 +2436,8 @@ void exportMidiDialog(App& a, int scope) {
     }
     std::string p2 = path, err;
     if (fs::path(p2).extension().empty()) p2 += ".mid";
-    if (m.tracks.empty())
-      a.notify("Nothing to export: no notes", true);
+    if (m.tracks.empty() || (scope == 3 && s2.harmony.chords.empty()))
+      a.notify(scope == 3 ? "Nothing to export: the song has no chords" : "Nothing to export: no notes", true);
     else if (writeMidiFile(p2, m, &err)) {
       a.notify("Exported MIDI " + fs::path(p2).filename().string() + " (" + std::to_string(m.tracks.size()) + " tracks)");
       a.uiSound(uisound::Event::Export);

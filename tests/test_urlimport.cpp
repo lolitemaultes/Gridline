@@ -8,8 +8,10 @@
 //   decodes, trim, tool errors, sign-in, no audio, conversion failure, cancel (the tool is killed
 //   at once), a stalled download, a missing tool; Process output redirect and tree kill;
 //   tool search order; install (yt-dlp, ffmpeg from the media-tools archive), checksum mismatch,
-//   update (current / newer), the daily schedule.
+//   update (current / newer), the daily schedule; ffmpeg updates (newer, same, checksum, size,
+//   a broken binary, signatures), which copy wins, the plan, the background job and its time limit.
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -17,6 +19,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -25,7 +29,9 @@
 #include "core/MediaTools.h"
 #include "core/Platform.h"
 #include "core/Update.h"
+#include "core/UpdateVerify.h"
 #include "core/UrlImport.h"
+#include "core/Zip.h"
 #include "engine/Sample.h"
 #if defined(__APPLE__)
 #include <sys/xattr.h>
@@ -663,6 +669,298 @@ void testFixes(const fs::path& dir) {
 #endif
 }
 
+// ---- keeping the tools current: ffmpeg updates, the start-up check ----
+
+std::string fileBytes(const fs::path& p) {
+  std::ifstream f(p, std::ios::binary);
+  std::stringstream ss;
+  ss << f.rdbuf();
+  return ss.str();
+}
+
+// A fake Gridline release list: one release `ver` whose media-tools archive holds `program` as
+// ffmpeg (and ffprobe). Counts the archive downloads. Options: a wrong checksum, a listed size,
+// each request taking `delayMs`, a signature by `seed` (or none).
+struct FakeGridline {
+  std::string ver;
+  std::string program;
+  bool badSums = false;
+  int64_t listedSize = -1;  // -1 = the archive's real size
+  int delayMs = 0;
+  bool sign = false;
+  std::array<uint8_t, 32> seed{};
+  std::array<uint8_t, 8> keyId{};
+};
+mt::Net gridlineNet(const FakeGridline& o, const std::shared_ptr<std::atomic<int>>& downloads) {
+  const update::Target t = update::currentTarget();
+  const std::string name = mt::mediaToolsAsset(o.ver, t);
+  std::error_code ec;
+  const fs::path zp = fs::temp_directory_path(ec) / ("gridline-test-media-" + std::to_string(platform::processId()) + ".zip");
+  ZipWriter z;
+  const bool made = z.open(zp.u8string()) && z.addFile(mt::exeName("ffmpeg"), o.program) && z.addFile(mt::exeName("ffprobe"), o.program) &&
+                    z.add("LICENSES/README.txt", std::vector<uint8_t>{'x', '\n'}) && z.close();
+  const std::string zip = made ? fileBytes(zp) : std::string();
+  fs::remove(zp, ec);
+  const std::string sumsName = "Gridline-" + o.ver + "-SHA256SUMS";
+  update::Release g;
+  g.tag = "v" + o.ver;
+  g.name = "Gridline " + o.ver;
+  g.assets = {{name, "fake://g/" + name, o.listedSize >= 0 ? o.listedSize : static_cast<int64_t>(zip.size())},
+              {sumsName, "fake://g/sums", 100}};
+  if (o.sign) g.assets.push_back({sumsName + ".minisig", "fake://g/sig", 100});
+  const std::string sums = (o.badSums ? std::string(64, '0') : update::sha256Hex(zip)) + "  " + name + "\n";
+  const std::string sig = o.sign ? update::signMinisign(o.seed, o.keyId, sums, "timestamp:1764300000\tfile:" + sumsName, false) : "";
+  const std::string json = "[" + update::releaseJson(g) + "]";
+  mt::Net n;
+  n.keys.clear();
+  const int delay = o.delayMs;
+  n.fetch = [json, sums, sig, delay](const std::string& url) {
+    if (delay > 0) std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+    update::HttpResult r;
+    r.status = 200;
+    if (url == update::kListUrl) r.body = json;
+    else if (url == "fake://g/sums") r.body = sums;
+    else if (url == "fake://g/sig") r.body = sig;
+    else r.status = 404;
+    return r;
+  };
+  n.download = [zip, downloads](const std::string&, const std::string& path, const std::function<void(int64_t, int64_t)>& progress,
+                                const std::atomic<bool>* cancel, std::string* err) {
+    ++*downloads;
+    std::ofstream f(fs::u8path(path), std::ios::binary);
+    const size_t step = zip.size() / 4 + 1;
+    for (size_t at = 0; at < zip.size(); at += step) {
+      if (cancel && cancel->load()) {
+        if (err) *err = "cancelled";
+        return false;
+      }
+      f.write(zip.data() + at, static_cast<std::streamsize>(std::min(step, zip.size() - at)));
+      if (progress) progress(static_cast<int64_t>(std::min(at + step, zip.size())), static_cast<int64_t>(zip.size()));
+    }
+    return static_cast<bool>(f);
+  };
+  return n;
+}
+
+void testToolsUpdate(const fs::path& dir) {
+  std::error_code ec;
+  fs::create_directories(dir, ec);
+  // Versions and records.
+  expect(mt::ffmpegVersionOf("ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers") == "9.0.2" &&
+             mt::ffmpegVersionOf("ffmpeg version n7.1.1-3ubuntu1 Copyright") == "7.1.1" &&
+             mt::ffmpegVersionOf("ffmpeg version 8.0-static https://...") == "8.0" &&
+             mt::ffmpegVersionOf("ffmpeg version N-12345-gabcdef Copyright").empty() && mt::ffmpegVersionOf("ffmpeg version fake-1").empty() &&
+             mt::ffmpegVersionOf("").empty(),
+         "ffmpeg: the version in its -version line");
+  {
+    const fs::path rd = dir / "record";
+    fs::create_directories(rd, ec);
+    expect(mt::readFfmpegRecord(rd.u8string()).version.empty(), "ffmpeg record: none");
+    std::ofstream(rd / "SOURCES.txt") << "Programs ...\n\nyt-dlp 2026.10.26 (Unlicense)\nFFmpeg 9.0.2 (LGPL-2.1-or-later)\n";
+    expect(mt::readFfmpegRecord(rd.u8string()).version == "9.0.2", "ffmpeg record: the app's SOURCES.txt");
+    mt::writeFfmpegRecord(rd.u8string(), mt::FfmpegRecord{"9.1.0", "0.8.0", "0.8.1"});
+    const mt::FfmpegRecord r = mt::readFfmpegRecord(rd.u8string());
+    expect(r.version == "9.1.0" && r.release == "0.8.0" && r.checked == "0.8.1", "ffmpeg record: written and read back");
+  }
+  // The once-a-day gate of the start-up check.
+  expect(mt::startupDue(true, true, 0, 1000, false) && !mt::startupDue(false, true, 0, 1000, false) &&
+             !mt::startupDue(true, false, 0, 1000, false) && !mt::startupDue(true, true, 0, 1000, true) &&
+             !mt::startupDue(true, true, 1000, 1000 + 3600, false) && mt::startupDue(true, true, 1000, 1000 + 24 * 3600, false) &&
+             mt::startupDue(true, true, 5000, 1000, false),
+         "start-up check: once a day, both switches, --no-update-check, clock set back");
+
+  const update::Target here = update::currentTarget();
+  if (mt::mediaToolsAsset("1", here).empty() || mt::ytdlpAsset(here).empty() || mt::ytdlpAsset(here) == "yt-dlp") {
+    expect(true, "ffmpeg update: (no downloads for this system; skipped)");
+    return;
+  }
+  // Precedence: an updated ffmpeg (with its record) before the app's, unless the app's is newer.
+  {
+    const fs::path inst = dir / "prec-inst", bund = dir / "prec-bund";
+    fs::create_directories(inst, ec);
+    fs::create_directories(bund, ec);
+    for (const fs::path& d : {inst, bund}) {
+      fs::copy_file(fakeTool, d / mt::exeName("ffmpeg"), fs::copy_options::overwrite_existing, ec);
+      fs::permissions(d / mt::exeName("ffmpeg"), fs::perms::owner_all, fs::perm_options::add, ec);
+    }
+    std::ofstream(bund / "SOURCES.txt") << "FFmpeg 9.0.2 (LGPL)\n";
+    const mt::Search se{inst.u8string(), bund.u8string(), false};
+    expect(mt::locateFfmpeg(se).from == mt::From::Bundled, "ffmpeg search: a copy without a record comes after the app's");
+    mt::writeFfmpegRecord(inst.u8string(), mt::FfmpegRecord{"9.1.0", "0.8.0", ""});
+    expect(mt::locateFfmpeg(se).from == mt::From::Installed, "ffmpeg search: an updated copy comes before the app's");
+    mt::writeFfmpegRecord(inst.u8string(), mt::FfmpegRecord{"9.0.2", "0.7.9", ""});
+    expect(mt::locateFfmpeg(se).from == mt::From::Installed, "ffmpeg search: the same version: the updated copy");
+    mt::writeFfmpegRecord(inst.u8string(), mt::FfmpegRecord{"8.1", "0.7.0", ""});
+    expect(mt::locateFfmpeg(se).from == mt::From::Bundled, "ffmpeg search: the app carries a newer ffmpeg: the app's");
+    const mt::FfmpegRecord cur = mt::currentFfmpeg(mt::locateFfmpeg(se), inst.u8string(), "0.7.9");
+    expect(cur.version == "9.0.2" && cur.release == "0.7.9", "ffmpeg in use: the app's version and release");
+  }
+
+  // The happy path: a newer release with a newer ffmpeg replaces the installed one.
+  const fs::path tools = dir / "tools";
+  fs::create_directories(tools, ec);
+  const fs::path ff = tools / mt::exeName("ffmpeg");
+  fs::copy_file(fakeTool, ff, fs::copy_options::overwrite_existing, ec);
+  fs::permissions(ff, fs::perms::owner_all, fs::perm_options::add, ec);
+  mt::writeFfmpegRecord(tools.u8string(), mt::FfmpegRecord{"9.0.2", "0.7.9", ""});
+  auto downloads = std::make_shared<std::atomic<int>>(0);
+  platform::setEnv("GL_FAKE_FFMPEG_VERSION", "9.1.0");
+  FakeGridline o;
+  o.ver = "0.8.0";
+  o.program = fakeTool;
+  int64_t lastGot = 0;
+  mt::UpdateResult u = mt::updateFfmpeg(gridlineNet(o, downloads), tools.u8string(), mt::readFfmpegRecord(tools.u8string()), nullptr, here,
+                                        [&](int64_t g, int64_t) { lastGot = g; });
+  mt::FfmpegRecord rec = mt::readFfmpegRecord(tools.u8string());
+  expect(u.checked && u.updated && u.error.empty() && u.version == "9.1.0" && lastGot > 0, ("ffmpeg update: newer one installed: " + u.error).c_str());
+  expect(rec.version == "9.1.0" && rec.release == "0.8.0", "ffmpeg update: version and release recorded");
+  expect(fs::exists(tools / (mt::exeName("ffmpeg") + ".previous")) && fs::exists(tools / mt::exeName("ffprobe")) &&
+             !fs::exists(tools / ".media-tools-new") && !fs::exists(tools / (mt::mediaToolsAsset("0.8.0", here) + ".part")),
+         "ffmpeg update: old copy kept as .previous, ffprobe beside it, nothing left over");
+  expect(!mt::runVersion({ff.u8string()}, 20).empty(), "ffmpeg update: the new copy runs");
+  // Again: nothing new since that release, no download.
+  u = mt::updateFfmpeg(gridlineNet(o, downloads), tools.u8string(), mt::readFfmpegRecord(tools.u8string()), nullptr, here);
+  expect(u.checked && !u.updated && u.error.empty() && downloads->load() == 1, "ffmpeg update: already current, nothing downloaded");
+  // A newer release with the same ffmpeg: looked at once, then noted.
+  o.ver = "0.8.1";
+  u = mt::updateFfmpeg(gridlineNet(o, downloads), tools.u8string(), mt::readFfmpegRecord(tools.u8string()), nullptr, here);
+  rec = mt::readFfmpegRecord(tools.u8string());
+  expect(u.checked && !u.updated && u.error.empty() && rec.release == "0.8.0" && rec.checked == "0.8.1" && downloads->load() == 2,
+         "ffmpeg update: the same ffmpeg in a newer release is not swapped in, the release is noted");
+  u = mt::updateFfmpeg(gridlineNet(o, downloads), tools.u8string(), mt::readFfmpegRecord(tools.u8string()), nullptr, here);
+  expect(u.checked && !u.updated && downloads->load() == 2, "ffmpeg update: a noted release is not downloaded again");
+
+  // A checksum mismatch is refused; the working copy and its record stay.
+  platform::setEnv("GL_FAKE_FFMPEG_VERSION", "9.2.0");
+  const std::string before = update::sha256File(ff.u8string());
+  FakeGridline bad = o;
+  bad.ver = "0.9.0";
+  bad.badSums = true;
+  u = mt::updateFfmpeg(gridlineNet(bad, downloads), tools.u8string(), mt::readFfmpegRecord(tools.u8string()), nullptr, here);
+  rec = mt::readFfmpegRecord(tools.u8string());
+  expect(!u.updated && u.error.find("checksum") != std::string::npos && update::sha256File(ff.u8string()) == before &&
+             rec.version == "9.1.0" && rec.checked == "0.8.1",
+         ("ffmpeg update: checksum mismatch refused, working copy kept: " + u.error).c_str());
+  expect(!fs::exists(tools / (mt::mediaToolsAsset("0.9.0", here) + ".part")), "ffmpeg update: the refused download is deleted");
+
+  // A listed size over the limit is not downloaded.
+  FakeGridline big = o;
+  big.ver = "0.9.0";
+  big.listedSize = mt::kMaxMediaToolsBytes + 1;
+  const int n0 = downloads->load();
+  u = mt::updateFfmpeg(gridlineNet(big, downloads), tools.u8string(), mt::readFfmpegRecord(tools.u8string()), nullptr, here);
+  expect(!u.updated && u.error.find("larger") != std::string::npos && downloads->load() == n0, "ffmpeg update: too large, not downloaded");
+
+  // A new ffmpeg that does not run is never swapped in: the old one stays and still runs.
+  const fs::path broken = dir / "broken-ffmpeg";
+  std::ofstream(broken, std::ios::binary) << "this is not a program\n";
+  FakeGridline brk = o;
+  brk.ver = "0.9.0";
+  brk.program = broken.u8string();
+  u = mt::updateFfmpeg(gridlineNet(brk, downloads), tools.u8string(), mt::readFfmpegRecord(tools.u8string()), nullptr, here);
+  rec = mt::readFfmpegRecord(tools.u8string());
+  expect(!u.updated && u.error.find("does not run") != std::string::npos && update::sha256File(ff.u8string()) == before &&
+             rec.version == "9.1.0" && !mt::runVersion({ff.u8string()}, 20).empty() && !fs::exists(tools / ".media-tools-new"),
+         ("ffmpeg update: a broken new ffmpeg is refused, the old one stays and runs: " + u.error).c_str());
+
+  // A build with a release key: an unsigned checksum list is refused, a signed one is used.
+  {
+    std::array<uint8_t, 32> seed{};
+    for (size_t i = 0; i < seed.size(); ++i) seed[i] = static_cast<uint8_t>(i * 7 + 1);
+    const std::array<uint8_t, 8> keyId = {1, 2, 3, 4, 5, 6, 7, 8};
+    update::MinisignKey key;
+    key.keyId = keyId;
+    key.pub = update::ed25519PublicKey(seed);
+    FakeGridline s = o;
+    s.ver = "0.9.0";
+    mt::Net net = gridlineNet(s, downloads);
+    net.keys = {key};
+    u = mt::updateFfmpeg(net, tools.u8string(), mt::readFfmpegRecord(tools.u8string()), nullptr, here);
+    expect(!u.updated && u.error.find("not signed") != std::string::npos && update::sha256File(ff.u8string()) == before,
+           "ffmpeg update: unsigned checksums refused where the build has a key");
+    s.sign = true;
+    s.seed = seed;
+    s.keyId = keyId;
+    net = gridlineNet(s, downloads);
+    net.keys = {key};
+    u = mt::updateFfmpeg(net, tools.u8string(), mt::readFfmpegRecord(tools.u8string()), nullptr, here);
+    expect(u.updated && u.version == "9.2.0" && mt::readFfmpegRecord(tools.u8string()).release == "0.9.0",
+           ("ffmpeg update: signed checksums accepted: " + u.error).c_str());
+  }
+  platform::unsetEnv("GL_FAKE_FFMPEG_VERSION");
+
+  // The plan: only Gridline's own copies; never the system's or an override.
+  {
+    const mt::Tool ownYt{mt::From::Installed, (tools / mt::exeName("yt-dlp")).u8string(), {}};
+    const mt::Tool ownFf{mt::From::Installed, ff.u8string(), {}};
+    mt::ToolsPlan p = mt::planToolsUpdate(ownYt, ownFf, tools.u8string(), "0.7.9", here);
+    expect(p.ytdlp && p.ffmpeg && p.ffmpegNow.release == "0.9.0", "plan: Gridline's own copies are kept current");
+    p = mt::planToolsUpdate(mt::Tool{mt::From::System, "/usr/bin/yt-dlp", {}}, mt::Tool{mt::From::Override, "/x/ffmpeg", {}}, tools.u8string(),
+                            "0.7.9", here);
+    expect(!p.ytdlp && !p.ffmpeg, "plan: the system's copies and overrides are left alone");
+    p = mt::planToolsUpdate(mt::Tool{}, mt::Tool{}, tools.u8string(), "0.7.9", here);
+    expect(!p.ytdlp && !p.ffmpeg, "plan: missing tools are set up on first use, not at start-up");
+  }
+
+  // Both at once, from the fake GitHub, in the background.
+  {
+    const fs::path both = dir / "both";
+    fs::create_directories(both, ec);
+    for (const char* b : {"yt-dlp", "ffmpeg"}) {
+      fs::copy_file(fakeTool, both / mt::exeName(b), fs::copy_options::overwrite_existing, ec);
+      fs::permissions(both / mt::exeName(b), fs::perms::owner_all, fs::perm_options::add, ec);
+    }
+    std::ofstream(both / "yt-dlp.version") << "2020.01.01\n";
+    const mt::ToolsPlan p = mt::planToolsUpdate(mt::locateYtdlp(mt::Search{both.u8string(), "", false}),
+                                                mt::locateFfmpeg(mt::Search{both.u8string(), "", false}), both.u8string(), "0.7.9", here);
+    mt::ToolsUpdater up;
+    up.start(mt::fakeNet(fakeTool), p, 60);
+    expect(up.waitFor(60), "background update: finishes");
+    const mt::ToolsResult r = up.result();
+    expect(r.ranYtdlp && r.ranFfmpeg && r.ytdlp.updated && r.ytdlp.version == "2099.01.01" && r.ffmpeg.updated && r.complete(),
+           ("background update: yt-dlp and ffmpeg updated: " + r.summary()).c_str());
+    expect(mt::recordedVersion(both.u8string()) == "2099.01.01" && mt::readFfmpegRecord(both.u8string()).release == "9.9.9",
+           "background update: both versions recorded");
+  }
+
+  // The splash never waits: a slow GitHub, a short time limit. start() returns at once, the job
+  // stops at its limit, nothing is replaced, and the next start tries again (not complete).
+  {
+    const std::string ytBefore = update::sha256File((tools / mt::exeName("ffmpeg")).u8string());
+    FakeGridline slow = o;
+    slow.ver = "1.0.0";
+    slow.delayMs = 400;
+    mt::Net net = gridlineNet(slow, downloads);
+    const mt::FfmpegRecord nowRec = mt::readFfmpegRecord(tools.u8string());
+    mt::ToolsPlan p;
+    p.ffmpeg = true;
+    p.dir = tools.u8string();
+    p.ffmpegNow = nowRec;
+    p.target = here;
+    const auto t0 = std::chrono::steady_clock::now();
+    auto up = std::make_unique<mt::ToolsUpdater>();
+    up->start(net, p, 0.2);
+    const double startMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    expect(startMs < 100 && !up->finished(), ("splash: the check starts in the background without waiting (" + std::to_string(startMs) + " ms)").c_str());
+    expect(!up->waitFor(0.05), "splash: not finished yet, and nobody waits for it");
+    expect(up->waitFor(10), "splash: the job ends by itself at its time limit");
+    const mt::ToolsResult r = up->result();
+    expect(r.timedOut && !r.complete() && !r.ffmpeg.updated && update::sha256File((tools / mt::exeName("ffmpeg")).u8string()) == ytBefore &&
+               mt::readFfmpegRecord(tools.u8string()).release == nowRec.release,
+           ("splash: timed out, nothing replaced, tried again next time: " + r.summary()).c_str());
+    // Closing Gridline while a check hangs: the destructor does not hold up the exit.
+    slow.delayMs = 3000;
+    auto hung = std::make_unique<mt::ToolsUpdater>();
+    hung->start(gridlineNet(slow, downloads), p, 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));  // its first request is under way
+    expect(!hung->finished(), "splash: the hung check is still running");
+    const auto t1 = std::chrono::steady_clock::now();
+    hung.reset();
+    const double quitS = std::chrono::duration<double>(std::chrono::steady_clock::now() - t1).count();
+    expect(quitS < 2.6, ("splash: quitting during a hung check waits at most two seconds (" + std::to_string(quitS) + " s)").c_str());
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -686,5 +984,6 @@ int main(int argc, char** argv) {
   testWorker(dir / "work");
   testTools(dir);
   testFixes(dir / "fixes");
+  testToolsUpdate(dir / "toolsupdate");
   return finish();
 }

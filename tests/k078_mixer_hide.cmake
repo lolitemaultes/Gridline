@@ -211,9 +211,11 @@ expect("sdlat frame 24: mixhidden at " "Smooth: its bar counts the hidden tracks
 expect("mixhide frame 38: hidden 0 " "Smooth: Show all brings them back")
 
 # 4. Clips (user 2026-11-21): a hidden track keeps its column in the session mixer, with a quiet
-# stand-in (the clip grid keeps its columns); a click on the stand-in shows the strip again.
+# stand-in (the clip grid keeps its columns); a click on the stand-in shows the strip again. c080-clips-c: the
+# session mixer is the detail band's Mixer view (the strips under the grid are gone), opened first.
 settings(live)
-run(clips "6 sdlat clipshiddenstrip
+run(clips "2 layout open Mixer
+6 sdlat clipshiddenstrip
 8 mixhide hide 2
 12 sdlat clipshiddenstrip
 14 shot \"${OUT}/clips-hidden.ppm\"

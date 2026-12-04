@@ -83,6 +83,17 @@ std::string& Doc::cur() {
   return pages_[static_cast<size_t>(page_)];
 }
 
+void Doc::link(double x, double y, double w, double h, const std::string& uri) {
+  cur();
+  if (links_.size() < pages_.size()) links_.resize(pages_.size());
+  std::string ascii;
+  for (char c : uri)
+    if (static_cast<unsigned char>(c) >= 0x21 && static_cast<unsigned char>(c) < 0x7F) ascii += c;
+  if (ascii.empty()) return;
+  links_[static_cast<size_t>(page_)] += "<< /Type /Annot /Subtype /Link /Rect [" + num(x) + " " + num(fy(y + h)) + " " + num(x + w) + " " +
+                                        num(fy(y)) + "] /Border [0 0 0] /A << /S /URI /URI (" + escape(ascii) + ") >> >> ";
+}
+
 void Doc::fillColor(Color c) { cur() += num(c.r) + " " + num(c.g) + " " + num(c.b) + " rg\n"; }
 void Doc::strokeColor(Color c) { cur() += num(c.r) + " " + num(c.g) + " " + num(c.b) + " RG\n"; }
 void Doc::lineWidth(double w) { cur() += num(w) + " w\n"; }
@@ -257,7 +268,11 @@ std::string Doc::finish() const {
   obj.push_back("<< /Producer (Gridline) /Creator (Gridline Track Receipt) /Title (" + escape(toWinAnsi(title_)) + ") >>");
   for (int i = 0; i < nPages; ++i) {
     obj.push_back("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + num(w_) + " " + num(h_) +
-                  "] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents " + std::to_string(7 + 2 * i) + " 0 R >>");
+                  "] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents " + std::to_string(7 + 2 * i) + " 0 R" +
+                  (i < static_cast<int>(links_.size()) && !links_[static_cast<size_t>(i)].empty()
+                       ? " /Annots [" + links_[static_cast<size_t>(i)] + "]"
+                       : std::string()) +
+                  " >>");
     const std::string body = i < static_cast<int>(pages_.size()) ? pages_[static_cast<size_t>(i)] : std::string();
     obj.push_back("<< /Length " + std::to_string(body.size()) + " >>\nstream\n" + body + "endstream");
   }

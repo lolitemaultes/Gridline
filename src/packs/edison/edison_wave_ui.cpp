@@ -70,6 +70,8 @@ int64_t snapFrame(App& a, const Session& s, const Geo& g, double f) {
   }
 }
 
+}  // namespace
+
 void updateLevels(Session& s) {
   if (s.levelsJob.valid() && s.levelsJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
     auto r = s.levelsJob.get();
@@ -88,6 +90,8 @@ void updateLevels(Session& s) {
   });
 }
 
+namespace {
+
 void drawLanes(App& a, Session& s, ImDrawList* dl, const Geo& g, float scale) {
   const Audio& au = s.cur().a();
   const int lanes = au.channels == 1 ? 1 : 2;
@@ -97,10 +101,10 @@ void drawLanes(App& a, Session& s, ImDrawList* dl, const Geo& g, float scale) {
   const float selX0 = sel.empty() ? 1e9f : g.xOf(static_cast<double>(sel.a)), selX1 = sel.empty() ? -1e9f : g.xOf(static_cast<double>(sel.b));
   for (int ln = 0; ln < lanes; ++ln) {
     const float y0 = g.p0.y + ln * laneH, y1 = y0 + laneH, mid = (y0 + y1) * 0.5f, half = laneH * 0.46f * s.vZoom;
+    if (au.frames() == 0) continue;  // c080: an empty file shows no lanes (the empty state says what to do)
     dl->AddLine(ImVec2(g.p0.x, mid), ImVec2(g.p1.x, mid), C(col::WaveGridHi), 1.f);
     for (float q : {0.5f, -0.5f}) dl->AddLine(ImVec2(g.p0.x, mid - q * half), ImVec2(g.p1.x, mid - q * half), C(col::WaveGrid), 1.f);
     if (ln > 0) dl->AddLine(ImVec2(g.p0.x, y0), ImVec2(g.p1.x, y0), C(col::BtnLo), 1.f);
-    if (au.frames() == 0) continue;
     const double fpp = g.len / std::max(1, W);
     if (fpp >= 1.0) {
       for (int x = 0; x < W; ++x) {
@@ -214,13 +218,13 @@ void drawSpectral(App& a, Session& s, ImDrawList* dl, const Geo& g, ImFont* fm, 
 
 }  // namespace
 
-void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& M) {
+void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& M, bool bottomBar) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImFont* fm = a.fontMono ? a.fontMono : ImGui::GetFont();
   ImFont* fr = a.fontRegular ? a.fontRegular : ImGui::GetFont();
   ImFont* fb = a.fontBold ? a.fontBold : ImGui::GetFont();
   auto P = [&M](float v) { return M.px(v); };
-  const float rulerH = P(sty::kRulerH), scrollH = P(sty::kScrollH), barH = P(sty::kBarH), sideW = P(sty::kSideW);
+  const float rulerH = P(sty::kRulerH), scrollH = P(sty::kScrollH), barH = bottomBar ? P(sty::kBarH) : 0.0f, sideW = P(sty::kSideW);
   const float fs = M.font(11), fsCap = M.font(sty::kFontCap), fsVal = M.font(sty::kFontValue);
   // Columns: the lanes, ruler and overview end where the auto-scroll strip begins.
   const float sideX = p1.x - sideW;
@@ -329,6 +333,22 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
     ui::drawIcon(dl, ui::Icon::Wave, ImVec2(cx, cy - P(34)), P(28), C(col::TextDim, 0.55f));
     sty::textAt(dl, fb, M.font(15), cx, cy, C(col::Text, 0.85f), head, 1);
     sty::textAt(dl, fr, M.font(12.5f), cx, cy + P(24), C(col::TextDim), sub, 1);
+    // c080: the ways in as buttons under the text (before the lanes' own item, so they take the click).
+    if (g.p1.y - g.p0.y > P(150)) {
+      const float bh = P(sty::kField), bw = P(132), gap = P(sty::kGroupGap), by = cy + P(44);
+      const int nb = s.slot ? 2 : 1;
+      float bx = std::round(cx - (static_cast<float>(nb) * bw + static_cast<float>(nb - 1) * gap) * 0.5f);
+      sty::Btn b;
+      b.hint = "Load an audio file into Loupe";
+      if (sty::textButton("##emptyload", ImVec2(bx, by), ImVec2(bx + bw, by + bh), i18n::tr("Load a file..."), fr, M.font(12), b)) openFile(a, s);
+      sty::note("empty", "load", ImVec2(bx, by), ImVec2(bx + bw, by + bh));
+      if (s.slot) {
+        bx += bw + gap;
+        b.hint = "Record from the slot input (R)";
+        if (sty::textButton("##emptyrec", ImVec2(bx, by), ImVec2(bx + bw, by + bh), i18n::tr("Record"), fr, M.font(12), b)) toggleRecord(a, s);
+        sty::note("empty", "record", ImVec2(bx, by), ImVec2(bx + bw, by + bh));
+      }
+    }
   }
   // Regions (band in the ruler + tint), loop, markers, cursor, playhead.
   const Content& c = s.cur();
@@ -468,11 +488,14 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
   {
     const float bh = P(18);
     const float bw = std::round(bh * 0.9f + ImGui::CalcTextSize(i18n::tr(warpwave::modeWord())).x + 10.0f);
-    ImGui::SetCursorScreenPos(ImVec2(g.p1.x - bw - P(8), g.p0.y + P(4)));
-    if (warpwave::modeButton("##loupewarp", s.warpOn, warpwave::modeWord(), bh,
-                             "Warp mode: markers stretch the audio around them; Apply warp writes it (W)"))
-      s.warpOn = !s.warpOn;
-    const bool overWarpBtn = ImGui::IsItemHovered();
+    bool overWarpBtn = false;
+    if (n > 0 || s.warpOn) {  // c080: nothing to warp in an empty file
+      ImGui::SetCursorScreenPos(ImVec2(g.p1.x - bw - P(8), g.p0.y + P(4)));
+      if (warpwave::modeButton("##loupewarp", s.warpOn, warpwave::modeWord(), bh,
+                               "Warp mode: markers stretch the audio around them; Apply warp writes it (W)"))
+        s.warpOn = !s.warpOn;
+      overWarpBtn = ImGui::IsItemHovered();
+    }
     const double rate = std::max(1.0, s.rate()), fileSec = n / rate;
     if (s.warpOn || !s.warp.empty()) {
       warpwave::Map m;
@@ -784,6 +807,7 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
   }
   dl->AddLine(ImVec2(sideX - 0.5f, p0.y), ImVec2(sideX - 0.5f, barY), C(col::BtnLo), 1.f);
 
+  if (bottomBar) {  // (the stage form draws these controls itself)
   // ---- bottom bar: view | snap, time | zoom | readouts (one row of equal-height controls)
   dl->AddRectFilled(b0, b1, C(col::Panel));
   dl->AddLine(ImVec2(b0.x, b0.y + 0.5f), ImVec2(b1.x, b0.y + 0.5f), C(col::BtnLo), 1.f);
@@ -935,6 +959,7 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
           a.setHint(i18n::tr("Levels of the selection (or the whole file): peak, RMS, integrated loudness, true peak, detected pitch"));
       }
     }
+  }
   }
   // Frame around the whole editor.
   dl->AddRect(ImVec2(p0.x - 0.5f, p0.y - 0.5f), ImVec2(p1.x + 0.5f, p1.y + 0.5f), C(col::BtnLo), sty::kRadius, 0, 1.f);

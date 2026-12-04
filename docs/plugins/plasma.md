@@ -14,26 +14,28 @@ opened preset is Plasma playing the settings it read, not a reproduction of the 
 sound. Gridline is not affiliated with or endorsed by Xfer Records; "Serum" is a trademark of
 Xfer Records and is named only to describe the preset files Plasma can read.
 
-![Plasma's Synth tab: the layers, Root, the filter and the amp as blocks in signal order, the movement row under them and the parts sidebar on the right](../images/plasma.png)
+![Plasma's Synth tab: the layers, Root, the filter and the amp as blocks in signal order, the movement row and the macros under them, and the play bar along the bottom](../images/plasma.png)
 
 ## Layout
 
 The editor has five tabs: **Synth**, **Effects**, **Links**, **Play** and **Setup**. Every setting
 has one home in one of them, and the sound reads from left to right in the order it is made. On
 Synth and Effects a switch shows the same sound as **Panels** (blocks) or **Patch** (boxes and
-wires); Tab flips between them. **Simple | Full** sets how much each block shows: Simple keeps the
-main controls and folds the rest behind the block's menu (Show every setting here), Full shows
-every control in place. The choice is remembered, and the Editor card in Setup sets it too.
+wires); Tab flips between them. **Simple | Full** (Detail, in the Editor card on Setup) sets how
+much each block shows: Simple keeps the main controls and folds the rest behind the block's menu
+(Show every setting here), Full shows every control in place. The choice is remembered.
 
-### Top bar
+### The header
 
-From left to right: Plasma's name with the sound's name, its < > arrows and its sound list (click
-the name for Init, the factory sounds, Open file and the Library), **Library**, **Save as**, the
-five tabs (Links shows how many links are in use), Panels | Patch, Simple | Full, the output level
-with its meter and the dark or light switch. A sound that came from another format shows a short
-note with an info mark beside its name. The plugin window's own header above keeps only its menu,
-A / B and copy. Undo and redo are Gridline's own (Ctrl+Z / Ctrl+Shift+Z, the same history as the
-rest of the project): every gesture is one step.
+Plasma's controls sit on the plugin window's header row (the same row every plugin window has, see
+[the plugin header](../plugin-window.md#the-plugin-header)). From left to right: the window menu,
+Plasma's name, the sound's name with its < > arrows and its sound list (click the name for Init, the
+factory sounds, Open file and the Library), **Library**, **Save as**, A / B and copy, then on the
+right Panels | Patch, the output level with its meter and the dark or light switch, and the window's
+own items. The five tabs sit in the strip under the row (Links has a dot while links are in use). A
+sound that came from another format shows a short note with an info mark beside its name. Undo and
+redo are Gridline's own (Ctrl+Z / Ctrl+Shift+Z, the same history as the rest of the project): every
+gesture is one step.
 
 ### Synth
 
@@ -257,8 +259,16 @@ MIDI links. The Links tab lists all 64 links with their curves.
   quantize, restart, velocity start and note gate. Record takes the notes you play into the
   phrase (Layer keeps what is there, Extend lets the phrase grow, the grid button quantizes), Fold
   shows only the keys in use and the headphones button auditions notes as you place them.
-- **Send notes out** (Setup) sends the phrase player's (or the phrase and arpeggiator's) notes on
-  to the channel's MIDI output.
+- **Send notes out** (Setup): **Send to other plugins** is the **MIDI Out** setting: **Off**, the
+  phrase player's notes (**Clip Player**), the phrase player's and the arpeggiator's notes
+  (**Synth**), or the arpeggiator's notes only (**Arpeggiator**). They go to the channel's MIDI output port, which other
+  channels can listen to: pick the port under **MIDI** on the Misc tab of the channel settings (see
+  [MIDI Out to other channels](../midi-devices.md#midi-out-to-other-channels)).
+- **Write the sequence to the piano roll** (the channel menu, the plugin window menu and the piano
+  roll's Tools menu) writes one pass of the pattern as notes and switches Plasma's sequencer off, in
+  one undo step. With both the arpeggiator and the phrase player on, it asks which part to write
+  (**The arpeggiator's notes** or **The clip player's notes**), so no note is written twice. See
+  [the channel rack](../channel-rack.md#writing-a-sequencers-notes-into-the-pattern).
 
 ## Presets
 
@@ -272,7 +282,7 @@ way from every place:
   channel rack for a new Plasma channel; double-clicking one in the browser panel;
 - the plugin header's preset menu and anything else that loads a preset for Plasma.
 
-The Library (in the top bar) is a full page of **Tables**, **Shapes** and **Sounds** with a search,
+The Library (on the header row) is a full page of **Tables**, **Shapes** and **Sounds** with a search,
 filters and a preview of the chosen item. Tables and shapes show as cards with their pictures,
 grouped as Factory, your own folders and the installed library, with Load into a chosen layer or
 LFO; Import copies a WAV into your table folder. Sounds lists the factory sounds, your Gridline

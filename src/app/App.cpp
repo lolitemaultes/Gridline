@@ -56,6 +56,7 @@
 #include "../core/Log.h"
 #include "ScriptUi.h"
 #include "../core/Project.h"
+#include "../core/XmCompat.h"
 #include "../core/ProjectInterop.h"
 #include "../core/WavWriter.h"
 #include "../engine/KerfGrid.h"
@@ -442,7 +443,9 @@ void App::tick(double t) {
     lastBackupCheck_ = wall;
     if (doc.modified() && backups->due(wall)) {
       std::string err;
-      if (backups->write(doc.song(), projectPath, wall, &err).empty() && !err.empty()) notify("Backup failed: " + err, true);
+      // K-472 V0: the card shows once until a backup succeeds again (the retries back off).
+      if (backups->write(doc.song(), projectPath, wall, &err).empty() && !err.empty() && backups->failures() == 1)
+        notify("Backup failed: " + err, true);
     }
     // Autosave (J-24): saved projects are written back to their file.
     // Only Gridline files: an FL Studio project is re-exported on an explicit Save only.
@@ -506,6 +509,7 @@ void App::resolveNewlyScannedPlugins() {
     Song s2;
     if (!rep.empty() && songFromJson(j, s2)) {
       restoredStandIns = static_cast<int>(rep.size());
+      backupBeforeRiskyEdit();  // K-472 V0: the whole song is replaced
       doc.editSong("load newly scanned plugins", [&](Song& dst) { dst = std::move(s2); });
     }
   }
@@ -713,7 +717,7 @@ void App::applySettingsHooks() {
   logging::setMaxLevel(static_cast<logging::Level>(std::clamp(static_cast<int>(settings.getNumber("debug.logLevel")), 0, 3)));
   logging::setFile(settings.getBool("debug.logToFile") ? (fs::path(configDir()) / "gridline.log").string() : std::string());
   std::string err;
-  if (!i18n::setLanguage(settings.getString("general.language"), languageDir(), &err)) logging::warning("app", err);
+  if (!i18n::setLanguage(i18n::startupLanguage(settings.getString("general.language"), languageDir()), languageDir(), &err)) logging::warning("app", err);
   layout::normalize(settings);    // K-79: layout keys from an older or newer Gridline
   layoutui::applyKeyProfile(*this);  // the shortcut set of the layout preset, with its own overrides
 }
@@ -1083,6 +1087,11 @@ void App::exportAudio(const std::string& path, int bits, int sampleRate, bool pa
 }
 
 ObjectId App::addInstrument(const std::string& pluginType, const std::string& samplePath) {
+  std::string xmWhy;
+  if (!xm::canAddChannel(doc.song(), &xmWhy) || !xm::canUseInstrument(doc.song(), pluginType, &xmWhy)) {
+    notify(xmWhy, true);
+    return kNoId;
+  }
   const PluginInfo* info = findPlugin(pluginType);
   if (!info) return kNoId;
   std::string name = info->name;
@@ -1244,6 +1253,18 @@ void App::saveNewVersion() {
   saveProjectAs(next.string(), projectFormat);
 }
 
+void App::backupBeforeRiskyEdit() {
+  // K-472 V0: the "before risky edits" backup levels. Only unsaved work needs one, and at most one
+  // every 30 seconds.
+  if (embedded || !backups || !backups->policy().backupBeforeRiskyEdit() || !doc.modified()) return;
+  const int64_t wall = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+  if (lastRiskyBackup_ != 0 && wall - lastRiskyBackup_ < 30) return;
+  lastRiskyBackup_ = wall;
+  std::string err;
+  if (backups->write(doc.song(), projectPath, wall, &err).empty() && !err.empty() && backups->failures() == 1)
+    notify("Backup failed: " + err, true);
+}
+
 bool App::revertToLastBackup() {
   crash::crumb("revert to backup");
   auto list = backups->list(projectPath);
@@ -1257,6 +1278,7 @@ bool App::revertToLastBackup() {
     notify("Could not read the backup: " + err, true);
     return false;
   }
+  backupBeforeRiskyEdit();
   engine.stopToStart();
   doc.editSong("revert to last backup", [&s](Song& x) { x = s; });
   notify("Reverted to " + fs::path(list.back()).filename().string());
@@ -1354,13 +1376,13 @@ void App::closeAllWindows() {
   // R02-06: in the Tracks layout the tracks area is the main window and the panes are part of it;
   // closing all windows closes the floating ones only (dialogs, tool windows, plugin windows).
   if (layoutui::active() == layout::Preset::Logic) {
-    showSettings = showInfo = showHistory = showAbout = showExport = showShortcuts = showPluginManager = showPerformance = showGroove = showLfoDetail = false;
+    showSettings = showInfo = showHistory = showHistoryTimeline = showAbout = showExport = showShortcuts = showPluginManager = showPerformance = showGroove = showLfoDetail = false;
     showMaster = false;
     closePluginWindows();
     return;
   }
   showBrowser = showRack = showPiano = showPlaylist = showMixer = false;
-  showSettings = showInfo = showHistory = showAbout = showExport = showShortcuts = showPluginManager = showPerformance = showGroove = showLfoDetail = false;
+  showSettings = showInfo = showHistory = showHistoryTimeline = showAbout = showExport = showShortcuts = showPluginManager = showPerformance = showGroove = showLfoDetail = false;
   closePluginWindows();
 }
 

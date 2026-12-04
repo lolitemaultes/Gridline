@@ -6,7 +6,7 @@
 # settings are the Audio clip window, not a plugin window, and it is left out) and reports,
 # for each, what the editor drew against its window ("edfit"): how far anything runs past the
 # window's edges (clipped) and how much room is left inside the padding (spare). For every
-# plugin, at the default plugin window size (75 %), 100 % and 150 %, at interface scale 1
+# plugin, at the default plugin window size (100 %), 75 % and 150 %, at interface scale 1
 # and 2 (where the work area is half as large and big editors are reduced to fit):
 #   * nothing is clipped (more than 1 px), unless the editor is taller than the work area even
 #     at the smallest fit size (then the window scrolls; reported, allowed only at scale 2);
@@ -110,6 +110,12 @@ function(sweep tag ui size)
     if(why AND z STREQUAL "0.60" AND (ui EQUAL 2 OR EDGE) AND cL LESS 2 AND cT LESS 2 AND cR LESS 2)
       set(why "")  # taller than a half-size work area even at the smallest size: the window scrolls
     endif()
+    # cleanup-079 round 2: an editor that stretches with its window (Scribe, Kerf, Seltmann, Loupe) is never
+    # fitted below 85 % (its text stays readable); taller than the room at that size, its window scrolls
+    if(why AND z STREQUAL "0.85" AND type MATCHES "^gl\\.(scribe|slicer|seltmann|edison)$" AND (ui EQUAL 2 OR EDGE) AND cL LESS 2 AND cT LESS 2
+       AND cR LESS 2)
+      set(why "")
+    endif()
     if(sL GREATER ${lim} OR sR GREATER ${lim} OR sB GREATER ${lim})
       set(why "${why} spare ${sL},${sR},${sB}")
     endif()
@@ -157,7 +163,78 @@ function(sweep tag ui size)
   message(STATUS "${tag}: ${n} plugin windows checked in ${took} s, ${nbad} do not fit")
 endfunction()
 
-if(EDGE)  # K-216: the window sizes of a laptop screen, at 50, 75, 100 and 150 %
+# cleanup-079: in each layout (Studio, Smooth, Clips, Tracker) at 1440x900 and 1920x1080, at the default size,
+# every plugin window opens at its design size unless the room does not hold it: an editor drawn smaller
+# than 100 % fills the room it was sized in (its height or its width, within 16 px), and a window scrolls
+# only at the smallest fit size (60 %). (Clips' room above its band made every taller editor 60 % and
+# scroll; the effect window's macro strip at the design width made reduced effects scroll sideways.)
+function(roomsweep layout win)
+  set(tag room_${layout}_${win})
+  file(MAKE_DIRECTORY "${OUT}/cfg_${tag}/gridline" "${OUT}/cfg_${tag}/home")
+  file(WRITE "${OUT}/cfg_${tag}/gridline/settings.json"
+       "{\"format\": \"gridline-settings\", \"values\": {\"ui.layoutChosen\": true, \"ui.layoutDev\": true, \"ui.layout\": \"${layout}\", \"keys.profile\": \"${layout}\", \"ui.menuStyle\": \"${layout}\"}}\n")
+  set(ENV{GRIDLINE_CONFIG_HOME} "${OUT}/cfg_${tag}")
+  set(ENV{HOME} "${OUT}/cfg_${tag}/home")
+  file(WRITE "${OUT}/${tag}.txt" "4 fitall 12\n")
+  execute_process(COMMAND "${APP}" "${OUT}/fixture.gridline.json" --hidden --no-ui-sounds --no-update-check --size ${win} --frames 2400
+                          --screenshot "${OUT}/${tag}.ppm" --dev-input "${OUT}/${tag}.txt"
+                  RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT ${kRunLimit})
+  file(WRITE "${OUT}/${tag}.out" "${out}")
+  file(REMOVE "${OUT}/${tag}.ppm")
+  if(NOT rc EQUAL 0 OR NOT out MATCHES "edfit done ([0-9]+)")
+    message(FATAL_ERROR "${tag}: the sweep did not finish (${rc})\n${err}")
+  endif()
+  set(n ${CMAKE_MATCH_1})
+  string(REGEX MATCHALL "edzoom [a-z]+: type [^ ]+ zoom [0-9.]+ design [0-9]+x[0-9]+ origin [-0-9.,]+ window [-0-9.,]+ [0-9.]+x[0-9.]+ hovered [01] scroll [01] area [0-9]+x[0-9]+ overband [01]"
+         lines "${out}")
+  list(LENGTH lines got)
+  # (a plugin a layout shows in a view of its own has no plugin window there: Smooth's Seltmann)
+  string(REGEX MATCHALL "edzoom [a-z]+: not drawn" elsewhere "${out}")
+  list(LENGTH elsewhere nelse)
+  math(EXPR got "${got} + ${nelse}")
+  if(NOT got EQUAL n OR nelse GREATER 2)
+    message(FATAL_ERROR "${tag}: ${got} size reports (${nelse} not drawn) for ${n} plugins")
+  endif()
+  set(bad "")
+  set(small 0)
+  foreach(l IN LISTS lines)
+    string(REGEX MATCH "type ([^ ]+) zoom ([0-9.]+) .* window [-0-9.,]+ ([0-9]+)[.0-9]*x([0-9]+)[.0-9]* hovered [01] scroll ([01]) area ([0-9]+)x([0-9]+)" _ "${l}")
+    set(type ${CMAKE_MATCH_1})
+    set(z ${CMAKE_MATCH_2})
+    set(ww ${CMAKE_MATCH_3})
+    set(wh ${CMAKE_MATCH_4})
+    set(sc ${CMAKE_MATCH_5})
+    set(aw ${CMAKE_MATCH_6})
+    set(ah ${CMAKE_MATCH_7})
+    string(REPLACE "." "" z100 "${z}")
+    math(EXPR z100 "${z100} + 0")
+    if(z100 LESS 100)
+      math(EXPR small "${small} + 1")
+      math(EXPR roomW "${aw} - 16")
+      math(EXPR roomH "${ah} - 16")
+      if(ww LESS roomW AND wh LESS roomH)
+        list(APPEND bad "${type} opens at ${z} in a ${ww}x${wh} window, the room is ${aw}x${ah}")
+      endif()
+    endif()
+    if(sc EQUAL 1 AND z100 GREATER 60)
+      list(APPEND bad "${type} scrolls at ${z} (only the smallest fit size, 0.60, may scroll)")
+    endif()
+  endforeach()
+  list(LENGTH bad nbad)
+  if(nbad GREATER 0)
+    string(REPLACE ";" "\n  " bad "${bad}")
+    set(failures "${failures}\n${tag}: ${nbad} windows smaller than their room allows or scrolling\n  ${bad}" PARENT_SCOPE)
+  endif()
+  message(STATUS "${tag}: ${n} plugin windows checked, ${small} reduced to fit the screen, ${nbad} wrong")
+endfunction()
+
+if(ROOM)
+  foreach(layout studio logic live tracker)
+    foreach(win 1440x900 1920x1080)
+      roomsweep(${layout} ${win})
+    endforeach()
+  endforeach()
+elseif(EDGE)  # K-216: the window sizes of a laptop screen, at 50, 75, 100 and 150 %
   foreach(win 1440x900 1280x800)
     foreach(size 0.5 0.75 1 1.5)
       string(REPLACE "." "" t "${size}")
@@ -165,8 +242,8 @@ if(EDGE)  # K-216: the window sizes of a laptop screen, at 50, 75, 100 and 150 %
     endforeach()
   endforeach()
 else()
-sweep(def1 1 default)  # the default is 75 %
-sweep(s100 1 1)
+sweep(def1 1 default)  # the default is 100 % (c080)
+sweep(s75 1 0.75)
 sweep(s150 1 1.5)
 sweep(def2 2 default)
 sweep(s150x2 2 1.5)

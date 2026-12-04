@@ -756,7 +756,7 @@ class Factory final : public RefCounted, public IPluginFactory2 {
     std::snprintf(info->category, sizeof info->category, "%s", kVstAudioEffectClass);
     std::snprintf(info->name, sizeof info->name, "%s", m.name.c_str());
     std::snprintf(info->subCategories, sizeof info->subCategories, "%s", m.vst3Category.c_str());
-    std::snprintf(info->vendor, sizeof info->vendor, "Gridline");
+    std::snprintf(info->vendor, sizeof info->vendor, "%s", m.vendor.empty() ? gl::suite::kVendor : m.vendor.c_str());
     std::snprintf(info->version, sizeof info->version, "%s", GRIDLINE_VERSION_STRING);
     std::snprintf(info->sdkVersion, sizeof info->sdkVersion, "VST 3.8.0");
     return kResultOk;

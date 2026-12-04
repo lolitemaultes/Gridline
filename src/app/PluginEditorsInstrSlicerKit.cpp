@@ -15,7 +15,7 @@ namespace gl::kerf {
 
 namespace {
 using iskin::lerp;
-using iskin::rgb;
+inline ImU32 rgb(uint32_t rrggbb, float alpha = 1.0f) { return skin::light::role(iskin::rgb(rrggbb, alpha)); }  // K-457: literals follow the theme
 
 struct PeakEntry {
   std::string path;
@@ -156,7 +156,9 @@ int tabStrip(App& a, const iskin::Skin& k, const char* id, float x, float y, flo
       dl->AddRectFilled(ImVec2(q0.x + 1, q0.y + 1), ImVec2(q1.x - 1, q1.y - 1), theme::withAlpha(IM_COL32_WHITE, 0.05f), k.px(2));
     }
     if (i > 0 && !on && i - 1 != cur) dl->AddLine(ImVec2(q0.x, q0.y + k.px(3)), ImVec2(q0.x, q1.y - k.px(3)), rgb(0x3A434A));
-    const ImU32 tc = !en ? rgb(0x5C666E) : on ? lerp(accent, IM_COL32_WHITE, 0.55f) : hov ? rgb(0xD5DCE2) : rgb(0x98A3AC);
+    const bool L = skin::lightFaces();  // K-457: deep accent ink on the lit tab, faint (3:1) ink when disabled
+    const ImU32 tc = !en ? (L ? theme::pal().textFaint : rgb(0x5C666E)) : on ? (L ? skin::light::ink(iskin::rgb(0xFFA830)) : lerp(accent, IM_COL32_WHITE, 0.55f))
+                     : hov ? rgb(0xD5DCE2) : rgb(0x98A3AC);
     text(k, tx + 2, y, tw - 4, h, labels[i], Role::Tab, tc, 1);
   }
   ImGui::PopID();
@@ -184,7 +186,7 @@ bool deckButton(App& a, const iskin::Skin& k, const char* id, float x, float y, 
   dl->AddRectFilledMultiColor(ImVec2(p.x + 1, p.y + 1), ImVec2(q.x - 1, (p.y + q.y) * 0.5f), top, top, lerp(top, bot, 0.5f), lerp(top, bot, 0.5f));
   dl->AddLine(ImVec2(p.x + r, p.y + 0.5f), ImVec2(q.x - r, p.y + 0.5f), theme::withAlpha(IM_COL32_WHITE, lit ? 0.35f : 0.10f));
   dl->AddRect(p, q, rgb(0x1A1F24), r);
-  const ImU32 ic = lit ? rgb(0x221A0E) : dis ? rgb(0x6E7880) : glow ? (hov ? lerp(accent, IM_COL32_WHITE, 0.3f) : accent) : hov ? rgb(0xF2F5F8) : rgb(0xCDD4DA);
+  const ImU32 ic = lit ? skin::light::ink(iskin::rgb(0x221A0E)) : dis ? rgb(0x6E7880) : glow ? (hov ? lerp(accent, IM_COL32_WHITE, 0.3f) : accent) : hov ? rgb(0xF2F5F8) : rgb(0xCDD4DA);
   if (glow) dl->AddLine(ImVec2(p.x + k.px(5), q.y - k.px(2.5f)), ImVec2(q.x - k.px(5), q.y - k.px(2.5f)), accent, std::max(1.0f, k.px(1.5f)));
   const float cy = menu ? (p.y + q.y) * 0.5f - k.px(3) : (p.y + q.y) * 0.5f;
   const float s = std::min(q.x - p.x, q.y - p.y) * 0.56f;
@@ -354,6 +356,11 @@ void auditBox(const char* id, const iskin::Skin& k, float x, float y, float w, f
   if (au.on) au.boxes.push_back({id, k.at(x, y), k.at(x + w, y + h), row});
 }
 
+void auditText(const char* s, ImVec2 p, ImVec2 q, float ink, float px) {
+  AuditState& au = auditState();
+  if (au.on && s && *s) au.texts.push_back({s, p, q, ink, px});
+}
+
 std::string auditReport() {
   const AuditState& au = auditState();
   int overlaps = 0, rows = 0, clipped = 0, small = 0;
@@ -487,7 +494,7 @@ int segmented(App& a, const iskin::Skin& k, const char* id, float x, float y, fl
     if (on) dl->AddRectFilled(ImVec2(p.x + 1, p.y + 1), ImVec2(q.x - 1, q.y - 1), dis ? lerp(ground, accent, 0.25f) : lerp(ground, accent, 0.85f), k.px(2));
     else if (hov) dl->AddRectFilled(ImVec2(p.x + 1, p.y + 1), ImVec2(q.x - 1, q.y - 1), theme::withAlpha(IM_COL32_WHITE, 0.07f), k.px(2));
     if (i > 0 && !on && i - 1 != cur) dl->AddLine(ImVec2(p.x, p.y + k.px(3)), ImVec2(p.x, q.y - k.px(3)), dark ? rgb(0x3A434A) : rgb(0x3E4449));
-    const ImU32 tc = dis ? rgb(0x6E777E) : on ? rgb(0x1E160A) : hov ? rgb(0xF2F5F8) : dark ? rgb(0xA4AEB7) : rgb(0xD8DEE3);
+    const ImU32 tc = dis ? rgb(0x6E777E) : on ? skin::light::ink(iskin::rgb(0x1E160A)) : hov ? rgb(0xF2F5F8) : dark ? rgb(0xA4AEB7) : rgb(0xD8DEE3);
     if (icons && icons[i] != ui::Icon::Count) {
       const float s = std::min(q.x - p.x, q.y - p.y) * 0.62f;
       const ImVec2 c((p.x + q.x) * 0.5f, (p.y + q.y) * 0.5f);
@@ -543,7 +550,8 @@ int padKeyboard(App& a, const PluginTarget& t, const iskin::Skin& k, float x, fl
   keyglide::devNote("kerf", p, q, low, whites, playing);
   const ImU32 accent = rgb(0xFFA830);
   auto pad = [&](ImVec2 a0, ImVec2 a1, int note, bool black) {
-    ImU32 c = black ? rgb(0x2C353C) : rgb(0xC9D0D6);
+    const bool L = skin::lightFaces();  // K-457: the theme's key colours (role() would swap them: a light pad reads as ink, a dark one as a surface)
+    ImU32 c = black ? (L ? theme::pal().keyBlack : rgb(0x2C353C)) : (L ? theme::pal().keyWhite : rgb(0xC9D0D6));
     const bool isLit = lit && note >= 0 && note < 128 && lit[note];
     if (isLit) c = black ? lerp(c, accent, 0.55f) : lerp(c, accent, 0.45f);
     if (note == mark) c = accent;
@@ -578,7 +586,7 @@ int padKeyboard(App& a, const PluginTarget& t, const iskin::Skin& k, float x, fl
       const ImVec2 ts = f->CalcTextSizeA(fs, FLT_MAX, 0, nm);
       if (ts.x <= a1.x - a0.x - 2) {
         const ImVec2 tp(std::round((a0.x + a1.x - ts.x) * 0.5f), std::round(a1.y - ts.y - k.px(1)));
-        dl->AddText(f, fs, tp, note == mark ? rgb(0x1E160A) : rgb(0x3A434A), nm);
+        dl->AddText(f, fs, tp, skin::light::ink(note == mark ? iskin::rgb(0x1E160A) : iskin::rgb(0x3A434A)), nm);
         AuditState& au = auditState();
         if (au.on) au.texts.push_back({nm, a0, a1, ts.x, fs});
       }

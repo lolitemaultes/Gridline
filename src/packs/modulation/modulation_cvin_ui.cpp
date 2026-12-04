@@ -9,6 +9,8 @@
 #include "../../core/I18n.h"
 #include "../../core/Params.h"
 #include "../edison/edison.h"
+#include "../models/b21_ui.h"
+#include "../synths/hdr_parts.h"
 #include "cv.h"
 #include "modulation.h"
 #include "modulation_dsp.h"
@@ -16,6 +18,10 @@
 #include "modulation_skin.h"
 
 namespace gl::packs::modulation {
+
+using dusk::Canvas;
+namespace lg = dusk::lg;
+namespace b21 = models::b21;
 
 namespace {
 
@@ -401,39 +407,6 @@ void playInto(App& a, ObjectId me, ObjectId target) {
   });
 }
 
-void playIntoBox(EditTarget& e, ImVec2 tl, ImVec2 size, const skin::Skin& k) {
-  App& a = *e.a;
-  const Song& s = a.doc.song();
-  const Channel* me = s.channel(e.owner);
-  if (!me) return;
-  auto ls = listeners(s, *me);
-  std::string cur = ls.empty() ? i18n::tr("Nothing") : ls.size() == 1 ? ls[0]->name : std::to_string(ls.size()) + " " + i18n::tr("channels");
-  ImGui::PushID("playinto");
-  if (sk::button("##pi", tl, size, k, cur.c_str())) ImGui::OpenPopup("##pip");
-  if (ImGui::IsItemHovered()) a.setHint(i18n::tr("The channel Voltage In's notes play on (pitch and gate inputs)"));
-  if (ImGui::BeginPopup("##pip")) {
-    if (ImGui::MenuItem(i18n::tr("Nothing"), nullptr, ls.empty())) playInto(a, me->id, kNoId);
-    ImGui::Separator();
-    for (const auto& c : s.channels) {
-      if (c.id == me->id || c.plugin.type == "gl.cvin") continue;
-      const bool on = std::find(ls.begin(), ls.end(), &c) != ls.end();
-      if (ImGui::MenuItem((c.name + "##" + std::to_string(c.id)).c_str(), nullptr, on)) playInto(a, me->id, c.id);
-    }
-    ImGui::EndPopup();
-  }
-  ImGui::PopID();
-}
-
-// Horizontal volt meter: a bar from 0 V within [lo, hi].
-void voltBar(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const skin::Skin& k, double v, double lo, double hi) {
-  dl->AddRectFilled(p0, p1, k.lcdBg, 2);
-  const float w = p1.x - p0.x;
-  auto xOf = [&](double x) { return p0.x + 1 + static_cast<float>((std::clamp(x, lo, hi) - lo) / (hi - lo)) * (w - 2); };
-  const float z = xOf(0.0), x = xOf(v);
-  dl->AddRectFilled(ImVec2(std::min(z, x), p0.y + 2), ImVec2(std::max(z, x) + 1, p1.y - 2), k.fill, 1);
-  dl->AddLine(ImVec2(z, p0.y + 1), ImVec2(z, p1.y - 1), theme::withAlpha(k.text, 0.35f));
-}
-
 }  // namespace
 
 void openCalibration(App& a, ObjectId channel, bool input) {
@@ -444,163 +417,289 @@ void openCalibration(App& a, ObjectId channel, bool input) {
   else r.outCh = channel;
 }
 
-// ------------------------------------------------------------------ Voltage In editor
-// Original layout: the six inputs as columns (source, range, trims, live volts), then the note
-// section and the clock section side by side.
-void cvInEditor(EditTarget& e) {
-  const skin::Skin& K = sk::voltage();
-  constexpr float kW = 720, kH = 452;
-  skin::Form F = sk::openForm(e, K, kW, kH);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::Scope scope(K);
-  App& a = *e.a;
-  const CvInMonitor* mon = monitorOf(a, e.owner);
-  const bool on = e.p(CiEnable, 1) >= 0.5f;
-  const bool inputOpen = a.engine.inputChannels() > 0 && !(a.audioInputDevice.empty() && !a.asio.active);
-  sk::check(e, CiEnable, F.p(14, 6), F.sz(52, 20), K, "ON");
-  const char* status = !on ? i18n::tr("INPUT OFF") : !inputOpen ? i18n::tr("NO AUDIO INPUT: CHOOSE ONE IN SETTINGS > AUDIO") : i18n::tr("DC IN: DC-COUPLED INTERFACE ONLY");
-  sk::text(dl, F, 72, 10, K, status, 7.0f, false, on && inputOpen ? skin::hex(0xFFC097) : K.textDim);
-  sk::text(dl, F, 470, 10, K, i18n::tr("PLAY INTO"), 7.0f);
-  playIntoBox(e, F.p(540, 6), F.sz(166, 20), K);
-  if (!pui::titleWordmarkIn(dl, "gl.cvin", F.p(14, 34), F.p(300, 58), F.font(10.0f) * 1.4f, 1, K.text))
-    skin::pill(dl, F.p(14, 34), F.p(300, 58), K, "VOLTAGE IN", F.font(10.0f));
-  sk::text(dl, F, 318, 40, K, i18n::tr("FULL SCALE"), 7.0f);
-  sk::digi(e, CiFullScale, F.p(392, 36), F.sz(66, 18), K);
-  sk::check(e, CiUseCal, F.p(470, 36), F.sz(100, 18), K, i18n::tr("USE CAL"));
-  const bool calClicked = sk::button("##cal", F.p(584, 34), F.sz(122, 22), K, i18n::tr("CALIBRATE"));
-  if (calClicked) openCalibration(a, e.owner, true);
-  if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Open the voltage calibration window (coupling check, round trip, tuner)"));
-
-  // Inputs.
-  sk::panelBox(dl, F, 6, 64, 708, 196, K, i18n::tr("INPUTS"));
-  static const char* const kSlot[kCvInputs] = {"PITCH", "GATE", "CV A", "CV B", "CV C", "CV D"};
-  for (int s = 0; s < kCvInputs; ++s) {
-    ImGui::PushID(s);
-    const float x = 14 + s * 116.0f;
-    skin::pill(dl, F.p(x, 80), F.p(x + 108, 98), K, kSlot[s], F.font(8.0f));
-    sk::menuBox(e, cvInParam(s, CfSource), F.p(x, 104), F.sz(108, 20), K);
-    sk::menuBox(e, cvInParam(s, CfRange), F.p(x, 128), F.sz(108, 20), K);
-    sk::text(dl, F, x, 156, K, i18n::tr("TRIM"), 7.0f);
-    sk::digi(e, cvInParam(s, CfOffset), F.p(x + 40, 152), F.sz(68, 18), K);
-    sk::text(dl, F, x, 180, K, i18n::tr("FINE"), 7.0f);
-    sk::digi(e, cvInParam(s, CfScale), F.p(x + 40, 176), F.sz(68, 18), K);
-    const int range = std::clamp(e.ip(cvInParam(s, CfRange)), 0, 2);
-    const bool used = e.ip(cvInParam(s, CfSource)) > 0;
-    const double v = mon && used ? mon->slotVolts(s) : 0.0;
-    voltBar(dl, F.p(x, 202), F.p(x + 108, 214), K, v, rangeMin(range), rangeMax(range));
-    char buf[24];
-    if (used) std::snprintf(buf, sizeof buf, "%+.3f V", v);
-    else std::snprintf(buf, sizeof buf, "%s", "--");
-    skin::lcd(dl, F.p(x, 220), F.p(x + 108, 240), K, buf, F.font(9.0f));
-    ImGui::PopID();
-  }
-
-  // Notes.
-  sk::panelBox(dl, F, 6, 268, 440, 178, K, i18n::tr("NOTES"));
-  sk::text(dl, F, 14, 292, K, i18n::tr("GATE"), 7.0f);
-  sk::selector(e, CiGateMode, F.p(60, 288), F.sz(120, 18), K);
-  sk::text(dl, F, 190, 292, K, i18n::tr("THRESH"), 7.0f);
-  sk::digi(e, CiThreshold, F.p(240, 288), F.sz(64, 18), K);
-  sk::text(dl, F, 314, 292, K, i18n::tr("HYST"), 7.0f);
-  sk::digi(e, CiHysteresis, F.p(354, 288), F.sz(84, 18), K);
-  sk::text(dl, F, 14, 318, K, i18n::tr("LENGTH"), 7.0f);
-  sk::digi(e, CiTrigLen, F.p(60, 314), F.sz(70, 18), K);
-  sk::selector(e, CiPitchScale, F.p(140, 314), F.sz(164, 18), K);
-  sk::text(dl, F, 314, 318, K, i18n::tr("0 V"), 7.0f);
-  sk::menuBox(e, CiZeroNote, F.p(354, 314), F.sz(84, 18), K);
-  sk::text(dl, F, 14, 344, K, i18n::tr("SNAP"), 7.0f);
-  {
-    static const std::vector<std::string> q = {"OFF", "SEMI", "SCALE"};
-    sk::selector(e, CiQuantise, F.p(60, 340), F.sz(150, 18), K, &q);
-  }
-  sk::menuBox(e, CiScale, F.p(218, 340), F.sz(156, 18), K);
-  sk::menuBox(e, CiRoot, F.p(382, 340), F.sz(56, 18), K);
-  sk::text(dl, F, 14, 370, K, i18n::tr("GLIDE"), 7.0f);
-  sk::digi(e, CiGlide, F.p(60, 366), F.sz(70, 18), K);
-  sk::check(e, CiRetrigger, F.p(140, 366), F.sz(298, 18), K, i18n::tr("NEW NOTE ON PITCH CHANGE"));
-  sk::text(dl, F, 14, 396, K, i18n::tr("VEL"), 7.0f);
-  sk::menuBox(e, CiVelSource, F.p(60, 392), F.sz(80, 18), K);
-  sk::digi(e, CiVelocity, F.p(148, 392), F.sz(56, 18), K);
-  {
-    const bool g = mon && mon->gate();
-    skin::ledDot(dl, F.p(222, 401), F.u(5), g, K);
-    std::string nt = std::string(i18n::tr("NOTE")) + " " + noteText(mon ? mon->note() : -1.0);
-    skin::lcd(dl, F.p(234, 391), F.p(438, 409), K, nt.c_str(), F.font(9.0f));
-  }
-  sk::text(dl, F, 14, 424, K, i18n::tr("NOTES PLAY ONE AUDIO BLOCK AFTER THE INPUT, TIMED TO THE SAMPLE"), 6.5f);
-
-  // Clock.
-  sk::panelBox(dl, F, 454, 268, 260, 178, K, i18n::tr("CLOCK"));
-  sk::text(dl, F, 462, 292, K, i18n::tr("IN"), 7.0f);
-  sk::menuBox(e, CiClockIn, F.p(512, 288), F.sz(90, 18), K);
-  sk::menuBox(e, CiClockPpq, F.p(610, 288), F.sz(96, 18), K);
-  sk::text(dl, F, 462, 318, K, i18n::tr("RUN"), 7.0f);
-  sk::menuBox(e, CiRunIn, F.p(512, 314), F.sz(90, 18), K);
-  sk::text(dl, F, 462, 344, K, i18n::tr("FOLLOW"), 7.0f);
-  {
-    static const std::vector<std::string> f = {"OFF", "TEMPO", "+RUN"};
-    sk::selector(e, CiFollow, F.p(512, 340), F.sz(194, 18), K, &f);
-  }
-  {
-    const double bpm = mon ? mon->clockBpm() : 0.0;
-    char buf[32];
-    if (bpm > 0) std::snprintf(buf, sizeof buf, "%.2f BPM", bpm);
-    else std::snprintf(buf, sizeof buf, "%s", i18n::tr("NO CLOCK"));
-    skin::lcd(dl, F.p(462, 365), F.p(602, 383), K, buf, F.font(9.0f));
-    const int run = mon ? mon->run() : -1;
-    skin::ledDot(dl, F.p(620, 375), F.u(5), run == 1, K);
-    sk::text(dl, F, 632, 370, K, i18n::tr("RUNNING"), 7.0f);
-  }
-  sk::text(dl, F, 462, 396, K, i18n::tr("SMOOTH"), 7.0f);
-  sk::digi(e, CiSmooth, F.p(512, 392), F.sz(90, 18), K);
-  sk::text(dl, F, 462, 424, K, i18n::tr("CV TO PARAMETERS: RIGHT-CLICK A KNOB"), 6.5f);
-  F.end(kW, kH);
+// ------------------------------------------------------------- Voltage In (round 22, option B)
+namespace {
+// B2: On and the input's status on the plugin header row; drawn alone (a device chain card) they stay in its
+// title band.
+bool cvInputOpen(App& a) { return a.engine.inputChannels() > 0 && !(a.audioInputDevice.empty() && !a.asio.active); }
+// `brief`: the header's short form (the full sentence is its hint)
+const char* cvInStatus(App& a, bool on, bool brief = false) {
+  if (!on) return i18n::tr("Input off");
+  if (!cvInputOpen(a)) return brief ? i18n::tr("No audio input") : i18n::tr("No audio input: choose one in Settings > Audio");
+  return i18n::tr("DC-coupled interface only");
 }
+pui::HeaderParts cvInHeader(App& a, const PluginTarget& t) {
+  pui::HeaderParts p;
+  const float sw = hdr::textW(cvInStatus(a, pui::paramValue(a, t, CiEnable) >= 0.5, true));
+  p.switchesW = hdr::width(sw + hdr::kGap + hdr::toggleW("On"));
+  p.switches = [sw](App& a2, const PluginTarget& t2) {
+    const bool on = pui::paramValue(a2, t2, CiEnable) >= 0.5, open = cvInputOpen(a2);
+    hdr::text(cvInStatus(a2, on, true), sw, on && open, on && !open ? "No audio input: choose one in Settings > Audio" : nullptr);
+    hdr::toggle(a2, t2, CiEnable, "On", "Input enabled");
+    hdr::end();
+  };
+  return p;
+}
+const pui::HeaderPartsReg kCvInHeader("gl.cvin", cvInHeader);
+}  // namespace
 
-// ------------------------------------------------------------------ Voltage Out interface section
-// Below the reference columns: output mode, pair, full scale, calibration, fine trims and the value
-// sources (form units of the Voltage Out form, from y0).
-void cvOutInterface(EditTarget& e, const skin::Form& F, const skin::Skin& K, float y0) {
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  App& a = *e.a;
-  sk::panelBox(dl, F, 8, y0, 286, 156, K, i18n::tr("INTERFACE"));
-  sk::selector(e, CvOutMode, F.p(16, y0 + 20), F.sz(270, 18), K, nullptr);
-  const bool direct = e.ip(CvOutMode) == CvmDirect;
-  if (direct) {
-    if (a.asio.active || a.audioOutputPairs > 0) {  // K-101 follow-up: or the system device's extra pairs
-      sk::menuBox(e, CvOutPair, F.p(16, y0 + 44), F.sz(130, 18), K);
-      char buf[48];
-      std::snprintf(buf, sizeof buf, "%d %s", a.asio.active ? a.asio.extraOuts : a.audioOutputPairs, i18n::tr("PAIRS OPEN"));
-      sk::text(dl, F, 156, y0 + 48, K, buf, 7.0f);
-    } else {
-      sk::text(dl, F, 16, y0 + 48, K, i18n::tr("NO EXTRA OUTPUTS OPEN: VIA THE MIXER HERE"), 6.5f, false, skin::hex(0xFFC097));
+// 940 x 796 design: the title band (wordmark, tagline, status, On); a header card (Play into, Full scale, Use
+// calibration, Calibrate...); Inputs, one row per input (input, range, trim, fine, the live level and volts); Notes
+// with the pitch law (volts to the snapped note, cv.h quantisePitch) and the gate with its hysteresis (GateDetector)
+// drawn, then gate, pitch, snap, glide and velocity settings; Clock. All 45 parameters have a control.
+void cvInEditorB(App& a, const PluginTarget& t, float width) {
+  const PluginState* sp = t.state(a.doc.song());
+  if (!sp) return;
+  EditTarget e = targetFor(a, t, width);
+  constexpr float kW = 940.0f, kH = 796.0f, kM = 14.0f, kG = 10.0f, kIn = 14.0f;
+  constexpr const char* kType = "gl.cvin";
+  ImGui::PushID(kType);
+  // B2: under the plugin header the title band is left out (On and the status are on the header row).
+  const bool hdr = pui::headerDrawn(t);
+  const Canvas cv = dusk::begin(width, kW, kH, hdr ? 40.0f : 0.0f);
+  lg::traceCanvas(cv);
+  const auto& C = cv.c;
+  const ImU32 fam = k401fx::familyColour(kType);
+  const ImU32 inCol = theme::litRole(theme::role::kPlay), noteCol = fam, gateCol = theme::litRole(theme::role::kSnap),
+              clkCol = theme::litRole(theme::role::kDraw);
+  const CvInMonitor* mon = monitorOf(a, t.owner);
+  auto prm = [&](int k, float d) { return static_cast<size_t>(k) < sp->params.size() ? sp->params[static_cast<size_t>(k)] : d; };
+  const bool on = prm(CiEnable, 1) >= 0.5f;
+  const bool inputOpen = a.engine.inputChannels() > 0 && !(a.audioInputDevice.empty() && !a.asio.active);
+  if (!hdr) {
+    hdr::noteOwnBand(kType);
+    k401fx::titleBand(a, cv, kType, kW, 330);
+    const float tw = 70;
+    lg::toggle(a, t, cv, CiEnable, kW - kM - tw, 8, tw, 24, "On", C.led, false, "enabled");
+    lg::textRight(cv, nullptr, 10.5f, kW - kM - tw - 10, 13, on && inputOpen ? C.textDim : C.textFaint, cvInStatus(a, on));
+  }
+  const float W = kW - 2 * kM;
+  auto caption = [&](float x, float y, const char* s) { lg::text(cv, app().fontBold, lg::kFCap, x, y, C.textDim, lg::upper(i18n::tr(s)).c_str()); };
+  // ---- Header: play into, full scale, calibration
+  float y = 54;
+  {
+    lg::card(cv, "header", kM, y, W, 70);
+    const float q = (W - 2 * kIn - 3 * kG) / 4.0f, ix = kM + kIn, cy = y + 12, ry = cy + 18;
+    caption(ix, cy, "Play into");
+    {
+      const Song& s = a.doc.song();
+      const Channel* me = s.channel(t.owner);
+      std::string cur = i18n::tr("Nothing");
+      std::vector<const Channel*> ls;
+      if (me) {
+        ls = listeners(s, *me);
+        cur = ls.empty() ? i18n::tr("Nothing") : ls.size() == 1 ? ls[0]->name : std::to_string(ls.size()) + " " + i18n::tr("channels");
+      }
+      if (lg::field(cv, "##playinto", ix, ry, q, lg::kCtl, cur.c_str(), true, 0, "The channel Voltage In's notes play on (pitch and gate inputs)") && me)
+        ImGui::OpenPopup("##pip");
+      if (me && ImGui::BeginPopup("##pip")) {
+        if (ImGui::MenuItem(i18n::tr("Nothing"), nullptr, ls.empty())) playInto(a, me->id, kNoId);
+        ImGui::Separator();
+        for (const auto& c : s.channels) {
+          if (c.id == me->id || c.plugin.type == "gl.cvin") continue;
+          const bool lit = std::find(ls.begin(), ls.end(), &c) != ls.end();
+          if (ImGui::MenuItem((c.name + "##" + std::to_string(c.id)).c_str(), nullptr, lit)) playInto(a, me->id, c.id);
+        }
+        ImGui::EndPopup();
+      }
     }
-  } else {
-    sk::text(dl, F, 16, y0 + 48, K, i18n::tr("KEEP THE CHANNEL AND MIXER AT UNITY"), 6.5f);
+    caption(ix + q + kG, cy, "Full scale");
+    lg::valueBar(a, t, cv, CiFullScale, ix + q + kG, ry, q, lg::kCtl, "", fam, [](double v) { return b21::fmt("%.2f V", v); });
+    lg::toggle(a, t, cv, CiUseCal, ix + 2 * (q + kG), ry, q, lg::kCtl, "Use calibration", C.led, false, "use cal");
+    if (lg::button(cv, "##cal", ix + 3 * (q + kG), ry, q, lg::kCtl, "Calibrate...", false,
+                   "Open the voltage calibration window (coupling check, round trip, tuner)"))
+      openCalibration(a, t.owner, true);
+    y += 70 + kG;
   }
-  sk::text(dl, F, 16, y0 + 73.5f, K, i18n::tr("FULL SCALE"), 7.0f);
-  sk::digi(e, CvFullScale, F.p(90, y0 + 68), F.sz(64, 18), K);
-  sk::check(e, CvUseCal, F.p(162, y0 + 68), F.sz(124, 18), K, i18n::tr("USE CAL"));
-  for (int side = 0; side < 2; ++side) {
-    ImGui::PushID(side + 40);
-    const float x = side ? 152 : 16;
-    sk::text(dl, F, x, y0 + 97.5f, K, side ? i18n::tr("R TRIM") : i18n::tr("L TRIM"), 7.0f);
-    sk::digi(e, side ? CvRightTrim : CvLeftTrim, F.p(x + 50, y0 + 92), F.sz(84, 18), K);
-    sk::text(dl, F, x, y0 + 121.5f, K, side ? i18n::tr("R FINE") : i18n::tr("L FINE"), 7.0f);
-    sk::digi(e, side ? CvRightFine : CvLeftFine, F.p(x + 50, y0 + 116), F.sz(84, 18), K);
-    ImGui::PopID();
+  // ---- Inputs: one row each
+  {
+    const float rh = 32, h = 40 + 18 + 6 * rh;
+    lg::card(cv, "inputs", kM, y, W, h, "Inputs", inCol);
+    const float nameW = 72, wIn = 120, wRg = 120, wTr = 110, wFi = 90, wNow = 90;
+    const float x0 = kM + kIn + nameW + kG, x1 = x0 + wIn + kG, x2 = x1 + wRg + kG, x3 = x2 + wTr + kG, x4 = x3 + wFi + kG;
+    const float x5 = kM + W - kIn - wNow, wLv = x5 - kG - x4;
+    const float cy = y + 34;
+    caption(x0, cy, "Input");
+    caption(x1, cy, "Range");
+    caption(x2, cy, "Trim");
+    caption(x3, cy, "Fine");
+    caption(x4, cy, "Level");
+    caption(x5, cy, "Now");
+    static const char* const kSlot[kCvInputs] = {"Pitch", "Gate", "CV A", "CV B", "CV C", "CV D"};
+    for (int s = 0; s < kCvInputs; ++s) {
+      ImGui::PushID(s);
+      const float ry = y + 52 + static_cast<float>(s) * rh;
+      const bool used = static_cast<int>(prm(cvInParam(s, CfSource), 0) + 0.5f) > 0;
+      lg::text(cv, app().fontBold, lg::kFBody, kM + kIn, ry + 6, used ? C.text : C.textDim, i18n::tr(kSlot[s]));
+      lg::combo(a, t, cv, cvInParam(s, CfSource), x0, ry, wIn, lg::kCtl, "");
+      lg::combo(a, t, cv, cvInParam(s, CfRange), x1, ry, wRg, lg::kCtl, "");
+      lg::valueBar(a, t, cv, cvInParam(s, CfOffset), x2, ry, wTr, lg::kCtl, "", inCol, [](double v) { return b21::fmt("%+.2f mV", v); });
+      lg::valueBar(a, t, cv, cvInParam(s, CfScale), x3, ry, wFi, lg::kCtl, "", inCol, [](double v) { return b21::fmt("%+.1f%%", v); });
+      const int range = std::clamp(static_cast<int>(prm(cvInParam(s, CfRange), 0) + 0.5f), 0, 2);
+      const double v = mon && used ? mon->slotVolts(s) : 0.0, lo = rangeMin(range), hi = rangeMax(range);
+      {
+        const ImVec2 p0 = cv.p(x4, ry + 8), p1 = cv.p(x4 + wLv, ry + 18);
+        cv.dl->AddRectFilled(p0, p1, C.fieldBg, cv.d(3));
+        cv.dl->AddRect(p0, p1, C.fieldBorder, cv.d(3), 0, 1.0f);
+        auto X = [&](double q) { return p0.x + cv.d(2) + static_cast<float>((std::clamp(q, lo, hi) - lo) / (hi - lo)) * (p1.x - p0.x - cv.d(4)); };
+        const float z = X(std::clamp(0.0, lo, hi)), xv = X(v);
+        cv.dl->AddLine(ImVec2(z, p0.y + 2), ImVec2(z, p1.y - 2), C.gridLine, 1.0f);
+        if (used) cv.dl->AddRectFilled(ImVec2(std::min(z, xv), p0.y + cv.d(2)), ImVec2(std::max(z, xv) + cv.d(1.5f), p1.y - cv.d(2)), theme::withAlpha(inCol, 0.8f), cv.d(2));
+      }
+      const std::string nowS = used ? b21::fmt("%+.2f V", v) : std::string("--");
+      dusk::readout(cv, x5, ry, wNow, lg::kCtl, "", nowS.c_str(), 0, 0, false, used ? inCol : C.textFaint);
+      ImGui::PopID();
+    }
+    y += h + kG;
   }
-  if (sk::button("##cal", F.p(16, y0 + 138), F.sz(124, 14), K, i18n::tr("CALIBRATE"))) openCalibration(a, e.owner, false);
-  if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Open the voltage calibration window (coupling check, round trip, tuner)"));
-  // Value sources: the side's Value parameter (link a controller to it).
-  for (int side = 0; side < 2; ++side) {
-    const int src = e.ip(side ? CvRightSrc : CvLeftSrc);
-    if (src != CvsValue) continue;
-    ImGui::PushID(side + 50);
-    sk::text(dl, F, side ? 222 : 150, y0 + 140, K, side ? "R" : "L", 7.0f);
-    sk::digi(e, side ? CvRightValue : CvLeftValue, F.p(side ? 232 : 160, y0 + 138), F.sz(54, 14), K);
-    ImGui::PopID();
+  // ---- Notes (with the pitch law and the gate drawn) and Clock
+  const float nw = 600, h = kH - kM - y;
+  {
+    lg::card(cv, "notes", kM, y, nw, h, "Notes", noteCol, i18n::tr("one audio block after the input"));
+    const float ix = kM + kIn, iw = nw - 2 * kIn, gw = (iw - kG) / 2.0f, gy = y + 34, gh = 90;
+    // Pitch law: the note for -1 .. +1 V around 0 V, snapped as set.
+    {
+      const auto pw = dusk::well(cv, ix, gy, gw, gh);
+      const ImVec2 p0 = pw.first, p1 = pw.second;
+      const double vpo = prm(CiPitchScale, 0) >= 0.5f ? 1.2 : 1.0, zero = prm(CiZeroNote, 60);
+      const int mode = static_cast<int>(prm(CiQuantise, 1) + 0.5f), root = static_cast<int>(prm(CiRoot, 0) + 0.5f);
+      const auto& sc = scales();
+      const int si = std::clamp(static_cast<int>(prm(CiScale, 1) + 0.5f), 0, static_cast<int>(sc.size()) - 1);
+      const unsigned mask = sc.empty() ? 0u : sc[static_cast<size_t>(si)].mask;
+      const double n0 = voltsToPitch(-1.0, vpo, zero), n1 = voltsToPitch(1.0, vpo, zero);
+      const float ix0 = p0.x + cv.d(4), ix1 = p1.x - cv.d(4), iy0 = p0.y + cv.d(16), iy1 = p1.y - cv.d(16);
+      auto X = [&](double v) { return ix0 + static_cast<float>((v + 1.0) / 2.0) * (ix1 - ix0); };
+      auto Y = [&](double n) { return iy1 - static_cast<float>((n - (n0 - 1)) / (n1 - n0 + 2)) * (iy1 - iy0); };
+      for (int k = 1; k < 4; ++k) {
+        const float yy = p0.y + (p1.y - p0.y) * static_cast<float>(k) / 4.0f, xx = p0.x + (p1.x - p0.x) * static_cast<float>(k) / 4.0f;
+        cv.dl->AddLine(ImVec2(p0.x + 1, yy), ImVec2(p1.x - 1, yy), C.gridSub, 1.0f);
+        cv.dl->AddLine(ImVec2(xx, p0.y + 1), ImVec2(xx, p1.y - 1), C.gridSub, 1.0f);
+      }
+      cv.dl->AddLine(ImVec2(X(-1), Y(n0)), ImVec2(X(1), Y(n1)), theme::withAlpha(C.textDim, 0.6f), 1.0f);
+      constexpr int kN = 240;
+      ImVec2 pts[kN + 1];
+      for (int i = 0; i <= kN; ++i) {
+        const double v = -1.0 + 2.0 * i / kN;
+        pts[i] = ImVec2(X(v), Y(quantisePitch(voltsToPitch(v, vpo, zero), mode, mask, root)));
+      }
+      dusk::glowPoly(cv.dl, pts, kN + 1, noteCol, cv.d(1.6f), C.dark);
+      if (mon && mon->gate() && mon->note() >= 0) {
+        const double n = mon->note(), v = pitchToVolts(n, vpo, zero);
+        if (v >= -1.0 && v <= 1.0) dusk::glowDot(cv.dl, ImVec2(X(v), Y(n)), cv.d(3.4f), C.textHi, C.dark);
+      }
+      b21::axisText(cv, ImVec2(p0.x + cv.d(6), p0.y + cv.d(3)), i18n::tr("note"), -1);
+      b21::axisText(cv, ImVec2(p1.x - cv.d(6), p1.y - cv.d(15)), i18n::tr("-1 V to +1 V"), 1);
+      b21::hintOver(a, cv, ix, gy, gw, gh, "The note each pitch voltage plays, snapped as set (Note at 0 V, pitch scale, snap, scale, root)");
+    }
+    // Gate: a test input and the gate it opens, with the threshold and hysteresis; the pad sets them.
+    {
+      const float gx = ix + gw + kG;
+      const auto pw = dusk::well(cv, gx, gy, gw, gh);
+      const ImVec2 p0 = pw.first, p1 = pw.second;
+      const double th = prm(CiThreshold, 1.5f), hy = prm(CiHysteresis, 0.25f);
+      const double top = std::max(5.0, std::ceil(th + hy + 1.0));
+      const float ix0 = p0.x + cv.d(3), ix1 = p1.x - cv.d(3), iy0 = p0.y + cv.d(16), iy1 = p1.y - cv.d(4);
+      auto Y = [&](double v) { return iy1 - static_cast<float>(std::clamp(v / top, 0.0, 1.0)) * (iy1 - iy0); };
+      constexpr int kN = 300;
+      ImVec2 vin[kN], gate[kN];
+      GateDetector g;
+      for (int i = 0; i < kN; ++i) {
+        const double tt = static_cast<double>(i) / kN;
+        const double v = th + (top * 0.48) * std::sin(2.0 * 3.14159265358979 * 2.0 * tt) + top * 0.07 * std::sin(2.0 * 3.14159265358979 * 23.0 * tt);
+        g.step(v, th, hy);
+        const float x = ix0 + (ix1 - ix0) * static_cast<float>(tt);
+        vin[i] = ImVec2(x, Y(v));
+        gate[i] = ImVec2(x, Y(g.high ? top * 0.92 : top * 0.04));
+      }
+      cv.dl->PushClipRect(p0, p1, true);
+      cv.dl->AddPolyline(vin, kN, theme::withAlpha(gateCol, 0.8f), 0, cv.d(1.2f));
+      for (double lv : {th + hy * 0.5, th - hy * 0.5})
+        dusk::dashedLine(cv.dl, ImVec2(ix0, Y(lv)), ImVec2(ix1, Y(lv)), theme::withAlpha(noteCol, 0.6f), cv.d(3), cv.d(3), 1.0f);
+      dusk::glowPoly(cv.dl, gate, kN, noteCol, cv.d(1.4f), C.dark);
+      cv.dl->PopClipRect();
+      b21::axisText(cv, ImVec2(p0.x + cv.d(6), p0.y + cv.d(3)), i18n::tr("gate over a test input"), -1);
+      dusk::graphPad(a, t, "##cvin gate", p0, p1, -1, CiThreshold, CiHysteresis, false,
+                     [&]() { return b21::fmt("Threshold %.2f V", th) + "   " + b21::fmt("Hysteresis %.2f V", hy); }, "cvin gate", true);
+    }
+    // Settings: four rows of three.
+    const float q = (iw - 2 * kG) / 3.0f, sy = gy + gh + 12;
+    float xs[3];
+    for (int i = 0; i < 3; ++i) xs[i] = ix + static_cast<float>(i) * (q + kG);
+    auto row = [&](int r) { return sy + static_cast<float>(r) * 52.0f; };
+    static const char* gm[2] = {"Gate", "Trigger"};
+    static const char* psc[2] = {"1 V/oct", "1.2 V/oct"};
+    static const char* snap[3] = {"Off", "Semi", "Scale"};
+    caption(xs[0], row(0), "Gate");
+    lg::seg(a, t, cv, CiGateMode, xs[0], row(0) + 18, q, lg::kCtl, gm, 2, false, noteCol, false, "gate mode");
+    caption(xs[1], row(0), "Threshold");
+    lg::valueBar(a, t, cv, CiThreshold, xs[1], row(0) + 18, q, lg::kCtl, "", gateCol, [](double v) { return b21::fmt("%.2f V", v); });
+    caption(xs[2], row(0), "Hysteresis");
+    lg::valueBar(a, t, cv, CiHysteresis, xs[2], row(0) + 18, q, lg::kCtl, "", gateCol, [](double v) { return b21::fmt("%.2f V", v); });
+    caption(xs[0], row(1), "Trigger length");
+    const bool trig = prm(CiGateMode, 0) >= 0.5f;
+    lg::valueBar(a, t, cv, CiTrigLen, xs[0], row(1) + 18, q, lg::kCtl, "", noteCol,
+                 [](double v) { return v < 1.0 ? b21::fmt("%.0f ms", v * 1000.0) : b21::fmt("%.2f s", v); }, !trig);
+    caption(xs[1], row(1), "Pitch scale");
+    lg::seg(a, t, cv, CiPitchScale, xs[1], row(1) + 18, q, lg::kCtl, psc, 2, false, noteCol, false, "pitch scale");
+    caption(xs[2], row(1), "Note at 0 V");
+    lg::combo(a, t, cv, CiZeroNote, xs[2], row(1) + 18, q, lg::kCtl, "");
+    caption(xs[0], row(2), "Snap");
+    lg::seg(a, t, cv, CiQuantise, xs[0], row(2) + 18, q, lg::kCtl, snap, 3, false, noteCol, false, "snap");
+    const bool byScale = static_cast<int>(prm(CiQuantise, 1) + 0.5f) == CqScale;
+    caption(xs[1], row(2), "Scale");
+    lg::combo(a, t, cv, CiScale, xs[1], row(2) + 18, q, lg::kCtl, "");
+    caption(xs[2], row(2), "Root");
+    lg::combo(a, t, cv, CiRoot, xs[2], row(2) + 18, q, lg::kCtl, "");
+    if (!byScale) {
+      lg::dimCover(cv, xs[1], row(2) + 18, 2 * q + kG, lg::kCtl);
+      b21::hintOver(a, cv, xs[1], row(2) + 18, 2 * q + kG, lg::kCtl, "Scale and root apply when Snap is Scale");
+    }
+    caption(xs[0], row(3), "Glide");
+    lg::valueBar(a, t, cv, CiGlide, xs[0], row(3) + 18, q, lg::kCtl, "", noteCol, [](double v) { return b21::fmt("%.0f ms", v * 1000.0); });
+    caption(xs[1], row(3), "Velocity from");
+    lg::combo(a, t, cv, CiVelSource, xs[1], row(3) + 18, q, lg::kCtl, "");
+    caption(xs[2], row(3), "Velocity");
+    const bool fixedVel = static_cast<int>(prm(CiVelSource, 0) + 0.5f) == 0;
+    lg::valueBar(a, t, cv, CiVelocity, xs[2], row(3) + 18, q, lg::kCtl, "", noteCol, [](double v) { return b21::fmt("%.0f", v); }, !fixedVel);
+    const float ly = row(4) + 4;
+    lg::toggle(a, t, cv, CiRetrigger, xs[0], ly, 2 * q + kG, lg::kCtl, "New note on pitch change", noteCol, false, "retrigger");
+    const std::string nt = noteText(mon && mon->gate() ? mon->note() : -1.0);
+    dusk::readout(cv, xs[2], ly, q, lg::kCtl, i18n::tr("Note"), nt.c_str(), 0, 0, false, mon && mon->gate() ? noteCol : C.textFaint);
   }
+  {
+    const float cx = kM + nw + kG, cw = W - nw - kG, ix = cx + kIn, iw = cw - 2 * kIn, hw = (iw - kG) / 2.0f;
+    lg::card(cv, "clock", cx, y, cw, h, "Clock", clkCol);
+    const float r0 = y + 34;
+    caption(ix, r0, "Clock in");
+    lg::combo(a, t, cv, CiClockIn, ix, r0 + 18, hw, lg::kCtl, "");
+    caption(ix + hw + kG, r0, "Rate");
+    lg::combo(a, t, cv, CiClockPpq, ix + hw + kG, r0 + 18, hw, lg::kCtl, "");
+    caption(ix, r0 + 52, "Run in");
+    lg::combo(a, t, cv, CiRunIn, ix, r0 + 70, hw, lg::kCtl, "");
+    caption(ix + hw + kG, r0 + 52, "CV smoothing");
+    lg::valueBar(a, t, cv, CiSmooth, ix + hw + kG, r0 + 70, hw, lg::kCtl, "", clkCol, [](double v) { return b21::fmt("%.1f ms", v * 1000.0); });
+    caption(ix, r0 + 104, "Follow");
+    static const char* fw[3] = {"Off", "Tempo", "Tempo and run"};
+    lg::seg(a, t, cv, CiFollow, ix, r0 + 122, iw, lg::kCtl, fw, 3, false, clkCol, false, "follow");
+    const double bpm = mon ? mon->clockBpm() : 0.0;
+    const std::string bs = bpm > 0 ? b21::fmt("%.2f BPM", bpm) : std::string(i18n::tr("none"));
+    dusk::readout(cv, ix, r0 + 160, hw, lg::kCtl, i18n::tr("Clock"), bs.c_str(), 0, 0, false, bpm > 0 ? clkCol : C.textDim);
+    const int run = mon ? mon->run() : -1;
+    {
+      const ImVec2 p0 = cv.p(ix + hw + kG, r0 + 160), p1 = cv.p(ix + iw, r0 + 160 + lg::kCtl);
+      cv.dl->AddRectFilled(p0, p1, C.fieldBg, cv.d(3));
+      cv.dl->AddRect(p0, p1, C.fieldBorder, cv.d(3), 0, 1.0f);
+      const ImVec2 lc(p0.x + cv.d(12), (p0.y + p1.y) * 0.5f);
+      if (run == 1) cv.dl->AddCircleFilled(lc, cv.d(3.2f), C.led, 14);
+      else cv.dl->AddCircle(lc, cv.d(3.2f), C.textFaint, 14, 1.0f);
+      lg::text(cv, nullptr, lg::kFBody, ix + hw + kG + 22, r0 + 166, run == 1 ? C.text : C.textDim,
+               run == 1 ? i18n::tr("Running") : run == 0 ? i18n::tr("Stopped") : i18n::tr("No run signal"));
+    }
+    lg::text(cv, nullptr, lg::kFCap + 0.5f, ix, r0 + 160 + lg::kCtl + 12, C.textFaint, i18n::tr("CV to parameters: right-click a knob"));
+  }
+  (void)e;
+  dusk::end(cv);
+  ImGui::PopID();
 }
 
 // ------------------------------------------------------------------ per frame

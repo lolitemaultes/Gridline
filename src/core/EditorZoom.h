@@ -30,9 +30,10 @@ constexpr float kMin = 0.6f, kMax = 2.0f;  // K-147: down to 60 %
 constexpr float kSteps[] = {0.6f, 0.75f, 0.85f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f};  // the size menu
 constexpr float kAutoHeight = 0.45f, kAutoWidth = 0.6f;
 constexpr float kAutoSteps[] = {1.0f, 1.25f, 1.5f, 1.75f, 2.0f};  // the automatic size grows, never shrinks
-// K-136: the global size of built-in editors (Settings > Interface), in 5 % steps. K-147: 75 %
-// by default (knobs and text then sit at about the channel rack's and mixer's density), 60 % to 150 %.
-constexpr float kGlobalMin = 0.6f, kGlobalMax = 1.5f, kGlobalDefault = 0.75f;
+// K-136: the global size of built-in editors (Settings > Interface), in 5 % steps, 60 % to 150 %.
+// 100 % by default (c080: the editors' design size; K-147 had 75 %). A size the user saved stays:
+// only the unset setting follows this default. Small screens still shrink the window to fit.
+constexpr float kGlobalMin = 0.6f, kGlobalMax = 1.5f, kGlobalDefault = 1.0f;
 
 inline float globalSize(double setting) {
   if (!std::isfinite(setting) || setting <= 0) return kGlobalDefault;

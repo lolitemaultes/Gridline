@@ -11,8 +11,9 @@
 // each key the interface gets. X cannot tell whether the interface used a
 // key, so only the keys of Gridline's global shortcuts are queued for
 // Gridline (Space, F1-F12, Ctrl / Alt chords: host/KeyForward.h
-// forwardsToHost); the interface keeps getting every key, its text fields
-// included. Windows nobody takes keys on are left alone: their keys go up to
+// forwardsToHost), and (GitHub #90) the typing keyboard's keys while it
+// plays, so a click in the interface does not leave the notes deaf; the
+// interface keeps getting every key, its text fields included. Windows nobody takes keys on are left alone: their keys go up to
 // Gridline's own window as before (SDL, PluginWindow.cpp routeKey).
 #if !defined(__APPLE__) && !defined(_WIN32)
 #include <dlfcn.h>
@@ -330,6 +331,7 @@ unsigned dim(int v) { return static_cast<unsigned>(v > 1 ? v : 1); }
 struct Watched {
   std::set<XWin> windows;  // windows of the interface whose keys Gridline gets a copy of
   std::deque<KeyEvent> queue;
+  KeyCopies copies;   // the key-downs copied, whose key-ups follow
   int rescanIn = 0;   // frames until the window tree is read again
   bool dirty = true;  // the tree changed (a window was created / mapped / reparented)
 };
@@ -407,6 +409,10 @@ void scan(void* dpy, XWin container, Watched& w) {
 void drain(void* dpy) {
   const Xlib& x = xlib();
   Keys& k = keyState();
+  // The key events of this batch, in order. X reports a held key's auto-repeat as a release
+  // and a press with the same time: such a pair is one repeat (GitHub #90: the typing keyboard
+  // would otherwise play the note again at each repeat).
+  std::vector<XKeyEv> batch;
   while (x.pending(dpy) > 0) {
     XEv e{};
     x.nextEvent(dpy, &e);
@@ -414,16 +420,32 @@ void drain(void* dpy) {
       for (auto& kv : k.containers) kv.second.dirty = true;
       continue;
     }
-    if (e.type != kKeyPress && e.type != kKeyRelease) continue;
+    if ((e.type == kKeyPress || e.type == kKeyRelease) && batch.size() < 1024) batch.push_back(e.key);
+  }
+  for (size_t i = 0; i < batch.size(); ++i) {
+    const XKeyEv& ev = batch[i];
+    bool repeat = false;
+    if (ev.type == kKeyRelease && i + 1 < batch.size()) {
+      const XKeyEv& n = batch[i + 1];
+      if (n.type == kKeyPress && n.window == ev.window && n.keycode == ev.keycode && n.time == ev.time) continue;  // its press is the repeat
+    }
+    if (ev.type == kKeyPress && i > 0) {
+      const XKeyEv& p = batch[i - 1];
+      repeat = p.type == kKeyRelease && p.window == ev.window && p.keycode == ev.keycode && p.time == ev.time;
+    }
     for (auto& kv : k.containers) {
       Watched& w = kv.second;
-      if (!w.windows.count(e.key.window)) continue;
-      const int usage = hidUsageOfX11Keysym(x.keycodeToKeysym(dpy, static_cast<unsigned char>(e.key.keycode), 0, 0));
+      if (!w.windows.count(ev.window)) continue;
+      const int usage = hidUsageOfX11Keysym(x.keycodeToKeysym(dpy, static_cast<unsigned char>(ev.keycode), 0, 0));
       KeyEvent ke;
-      ke.down = e.type == kKeyPress;
+      ke.down = ev.type == kKeyPress;
+      ke.repeat = repeat;
       ke.code = macKeyOfHidUsage(usage);
-      ke.mods = modsOfX11State(e.key.state);
-      if (ke.code != 0xFFFF && forwardsToHost(usage, ke.mods)) w.queue.push_back(ke);
+      ke.mods = modsOfX11State(ev.state);
+      if (ke.code != 0xFFFF && w.copies.copy(usage, ke.mods, ke.down, false, typingKeysOn())) {
+        w.queue.push_back(ke);
+        if (w.queue.size() > 256) w.queue.pop_front();  // nobody reads it: keep it bounded
+      }
       break;
     }
   }
@@ -945,6 +967,7 @@ bool windowOnScreen(const Window&) { return true; }
 void watchOnScreen(const Window&) {}
 int onScreenChanges() { return 0; }
 void keepAwake(bool) {}
+void compositeDockedViews(const Window&, unsigned char*, int, int, int, int) {}
 
 }  // namespace gl::host::native
 #endif

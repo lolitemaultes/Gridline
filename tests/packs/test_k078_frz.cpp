@@ -11,6 +11,7 @@
 // drive by GRIDLINE_DEV_REMOTE_PATHS prefixes, its slowness by test delays and named pipes.
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -86,6 +87,7 @@ void testLog(const fs::path& root) {
   ex(log.open(dir.u8string(), snap, recs) && log.async(), "log: opens on the drive, async");
   SerialWorker::setTestDelayMs(250);
   double worst = 0;
+  const auto all0 = Clk::now();
   for (int i = 0; i < 10; ++i) {
     const auto t = Clk::now();
     log.append("record " + std::to_string(i));
@@ -104,7 +106,14 @@ void testLog(const fs::path& root) {
     log.append("record " + std::to_string(i));
     worst = std::max(worst, msSince(t));
   }
-  ex(worst < kFrameMs, fmt("log: appends, syncs and a compaction on a slow drive never wait for it (worst %.1f ms)", worst));
+  // A call that waited for the drive takes at least one job's 250 ms; the bound is under that, not a
+  // frame: a loaded runner can hold the calling thread past a frame on its own (an OpenBSD VM: 146 ms).
+  ex(worst < 200, fmt("log: appends, syncs and a compaction on a slow drive never wait for it (worst %.1f ms)", worst));
+  // (and by count, whatever the machine's timing: 20 jobs of 250 ms each were posted; the drive can
+  // have done only those the time since allows, so the rest still wait on the worker, not the caller)
+  const double allMs = msSince(all0);
+  const auto pending = static_cast<double>(worker->pending());
+  ex(pending >= 20 - std::ceil(allMs / 250) - 1, fmt("log: the drive's jobs wait on its worker (%.0f still waiting)", pending));
   ex(log.records() == 8 && log.generation() == 1, "log: the counts are the caller's at once");
   SerialWorker::setTestDelayMs(0);
   ex(worker->drain(10000), "log: the drive catches up");

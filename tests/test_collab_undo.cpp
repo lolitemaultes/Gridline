@@ -1004,6 +1004,43 @@ void testRandomMixed(uint32_t seed) {
   expect(same(t.a, t.b) && same(t.a, t.c) && neverClobbered, name);
 }
 
+// c080-clips-rdel: a right-drag delete sweep is one undo group held open over several frames; the
+// session sends each delete as it happens (a flush while the group is open), and the step the
+// group makes at the end still takes every one of them back, for everyone.
+void testOpenGroupAcrossFlushes() {
+  Trio t(111, "opengroup");
+  const ObjectId pat = t.a.doc.song().patterns[0].id;
+  const ObjectId c1 = t.a.doc.addClip(pat, 0, 0), c2 = t.a.doc.addClip(pat, 1, 0), c3 = t.a.doc.addClip(pat, 2, 0);
+  t.sync();
+  const size_t pos0 = t.a.doc.history().position();
+  t.a.doc.beginGroup("delete clips");
+  t.a.doc.removeClip(c1);
+  t.sync();  // the first delete reaches Sam while the group is open
+  const bool sentEarly = !clipOf(t.b, c1) && clipOf(t.b, c2);
+  t.a.doc.removeClip(c2);
+  t.sync();
+  t.a.doc.endGroup();
+  t.sync();
+  expect(sentEarly, "open group: a delete reaches the collaborator before the group ends");
+  expect(!clipOf(t.b, c1) && !clipOf(t.b, c2) && clipOf(t.b, c3) && t.a.doc.history().position() == pos0 + 1,
+         "open group: both deletes reached Sam, one step in Alex's history");
+  t.a.doc.undo();
+  t.sync();
+  expect(clipOf(t.a, c1) && clipOf(t.a, c2) && clipOf(t.b, c1) && clipOf(t.b, c2) && same(t.a, t.b),
+         "open group: one undo brings back every clip the group deleted, for everyone");
+  t.a.doc.redo();
+  t.sync();
+  expect(!clipOf(t.b, c1) && !clipOf(t.b, c2) && clipOf(t.b, c3) && same(t.a, t.b), "open group: redo deletes them again");
+  // A group that ends empty files nothing on a later step.
+  t.a.doc.beginGroup("nothing");
+  t.a.doc.endGroup();
+  setVol(t.a, t.lead(), 0.25);
+  t.sync();
+  t.a.doc.undo();
+  t.sync();
+  expect(!clipOf(t.b, c1) && !clipOf(t.b, c2) && same(t.a, t.b), "open group: a later step's undo leaves the swept clips deleted");
+}
+
 }  // namespace
 
 int main() {
@@ -1025,6 +1062,7 @@ int main() {
   testSkipSetting();
   testPersistence();
   testPreviewEdits();
+  testOpenGroupAcrossFlushes();
   for (uint32_t seed : {201u, 202u, 203u, 204u, 205u}) testRandomReverse(seed);
   for (uint32_t seed : {301u, 302u, 303u}) testRandomMixed(seed);
   return finish();

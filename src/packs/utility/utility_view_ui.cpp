@@ -10,6 +10,10 @@
 #include "../../engine/Dsp.h"
 #include "utility_candy.h"
 #include "utility_widgets.h"
+#include "../../app/DuskGridUi.h"
+#include "../synths/synths_dusk_ui.h"
+#include "../spacefx/k401fx_ui.h"
+#include "../dynamics/hb2_parts.h"
 
 namespace gl::packs::utility {
 
@@ -195,7 +199,7 @@ struct Ballistic {
 void meterBar(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float db, float rmsDb, float holdDb, bool clip, float lo, float hi) {
   const auto& P = pal();
   auto y = [&](float d) { return p1.y - (std::clamp(d, lo, hi) - lo) / (hi - lo) * (p1.y - p0.y); };
-  dl->AddRectFilled(p0, p1, P.surface800, 3);
+  dl->AddRectFilled(p0, p1, P.dark ? P.surface800 : P.well, 3);  // K-457: an empty bar is a recessed well in Light
   float yv = y(db);
   float y0 = y(0.f), y6 = y(-6.f);
   // Segments coloured by zone: under -6, -6..0, over 0.
@@ -206,9 +210,9 @@ void meterBar(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float db, float rmsDb, float
   }
   if (rmsDb > lo) {
     float yr = y(rmsDb);
-    dl->AddRectFilled(ImVec2(p0.x + (p1.x - p0.x) * 0.3f, yr), ImVec2(p1.x - (p1.x - p0.x) * 0.3f, p1.y), theme::withAlpha(P.paper, 0.55f), 2);
+    dl->AddRectFilled(ImVec2(p0.x + (p1.x - p0.x) * 0.3f, yr), ImVec2(p1.x - (p1.x - p0.x) * 0.3f, p1.y), P.dark ? theme::withAlpha(P.paper, 0.55f) : theme::withAlpha(P.ink, 0.30f), 2);
   }
-  if (holdDb > lo) dl->AddLine(ImVec2(p0.x, y(holdDb)), ImVec2(p1.x, y(holdDb)), holdDb > 0 ? P.danger : P.paper, 2.0f);
+  if (holdDb > lo) dl->AddLine(ImVec2(p0.x, y(holdDb)), ImVec2(p1.x, y(holdDb)), holdDb > 0 ? P.danger : P.dark ? P.paper : P.text, 2.0f);
   (void)clip;
 }
 
@@ -504,9 +508,7 @@ void rowLabel(ImDrawList* dl, const skin::Form& F, float x, float cy, const skin
 
 }  // namespace
 
-// Reference panel 592 × 315: INPUT panel (gain slider, hold pad) on the left,
-// the visual where the reference keeps its appearance / colour panels, the
-// per-view settings sheet underneath and the view tabs at the bottom.
+// c080: the reference display engine's editor (Tabs and inspector, at the end of this file).
 void editorScopeRef(App& a, const PluginTarget& t, float width);
 
 void editorScope(App& a, const PluginTarget& t, float width) {
@@ -515,7 +517,8 @@ void editorScope(App& a, const PluginTarget& t, float width) {
     editorScopeRef(a, t, width);
     return;
   }
-  const skin::Skin& K = scopeSkin();
+  width = std::floor(width * 860.0f / 960.0f);  // c080: the legacy display keeps its own size (it was 860 wide)
+  const skin::Skin K = gl::skin::themed(scopeSkin());
   constexpr float kW = 592, kH = 315;
   skin::Form F = skin::Form::fit(width, kW);
   ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -665,71 +668,88 @@ struct SpectroUi {
 };
 std::map<uint64_t, SpectroUi> spectroUis;
 
-const skin::Skin& spectroSkin() {
-  static const skin::Skin k = [] {
-    skin::Skin s = skin::Skin::fl(0x2D3453, 0x272832, 0x3F484D, 0xFFA830, 0x3F484D, 0x9FA5A9);
-    s.lcdBg = skin::hex(0x1C1F2E);
-    s.lcdText = skin::hex(0xFFC060);
-    s.graphBg = skin::hex(0x000000);
-    s.pillBg = skin::hex(0x272832);
-    s.select = skin::hex(0xFFA830);
-    return s;
-  }();
-  return k;
-}
 }  // namespace
 
-// Reference panel 285 × 159: the spectrum view on the left, stereo / peaks /
-// windowing switches, the mode selector and the AMP / SCALE wheels on the right.
+// Spectrogram (approved Option A): the title band; the display on the left with its frequency axis under it and
+// its level axis (0 dB at the top, 90 dB range) at the left; the Display card on the right (mode, stereo, peaks,
+// windowing, speed, amp and log scale). The sonogram keeps its heat scale (data); everything else comes from the
+// theme. Grid: cards 12 px from the edges and 8 px apart; the display and the card share one top and bottom.
 void editorSpectro(App& a, const PluginTarget& t, float width) {
-  const PluginState st = *t.state(a.doc.song());
-  const skin::Skin& K = spectroSkin();
-  constexpr float kW = 285, kH = 159;
-  skin::Form F = skin::Form::fit(width, kW);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::panel(dl, F.o, F.p(kW, kH), K, 4);
-  skin::Scope scope(K);
-  const auto& P = pal();
+  const PluginState* sp = t.state(a.doc.song());
+  if (!sp) return;
+  const PluginState st = *sp;
+  constexpr float kW = 720, kH = 352, kSplit = 488;
+  ImGui::PushID("gl.spectro");
+  const dusk::Canvas cv = dusk::begin(width, kW, kH, pui::headerDrawn(t) ? 40.0f : -1.0f);  // B2: the band carries only the name
+  dusk::lg::traceCanvas(cv);
+  const auto& C = cv.c;
+  ImDrawList* dl = cv.dl;
+  const ImU32 col = k401fx::familyColour("gl.spectro");
+  k401fx::titleBand(a, cv, "gl.spectro", kW);
   UtilityFx* fx = liveFx(a, t);
   const StereoRing* ring = fx ? fx->ring() : nullptr;
   SpectroUi& ui = spectroUis[t.key()];
   const double sr = a.engine.sampleRate(), nyq = std::min(sr * 0.5, 22000.0);
-  int mode = static_cast<int>(val(st, SgMode) + 0.5f);
-  bool stereo = val(st, SgStereo) >= 0.5f, peaksOn = val(st, SgPeaks, 1) >= 0.5f, windowOn = val(st, SgWindow, 1) >= 0.5f;
-  double amp = val(st, SgAmp), scale = val(st, SgScale, 0.8f);
-  int speed = static_cast<int>(val(st, SgSpeed, 1) + 0.5f);
+  const int mode = static_cast<int>(val(st, SgMode) + 0.5f);
+  const bool stereo = val(st, SgStereo) >= 0.5f, peaksOn = val(st, SgPeaks, 1) >= 0.5f, windowOn = val(st, SgWindow, 1) >= 0.5f;
+  const double amp = val(st, SgAmp), scale = val(st, SgScale, 0.8f);
+  const int speed = static_cast<int>(val(st, SgSpeed, 1) + 0.5f);
   const float fallRate[3] = {12.f, 30.f, 70.f};
   const double rangeDb = 90;
 
-  ImVec2 p = F.p(6, 6), e = F.p(182, 153);
-  ImVec2 sz(e.x - p.x, e.y - p.y);
-  ImGui::SetCursorScreenPos(p);
-  ImGui::InvisibleButton("##spectro", sz);
-  skin::graphWell(dl, p, e, K);
-  dl->PushClipRect(p, e, true);
+  // ---- the display (x 12..488, y 44..340): the plot inside with a level gutter left and a frequency strip under it
+  const auto [w0, w1] = dusk::well(cv, 12, 44, kSplit - 12, kH - 12 - 44);
+  const ImVec2 p(w0.x + cv.d(mode == SpSonogram ? 8.0f : 30.0f), w0.y + cv.d(8.0f)), e(w1.x - cv.d(8.0f), w1.y - cv.d(22.0f));
+  const ImVec2 sz(e.x - p.x, e.y - p.y);
+  ImGui::SetCursorScreenPos(w0);
+  ImGui::InvisibleButton("##spectro", ImVec2(std::max(1.0f, w1.x - w0.x), std::max(1.0f, w1.y - w0.y)));
+  const bool hov = ImGui::IsItemHovered();
+  ImGui::PushFont(app().fontMono, cv.font(9.5f));
+  const float fpx = cv.font(9.5f);
   for (double f : {50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0}) {
     if (f > nyq) continue;
-    float u = static_cast<float>(hzToAxis(f, scale, nyq));
+    const float u = static_cast<float>(hzToAxis(f, scale, nyq));
+    char buf[12];
+    std::snprintf(buf, sizeof buf, f >= 1000 ? "%gk" : "%g", f >= 1000 ? f / 1000 : f);
+    const bool major = f == 100.0 || f == 1000.0 || f == 10000.0;
     if (mode == SpSonogram) {
-      float y = e.y - u * sz.y;
-      dl->AddLine(ImVec2(p.x, y), ImVec2(p.x + 6, y), P.textFaint);
-      char buf[12];
-      std::snprintf(buf, sizeof buf, f >= 1000 ? "%gk" : "%g", f >= 1000 ? f / 1000 : f);
-      textAt(dl, a.fontMono, 10.0f, ImVec2(p.x + 8, y - 7), P.textFaint, buf);
+      const float y = e.y - u * sz.y;
+      dl->AddLine(ImVec2(p.x, y), ImVec2(p.x + cv.d(6.0f), y), C.textFaint);
+      if (major || f == 500.0 || f == 5000.0) dl->AddText(app().fontMono, fpx, ImVec2(p.x + cv.d(9.0f), y - fpx * 0.6f), C.textDim, buf);
     } else {
-      float x = p.x + u * sz.x;
-      dl->AddLine(ImVec2(x, p.y), ImVec2(x, e.y), skin::hex(0x1E2230));
+      const float x = p.x + u * sz.x;
+      dl->AddLine(ImVec2(x, p.y), ImVec2(x, e.y), major ? C.gridLine : C.gridSub);
+      if (major || f == 500.0 || f == 5000.0 || f == 50.0) {
+        const float tw = ImGui::CalcTextSize(buf).x;
+        dl->AddText(app().fontMono, fpx, ImVec2(x - tw * 0.5f, e.y + cv.d(5.0f)), C.textDim, buf);
+      }
     }
   }
-  float dt = ImGui::GetIO().DeltaTime;
-  const ImU32 barLo = skin::hex(0x8A5A20), barHi = skin::hex(0xFFD080);
+  if (mode != SpSonogram) {  // level axis: 0 dB at the top of each channel's half
+    const int halves = stereo ? 2 : 1;
+    for (int c = 0; c < halves; ++c)
+      for (int db : {-24, -48, -72}) {
+        const float base = stereo ? (p.y + e.y) * 0.5f : e.y, span = stereo ? sz.y * 0.5f - 4 : sz.y - 4;
+        const float dir = stereo && c == 1 ? 1.f : -1.f;
+        const float y = base + dir * static_cast<float>((db + rangeDb) / rangeDb) * span;
+        dl->AddLine(ImVec2(p.x, y), ImVec2(e.x, y), C.gridSub);
+        char buf[8];
+        std::snprintf(buf, sizeof buf, "%d", db);
+        const float tw = ImGui::CalcTextSize(buf).x;
+        dl->AddText(app().fontMono, fpx, ImVec2(p.x - cv.d(4.0f) - tw, y - fpx * 0.6f), C.textDim, buf);
+      }
+  }
+  ImGui::PopFont();
+  dl->PushClipRect(p, e, true);
+  const float dt = ImGui::GetIO().DeltaTime;
+  const ImU32 barLo = theme::withAlpha(col, C.dark ? 0.40f : 0.50f);
   if (mode == SpSonogram) {
-    int hop = speed == 0 ? 1024 : speed == 1 ? 512 : 256;
+    const int hop = speed == 0 ? 1024 : speed == 1 ? 512 : 256;
     ui.sono.update(ring, sr, 2048, hop, rangeDb, amp, 0, scale, std::max(32, static_cast<int>(sz.x / 3)), std::max(24, static_cast<int>(sz.y / 3)));
     ui.sono.draw(dl, p, e);
   } else {
     const int bands = mode == SpBars ? 64 : std::max(32, static_cast<int>(sz.x / 2));
-    int chans = stereo ? 2 : 1;
+    const int chans = stereo ? 2 : 1;
     for (int c = 0; c < chans; ++c) {
       ui.an[c].analyse(ring, 4096, windowOn, stereo ? c + 1 : 0, 0, ui.bins[c]);
       auto& bars = ui.bars[c];
@@ -741,8 +761,8 @@ void editorSpectro(App& a, const PluginTarget& t, float width) {
         age.assign(static_cast<size_t>(bands), 0.f);
       }
       for (int k = 0; k < bands; ++k) {
-        double f0 = axisToHz(static_cast<double>(k) / bands, scale, nyq), f1 = axisToHz(static_cast<double>(k + 1) / bands, scale, nyq);
-        float db = bandDb(ui.bins[c], f0, f1, sr) + static_cast<float>(amp + 1.5 * std::log2(std::sqrt(f0 * f1) / 1000.0));
+        const double f0 = axisToHz(static_cast<double>(k) / bands, scale, nyq), f1 = axisToHz(static_cast<double>(k + 1) / bands, scale, nyq);
+        const float db = bandDb(ui.bins[c], f0, f1, sr) + static_cast<float>(amp + 1.5 * std::log2(std::sqrt(f0 * f1) / 1000.0));
         float& b = bars[static_cast<size_t>(k)];
         b = db > b ? db : std::max(db, b - fallRate[speed] * dt);
         if (b >= pk[static_cast<size_t>(k)]) {
@@ -752,26 +772,26 @@ void editorSpectro(App& a, const PluginTarget& t, float width) {
           pk[static_cast<size_t>(k)] -= 20.f * dt;
         }
       }
-      float base = stereo ? (p.y + e.y) * 0.5f : e.y, span = stereo ? sz.y * 0.5f - 4 : sz.y - 4;
-      float dir = stereo && c == 1 ? 1.f : -1.f;
+      const float base = stereo ? (p.y + e.y) * 0.5f : e.y, span = stereo ? sz.y * 0.5f - 4 : sz.y - 4;
+      const float dir = stereo && c == 1 ? 1.f : -1.f;
       auto h = [&](float db) { return std::clamp((db + static_cast<float>(rangeDb)) / static_cast<float>(rangeDb), 0.f, 1.f) * span; };
       if (mode == SpBars) {
-        float bw = sz.x / bands;
+        const float bw = sz.x / bands;
         for (int k = 0; k < bands; ++k) {
-          float x0 = p.x + k * bw + 1, x1 = p.x + (k + 1) * bw - 1;
-          float hh = h(bars[static_cast<size_t>(k)]);
+          const float x0 = p.x + k * bw + 1, x1 = p.x + (k + 1) * bw - 1;
+          const float hh = h(bars[static_cast<size_t>(k)]);
           if (hh > 0.5f)
-            dl->AddRectFilled(ImVec2(x0, std::min(base, base + dir * hh)), ImVec2(x1, std::max(base, base + dir * hh)), theme::mix(barLo, barHi, hh / span),
-                              1.0f);
+            dl->AddRectFilled(ImVec2(x0, std::min(base, base + dir * hh)), ImVec2(x1, std::max(base, base + dir * hh)), theme::mix(barLo, col, hh / span),
+                              cv.d(1.0f));
           if (peaksOn) {
-            float yp = base + dir * h(pk[static_cast<size_t>(k)]);
-            dl->AddRectFilled(ImVec2(x0, yp - 1), ImVec2(x1, yp + 1), skin::hex(0xFFFFFF));
+            const float yp = base + dir * h(pk[static_cast<size_t>(k)]);
+            dl->AddRectFilled(ImVec2(x0, yp - 1), ImVec2(x1, yp + 1), C.textHi);
           }
         }
       } else {
         std::vector<ImVec2> pts(static_cast<size_t>(bands)), pp(static_cast<size_t>(bands));
         for (int k = 0; k < bands; ++k) {
-          float x = p.x + sz.x * (k + 0.5f) / bands;
+          const float x = p.x + sz.x * (k + 0.5f) / bands;
           pts[static_cast<size_t>(k)] = ImVec2(x, base + dir * h(bars[static_cast<size_t>(k)]));
           pp[static_cast<size_t>(k)] = ImVec2(x, base + dir * h(pk[static_cast<size_t>(k)]));
         }
@@ -779,51 +799,47 @@ void editorSpectro(App& a, const PluginTarget& t, float width) {
           ImVec2 q[4] = {pts[static_cast<size_t>(k)], pts[static_cast<size_t>(k + 1)], ImVec2(pts[static_cast<size_t>(k + 1)].x, base),
                          ImVec2(pts[static_cast<size_t>(k)].x, base)};
           if (dir > 0) std::swap(q[0], q[3]), std::swap(q[1], q[2]);
-          dl->AddConvexPolyFilled(q, 4, theme::withAlpha(K.fill, 0.18f));
+          dl->AddConvexPolyFilled(q, 4, theme::withAlpha(col, C.dark ? 0.20f : 0.24f));
         }
-        if (peaksOn) dl->AddPolyline(pp.data(), bands, theme::withAlpha(skin::hex(0xFFFFFF), 0.6f), 0, 1.0f);
-        dl->AddPolyline(pts.data(), bands, K.fill, 0, 1.5f);
+        if (peaksOn) dl->AddPolyline(pp.data(), bands, theme::withAlpha(C.textHi, 0.6f), 0, cv.d(1.0f));
+        dl->AddPolyline(pts.data(), bands, col, 0, cv.d(1.6f));
       }
-      if (stereo) textAt(dl, a.fontMono, 10.5f, ImVec2(e.x - 16, c ? e.y - 30 : p.y + 6), P.textFaint, c ? "R" : "L");
+      if (stereo) k401fx::tag(cv, kSplit - 22, c ? kH - 12 - 50 : 52, c ? "R" : "L", C.textDim, 1, true);
     }
-    if (stereo) dl->AddLine(ImVec2(p.x, (p.y + e.y) * 0.5f), ImVec2(e.x, (p.y + e.y) * 0.5f), skin::hex(0x3A3F55));
+    if (stereo) dl->AddLine(ImVec2(p.x, (p.y + e.y) * 0.5f), ImVec2(e.x, (p.y + e.y) * 0.5f), C.gridLine);
   }
-  if (mode != SpSonogram)
-    for (double f : {100.0, 1000.0, 10000.0}) {
-      if (f > nyq) continue;
-      float x = p.x + static_cast<float>(hzToAxis(f, scale, nyq)) * sz.x;
-      char buf[12];
-      std::snprintf(buf, sizeof buf, f >= 1000 ? "%gk" : "%g", f >= 1000 ? f / 1000 : f);
-      textAt(dl, a.fontMono, 10.0f, ImVec2(x + 3, e.y - 14), P.textDim, buf);
-    }
   dl->PopClipRect();
-  if (!ring) textCentred(dl, a.fontRegular, 13, ImVec2((p.x + e.x) * 0.5f, (p.y + e.y) * 0.5f), P.textDim, "Waiting for audio…");
-  if (ImGui::IsItemHovered()) {
-    ImGuiIO& io = ImGui::GetIO();
-    double u = mode == SpSonogram ? (e.y - io.MousePos.y) / sz.y : (io.MousePos.x - p.x) / sz.x;
+  if (!ring) k401fx::tag(cv, (12 + kSplit) * 0.5f, (44 + kH - 12) * 0.5f - 8, "waiting for audio", C.textDim, 0);
+  if (hov) {
+    const ImGuiIO& io = ImGui::GetIO();
+    const double u = std::clamp(mode == SpSonogram ? (e.y - io.MousePos.y) / sz.y : (io.MousePos.x - p.x) / sz.x, 0.0f, 1.0f);
     char buf[64];
     std::snprintf(buf, sizeof buf, "%.0f Hz", axisToHz(u, scale, nyq));
     a.setHint(buf);
   }
 
-  // ---- right column ----
-  const float fs = F.font(7.5f);
+  // ---- Display card (x 496..708)
   {
-    static const char* modes[3] = {"BAR", "LINE", "SONO"};
-    skin::switchSel(a, t, SgMode, F.p(190, 5), F.sz(91, 16), K, modes, 3, true);
+    const float x = kSplit + 8, w = kW - 12 - x, ix = x + 12, iw = w - 24;
+    k401fx::section(cv, x, 44, w, kH - 12 - 44, "DISPLAY", col);
+    static const char* const kModes[3] = {"Bars", "Lines", "Sonogram"};
+    dusk::segSwitch(a, t, cv, SgMode, ix, 70, iw, 24, kModes, 3, 11.0f);
+    dusk::togglePill(a, t, cv, SgStereo, ix, 102, iw, 24, "Stereo", true, col);
+    dusk::togglePill(a, t, cv, SgPeaks, ix, 132, iw, 24, "Show peaks", true, col);
+    dusk::togglePill(a, t, cv, SgWindow, ix, 162, iw, 24, "Windowing", true, col);
+    k401fx::heading(cv, x + 10, 198, iw, "SPEED");
+    static const char* const kSpeeds[3] = {"Slow", "Normal", "Fast"};
+    dusk::segSwitch(a, t, cv, SgSpeed, ix, 216, iw, 24, kSpeeds, 3, 11.0f);
+    k401fx::knob(a, t, cv, SgAmp, k401fx::cellX(ix, iw, 0, 2), 256, "Amp", col, 90, [](double v) {
+      char b[16];
+      std::snprintf(b, sizeof b, "%+.1f dB", v);
+      return std::string(b);
+    });
+    k401fx::knob(a, t, cv, SgScale, k401fx::cellX(ix, iw, 1, 2), 256, "Log scale", col, 90, k401fx::pct);
   }
-  skin::check(a, t, SgStereo, F.p(191, 26), F.sz(88, 11), K, "STEREO");
-  skin::check(a, t, SgPeaks, F.p(191, 39), F.sz(88, 11), K, "SHOW PEAKS");
-  skin::check(a, t, SgWindow, F.p(191, 52), F.sz(88, 11), K, "WINDOWING");
-  {
-    static const char* sp[3] = {"SLOW", "NORM", "FAST"};
-    skin::switchSel(a, t, SgSpeed, F.p(190, 66), F.sz(91, 14), K, sp, 3, true);
-  }
-  skin::wheel(a, t, SgAmp, F.p(196, 84), 34 * F.s, K, skin::WheelBigLine);
-  skin::pill(dl, F.p(234, 92), F.p(281, 108), K, "AMP", fs);
-  skin::wheel(a, t, SgScale, F.p(196, 121), 34 * F.s, K, skin::WheelBigLine);
-  skin::pill(dl, F.p(234, 129), F.p(281, 145), K, "SCALE", fs);
-  F.end(kW, kH);
+  hb2::traceCanvas(a, t, cv);
+  dusk::end(cv);
+  ImGui::PopID();
 }
 
 // ============================================================== level meter
@@ -835,41 +851,35 @@ struct MeterUi {
 };
 std::map<uint64_t, MeterUi> meterUis;
 
-const skin::Skin& meterSkin() {
-  static const skin::Skin k = [] {
-    skin::Skin s = skin::Skin::fl(0x44545C, 0x3A4950, 0x3B4144, 0xBCFF40, 0x42474A, 0xC1C7CB);
-    s.lcdBg = skin::hex(0x26313A);
-    s.lcdText = skin::hex(0xD8FF90);
-    s.pillBg = skin::hex(0x8998A0);
-    s.pillText = skin::hex(0x36444D);
-    return s;
-  }();
-  return k;
-}
 }  // namespace
 
-// Reference panel 100 × 270 (dB labels, ruler, stereo volumeter); Gridline
-// adds the read-out and meter settings column to the right of it.
+// Level Meter (approved Option A): the title band; Level (the stereo meter with its clip lights and the dB ruler)
+// on the left; Readout (peak hold, RMS, max sample peak and max true peak: click a max field to reset it) and
+// Meter (mode, scale, hold, fall, true peak) on the right. Every colour comes from the theme.
+// Grid: cards 12 px from the edges and 8 px apart; Level spans the height of the two right-hand cards.
 void editorMeter(App& a, const PluginTarget& t, float width) {
-  const PluginState st = *t.state(a.doc.song());
-  const skin::Skin& K = meterSkin();
-  constexpr float kW = 360, kH = 270;
-  skin::Form F = skin::Form::fit(width, kW);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::panel(dl, F.o, F.p(kW, kH), K, 4);
-  skin::Scope scope(K);
-  const auto& P = pal();
+  const PluginState* sp = t.state(a.doc.song());
+  if (!sp) return;
+  const PluginState st = *sp;
+  constexpr float kW = 580, kH = 456, kSplit = 188;
+  ImGui::PushID("gl.meter");
+  const dusk::Canvas cv = dusk::begin(width, kW, kH, pui::headerDrawn(t) ? 40.0f : -1.0f);  // B2: the band carries only the name
+  dusk::lg::traceCanvas(cv);
+  const auto& C = cv.c;
+  ImDrawList* dl = cv.dl;
+  const ImU32 col = k401fx::familyColour("gl.meter");
+  k401fx::titleBand(a, cv, "gl.meter", kW);
   UtilityFx* fx = liveFx(a, t);
   LevelState* lv = fx ? fx->levels() : nullptr;
   MeterUi& ui = meterUis[t.key()];
-  int mode = static_cast<int>(val(st, LmMode, 2) + 0.5f);
-  int scale = static_cast<int>(val(st, LmRange) + 0.5f);
-  float lo = scale == 0 ? -36.f : scale == 1 ? -60.f : -96.f, hi = 6.f;
-  float hold = val(st, LmHold, 1.5f), fall = val(st, LmDecay, 20);
-  bool tp = val(st, LmTruePeak, 1) >= 0.5f;
-  float dt = ImGui::GetIO().DeltaTime;
+  const int mode = static_cast<int>(val(st, LmMode, 2) + 0.5f);
+  const int scale = static_cast<int>(val(st, LmRange) + 0.5f);
+  const float lo = scale == 0 ? -36.f : scale == 1 ? -60.f : -96.f, hi = 6.f;
+  const float hold = val(st, LmHold, 1.5f), fall = val(st, LmDecay, 20);
+  const bool tp = val(st, LmTruePeak, 1) >= 0.5f;
+  const float dt = ImGui::GetIO().DeltaTime;
   if (lv) {
-    float pl = tp ? lv->truePeakL.exchange(0) : lv->peakL.exchange(0), pr = tp ? lv->truePeakR.exchange(0) : lv->peakR.exchange(0);
+    const float pl = tp ? lv->truePeakL.exchange(0) : lv->peakL.exchange(0), pr = tp ? lv->truePeakR.exchange(0) : lv->peakR.exchange(0);
     if (tp) {
       lv->peakL.store(0);
       lv->peakR.store(0);
@@ -879,373 +889,220 @@ void editorMeter(App& a, const PluginTarget& t, float width) {
     ui.rms[0].feed(toDb(lv->rmsL.load()), dt, hold, fall);
     ui.rms[1].feed(toDb(lv->rmsR.load()), dt, hold, fall);
   }
-  const float fs = F.font(7.5f);
-  // ---- reference meter column ----
-  const float top = 8, bot = 263;
-  auto yOf = [&](float d) { return top + (hi - std::clamp(d, lo, hi)) / (hi - lo) * (bot - top); };
-  const float step = scale == 2 ? 12.f : 6.f;
-  for (float d = hi; d >= lo - 0.01f; d -= step) {
-    char buf[12];
-    if (d > 0.01f) std::snprintf(buf, sizeof buf, "+ %.0f", d);
-    else if (d < -0.01f) std::snprintf(buf, sizeof buf, "- %.0f", -d);
-    else std::snprintf(buf, sizeof buf, "0");
-    float y = yOf(d);
-    skin::pill(dl, F.p(0, y - 4.5f), F.p(26, y + 4.5f), K, buf, fs);
-    dl->AddLine(F.p(28, y), F.p(38, y), theme::withAlpha(skin::hex(0xFFFFFF), 0.7f), 1.0f);
-  }
-  ImVec2 m0 = F.p(40, 0), m1 = F.p(100, 270);
-  ImGui::SetCursorScreenPos(m0);
-  ImGui::InvisibleButton("##meter", ImVec2(m1.x - m0.x, m1.y - m0.y));
-  bool clicked = ImGui::IsItemClicked();
-  dl->AddRectFilled(m0, m1, skin::darken(K.panel, 0.35f));
-  for (int c = 0; c < 2; ++c) {
-    float x0 = c == 0 ? 43 : 72;
-    ImVec2 q0 = F.p(x0, top), q1 = F.p(x0 + 26, bot);
-    float pdb = mode == 1 ? ui.rms[c].disp : ui.pk[c].disp;
-    float rdb = mode == 2 ? ui.rms[c].disp : -200.f;
-    float hdb = mode == 1 ? ui.rms[c].hold : ui.pk[c].hold;
-    meterBar(dl, q0, q1, pdb, rdb, hdb, ui.pk[c].clip, lo, hi);
-    bool clip = ui.pk[c].clip;
-    dl->AddRectFilled(F.p(x0, 1), F.p(x0 + 26, 6), clip ? P.danger : skin::darken(K.panel, 0.55f), 1);
-  }
-  if (clicked) {
+  auto resetAll = [&]() {
     ui.pk[0].clip = ui.pk[1].clip = false;
     ui.pk[0].hold = ui.pk[1].hold = ui.rms[0].hold = ui.rms[1].hold = -140;
     if (lv) lv->resetRequest.store(true);
-  }
-  if (ImGui::IsItemHovered()) a.setHint("Level meter · click to clear the clip lights and held peaks");
-
-  // ---- read-out ----
-  soberPanel(dl, F, 106, 5, 249, 128, K, "READOUT");
-  auto row = [&](float y, const char* label, const std::string& v, ImU32 col) {
-    skin::text(dl, F.p(114, y - 1), K.textDim, label, fs);
-    skin::lcd(dl, F.p(114, y + 10), F.p(347, y + 27), K, "", fs);
-    ImGui::PushFont(a.fontMonoBold, F.font(10.5f));
-    ImVec2 ts = ImGui::CalcTextSize(v.c_str());
-    ImVec2 c = F.p(230.5f, y + 18.5f);
-    dl->AddText(ImVec2(std::round(c.x - ts.x * 0.5f), std::round(c.y - ts.y * 0.5f)), col, v.c_str());
-    ImGui::PopFont();
   };
-  float maxPk = lv ? lv->maxPeak.load() : 0.f, maxTp = lv ? lv->maxTruePeak.load() : 0.f;
-  row(20, "PEAK HOLD  L / R", fmtDb(ui.pk[0].hold) + "  " + fmtDb(ui.pk[1].hold), K.lcdText);
-  row(47, "RMS  L / R", fmtDb(ui.rms[0].disp) + "  " + fmtDb(ui.rms[1].disp), K.lcdText);
-  row(74, "MAX SAMPLE PEAK", fmtDb(toDb(maxPk), " dB"), maxPk > 1.f ? P.danger : K.lcdText);
-  row(101, "MAX TRUE PEAK", fmtDb(toDb(maxTp), " dBTP"), maxTp > 1.f ? P.danger : K.lcdText);
 
-  // ---- settings ----
-  soberPanel(dl, F, 106, 138, 249, 127, K, "METER");
+  // ---- Level (x 12..188, y 44..444): two bars and the ruler
   {
-    static const char* md[3] = {"PEAK", "RMS", "PK+RMS"};
-    static const char* rg[3] = {"36 DB", "60 DB", "96 DB"};
-    skin::switchSel(a, t, LmMode, F.p(114, 152), F.sz(233, 18), K, md, 3, true);
-    skin::switchSel(a, t, LmRange, F.p(114, 174), F.sz(233, 18), K, rg, 3, true);
+    k401fx::section(cv, 12, 44, kSplit - 12, kH - 12 - 44, "LEVEL", col);
+    constexpr float top = 84, bot = 428;
+    auto yOf = [&](float d) { return top + (hi - std::clamp(d, lo, hi)) / (hi - lo) * (bot - top); };
+    const float step = scale == 2 ? 12.f : 6.f;
+    ImGui::PushFont(app().fontMono, cv.font(9.5f));
+    const float fpx = cv.font(9.5f);
+    for (float d = hi; d >= lo - 0.01f; d -= step) {
+      char buf[12];
+      std::snprintf(buf, sizeof buf, d > 0.01f ? "+%.0f" : "%.0f", d);
+      const float y = yOf(d);
+      dl->AddLine(cv.p(132, y), cv.p(140, y), C.textFaint, 1.0f);
+      dl->AddText(app().fontMono, fpx, ImVec2(cv.p(144, 0).x, cv.p(0, y).y - fpx * 0.6f), std::fabs(d) < 0.01f ? C.text : C.textDim, buf);
+    }
+    ImGui::PopFont();
+    const ImVec2 m0 = cv.p(28, 70), m1 = cv.p(126, bot);
+    ImGui::SetCursorScreenPos(m0);
+    ImGui::InvisibleButton("##meter", ImVec2(m1.x - m0.x, m1.y - m0.y));
+    const bool clicked = ImGui::IsItemClicked();
+    for (int c = 0; c < 2; ++c) {
+      const float x0 = c == 0 ? 32.0f : 82.0f;
+      const ImVec2 q0 = cv.p(x0, top), q1 = cv.p(x0 + 40, bot);
+      const float pdb = mode == 1 ? ui.rms[c].disp : ui.pk[c].disp;
+      const float rdb = mode == 2 ? ui.rms[c].disp : -200.f;
+      const float hdb = mode == 1 ? ui.rms[c].hold : ui.pk[c].hold;
+      meterBar(dl, q0, q1, pdb, rdb, hdb, ui.pk[c].clip, lo, hi);
+      dl->AddRect(q0, q1, C.wellBorder, cv.d(3.0f));
+      dl->AddRectFilled(cv.p(x0, 72), cv.p(x0 + 40, 78), ui.pk[c].clip ? C.danger : C.fieldBg, cv.d(1.5f));
+      if (!ui.pk[c].clip) dl->AddRect(cv.p(x0, 72), cv.p(x0 + 40, 78), C.fieldBorder, cv.d(1.5f));
+    }
+    if (clicked) resetAll();
+    if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Level meter: click to clear the clip lights and held peaks"));
   }
-  skin::labeledWheel(a, t, LmHold, F, 120, 199, 40, K, "HOLD");
-  skin::labeledWheel(a, t, LmDecay, F, 176, 199, 40, K, "FALL");
-  skin::check(a, t, LmTruePeak, F.p(236, 212), F.sz(108, 14), K, "TRUE PEAK");
-  F.end(kW, kH);
+
+  // ---- Readout (x 196..568, y 44..262)
+  {
+    const float x = kSplit + 8, w = kW - 12 - x, ix = x + 12, iw = w - 24;
+    k401fx::section(cv, x, 44, w, 218, "READOUT", col);
+    const float maxPk = lv ? lv->maxPeak.load() : 0.f, maxTp = lv ? lv->maxTruePeak.load() : 0.f;
+    struct Row {
+      const char* label;
+      std::string value;
+      ImU32 colour;
+      bool resets;
+    };
+    const Row rows[4] = {{"Peak hold  L / R", fmtDb(ui.pk[0].hold) + "   " + fmtDb(ui.pk[1].hold) + " dB", C.textHi, false},
+                         {"RMS  L / R", fmtDb(ui.rms[0].disp) + "   " + fmtDb(ui.rms[1].disp) + " dB", C.textHi, false},
+                         {"Max sample peak", fmtDb(toDb(maxPk), " dB"), maxPk > 1.f ? C.danger : C.textHi, true},
+                         {"Max true peak", fmtDb(toDb(maxTp), " dBTP"), maxTp > 1.f ? C.danger : C.textHi, true}};
+    for (int i = 0; i < 4; ++i) {
+      const float y = 68 + 48.0f * static_cast<float>(i);
+      k401fx::tag(cv, ix, y, rows[i].label, C.textDim);
+      if (rows[i].resets) k401fx::tag(cv, ix + iw, y, "click to reset", C.textFaint, 1);
+      ImGui::PushID(i);
+      if (dusk::lg::field(cv, "##ro", ix, y + 14, iw, 24, rows[i].value.c_str(), false, rows[i].colour,
+                          rows[i].resets ? "Click to reset the held maximum" : nullptr, 11.0f) &&
+          rows[i].resets)
+        resetAll();
+      ImGui::PopID();
+    }
+  }
+
+  // ---- Meter (x 196..568, y 270..444)
+  {
+    const float x = kSplit + 8, w = kW - 12 - x, ix = x + 12, iw = w - 24;
+    k401fx::section(cv, x, 270, w, kH - 12 - 270, "METER", col);
+    static const char* const kModes[3] = {"Peak", "RMS", "Peak + RMS"};
+    static const char* const kScales[3] = {"36 dB", "60 dB", "96 dB"};
+    dusk::segSwitch(a, t, cv, LmMode, ix, 296, iw, 24, kModes, 3, 11.0f);
+    dusk::segSwitch(a, t, cv, LmRange, ix, 328, iw, 24, kScales, 3, 11.0f);
+    k401fx::knob(a, t, cv, LmHold, k401fx::cellX(ix, iw, 0, 3), 364, "Hold", col, 110, [](double v) {
+      char b[16];
+      std::snprintf(b, sizeof b, "%.2f s", v);
+      return std::string(b);
+    });
+    k401fx::knob(a, t, cv, LmDecay, k401fx::cellX(ix, iw, 1, 3), 364, "Fall", col, 110, [](double v) {
+      char b[16];
+      std::snprintf(b, sizeof b, "%.0f dB/s", v);
+      return std::string(b);
+    });
+    k401fx::cellToggle(a, t, cv, LmTruePeak, k401fx::cellX(ix, iw, 2, 3), 364, 104, "True peak", col);
+  }
+  hb2::traceCanvas(a, t, cv);
+  dusk::end(cv);
+  ImGui::PopID();
 }
 
 // ==================================================================== clock
 
-// Reference panel 200 × 150: BAR / BEAT / TICK digits over MIN / SEC / 1/100
-// digits, each in a recessed digit box; Gridline adds the display / source
-// selectors underneath.
+// Clock (approved Option A): the title band; bar : beat : tick over min : sec : 1/100 (or the sample count), each
+// in a recessed digit card with its captions over three equal columns; the play light, tempo and source line; the
+// Display and Source switches. The height follows the display (one or two digit cards). Every colour comes from
+// the theme. Grid: cards 12 px from the edges and 8 px apart.
 void editorClock(App& a, const PluginTarget& t, float width) {
-  const PluginState st = *t.state(a.doc.song());
-  static const skin::Skin K = [] {
-    skin::Skin s = skin::Skin::fl(0x31373B, 0x536566, 0x464E51, 0x8FD3D6, 0x3F484D, 0xB9BFC3);
-    s.lcdBg = skin::hex(0x262B2F);
-    return s;
-  }();
+  const PluginState* sp = t.state(a.doc.song());
+  if (!sp) return;
+  const PluginState st = *sp;
   UtilityFx* fx = liveFx(a, t);
   const TransportState* ts = fx ? fx->transport() : nullptr;
-  int disp = std::clamp(static_cast<int>(val(st, CkDisplay) + 0.5f), 0, 3);
-  bool sincePlay = val(st, CkSource) >= 0.5f;
+  const int disp = std::clamp(static_cast<int>(val(st, CkDisplay) + 0.5f), 0, 3);
+  const bool sincePlay = val(st, CkSource) >= 0.5f;
   const auto& prog = a.engine.program();
-  double tick = ts ? ts->tick.load() : a.engine.position();
-  double tempo = ts ? ts->tempo.load() : (prog ? prog->tempo : 140.0);
-  int ppq = ts ? ts->ppq.load() : (prog ? prog->ppq : 96);
-  double sr = ts ? ts->sampleRate.load() : a.engine.sampleRate();
-  bool playing = ts ? ts->playing.load() : a.engine.playing();
-  int64_t barTicks = prog ? prog->barTicks : ppq * 4, beatTicks = prog ? prog->beatTicks : ppq;
-  double seconds = sincePlay ? (ts ? static_cast<double>(ts->playedSamples.load()) / sr : 0.0) : tick / std::max(1, ppq) * 60.0 / std::max(1.0, tempo);
-  int64_t samples = sincePlay ? (ts ? ts->playedSamples.load() : 0) : static_cast<int64_t>(seconds * sr);
-  double bt = sincePlay ? seconds * tempo / 60.0 * ppq : tick;
-  int64_t it = static_cast<int64_t>(std::floor(bt + 1e-6));
-  int64_t bar = it / std::max<int64_t>(1, barTicks) + 1, beat = (it % std::max<int64_t>(1, barTicks)) / std::max<int64_t>(1, beatTicks) + 1,
-          tk = it % std::max<int64_t>(1, beatTicks);
+  const double tick = ts ? ts->tick.load() : a.engine.position();
+  const double tempo = ts ? ts->tempo.load() : (prog ? prog->tempo : 140.0);
+  const int ppq = ts ? ts->ppq.load() : (prog ? prog->ppq : 96);
+  const double sr = ts ? ts->sampleRate.load() : a.engine.sampleRate();
+  const bool playing = ts ? ts->playing.load() : a.engine.playing();
+  const int64_t barTicks = prog ? prog->barTicks : ppq * 4, beatTicks = prog ? prog->beatTicks : ppq;
+  const double seconds =
+      sincePlay ? (ts ? static_cast<double>(ts->playedSamples.load()) / sr : 0.0) : tick / std::max(1, ppq) * 60.0 / std::max(1.0, tempo);
+  const int64_t samples = sincePlay ? (ts ? ts->playedSamples.load() : 0) : static_cast<int64_t>(seconds * sr);
+  const double bt = sincePlay ? seconds * tempo / 60.0 * ppq : tick;
+  const int64_t it = static_cast<int64_t>(std::floor(bt + 1e-6));
+  const int64_t bar = it / std::max<int64_t>(1, barTicks) + 1, beat = (it % std::max<int64_t>(1, barTicks)) / std::max<int64_t>(1, beatTicks) + 1,
+                tk = it % std::max<int64_t>(1, beatTicks);
 
-  constexpr float kW = 200, kPanel = 72;
+  constexpr float kW = 580, kCard = 124;
   const int panels = disp == CdBoth ? 2 : 1;
-  const float kH = panels * kPanel + 42;
-  skin::Form F = skin::Form::fit(width, kW);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::panel(dl, F.o, F.p(kW, kH), K, 4);
-  skin::Scope scope(K);
-  const ImU32 digitCol = skin::hex(0xE3ECEC), labelCol = skin::hex(0x8D989E);
-  const float lf = F.font(8.0f);
-  ImGui::SetCursorScreenPos(F.o);
-  ImGui::InvisibleButton("##clock", F.sz(kW, panels * kPanel));
-  if (ImGui::IsItemHovered()) a.setHint("Clock · follows the transport");
-  // One digit panel: captions at form x, digit fields right-aligned at rights[], separators.
-  auto digitPanel = [&](float y, const char* const* caps, const float* capX, const std::string* vals, const float* rights, int n, const char* const* seps,
-                        float digitPx) {
-    for (int k = 0; k < n; ++k) skin::text(dl, F.p(capX[k], y + 4), labelCol, caps[k], lf);
-    ImVec2 b0 = F.p(5, y + 20), b1 = F.p(195, y + 66);
-    dl->AddRectFilled(b0, b1, K.well, 3 * F.s);
-    dl->AddRect(b0, b1, skin::darken(K.well, 0.4f), 3 * F.s, 0, 1.0f);
-    float fsz = std::min(F.u(digitPx), 120.0f);
-    ImGui::PushFont(app().fontMonoBold, fsz);
-    float cy = (b0.y + b1.y) * 0.5f;
+  const float infoY = 44 + panels * (kCard + 8);
+  const float kH = infoY + 22 + 64 + 12;
+  ImGui::PushID("gl.clock");
+  const dusk::Canvas cv = dusk::begin(width, kW, kH, pui::headerDrawn(t) ? 40.0f : -1.0f);  // B2: the band carries only the name
+  dusk::lg::traceCanvas(cv);
+  const auto& C = cv.c;
+  ImDrawList* dl = cv.dl;
+  const ImU32 col = k401fx::familyColour("gl.clock");
+  k401fx::titleBand(a, cv, "gl.clock", kW);
+  // One digit card: three captioned columns (or one), separators on the column edges.
+  auto digitCard = [&](float y, const char* const* caps, const std::string* vals, int n, const char* const* seps, float digitPt) {
+    const auto [b0, b1] = dusk::well(cv, 12, y, kW - 24, kCard);
+    ImGui::PushID(static_cast<int>(y));
+    ImGui::SetCursorScreenPos(b0);
+    ImGui::InvisibleButton("##digits", ImVec2(std::max(1.0f, b1.x - b0.x), std::max(1.0f, b1.y - b0.y)));
+    if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Clock: follows the transport"));
+    ImGui::PopID();
+    const float cy = (b0.y + b1.y) * 0.5f + cv.d(10.0f);
     for (int k = 0; k < n; ++k) {
-      ImVec2 tsz = ImGui::CalcTextSize(vals[k].c_str());
-      dl->AddText(ImVec2(std::round(F.p(rights[k], 0).x - tsz.x), std::round(cy - tsz.y * 0.5f)), digitCol, vals[k].c_str());
+      const float cx = k401fx::cellX(12, kW - 24, k, n);
+      k401fx::tag(cv, cx, y + 12, caps[k], C.textDim, 0);
+      ImGui::PushFont(app().fontMonoBold, cv.font(digitPt));
+      const ImVec2 tsz = ImGui::CalcTextSize(vals[k].c_str());
+      dl->AddText(ImVec2(std::round(cv.p(cx, 0).x - tsz.x * 0.5f), std::round(cy - tsz.y * 0.5f)), C.textHi, vals[k].c_str());
+      ImGui::PopFont();
       if (seps && k + 1 < n) {
-        ImVec2 ss = ImGui::CalcTextSize(seps[k]);
-        float sx = F.p(rights[k] + 3, 0).x;
-        dl->AddText(ImVec2(std::round(sx), std::round(cy - ss.y * 0.5f)), theme::withAlpha(digitCol, 0.55f), seps[k]);
+        const float sx = cv.p(12 + (kW - 24) * static_cast<float>(k + 1) / static_cast<float>(n), 0).x;
+        if (seps[k][0] == ':') {
+          dl->AddCircleFilled(ImVec2(sx, cy - cv.d(9.0f)), cv.d(3.2f), C.textDim, 12);
+          dl->AddCircleFilled(ImVec2(sx, cy + cv.d(9.0f)), cv.d(3.2f), C.textDim, 12);
+        } else {
+          dl->AddCircleFilled(ImVec2(sx, cy + cv.d(14.0f)), cv.d(3.2f), C.textDim, 12);
+        }
       }
     }
-    ImGui::PopFont();
   };
-  float y = 0;
+  float y = 44;
   char b[3][24];
   if (disp == CdBoth || disp == CdBars) {
     std::snprintf(b[0], 24, "%lld", static_cast<long long>(bar));
     std::snprintf(b[1], 24, "%02lld", static_cast<long long>(beat));
     std::snprintf(b[2], 24, "%03lld", static_cast<long long>(tk));
-    static const char* L[] = {"BAR", "BEAT", "TICK"};
-    static const float X[] = {14, 107, 170};
-    static const float R[] = {94, 140, 190};
-    static const char* S[] = {":", ":"};
-    std::string v[3] = {b[0], b[1], b[2]};
-    digitPanel(y, L, X, v, R, 3, S, 24);
-    y += kPanel;
+    static const char* const L[] = {"BAR", "BEAT", "TICK"};
+    static const char* const S[] = {":", ":"};
+    const std::string v[3] = {b[0], b[1], b[2]};
+    digitCard(y, L, v, 3, S, 44);
+    y += kCard + 8;
   }
   if (disp == CdBoth || disp == CdTime) {
-    int64_t cs = static_cast<int64_t>(seconds * 100.0);
+    const int64_t cs = static_cast<int64_t>(seconds * 100.0);
     std::snprintf(b[0], 24, "%lld", static_cast<long long>(cs / 6000));
     std::snprintf(b[1], 24, "%02lld", static_cast<long long>((cs / 100) % 60));
     std::snprintf(b[2], 24, "%02lld", static_cast<long long>(cs % 100));
-    static const char* L[] = {"MIN", "SEC", "1/100"};
-    static const float X[] = {13, 107, 165};
-    static const float R[] = {94, 140, 190};
-    static const char* S[] = {":", "."};
-    std::string v[3] = {b[0], b[1], b[2]};
-    digitPanel(y, L, X, v, R, 3, S, 24);
-    y += kPanel;
+    static const char* const L[] = {"MIN", "SEC", "1/100"};
+    static const char* const S[] = {":", "."};
+    const std::string v[3] = {b[0], b[1], b[2]};
+    digitCard(y, L, v, 3, S, 44);
+    y += kCard + 8;
   }
   if (disp == CdSamples) {
     std::snprintf(b[0], 24, "%lld", static_cast<long long>(samples));
     char cap[48];
-    std::snprintf(cap, sizeof cap, "SAMPLES @ %.0f HZ", sr);
-    static const float X[] = {14};
-    static const float R[] = {190};
+    std::snprintf(cap, sizeof cap, "SAMPLES AT %.0f HZ", sr);
     const char* L[] = {cap};
-    std::string v[1] = {b[0]};
-    digitPanel(y, L, X, v, R, 1, nullptr, 18);
-    y += kPanel;
+    const std::string v[1] = {b[0]};
+    digitCard(y, L, v, 1, nullptr, 40);
   }
-  // Play LED + tempo, then the selectors.
-  skin::ledDot(dl, F.p(190, 5.5f), 2.5f * F.s, playing, K, skin::hex(0x8FE07A));
+  // the play light, tempo and source
   {
+    const ImVec2 lc = cv.p(20, infoY + 9);
+    dl->AddCircleFilled(lc, cv.d(4.0f), playing ? C.led : C.fieldBg, 12);
+    dl->AddCircle(lc, cv.d(4.0f), C.fieldBorder, 12);
     char info[96];
-    std::snprintf(info, sizeof info, "%.2f BPM · %s", tempo, sincePlay ? "SINCE PLAY" : "SONG POSITION");
-    skin::text(dl, F.p(8, y + 1), labelCol, info, F.font(6.5f));
+    std::snprintf(info, sizeof info, "%.2f BPM  \xC2\xB7  %s  \xC2\xB7  %s", tempo, sincePlay ? "SINCE PLAY" : "SONG POSITION", playing ? "PLAYING" : "STOPPED");
+    k401fx::tag(cv, 30, infoY + 2, info, C.textDim);
   }
+  // Display and Source (one card, two groups on one row)
   {
-    static const char* dn[4] = {"BOTH", "BARS", "TIME", "SMPL"};
-    static const char* sn[2] = {"SONG", "PLAY"};
-    skin::switchSel(a, t, CkDisplay, F.p(5, y + 13), F.sz(118, 22), K, dn, 4, true);
-    skin::switchSel(a, t, CkSource, F.p(128, y + 13), F.sz(67, 22), K, sn, 2, true);
+    const float cy = infoY + 22;
+    k401fx::section(cv, 12, cy, kW - 24, 64, "DISPLAY", col);
+    k401fx::heading(cv, 378, cy + 9, 120, "SOURCE");
+    static const char* const dn[4] = {"Bars + time", "Bars", "Time", "Samples"};
+    static const char* const sn[2] = {"Song position", "Since play"};
+    dusk::segSwitch(a, t, cv, CkDisplay, 22, cy + 28, 346, 24, dn, 4, 11.0f);
+    dusk::segSwitch(a, t, cv, CkSource, 378, cy + 28, kW - 22 - 378, 24, sn, 2, 11.0f);
   }
-  F.end(kW, kH);
-}
-
-// ==================================================================== notes
-
-namespace {
-struct NotesUi {
-  bool preview = false;
-  std::string buf;
-  int bufPage = -1;
-  std::string bufData;
-  uint64_t session = 0;
-  bool active = false;  // text box focused last frame
-  bool init = false;
-};
-std::map<uint64_t, NotesUi> notesUis;
-
-int resizeCb(ImGuiInputTextCallbackData* d) {
-  if (d->EventFlag == ImGuiInputTextFlags_CallbackResize) {
-    auto* s = static_cast<std::string*>(d->UserData);
-    s->resize(static_cast<size_t>(d->BufTextLen));
-    d->Buf = s->data();
-  }
-  return 0;
-}
-
-// Renders a page with light formatting: "# " headings, "- " bullets, "[ ]"/"[x]" tasks, "---" rules.
-// Returns the index of a task line that was clicked (to toggle), or -1.
-int renderPage(App& a, const std::string& text, float width) {
-  const auto& P = pal();
-  int clicked = -1, lineNo = 0;
-  size_t pos = 0;
-  ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
-  while (pos <= text.size()) {
-    size_t nl = text.find('\n', pos);
-    std::string line = text.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
-    if (line.rfind("## ", 0) == 0) {
-      ImGui::PushFont(a.fontBold, 14.0f);
-      ImGui::TextWrapped("%s", line.c_str() + 3);
-      ImGui::PopFont();
-    } else if (line.rfind("# ", 0) == 0) {
-      ImGui::PushFont(a.fontBold, 18.0f);
-      ImGui::TextWrapped("%s", line.c_str() + 2);
-      ImGui::PopFont();
-    } else if (line.rfind("[ ] ", 0) == 0 || line.rfind("[x] ", 0) == 0 || line.rfind("[X] ", 0) == 0) {
-      bool done = line[1] != ' ';
-      ImGui::PushID(lineNo);
-      ImVec2 q = ImGui::GetCursorScreenPos();
-      if (ImGui::InvisibleButton("task", ImVec2(14, 14))) clicked = lineNo;
-      ImDrawList* dl = ImGui::GetWindowDrawList();
-      dl->AddRect(q, ImVec2(q.x + 14, q.y + 14), done ? P.accent : P.textDim, 3, 0, 1.5f);
-      if (done) dl->AddRectFilled(ImVec2(q.x + 3, q.y + 3), ImVec2(q.x + 11, q.y + 11), P.accent, 2);
-      ImGui::SameLine(0, 8);
-      ImGui::TextColored(theme::vec(done ? P.textFaint : P.text), "%s", line.c_str() + 4);
-      ImGui::PopID();
-    } else if (line.rfind("- ", 0) == 0 || line.rfind("* ", 0) == 0) {
-      ImGui::Bullet();
-      ImGui::TextWrapped("%s", line.c_str() + 2);
-    } else if (line == "---") {
-      ImGui::Separator();
-    } else if (line.empty()) {
-      ImGui::Dummy(ImVec2(0, 6));
-    } else {
-      ImGui::TextWrapped("%s", line.c_str());
-    }
-    ++lineNo;
-    if (nl == std::string::npos) break;
-    pos = nl + 1;
-  }
-  ImGui::PopTextWrapPos();
-  return clicked;
-}
-}  // namespace
-
-
-// Reference panel 297 × 211: a light paper page filling the panel, the page
-// number bar along the bottom and the edit switch at its right end.
-void editorNotes(App& a, const PluginTarget& t, float width) {
-  const PluginState st = *t.state(a.doc.song());
-  static const skin::Skin K = [] {
-    skin::Skin s = skin::Skin::fl(0xCCD1D5, 0xBFC5CA, 0xA9B0B5, 0x4C7FB8, 0xB4BBC0, 0x2D2C28);
-    s.panelHi = skin::hex(0xCCD1D5);
-    s.panelLo = skin::hex(0xB8BEC3);
-    s.lcdBg = skin::hex(0x2D2C28);
-    s.lcdText = skin::hex(0xCCD1D5);
-    s.select = skin::hex(0x4C7FB8);
-    return s;
-  }();
-  constexpr float kW = 297, kH = 211;
-  skin::Form F = skin::Form::fit(width, kW);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::panel(dl, F.o, F.p(kW, kH), K, 4);
-  skin::Scope scope(K);
-  NotesUi& ui = notesUis[t.key()];
-  std::vector<std::string> pages = decodeNotes(st.data);
-  int page = std::clamp(static_cast<int>(val(st, NtPage, 1) + 0.5f), 1, kNotePages) - 1;
-  if (!ui.init) {
-    ui.init = true;
-    ui.preview = !pages[static_cast<size_t>(page)].empty();  // open on reading, like a notebook
-  }
-  auto setPage = [&](int pg) { a.doc.setParam(t.pid(NtPage), std::clamp(pg, 0, kNotePages - 1) + 1, false); };
-  if (ui.bufPage != page || (ui.bufData != st.data && !ui.active)) {
-    ui.buf = pages[static_cast<size_t>(page)];
-    ui.bufPage = page;
-    ui.bufData = st.data;
-  }
-
-  // ---- page ----
-  const ImU32 paper = skin::hex(0xCCD1D5), ink = skin::hex(0x2D2C28);
-  ImVec2 t0 = F.p(0, 0), t1 = F.p(kW, 191);
-  ImGui::SetCursorScreenPos(t0);
-  ImVec2 tsz(t1.x - t0.x, t1.y - t0.y);
-  if (ui.preview) {
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::vec(paper));
-    ImGui::BeginChild("##preview", tsz, ImGuiChildFlags_AlwaysUseWindowPadding);
-    if (ui.buf.empty()) ImGui::TextColored(theme::vec(K.textDim), "%s", i18n::tr("This page is empty."));
-    int toggled = renderPage(a, ui.buf, tsz.x - 20);
-    ImGui::EndChild();
-    ImGui::PopStyleColor();
-    if (toggled >= 0) {
-      size_t pos = 0;
-      for (int l = 0; l < toggled; ++l) pos = ui.buf.find('\n', pos) + 1;
-      if (pos + 1 < ui.buf.size()) ui.buf[pos + 1] = ui.buf[pos + 1] == ' ' ? 'x' : ' ';
-      pages[static_cast<size_t>(page)] = ui.buf;
-      PluginState ns = st;
-      ns.data = encodeNotes(pages);
-      ui.bufData = ns.data;
-      setPluginState(a, t, ns, "tick note task");
-    }
-  } else {
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, theme::vec(paper));
-    ImGui::PushStyleColor(ImGuiCol_Text, theme::vec(ink));
-    ImGui::PushFont(a.fontMono, 13.0f);
-    bool changed = ImGui::InputTextMultiline("##page", ui.buf.data(), ui.buf.capacity() + 1, tsz, ImGuiInputTextFlags_CallbackResize, resizeCb, &ui.buf);
-    ImGui::PopFont();
-    ImGui::PopStyleColor(2);
-    ui.active = ImGui::IsItemActive();
-    if (ImGui::IsItemActivated()) ui.session = 0x4E4F544500000000ull ^ (t.key() << 8) ^ static_cast<uint64_t>(ImGui::GetFrameCount());
-    if (changed) {
-      pages[static_cast<size_t>(page)] = ui.buf;
-      PluginState ns = st;
-      ns.data = encodeNotes(pages);
-      ui.bufData = ns.data;
-      setPluginState(a, t, ns, "edit notes", ui.session);
-    }
-    if (ImGui::IsItemDeactivated()) a.doc.endGesture();
-    if (ImGui::IsItemHovered()) a.setHint("Notes are saved with the project · Preview renders # headings, - bullets, [ ] tasks");
-  }
-
-  // ---- page number bar ----
-  const float fs = F.font(7.5f);
-  dl->AddRectFilled(F.p(0, 192), F.p(kW, kH), skin::hex(0xB8BEC3));
-  dl->AddLine(F.p(0, 192), F.p(kW, 192), skin::hex(0x9AA1A6), 1.0f);
-  if (skin::button("##prev", F.p(2, 194), F.sz(14, 15), K, GL_ICON_LABEL("chevron-left", "<"), false, fs)) setPage(page - 1);
-  if (ImGui::IsItemHovered()) a.setHint("Previous page");
-  {
-    char buf[16];
-    std::snprintf(buf, sizeof buf, "PAGE %d", page + 1);
-    skin::lcd(dl, F.p(18, 194), F.p(62, 209), K, buf, fs);
-  }
-  if (skin::button("##next", F.p(64, 194), F.sz(14, 15), K, GL_ICON_LABEL("chevron-right", ">"), false, fs)) setPage(page + 1);
-  if (ImGui::IsItemHovered()) a.setHint("Next page");
-  {
-    ImVec2 q = F.p(82, 195), q1 = F.p(272, 208);
-    ImGui::SetCursorScreenPos(q);
-    ImGui::InvisibleButton("##strip", ImVec2(q1.x - q.x, q1.y - q.y));
-    float cw = (q1.x - q.x) / kNotePages;
-    for (int k = 0; k < kNotePages; ++k) {
-      ImVec2 c0(q.x + k * cw, q.y + 1), c1(q.x + (k + 1) * cw - 1, q1.y - 1);
-      ImU32 col = k == page ? K.select : !pages[static_cast<size_t>(k)].empty() ? ink : skin::hex(0xA3AAAF);
-      dl->AddRectFilled(c0, c1, col, 1);
-    }
-    if (ImGui::IsItemHovered()) {
-      int k = std::clamp(static_cast<int>((ImGui::GetIO().MousePos.x - q.x) / cw), 0, kNotePages - 1);
-      int used = 0;
-      for (const auto& pg : pages) used += !pg.empty();
-      char buf[96];
-      std::snprintf(buf, sizeof buf, "Page %d%s · click to open · %d of %d pages used", k + 1, pages[static_cast<size_t>(k)].empty() ? " (empty)" : "", used,
-                    kNotePages);
-      a.setHint(buf);
-      if (ImGui::IsItemClicked()) setPage(k);
-    }
-  }
-  if (skin::button("##mode", F.p(275, 193), F.sz(21, 17), K, ui.preview ? "EDIT" : "VIEW", false, fs)) ui.preview = !ui.preview;
-  if (ImGui::IsItemHovered()) a.setHint(ui.preview ? "Edit this page" : "Show the page formatted (# heading, - bullet, [ ] task, ---)");
-  F.end(kW, kH);
+  hb2::traceCanvas(a, t, cv);
+  dusk::end(cv);
+  ImGui::PopID();
 }
 
 // ======================================================= scope: reference engine
@@ -1303,15 +1160,50 @@ float taperAt(double x) {
   return static_cast<float>(s * s);
 }
 
-void refWave(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const StereoRing* ring, double sr, const PluginState& st, ScopeRefUi& ui, bool frozen) {
-  const auto& P = pal();
-  panelBg(dl, p0, p1);
+// ---- c080 "Tabs and inspector": the displays (the reference engine's own analysis, larger type) ----
+
+namespace lg = dusk::lg;
+using dusk::Canvas;
+
+struct ViewTints {
+  ImU32 wave, spec, meter, input, family;
+};
+ViewTints viewTints() {
+  ViewTints k;
+  k.wave = theme::litRole(theme::role::kPaint);
+  k.spec = theme::litRole(theme::role::kSlip);
+  k.meter = theme::litRole(theme::role::kPlay);
+  k.input = theme::litRole(theme::role::kDraw);
+  k.family = packs::synths::duskx::familyColour("gl.scope");
+  return k;
+}
+ImU32 viewTint(int v) {
+  const ViewTints k = viewTints();
+  return v == SvOsc || v == SvVector ? k.wave : v == SvSpectrum || v == SvSonogram ? k.spec : v == SvMeters ? k.meter : k.family;
+}
+
+// Each drawing of a view keeps its own analysis state (the Grid's four panes apart from the big view).
+std::map<uint64_t, ScopeRefUi> viewUis;
+std::map<uint64_t, Sonogram> viewSonos;
+
+void wellBg(ImDrawList* dl, ImVec2 p0, ImVec2 p1) {
+  const auto c = dusk::colors();
+  dl->AddRectFilled(p0, p1, c.wellBg, 4);
+  dl->AddRect(p0, p1, c.wellBorder, 4, 0, 1.0f);
+}
+float labelW(ImFont* f, float pt, const char* s) {
+  ImGui::PushFont(f, pt);
+  const float w = ImGui::CalcTextSize(s).x;
+  ImGui::PopFont();
+  return w;
+}
+
+void vWave(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 p1, const StereoRing* ring, double sr, const PluginState& st, ScopeRefUi& ui, bool frozen, float sc) {
+  const auto c = dusk::colors();
+  wellBg(dl, p0, p1);
+  const ImU32 col = viewTint(SvOsc), colR = theme::litRole(theme::role::kGraph);
   const size_t n = static_cast<size_t>(std::clamp(val(st, ScWindow, 0.02f) * sr, 16.0, static_cast<double>(StereoRing::kSize / 2)));
-  if (ui.wl.size() != n) {
-    ui.wl.assign(n, 0.f);
-    ui.wr.assign(n, 0.f);
-    ui.waveAt = 0;
-  }
+  if (ui.wl.size() != n) ui.wl.assign(n, 0.f), ui.wr.assign(n, 0.f), ui.waveAt = 0;
   if (!frozen && due(ring, ui.waveAt, val(st, ScWaveRefresh, 10), sr)) ring->readLatest(ui.wl.data(), ui.wr.data(), n);
   const float g = static_cast<float>(dsp::dbToGain(val(st, ScGain)));
   const bool split = val(st, ScSplit) >= 0.5f, taper = val(st, ScTaper, 1) >= 0.5f, smooth = val(st, ScSmoothZoom, 1) >= 0.5f;
@@ -1319,62 +1211,75 @@ void refWave(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const StereoRing* ring, doubl
   const float gap = split ? h * std::clamp(val(st, ScSplitGap), 0.f, 100.f) / 100.f * 0.5f : 0.f;
   const float laneH = split ? (h - gap) * 0.5f : h;
   dl->PushClipRect(p0, p1, true);
-  for (int c = 0; c < 2; ++c) {
-    float top = split && c == 1 ? p1.y - laneH : p0.y;
-    float cy = top + laneH * 0.5f, amp = laneH * 0.45f;
-    if (c == 0 || split) dl->AddLine(ImVec2(p0.x, cy), ImVec2(p1.x, cy), P.gridBeat);
-    const float* x = c == 0 ? ui.wl.data() : ui.wr.data();
-    ImU32 col = c == 0 ? P.paper : theme::withAlpha(P.paper, split ? 0.85f : 0.5f);
-    const int cols = std::max(1, static_cast<int>(w));
+  for (int q = 1; q < 8; ++q) dl->AddLine(ImVec2(p0.x + w * q / 8, p0.y), ImVec2(p0.x + w * q / 8, p1.y), c.gridSub);
+  for (int ch = 0; ch < 2; ++ch) {
+    const float top = split && ch == 1 ? p1.y - laneH : p0.y;
+    const float cy = top + laneH * 0.5f, amp = laneH * 0.44f;
+    if (ch == 0 || split) {
+      dl->AddLine(ImVec2(p0.x, cy), ImVec2(p1.x, cy), c.gridLine);
+      dl->AddLine(ImVec2(p0.x, cy - amp), ImVec2(p1.x, cy - amp), c.gridSub);
+      dl->AddLine(ImVec2(p0.x, cy + amp), ImVec2(p1.x, cy + amp), c.gridSub);
+    }
+    const float* x = ch == 0 ? ui.wl.data() : ui.wr.data();
+    const ImU32 cc = ch == 0 ? col : (split ? colR : theme::withAlpha(colR, 0.75f));
     auto sampleY = [&](double v, double pos) { return cy - std::clamp(static_cast<float>(v) * g * (taper ? taperAt(pos) : 1.f), -1.1f, 1.1f) * amp; };
+    const int cols = std::max(1, static_cast<int>(w));
     if (static_cast<int>(n) >= cols) {
       for (int px = 0; px < cols; ++px) {
-        size_t a0 = static_cast<size_t>(static_cast<double>(px) / cols * n), a1 = std::max(a0 + 1, static_cast<size_t>(static_cast<double>(px + 1) / cols * n));
+        const size_t a0 = static_cast<size_t>(static_cast<double>(px) / cols * n);
+        const size_t a1 = std::max(a0 + 1, static_cast<size_t>(static_cast<double>(px + 1) / cols * n));
         float mn = 1e9f, mx = -1e9f;
         for (size_t i = a0; i < a1 && i < n; ++i) mn = std::min(mn, x[i]), mx = std::max(mx, x[i]);
-        double pos = (px + 0.5) / cols;
-        float ya = sampleY(mx, pos), yb = sampleY(mn, pos);
-        dl->AddLine(ImVec2(p0.x + px + 0.5f, ya), ImVec2(p0.x + px + 0.5f, std::max(yb, ya + 1.0f)), col);
+        const double pos = (px + 0.5) / cols;
+        const float ya = sampleY(mx, pos), yb = sampleY(mn, pos);
+        dl->AddLine(ImVec2(p0.x + px + 0.5f, ya), ImVec2(p0.x + px + 0.5f, std::max(yb, ya + 1.0f)), theme::withAlpha(cc, 0.85f));
       }
     } else {
-      // Zoomed in: 2x cubic interpolation (smooth zoom) or held samples.
-      std::vector<ImVec2> pts;
-      pts.reserve(n * 2 + 2);
+      static std::vector<ImVec2> pts;  // UI thread only; reused frame to frame
+      pts.clear();
       auto xs = [&](double i) { return p0.x + static_cast<float>(i / static_cast<double>(n - 1)) * w; };
       for (size_t i = 0; i < n; ++i) {
-        double pos = static_cast<double>(i) / static_cast<double>(n - 1);
+        const double pos = static_cast<double>(i) / static_cast<double>(n - 1);
         pts.push_back(ImVec2(xs(static_cast<double>(i)), sampleY(x[i], pos)));
         if (i + 1 >= n) break;
         if (smooth) {
-          float y0 = x[i > 0 ? i - 1 : 0], y1 = x[i], y2 = x[i + 1], y3 = x[std::min(i + 2, n - 1)];
-          float mid = 0.5625f * (y1 + y2) - 0.0625f * (y0 + y3);
+          const float y0 = x[i > 0 ? i - 1 : 0], y1 = x[i], y2 = x[i + 1], y3 = x[std::min(i + 2, n - 1)];
+          const float mid = 0.5625f * (y1 + y2) - 0.0625f * (y0 + y3);
           pts.push_back(ImVec2(xs(i + 0.5), sampleY(mid, (i + 0.5) / static_cast<double>(n - 1))));
         } else {
           pts.push_back(ImVec2(xs(static_cast<double>(i + 1)), sampleY(x[i], pos)));
         }
       }
-      dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), col, 0, 1.3f);
+      dusk::glowPoly(dl, pts.data(), static_cast<int>(pts.size()), cc, 1.4f, c.dark);
     }
   }
   dl->PopClipRect();
+  char buf[32];
+  std::snprintf(buf, sizeof buf, "%.0f ms", val(st, ScWindow, 0.04f) * 1000);
+  textAt(dl, a.fontMono, 11 * sc, ImVec2(p1.x - labelW(a.fontMono, 11 * sc, buf) - 8 * sc, p0.y + 6 * sc), c.textFaint, buf);
+  textAt(dl, a.fontMono, 11 * sc, ImVec2(p0.x + 8 * sc, p0.y + 6 * sc), col, "L");
+  textAt(dl, a.fontMono, 11 * sc, ImVec2(p0.x + 20 * sc, p0.y + 6 * sc), colR, "R");
 }
 
-void refSpectrum(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 p1, const StereoRing* ring, double sr, const PluginState& st, ScopeRefUi& ui,
-                 bool frozen) {
-  const auto& P = pal();
-  panelBg(dl, p0, p1);
-  const float w = p1.x - p0.x, h = p1.y - p0.y;
+void vSpectrum(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 p1, const StereoRing* ring, double sr, const PluginState& st, ScopeRefUi& ui, bool frozen,
+               float sc) {
+  const auto c = dusk::colors();
+  wellBg(dl, p0, p1);
+  const ImU32 col = viewTint(SvSpectrum);
+  // the dB scale sits in its own gutter on the left, never on the curve
+  ImGui::PushFont(a.fontMono, 11 * sc);
+  const float gut = std::round(ImGui::CalcTextSize("-72").x + 12 * sc);
+  const ImVec2 q0(p0.x + gut, p0.y);
+  const float w = p1.x - q0.x, h = p1.y - p0.y;
   const double curve = val(st, ScFreqCurve), range = val(st, ScRange, 96), nyq = sr * 0.5;
   int idx = std::clamp(static_cast<int>(val(st, ScSpecBands, 5) + 0.5f), 0, 8);
-  if (curve < 1e-3)  // linear axis: no more bands than 1.5 x the display width
+  if (curve < 1e-3)
     while (idx > 0 && scopeBands(idx) > 1.5 * w) --idx;
   const int fft = scopeFftSize(idx);
   ui.spec.init(fft);
   const int ncol = std::max(16, static_cast<int>(w / 2));
-  if (!frozen && due(ring, ui.specAt, val(st, ScSpecRefresh, 15), sr)) {
-    ui.sl.resize(static_cast<size_t>(fft));
-    ui.sr.resize(static_cast<size_t>(fft));
-    ui.mono.resize(static_cast<size_t>(fft));
+  if (!frozen && ring && (due(ring, ui.specAt, val(st, ScSpecRefresh, 15), sr) || static_cast<int>(ui.cols.size()) != ncol)) {
+    ui.sl.resize(static_cast<size_t>(fft)), ui.sr.resize(static_cast<size_t>(fft)), ui.mono.resize(static_cast<size_t>(fft));
     ring->readLatest(ui.sl.data(), ui.sr.data(), static_cast<size_t>(fft));
     for (size_t i = 0; i < ui.mono.size(); ++i) ui.mono[i] = 0.5f * (ui.sl[i] + ui.sr[i]);
     ui.spec.analyse(ui.mono.data(), sr, val(st, ScSharpen, 1) >= 0.5f);
@@ -1383,332 +1288,451 @@ void refSpectrum(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 p1, const StereoRing*
   auto xOf = [&](double hz) {
     double lo = 0, hi = 1;
     for (int i = 0; i < 32; ++i) {
-      double m = (lo + hi) * 0.5;
+      const double m = (lo + hi) * 0.5;
       (candyAxisHz(m, curve, nyq) < hz ? lo : hi) = m;
     }
-    return p0.x + static_cast<float>((lo + hi) * 0.5) * w;
+    return q0.x + static_cast<float>((lo + hi) * 0.5) * w;
   };
-  auto yOf = [&](double db) { return p0.y + static_cast<float>(-db / range) * h; };
+  const float gh = h - 18 * sc;
+  auto yOf = [&](double db) { return p0.y + static_cast<float>(-db / range) * gh; };
   float lastLabel = -1e9f;
   for (double f : {50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0}) {
     if (f >= nyq) continue;
-    float x = xOf(f);
-    bool major = f == 100.0 || f == 1000.0 || f == 10000.0;
-    dl->AddLine(ImVec2(x, p0.y), ImVec2(x, p1.y), major ? P.gridBar : P.gridStep);
-    if ((!major && curve < 0.5) || x - lastLabel < 30) continue;
-    lastLabel = x;
+    const float x = xOf(f);
+    const bool major = f == 100.0 || f == 1000.0 || f == 10000.0;
+    dl->AddLine(ImVec2(x, p0.y), ImVec2(x, p0.y + gh), major ? c.gridLine : c.gridSub);
+    if (x - lastLabel < 34 * sc) continue;
     char buf[12];
     std::snprintf(buf, sizeof buf, f >= 1000 ? "%gk" : "%g", f >= 1000 ? f / 1000 : f);
-    textAt(dl, a.fontMono, 10.0f, ImVec2(x + 3, p1.y - 14), P.textFaint, buf);
+    const float tw = ImGui::CalcTextSize(buf).x;
+    if (x - tw * 0.5f < q0.x + 4 * sc || x + tw * 0.5f > p1.x - 4 * sc) continue;  // never cut at the edges
+    lastLabel = x;
+    dl->AddText(ImVec2(std::round(x - tw * 0.5f), p1.y - 15 * sc), c.textFaint, buf);
   }
-  for (double d = -12; d > -range; d -= 12) {
-    float y = yOf(d);
-    dl->AddLine(ImVec2(p0.x, y), ImVec2(p1.x, y), P.gridStep);
+  dl->AddLine(ImVec2(q0.x, p0.y), ImVec2(q0.x, p0.y + gh), c.gridSub);
+  for (double d = -24; d > -range; d -= 24) {
+    const float y = yOf(d);
+    dl->AddLine(ImVec2(q0.x, y), ImVec2(p1.x, y), c.gridSub);
     char buf[12];
     std::snprintf(buf, sizeof buf, "%.0f", d);
-    if (y < p1.y - 28) textAt(dl, a.fontMono, 10.0f, ImVec2(p0.x + 4, y + 1), P.textFaint, buf);
+    const ImVec2 ts = ImGui::CalcTextSize(buf);
+    if (y + ts.y * 0.5f < p0.y + gh) dl->AddText(ImVec2(q0.x - 6 * sc - ts.x, std::round(y - ts.y * 0.5f)), c.textFaint, buf);
   }
+  ImGui::PopFont();
   if (static_cast<int>(ui.cols.size()) == ncol) {
-    std::vector<ImVec2> line;
-    line.reserve(ui.cols.size());
-    for (int k = 0; k < ncol; ++k) {
-      float v = ui.cols[static_cast<size_t>(k)];
+    static std::vector<ImVec2> line;  // UI thread only; reused frame to frame
+    line.clear();
+    for (int kx = 0; kx < ncol; ++kx) {
+      const float v = ui.cols[static_cast<size_t>(kx)];
       if (v <= -199.f) continue;
-      line.push_back(ImVec2(p0.x + w * (k + 0.5f) / ncol, std::clamp(yOf(v), p0.y, p1.y)));
+      line.push_back(ImVec2(q0.x + w * (kx + 0.5f) / ncol, std::clamp(yOf(v), p0.y, p0.y + gh)));
     }
-    for (size_t k = 0; k + 1 < line.size(); ++k) {
-      ImVec2 q[4] = {line[k], line[k + 1], ImVec2(line[k + 1].x, p1.y), ImVec2(line[k].x, p1.y)};
-      dl->AddConvexPolyFilled(q, 4, theme::withAlpha(P.text, 0.12f));
-    }
-    if (line.size() > 1) dl->AddPolyline(line.data(), static_cast<int>(line.size()), P.paper, 0, 1.4f);
+    dl->PushClipRect(q0, p1, true);
+    dusk::fillUnder(dl, line.data(), static_cast<int>(line.size()), p0.y + gh, col, c.dark ? 0.42f : 0.32f, 0.04f, p0.y);
+    dusk::glowPoly(dl, line.data(), static_cast<int>(line.size()), col, 1.4f, c.dark);
+    dl->PopClipRect();
   }
-  if (ImGui::IsMouseHoveringRect(p0, p1)) {
-    ImGuiIO& io = ImGui::GetIO();
-    double hz = candyAxisHz((io.MousePos.x - p0.x) / w, curve, nyq);
+  if (ImGui::IsMouseHoveringRect(q0, p1)) {
+    const ImGuiIO& io = ImGui::GetIO();
+    const double hz = candyAxisHz((io.MousePos.x - q0.x) / w, curve, nyq);
     char buf[96];
-    std::snprintf(buf, sizeof buf, "%.0f Hz · %.1f dB · FFT %d (%d bands)", hz, -(io.MousePos.y - p0.y) / h * range, fft, fft / 2);
+    std::snprintf(buf, sizeof buf, "%.0f Hz · %.1f dB · FFT %d (%d bands)", hz, -(io.MousePos.y - p0.y) / gh * range, fft, fft / 2);
     a.setHint(buf);
   }
 }
 
-void refMeter(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 p1, const StereoRing* ring, double sr, const PluginState& st, ScopeRefUi& ui,
-              bool frozen) {
-  const auto& P = pal();
-  panelBg(dl, p0, p1);
-  CandyMeter::Config c;
-  c.type = std::clamp(static_cast<int>(val(st, ScMeterType) + 0.5f), 0, SmtCount - 1);
-  c.sr = sr;
-  c.curve = val(st, ScMeterCurve, 0.5f);
-  c.holdMs = val(st, ScHold, 2.5f) * 1000.0;
-  c.holdInfinite = val(st, ScHoldInf) >= 0.5f;
-  c.fallMs = val(st, ScFallTime, 750);
-  ui.meter.configure(c);
+void vMeter(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 p1, const StereoRing* ring, double sr, const PluginState& st, ScopeRefUi& ui, bool frozen, float sc) {
+  const auto c = dusk::colors();
+  wellBg(dl, p0, p1);
+  CandyMeter::Config cf;
+  cf.type = std::clamp(static_cast<int>(val(st, ScMeterType) + 0.5f), 0, SmtCount - 1);
+  cf.sr = sr;
+  cf.curve = val(st, ScMeterCurve, 0.5f);
+  cf.holdMs = val(st, ScHold, 2.5f) * 1000.0;
+  cf.holdInfinite = val(st, ScHoldInf) >= 0.5f;
+  cf.fallMs = val(st, ScFallTime, 750);
+  ui.meter.configure(cf);
   if (!frozen && ring) {
-    uint64_t wpos = ring->written();
+    const uint64_t wpos = ring->written();
     if (ui.meterAt == 0 || wpos < ui.meterAt || wpos - ui.meterAt > StereoRing::kSize / 2) ui.meterAt = wpos - std::min<uint64_t>(wpos, 960);
     const float g = static_cast<float>(dsp::dbToGain(val(st, ScGain)));
     while (ui.meterAt < wpos) {
-      size_t n = static_cast<size_t>(std::min<uint64_t>(wpos - ui.meterAt, 4096));
-      ui.ml.resize(n);
-      ui.mr.resize(n);
+      const size_t n = static_cast<size_t>(std::min<uint64_t>(wpos - ui.meterAt, 4096));
+      ui.ml.resize(n), ui.mr.resize(n);
       if (!ring->readAt(ui.meterAt + n, ui.ml.data(), ui.mr.data(), n)) break;
       for (size_t i = 0; i < n; ++i) ui.ml[i] *= g, ui.mr[i] *= g;
       ui.meter.feed(ui.ml.data(), ui.mr.data(), n);
       ui.meterAt += n;
     }
   }
-  const float w = p1.x - p0.x, h = p1.y - p0.y;
-  const float bt = p0.y + 14, bb = p1.y - 14;
-  const float bw = std::min(46.f, w * 0.12f), bx = p0.x + 64;
-  auto yAmp = [&](double amp) { return bb - static_cast<float>(candyMeterPos(amp, c.curve)) * (bb - bt); };
+  const float w = p1.x - p0.x;
+  static const char* names[SmtCount] = {"Peak", "PPM", "RMS", "VU", "Leq (A)", "Loudness"};
+  const bool readouts = w > 230 * sc;
+  const float bt = p0.y + 14 * sc, bb = p1.y - 14 * sc;
+  const float scaleW = 30 * sc;
+  const float barsW = std::min(120 * sc, w * 0.36f);
+  const float bx = p0.x + 10 * sc + scaleW;
+  const float bw = (barsW - 8 * sc) * 0.5f;
+  auto yAmp = [&](double amp) { return bb - static_cast<float>(candyMeterPos(amp, cf.curve)) * (bb - bt); };
+  ImGui::PushFont(a.fontMono, 11 * sc);
   for (double db : {6.0, 0.0, -6.0, -12.0, -24.0, -48.0}) {
-    float y = yAmp(std::pow(10.0, db / 20.0));
+    const float y = yAmp(std::pow(10.0, db / 20.0));
     char buf[12];
     std::snprintf(buf, sizeof buf, db > 0 ? "+%.0f" : "%.0f", db);
-    textAt(dl, a.fontMono, 10.0f, ImVec2(p0.x + 30, y - 6), db == 0 ? P.text : P.textFaint, buf);
-    dl->AddLine(ImVec2(bx - 4, y), ImVec2(bx + 2 * bw + 10, y), theme::withAlpha(P.gridStep, 0.8f));
+    const float tw = ImGui::CalcTextSize(buf).x;
+    dl->AddText(ImVec2(bx - 6 * sc - tw, y - 7 * sc), db == 0 ? c.text : c.textFaint, buf);
+    dl->AddLine(ImVec2(bx, y), ImVec2(bx + barsW, y), c.gridSub);
   }
+  ImGui::PopFont();
   const float y6 = yAmp(0.5011872), y0 = yAmp(1.0);
   for (int ch = 0; ch < 2; ++ch) {
-    float x0 = bx + ch * (bw + 6), x1 = x0 + bw;
-    dl->AddRectFilled(ImVec2(x0, bt), ImVec2(x1, bb), P.surface800, 3);
-    float y = bb - static_cast<float>(ui.meter.pos(ch)) * (bb - bt);
+    const float x0 = bx + ch * (bw + 8 * sc), x1 = x0 + bw;
+    dl->AddRectFilled(ImVec2(x0, bt), ImVec2(x1, bb), c.fieldBg, 3);
+    const float y = bb - static_cast<float>(ui.meter.pos(ch)) * (bb - bt);
     if (y < bb) {
-      dl->AddRectFilled(ImVec2(x0, std::max(y, y6)), ImVec2(x1, bb), P.meterLow, 3);
-      if (y < y6) dl->AddRectFilled(ImVec2(x0, std::max(y, y0)), ImVec2(x1, y6), P.meterMid);
-      if (y < y0) dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y0), P.danger);
+      dl->AddRectFilled(ImVec2(x0, std::max(y, y6)), ImVec2(x1, bb), c.meterLow, 3);
+      if (y < y6) dl->AddRectFilled(ImVec2(x0, std::max(y, y0)), ImVec2(x1, y6), c.meterMid);
+      if (y < y0) dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y0), c.danger);
     }
-    float hy = bb - static_cast<float>(ui.meter.hold(ch)) * (bb - bt);
-    if (hy < bb - 1) dl->AddLine(ImVec2(x0, hy), ImVec2(x1, hy), hy < y0 ? P.danger : P.paper, 2.0f);
+    const float hy = bb - static_cast<float>(ui.meter.hold(ch)) * (bb - bt);
+    if (hy < bb - 1) dl->AddLine(ImVec2(x0, hy), ImVec2(x1, hy), hy < y0 ? c.danger : c.textHi, 2.0f);
+    const char* nm = ch ? "R" : "L";
+    textAt(dl, a.fontMono, 11 * sc, ImVec2(x0 + (bw - labelW(a.fontMono, 11 * sc, nm)) * 0.5f, bb + 1 * sc), c.textFaint, nm);
   }
-  static const char* names[SmtCount] = {"PEAK", "PPM", "RMS", "VU", "LEQ(A)", "LOUDNESS"};
-  float rx = bx + 2 * bw + 28;
-  if (rx + 120 < p1.x) {
-    textAt(dl, a.fontMono, 10.0f, ImVec2(rx, p0.y + 14), P.textFaint, names[c.type]);
+  if (readouts) {
+    const float rx = bx + barsW + 24 * sc, ry = p0.y + 14 * sc;
+    textAt(dl, a.fontMonoBold, 10.5f * sc, ImVec2(rx, ry), c.textFaint, lg::upper(names[cf.type]).c_str());
     for (int ch = 0; ch < 2; ++ch) {
-      double lv = ui.meter.level(ch);
-      std::string v = lv > 1e-7 ? fmtDb(static_cast<float>(20 * std::log10(lv)), c.type == SmtLoudness ? " LUFS" : " dB") : std::string("-inf");
-      textAt(dl, a.fontMonoBold, 18.0f, ImVec2(rx, p0.y + 30 + ch * 28), P.paper, (std::string(ch ? "R " : "L ") + v).c_str());
+      const double lv = ui.meter.level(ch);
+      const std::string v = lv > 1e-7 ? fmtDb(static_cast<float>(20 * std::log10(lv)), cf.type == SmtLoudness ? " LUFS" : " dB") : std::string("-inf");
+      const std::string s = std::string(ch ? "R  " : "L  ") + v;
+      textAt(dl, a.fontMonoBold, 20.0f * sc, ImVec2(rx, ry + (18 + ch * 30) * sc), c.textHi, s.c_str());
     }
   }
-  (void)h;
 }
 
-void refVector(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const StereoRing* ring, double sr, const PluginState& st, ScopeRefUi& ui, bool frozen) {
-  const auto& P = pal();
-  panelBg(dl, p0, p1);
+void vVector(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 p1, const StereoRing* ring, double sr, const PluginState& st, ScopeRefUi& ui, bool frozen, float sc) {
+  const auto c = dusk::colors();
+  wellBg(dl, p0, p1);
+  const ImU32 col = viewTint(SvVector);
   const double now = ImGui::GetTime();
   const size_t nb = static_cast<size_t>(std::max(10.0, val(st, ScVecRefresh, 10) * sr / 1000.0));
   if (!frozen && due(ring, ui.vecAt, val(st, ScVecRefresh, 10), sr)) {
     VecFrame f;
     f.t = now;
-    f.l.assign(nb, 0.f);
-    f.r.assign(nb, 0.f);
+    f.l.assign(nb, 0.f), f.r.assign(nb, 0.f);
     ring->readLatest(f.l.data(), f.r.data(), nb);
     ui.vec.push_back(std::move(f));
   }
-  const double trail = 8.1567;  // 1/s: per-sample decay exp(-8.1567/sr)
+  const double trail = 8.1567;
   while (!ui.vec.empty() && (ui.vec.size() > 64 || (!frozen && now - ui.vec.front().t > 0.6))) ui.vec.pop_front();
-  float side = std::min(p1.x - p0.x, p1.y - p0.y) - 12;
-  ImVec2 c((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
-  float rad = side * 0.5f, d = rad * 0.7071f;
-  dl->AddLine(ImVec2(c.x - d, c.y - d), ImVec2(c.x + d, c.y + d), P.gridStep);
-  dl->AddLine(ImVec2(c.x + d, c.y - d), ImVec2(c.x - d, c.y + d), P.gridStep);
-  dl->AddLine(ImVec2(c.x, c.y - rad), ImVec2(c.x, c.y + rad), P.gridBeat);
-  dl->AddLine(ImVec2(c.x - rad, c.y), ImVec2(c.x + rad, c.y), P.gridStep);
+  const float side = std::min(p1.x - p0.x, p1.y - p0.y) - 16 * sc;
+  const ImVec2 cc((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
+  const float rad = side * 0.5f, d = rad * 0.7071f;
+  dl->AddCircle(cc, rad, c.gridSub, 64, 1.0f);
+  dl->AddLine(ImVec2(cc.x - d, cc.y - d), ImVec2(cc.x + d, cc.y + d), c.gridSub);
+  dl->AddLine(ImVec2(cc.x + d, cc.y - d), ImVec2(cc.x - d, cc.y + d), c.gridSub);
+  dl->AddLine(ImVec2(cc.x, cc.y - rad), ImVec2(cc.x, cc.y + rad), c.gridLine);
+  dl->AddLine(ImVec2(cc.x - rad, cc.y), ImVec2(cc.x + rad, cc.y), c.gridSub);
   const float g = static_cast<float>(dsp::dbToGain(val(st, ScGain)));
   const int style = std::clamp(static_cast<int>(val(st, ScVecStyle, 2) + 0.5f), 0, 3);
   const float width = std::clamp(val(st, ScVecWidth, 3.5f), 1.f, 6.f);
   const float base = val(st, ScVecAdd, 1) >= 0.5f ? 0.4f : 0.9f;
   dl->PushClipRect(p0, p1, true);
-  std::vector<ImVec2> pts;
+  static std::vector<ImVec2> pts;  // UI thread only; reused frame to frame
   for (const VecFrame& f : ui.vec) {
-    float al = static_cast<float>(std::exp(-(frozen ? 0.0 : now - f.t) * trail)) * base;
+    const float al = static_cast<float>(std::exp(-(frozen ? 0.0 : now - f.t) * trail)) * base;
     if (al < 0.01f) continue;
     pts.resize(f.l.size());
-    for (size_t i = 0; i < f.l.size(); ++i) pts[i] = ImVec2(c.x + (f.r[i] - f.l[i]) * 0.5f * g * rad, c.y - (f.l[i] + f.r[i]) * 0.5f * g * rad);
-    int np = static_cast<int>(pts.size());
+    for (size_t i = 0; i < f.l.size(); ++i) pts[i] = ImVec2(cc.x + (f.r[i] - f.l[i]) * 0.5f * g * rad, cc.y - (f.l[i] + f.r[i]) * 0.5f * g * rad);
+    const int np = static_cast<int>(pts.size());
     switch (style) {
-      case SvsThin: dl->AddPolyline(pts.data(), np, theme::withAlpha(P.paper, al), 0, 1.0f); break;
-      case SvsRibbon: dl->AddPolyline(pts.data(), np, theme::withAlpha(P.paper, al * 0.6f), 0, width); break;
+      case SvsThin: dl->AddPolyline(pts.data(), np, theme::withAlpha(col, al), 0, 1.0f); break;
+      case SvsRibbon: dl->AddPolyline(pts.data(), np, theme::withAlpha(col, al * 0.6f), 0, width); break;
       case SvsTube:
-        dl->AddPolyline(pts.data(), np, theme::withAlpha(P.text, al * 0.45f), 0, width);
-        dl->AddPolyline(pts.data(), np, theme::withAlpha(P.paper, al), 0, std::max(1.0f, width - 1.5f));
+        dl->AddPolyline(pts.data(), np, theme::withAlpha(col, al * 0.35f), 0, width);
+        dl->AddPolyline(pts.data(), np, theme::withAlpha(c.dark ? c.textHi : col, al), 0, std::max(1.0f, width - 1.5f));
         break;
       default:
-        dl->AddPolyline(pts.data(), np, theme::withAlpha(P.paper, al * 0.15f), 0, width * 2.5f);
-        dl->AddPolyline(pts.data(), np, theme::withAlpha(P.paper, al), 0, 1.0f);
+        dl->AddPolyline(pts.data(), np, theme::withAlpha(col, al * 0.15f), 0, width * 2.5f);
+        dl->AddPolyline(pts.data(), np, theme::withAlpha(col, al), 0, 1.0f);
         break;
     }
   }
   dl->PopClipRect();
+  ImGui::PushFont(a.fontMono, 11 * sc);
+  dl->AddText(ImVec2(cc.x - d - 14 * sc, cc.y - d - 14 * sc), c.textFaint, "L");
+  dl->AddText(ImVec2(cc.x + d + 6 * sc, cc.y - d - 14 * sc), c.textFaint, "R");
+  dl->AddText(ImVec2(cc.x + 5 * sc, cc.y - d - 14 * sc), c.textFaint, "M");  // on the L / R line
+  ImGui::PopFont();
+  // the correlation of the newest frame
+  if (!ui.vec.empty()) {
+    const VecFrame& f = ui.vec.back();
+    double lr = 0, ll = 0, rr = 0;
+    for (size_t i = 0; i < f.l.size(); ++i) lr += f.l[i] * f.r[i], ll += f.l[i] * f.l[i], rr += f.r[i] * f.r[i];
+    if (ll > 1e-12 && rr > 1e-12) {
+      char buf[40];
+      std::snprintf(buf, sizeof buf, "corr %+.2f", lr / std::sqrt(ll * rr));
+      textAt(dl, a.fontMono, 11 * sc, ImVec2(p0.x + 8 * sc, p1.y - 18 * sc), c.textDim, buf);
+    }
+  }
+}
+
+void vSono(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 p1, const StereoRing* ring, double sr, const PluginState& st, Sonogram& so, bool frozen, float sc) {
+  const auto c = dusk::colors();
+  wellBg(dl, p0, p1);
+  const ImVec2 q0(p0.x + 1, p0.y + 1), q1(p1.x - 1, p1.y - 1);
+  const int fftSize = 1024 << std::clamp(static_cast<int>(val(st, ScRes, 2) + 0.5f), 0, 3);
+  if (!frozen)
+    so.update(ring, sr, std::min(fftSize, 4096), 512, val(st, ScRange, 96), val(st, ScGain), val(st, ScTilt, 3), 1.0,
+              std::max(32, static_cast<int>((q1.x - q0.x) / 3)), std::max(24, static_cast<int>((q1.y - q0.y) / 3)));
+  so.draw(dl, q0, q1);
+  ImGui::PushFont(a.fontMono, 11 * sc);
+  for (double f : {100.0, 1000.0, 10000.0}) {
+    const double u = hzToAxis(f, 1.0, std::min(sr * 0.5, 20000.0));
+    const float y = q1.y - static_cast<float>(u) * (q1.y - q0.y);
+    char buf[12];
+    std::snprintf(buf, sizeof buf, f >= 1000 ? "%gk" : "%g", f >= 1000 ? f / 1000 : f);
+    dl->AddLine(ImVec2(q0.x, y), ImVec2(q0.x + 6 * sc, y), c.textFaint);
+    dl->AddText(ImVec2(q0.x + 9 * sc, y - 7 * sc), theme::withAlpha(c.textHi, 0.8f), buf);
+  }
+  ImGui::PopFont();
+}
+
+// One view in a rect; `slot` keeps its analysis state apart from other drawings of the same view.
+void drawView(App& a, ImDrawList* dl, int view, ImVec2 p, ImVec2 e, const StereoRing* ring, double sr, const PluginState& st, uint64_t key, int slot,
+              bool frozen, float sc) {
+  ScopeRefUi& ui = viewUis[key * 64 + static_cast<uint64_t>(slot)];
+  switch (view) {
+    case SvOsc: vWave(a, dl, p, e, ring, sr, st, ui, frozen, sc); break;
+    case SvSpectrum: vSpectrum(a, dl, p, e, ring, sr, st, ui, frozen, sc); break;
+    case SvMeters: vMeter(a, dl, p, e, ring, sr, st, ui, frozen, sc); break;
+    case SvVector: vVector(a, dl, p, e, ring, sr, st, ui, frozen, sc); break;
+    case SvSonogram: vSono(a, dl, p, e, ring, sr, st, viewSonos[key * 64 + static_cast<uint64_t>(slot)], frozen, sc); break;
+    default: {
+      const float gp = 6 * sc;
+      const float hw = (e.x - p.x - gp) * 0.5f, hh = (e.y - p.y - gp) * 0.5f;
+      drawView(a, dl, SvOsc, p, ImVec2(p.x + hw, p.y + hh), ring, sr, st, key, slot + 1, frozen, sc);
+      drawView(a, dl, SvSpectrum, ImVec2(p.x + hw + gp, p.y), ImVec2(e.x, p.y + hh), ring, sr, st, key, slot + 2, frozen, sc);
+      drawView(a, dl, SvVector, ImVec2(p.x, p.y + hh + gp), ImVec2(p.x + hw, e.y), ring, sr, st, key, slot + 3, frozen, sc);
+      drawView(a, dl, SvMeters, ImVec2(p.x + hw + gp, p.y + hh + gp), e, ring, sr, st, key, slot + 4, frozen, sc);
+      break;
+    }
+  }
+}
+
+// The display with its overlays (title, frozen, waiting, the fade on silence).
+void display(App& a, const PluginTarget& t, const Canvas& cv, float x, float y, float w, float h, const PluginState& st, const StereoRing* ring, int view,
+             double sr) {
+  const ImVec2 p = cv.p(x, y), e = cv.p(x + w, y + h);
+  lg::geo("display", "display", x, y, w, h);
+  ImGui::SetCursorScreenPos(p);
+  ImGui::InvisibleButton("##grdisplay", ImVec2(e.x - p.x, e.y - p.y));
+  audit::frame(p, e, "display");
+  if (val(st, ScAutoView) >= 0.5f && h > 1) {  // tall → meter, square → vectorscope, wide → the chosen view
+    const float aspect = w / h;
+    if (aspect < 0.75f) view = SvMeters;
+    else if (aspect < 1.3f) view = SvVector;
+  }
+  const bool frozen = val(st, ScFreeze) >= 0.5f;
+  drawView(a, cv.dl, view, p, e, ring, sr, st, t.key(), 0, frozen, cv.s);
+  ScopeRefUi& ui = scopeRefUis[t.key()];
+  const double now = ImGui::GetTime();
+  if (ring && !frozen) {
+    const size_t n = 1024;
+    ui.probeL.resize(n), ui.probeR.resize(n);
+    ring->readLatest(ui.probeL.data(), ui.probeR.data(), n);
+    float pkv = 0;
+    for (size_t i = 0; i < n; ++i) pkv = std::max({pkv, std::fabs(ui.probeL[i]), std::fabs(ui.probeR[i])});
+    if (pkv > 1e-4f || ui.lastLoud < -1e8) ui.lastLoud = now;
+  }
+  if (val(st, ScFade) >= 0.5f) {
+    const double quiet = now - ui.lastLoud - val(st, ScFadeDelay, 5000) / 1000.0;
+    if (quiet > 0) cv.dl->AddRectFilled(p, e, theme::withAlpha(theme::pal().surface950, static_cast<float>(std::min(1.0, quiet / 0.5))), 4);
+  }
+  const std::string title = scopeTitle(st.data);
+  if (!title.empty()) textAt(cv.dl, a.fontMonoBold, cv.font(11.5f), ImVec2(p.x + cv.d(10), p.y + cv.d(8)), cv.c.textDim, title.c_str());
+  if (!ring) textCentred(cv.dl, a.fontRegular, cv.font(14), ImVec2((p.x + e.x) * 0.5f, (p.y + e.y) * 0.5f), cv.c.textDim, "Waiting for audio…");
+  if (frozen) {
+    const char* s = "FROZEN";
+    const float tw = labelW(a.fontMonoBold, cv.font(11.5f), s);
+    textAt(cv.dl, a.fontMonoBold, cv.font(11.5f), ImVec2(e.x - tw - cv.d(10), e.y - cv.d(20)), cv.c.hot, s);
+  }
+}
+
+// ---- the settings of a view ----
+struct SettingItem {
+  enum Kind { Knob, Combo, Toggle } kind;
+  int param;
+  const char* label;
+};
+std::vector<SettingItem> settingsOf(int view) {
+  using K = SettingItem::Kind;
+  switch (view) {
+    case SvOsc: return {{K::Knob, ScWaveRefresh, "Refresh"}, {K::Knob, ScWindow, "Span"}, {K::Knob, ScSplitGap, "Split gap"},
+                        {K::Toggle, ScSplit, "Split L / R"}, {K::Toggle, ScTaper, "Taper edges"}, {K::Toggle, ScSmoothZoom, "Smooth zoom"}};
+    case SvSpectrum: return {{K::Knob, ScSpecRefresh, "Refresh"}, {K::Knob, ScFreqCurve, "Log axis"}, {K::Knob, ScRange, "Range"},
+                             {K::Combo, ScSpecBands, "Bands"}, {K::Toggle, ScPink, "Pink weighting"}, {K::Toggle, ScSharpen, "Sharpen peaks"}};
+    case SvMeters: return {{K::Knob, ScMeterCurve, "Curve"}, {K::Knob, ScHold, "Hold"}, {K::Knob, ScFallTime, "Fall"},
+                           {K::Combo, ScMeterType, "Type"}, {K::Toggle, ScHoldInf, "Infinite hold"}};
+    case SvVector: return {{K::Knob, ScVecRefresh, "Refresh"}, {K::Knob, ScVecWidth, "Width"}, {K::Combo, ScVecStyle, "Style"},
+                           {K::Toggle, ScVecAdd, "Additive"}};
+    case SvSonogram: return {{K::Knob, ScTilt, "Slope"}, {K::Knob, ScRange, "Range"}, {K::Combo, ScRes, "FFT size"}};
+    default: return {{K::Knob, ScTilt, "Slope"}, {K::Knob, ScRange, "Range"}, {K::Knob, ScWindow, "Span"}, {K::Combo, ScRes, "FFT size"}};
+  }
+}
+const char* viewName(int v) {
+  static const char* n[SvCount] = {"Wave", "Spectrum", "Sonogram", "Vector", "Meter", "Grid"};
+  return n[std::clamp(v, 0, SvCount - 1)];
+}
+
+// Inspector metrics (design px): the card title row, the knob cell, the gaps between rows.
+constexpr float kInsTitle = 32, kKnobD = 44, kKnobCell = kKnobD + 34, kKnobGap = 8, kRowGap = 6;
+
+// Rows of switches a view needs: a drop-down takes a full row, switches go two to a row.
+int switchRows(int view) {
+  int rows = 0, half = 0;
+  for (const SettingItem& it : settingsOf(view)) {
+    if (it.kind == SettingItem::Combo) ++rows;
+    else if (it.kind == SettingItem::Toggle) ++half;
+  }
+  return rows + (half + 1) / 2;
+}
+float settingsHeight(int view) {
+  const int rows = switchRows(view);
+  return kInsTitle + kKnobCell + (rows > 0 ? kKnobGap + rows * lg::kCtl + (rows - 1) * kRowGap : 0.0f) + lg::kPad;
+}
+
+// The knob row (three equal cells), then the switches: drop-downs at full width, switches two to a row
+// on the same two columns as the Input card's Fade | Reset row.
+void settingsBody(App& a, const PluginTarget& t, const Canvas& cv, int view, float x, float y, float w) {
+  const ImU32 tint = viewTint(view);
+  const auto items = settingsOf(view);
+  const float cell = w / 3, half = (w - 8) / 2;
+  int ik = 0;
+  for (const SettingItem& it : items)
+    if (it.kind == SettingItem::Knob) lg::knob(a, t, cv, it.param, x + cell * (ik + 0.5f), y, kKnobD, it.label, cell, tint), ++ik;
+  float ry = y + kKnobCell + kKnobGap;
+  for (const SettingItem& it : items)
+    if (it.kind == SettingItem::Combo) lg::combo(a, t, cv, it.param, x, ry, w, lg::kCtl, it.label), ry += lg::kCtl + kRowGap;
+  int col = 0;
+  for (const SettingItem& it : items) {
+    if (it.kind != SettingItem::Toggle) continue;
+    lg::toggle(a, t, cv, it.param, x + col * (half + 8), ry, half, lg::kCtl, it.label, tint);
+    if (++col == 2) col = 0, ry += lg::kCtl + kRowGap;
+  }
+}
+
+// Reset: clears the meter hold and the loudness memory (the live instance's and every drawing's).
+void resetMeters(App& a, const PluginTarget& t) {
+  UtilityFx* fx = liveFx(a, t);
+  if (LevelState* lv = fx ? fx->levels() : nullptr) lv->resetRequest.store(true);
+  for (auto& [k, u] : viewUis)
+    if (k / 64 == t.key()) u.meter.reset();
+  scopeRefUis[t.key()].meter.reset();
+  scopeUis[t.key()].history.clear();
+}
+std::string fadeFmt(const PluginState& st, double v) {
+  char buf[24];
+  if (val(st, ScFade) >= 0.5f) std::snprintf(buf, sizeof buf, "%.0f ms", v);
+  else std::snprintf(buf, sizeof buf, "%s", i18n::tr("no fade"));
+  return buf;
+}
+
+constexpr float kEdW = 960;
+std::map<uint64_t, float> scopeHeights;
+
+// Title row (Auto view, Freeze), the display card (view tabs above the display), the inspector column
+// (Input, "<View> settings", each sized to its content). Returns the editor's height.
+float scopeLayout(App& a, const PluginTarget& t, const Canvas& cv, const PluginState& st, const StereoRing* ring, double sr) {
+  const ViewTints k = viewTints();
+  const float M = lg::kM, G = lg::kGap, P = lg::kPad, C = lg::kCtl;
+  // B2: under the plugin header Auto view and Freeze are on its row (scopeHeader) and the band is left out.
+  if (!pui::headerDrawn(t)) {
+    packs::synths::duskx::titleBand(a, cv, "gl.scope", 6, 0, cv.w - 12, 260);
+    const float bw = 118, y = 8;  // centred on the tagline
+    lg::toggle(a, t, cv, ScFreeze, cv.w - M - bw, y, bw, C, "Freeze", k.input);
+    lg::toggle(a, t, cv, ScAutoView, cv.w - M - 2 * bw - 8, y, bw, C, "Auto view", k.family);
+    if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Auto view: tall displays show the meter, square ones the vectorscope"));
+  }
+  const float y1 = 44;
+  const float insW = 272, x2 = cv.w - M - insW;
+  const int sel = std::clamp(static_cast<int>(val(st, ScMode) + 0.5f), 0, SvCount - 1);
+  const float inH = kInsTitle + kKnobCell + kKnobGap + C + kRowGap + C + P;
+  const float setH = settingsHeight(sel);
+  const float bodyH = inH + G + setH;
+  // DISPLAY: the view tabs, then the display well (one 10 px inset all round)
+  {
+    const float x = M, w = x2 - G - M, in = 10;
+    lg::card(cv, "display", x, y1, w, bodyH);
+    static const char* tabs[SvCount] = {"Wave", "Spectrum", "Sonogram", "Vector", "Meter", "Grid"};
+    int idx = sel;
+    if (packs::synths::duskx::pageTabs(a, cv, "##grtabs", tabs, SvCount, idx, x + in, y1 + in, w - 2 * in, viewTint(sel)))
+      a.doc.setParam(t.pid(ScMode), idx, false);
+    lg::geo("btn", "tabs", x + in, y1 + in, w - 2 * in, C);
+    const float dy = y1 + in + C + 8;
+    display(a, t, cv, x + in, dy, w - 2 * in, y1 + bodyH - in - dy, st, ring, sel, sr);
+  }
+  // INPUT
+  {
+    lg::card(cv, "input", x2, y1, insW, inH, "Input", k.input);
+    const float cell = (insW - 2 * P) / 2, ky = y1 + kInsTitle;
+    lg::knob(a, t, cv, ScGain, x2 + P + cell * 0.5f, ky, kKnobD, "Gain", cell, k.input);
+    lg::knob(a, t, cv, ScFadeDelay, x2 + P + cell * 1.5f, ky, kKnobD, "Fade after", cell, k.input, [&](double v) { return fadeFmt(st, v); });
+    const float ry = ky + kKnobCell + kKnobGap, bw = (insW - 2 * P - 8) / 2;
+    lg::toggle(a, t, cv, ScFade, x2 + P, ry, bw, C, "Fade", k.input);
+    if (lg::button(cv, "Reset", x2 + P + bw + 8, ry, bw, C, "Reset", false, "Clear the meter hold and the loudness memory")) resetMeters(a, t);
+    static const char* eng[2] = {"Legacy", "Reference"};
+    lg::seg(a, t, cv, ScEngine, x2 + P, ry + C + kRowGap, insW - 2 * P, C, eng, 2, false, k.input, false, "engine");
+  }
+  // "<View> settings"
+  {
+    const float y = y1 + inH + G;
+    const std::string title = std::string(i18n::tr(viewName(sel))) + " " + i18n::tr("settings");
+    lg::card(cv, "settings", x2, y, insW, setH, title.c_str(), viewTint(sel));
+    settingsBody(a, t, cv, sel, x2 + P, y + kInsTitle, insW - 2 * P);
+  }
+  return y1 + bodyH + M;
 }
 
 }  // namespace
 
-// Reference panel 592 × 315: INPUT panel (gain slider, fade, hold pad), the
-// visual where the reference keeps its appearance / colour panels, the view
-// page with its settings, the view tabs and the auto-view switch.
+// c080 "Tabs and inspector" (the reference display engine): the display is the editor, with the view
+// tabs above it; the inspector column holds the input and the chosen view's settings.
 void editorScopeRef(App& a, const PluginTarget& t, float width) {
-  const PluginState st = *t.state(a.doc.song());
-  const skin::Skin& K = scopeSkin();
-  constexpr float kW = 592, kH = 315;
-  skin::Form F = skin::Form::fit(width, kW);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::panel(dl, F.o, F.p(kW, kH), K, 4);
-  skin::Scope scope(K);
-  const auto& P = pal();
+  const PluginState* sp = t.state(a.doc.song());
+  if (!sp) return;
+  const PluginState st = *sp;
   UtilityFx* fx = liveFx(a, t);
   const StereoRing* ring = fx ? fx->ring() : nullptr;
-  LevelState* lv = fx ? fx->levels() : nullptr;
-  ScopeUi& legacy = scopeUis[t.key()];
-  ScopeRefUi& ui = scopeRefUis[t.key()];
-  const double sr = a.engine.sampleRate();
-  const int sel = std::clamp(static_cast<int>(val(st, ScMode) + 0.5f), 0, SvCount - 1);
-  const bool frozen = val(st, ScFreeze) >= 0.5f;
-  const float fs = F.font(8.0f);
-  const double now = ImGui::GetTime();
-
-  // ---- INPUT panel ----
-  soberPanel(dl, F, 7, 7, 116, 204, K, "INPUT");
-  skin::vslider(a, t, ScGain, F.p(14, 24), F.sz(34, 112), K, K.fill, true);
-  rowLabel(dl, F, 15, 145, K, "GAIN");
-  {
-    char buf[24];
-    std::snprintf(buf, sizeof buf, "%+.1f dB", val(st, ScGain));
-    skin::lcd(dl, F.p(56, 24), F.p(116, 40), K, buf, fs);
-  }
-  if (skin::button("##reset", F.p(56, 45), F.sz(60, 17), K, "RESET", false, fs)) {
-    if (lv) lv->resetRequest.store(true);
-    ui.meter.reset();
-    legacy.history.clear();
-  }
-  if (ImGui::IsItemHovered()) a.setHint("Clear the meter hold and the loudness memory");
-  skin::check(a, t, ScFade, F.p(56, 68), F.sz(60, 14), K, "FADE");
-  skin::wheel(a, t, ScFadeDelay, F.p(72, 86), 34 * F.s, K, skin::WheelBigLine, K.fill);
-  {
-    char buf[24];
-    if (val(st, ScFade) >= 0.5f) std::snprintf(buf, sizeof buf, "%.0f ms", val(st, ScFadeDelay, 5000));
-    else std::snprintf(buf, sizeof buf, "NO FADE");
-    skin::valueStrip(dl, F.p(56, 123), F.p(116, 136), K, buf, fs);
-  }
-  {
-    static const char* eng[2] = {"OLD", "REF"};
-    skin::switchSel(a, t, ScEngine, F.p(56, 139), F.sz(60, 14), K, eng, 2, true);
-  }
-  skin::toggle(a, t, ScFreeze, F.p(13, 156), F.sz(104, 48), K, frozen ? "FROZEN" : "HOLD", F.font(10));
-
-  // ---- visual ----
-  ImVec2 p = F.p(131, 7), e = F.p(585, 211);
-  ImVec2 sz(e.x - p.x, e.y - p.y);
-  ImGui::SetCursorScreenPos(p);
-  ImGui::InvisibleButton("##display", sz);
-  int view = sel;
-  if (val(st, ScAutoView) >= 0.5f && sz.y > 1) {
-    float aspect = sz.x / sz.y;  // tall → meter, square → vectorscope, wide → the chosen view
-    if (aspect < 0.75f) view = SvMeters;
-    else if (aspect < 1.3f) view = SvVector;
-  }
-  switch (view) {
-    case SvOsc: refWave(dl, p, e, ring, sr, st, ui, frozen); break;
-    case SvSpectrum: refSpectrum(a, dl, p, e, ring, sr, st, ui, frozen); break;
-    case SvMeters: refMeter(a, dl, p, e, ring, sr, st, ui, frozen); break;
-    case SvVector: refVector(dl, p, e, ring, sr, st, ui, frozen); break;
-    case SvSonogram: {
-      panelBg(dl, p, e);
-      int fftSize = 1024 << std::clamp(static_cast<int>(val(st, ScRes, 2) + 0.5f), 0, 3);
-      if (!frozen)
-        legacy.sono.update(ring, sr, std::min(fftSize, 4096), 512, val(st, ScRange, 96), val(st, ScGain), val(st, ScTilt, 3), 1.0,
-                           std::max(32, static_cast<int>(sz.x / 3)), std::max(24, static_cast<int>(sz.y / 3)));
-      legacy.sono.draw(dl, p, e);
-      break;
-    }
-    default: {
-      float hw = (sz.x - 6) * 0.5f, hh = (sz.y - 6) * 0.5f;
-      refWave(dl, p, ImVec2(p.x + hw, p.y + hh), ring, sr, st, ui, frozen);
-      refSpectrum(a, dl, ImVec2(p.x + hw + 6, p.y), ImVec2(e.x, p.y + hh), ring, sr, st, ui, frozen);
-      refVector(dl, ImVec2(p.x, p.y + hh + 6), ImVec2(p.x + hw, e.y), ring, sr, st, ui, frozen);
-      refMeter(a, dl, ImVec2(p.x + hw + 6, p.y + hh + 6), e, ring, sr, st, ui, frozen);
-      break;
-    }
-  }
-  // Fade on silence.
-  if (ring && !frozen) {
-    const size_t n = 1024;
-    ui.probeL.resize(n);
-    ui.probeR.resize(n);
-    ring->readLatest(ui.probeL.data(), ui.probeR.data(), n);
-    float pk = 0;
-    for (size_t i = 0; i < n; ++i) pk = std::max({pk, std::fabs(ui.probeL[i]), std::fabs(ui.probeR[i])});
-    if (pk > 1e-4f || ui.lastLoud < -1e8) ui.lastLoud = now;
-  }
-  if (val(st, ScFade) >= 0.5f) {
-    double quiet = now - ui.lastLoud - val(st, ScFadeDelay, 5000) / 1000.0;
-    if (quiet > 0) dl->AddRectFilled(p, e, theme::withAlpha(P.surface950, static_cast<float>(std::min(1.0, quiet / 0.5))), 6);
-  }
-  {
-    std::string title = scopeTitle(st.data);
-    if (!title.empty()) textAt(dl, a.fontMonoBold, 10.5f, ImVec2(p.x + 8, p.y + 5), P.textDim, title.c_str());
-  }
-  if (!ring) textCentred(dl, a.fontRegular, 13, ImVec2((p.x + e.x) * 0.5f, (p.y + e.y) * 0.5f), P.textDim, "Waiting for audio…");
-  if (frozen) textAt(dl, a.fontMonoBold, 10.5f, ImVec2(e.x - 58, e.y - 16), K.select, "FROZEN");
-
-  // ---- view page ----
-  static const char* sheetNames[SvCount] = {"OSCILLOSCOPE", "SPECTRUM", "SONOGRAM", "VECTORSCOPE", "METER", "GRID"};
-  constexpr float sy = 219;
-  soberPanel(dl, F, 7, sy, 578, 57, K, sheetNames[sel]);
-  const ImU32 blue = skin::hex(0x50A0FF), orange = skin::hex(0xFFA600), lime = skin::hex(0xBCFF40);
-  // Wheel at form x (40 units) with its caption and value in the column to its left.
-  auto knob = [&](int param, float x, ImU32 fill, const char* cap) {
-    skin::wheel(a, t, param, F.p(x, 227), 40 * F.s, K, skin::WheelBigLine, fill);
-    skin::text(dl, F.p(x - 48, 233), K.textDim, cap, fs);
-    if (auto d = describeParam(a.doc.song(), t.pid(param))) skin::text(dl, F.p(x - 48, 246), K.text, d->format(val(st, param)).c_str(), fs);
-  };
-  auto menu = [&](int param, float x, float w, const char* cap) {
-    skin::text(dl, F.p(x, 225), K.textDim, cap, fs);
-    skin::menuBox(a, t, param, F.p(x, 236), F.sz(w, 23), K, fs);
-  };
-  auto check = [&](int param, float x, float y, float w, const char* cap) { skin::check(a, t, param, F.p(x, y), F.sz(w, 18), K, cap); };
-  if (sel == SvOsc) {
-    knob(ScWaveRefresh, 57, blue, "REFRESH");
-    knob(ScWindow, 160, blue, "SPAN");
-    check(ScSplit, 214, 229, 44, "SPLIT");
-    knob(ScSplitGap, 310, blue, "");
-    check(ScTaper, 453, 225, 120, "TAPER EDGES");
-    check(ScSmoothZoom, 453, 247, 120, "SMOOTH ZOOM");
-  } else if (sel == SvSpectrum) {
-    knob(ScSpecRefresh, 57, orange, "REFRESH");
-    menu(ScSpecBands, 157, 89, "BANDS");
-    knob(ScFreqCurve, 293, orange, "LOG AXIS");
-    knob(ScRange, 400, orange, "RANGE");
-    check(ScPink, 453, 225, 120, "PINK WEIGHT");
-    check(ScSharpen, 453, 247, 120, "SHARPEN PEAKS");
-  } else if (sel == SvMeters) {
-    knob(ScMeterCurve, 57, lime, "CURVE");
-    knob(ScHold, 168, lime, "HOLD");
-    check(ScHoldInf, 212, 252, 42, "INF");
-    menu(ScMeterType, 258, 101, "TYPE");
-    knob(ScFallTime, 444, lime, "FALL");
-  } else if (sel == SvVector) {
-    knob(ScVecRefresh, 57, blue, "REFRESH");
-    knob(ScVecWidth, 168, blue, "WIDTH");
-    menu(ScVecStyle, 258, 101, "STYLE");
-    check(ScVecAdd, 372, 238, 70, "ADD");
-  } else {
-    menu(ScRes, 60, 80, "FFT");
-    knob(ScTilt, 200, orange, "SLOPE");
-    knob(ScRange, 310, orange, "RANGE");
-    if (sel == SvGrid) knob(ScWindow, 420, blue, "SPAN");
-  }
-
-  // ---- view tabs, auto view ----
-  {
-    static const char* tabs[SvCount] = {"WAVE", "SPECTRUM", "SONO", "VECTOR", "METER", "GRID"};
-    skin::switchSel(a, t, ScMode, F.p(6, 283), F.sz(440, 26), K, tabs, SvCount, true);
-  }
-  skin::check(a, t, ScAutoView, F.p(454, 285), F.sz(130, 23), K, "AUTO VIEW");
-  if (ImGui::IsItemHovered()) a.setHint("Auto view: tall displays show the meter, square ones the vectorscope");
-  F.end(kW, kH);
+  if (fx) (void)fx->levels();  // the instance publishes its levels while someone reads them
+  float& h = scopeHeights[t.key()];
+  if (h <= 0) h = 400;
+  const bool hdr = pui::headerDrawn(t);
+  Canvas cv = dusk::begin(width, kEdW, h, hdr ? 40.0f : 0.0f);
+  lg::traceCanvas(cv);
+  const float used = scopeLayout(a, t, cv, st, ring, a.engine.sampleRate());
+  if (std::fabs(used - h) > 0.5f) h = used;  // the next frame sizes the canvas to the layout
+  hb2::trace(t, "gl.scope", cv.p(0, hdr ? 40.0f : 0.0f).y, cv.p(0, h).y);
+  dusk::end(cv);
 }
+
+namespace {
+// B2: Auto view and Freeze (the reference display engine's band) on the plugin header row. The legacy display
+// keeps its own hold switch.
+pui::HeaderParts scopeHeader(App& a, const PluginTarget& t) {
+  pui::HeaderParts p;
+  const PluginState* sp = t.state(a.doc.song());
+  if (!sp || val(*sp, ScEngine) < 0.5f) return p;
+  p.switchesW = hb2::total({hb2::togW(i18n::N_("Auto view")), hb2::togW(i18n::N_("Freeze"))});
+  p.switches = [](App& a2, const PluginTarget& t2) {
+    hb2::Row r;
+    hb2::tog(a2, t2, r, ScAutoView, i18n::N_("Auto view"), i18n::N_("Auto view: tall displays show the meter, square ones the vectorscope"));
+    hb2::tog(a2, t2, r, ScFreeze, i18n::N_("Freeze"), i18n::N_("Freeze: hold the display"));
+  };
+  return p;
+}
+const pui::HeaderPartsReg kScopeHeader("gl.scope", scopeHeader);
+}  // namespace
 
 }  // namespace gl::packs::utility

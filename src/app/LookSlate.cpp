@@ -47,7 +47,7 @@ class Slate : public Painter {
     if (!hint) return panel(dl, p0, p1);
     gradRect(dl, p0, p1, lighten(hint, 0.06f), darken(hint, 0.06f), tk.radiusLg);
     dl->AddLine(ImVec2(p0.x + tk.radiusLg, p0.y + 0.5f), ImVec2(p1.x - tk.radiusLg, p0.y + 0.5f), alpha(IM_COL32_WHITE, 0.14f), 1.0f);
-    dl->AddRect(p0, p1, darken(hint, 0.5f), tk.radiusLg);
+    dl->AddRect(p0, p1, theme::pal().dark ? darken(hint, 0.5f) : theme::pal().line, tk.radiusLg);  // K-457: a hairline on light faces
   }
   void hookSection(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 hint) override { sunken(dl, p0, p1, tk.radius, hint ? hint : tk.section); }
   void hookWell(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 hint) override { sunken(dl, p0, p1, tk.radius, hint ? hint : tk.well); }
@@ -58,7 +58,7 @@ class Slate : public Painter {
     shadowRect(dl, p0, p1, rr, 2.5f, 1.0f, 0.8f);
     gradRect(dl, p0, p1, lighten(hint, 0.09f), darken(hint, 0.07f), rr);
     dl->AddLine(ImVec2(p0.x + rr, p0.y + 0.5f), ImVec2(p1.x - rr, p0.y + 0.5f), alpha(IM_COL32_WHITE, 0.16f), 1.0f);
-    dl->AddRect(p0, p1, darken(hint, 0.5f), rr);
+    dl->AddRect(p0, p1, theme::pal().dark ? darken(hint, 0.5f) : theme::pal().line, rr);  // K-457: a hairline on light faces
   }
 
   void knob(ImDrawList* dl, ImVec2 c, float r, const Knob& k) override {

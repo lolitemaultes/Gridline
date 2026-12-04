@@ -151,9 +151,17 @@ foreach(hc compact standard)
   check("height ${hc} by choice" "" ${hc}_out MATCHES "seltmann: height ${hc}")
   rowsFit("${${hc}_out}" ${hc})
 endforeach()
-check("Standard shows the layout cards" "" standard_out MATCHES "seltmann: rows [^\n]*layouts")
+check("Standard shows the layout library (no pads)" "" standard_out MATCHES "seltmann: rows [^\n]*library" AND NOT standard_out MATCHES "seltmann: rows [^\n]*keys")
 check("Compact has one row on top" "" compact_out MATCHES "seltmann: rows compactrow")
 unset(ENV{GRIDLINE_SELTMANN_HEIGHT})
+
+# ---- 1b. 0.8.0 the Library column form: From URL on a loaded instance opens Import from URL for it (K-408)
+btn("${full_out}" url ub)
+check("From URL is shown in the Source card" "" ub_x MATCHES "[0-9]")
+run(url 50 "20 move ${ub_x} ${ub_y}\n21 down 0\n22 up 0\n30 urlimport state\n45 quit discard\n")
+check("... a click opens Import from URL for this Seltmann" "" url_out MATCHES "urlimport state [a-z]+[^\n]* target \"Seltmann\"")
+btn("${full_out}" more mb)
+check("the more menu (height, steps, takes, keys) is shown" "" mb_x MATCHES "[0-9]")
 
 # ---- 2. tools: Cut, double-click adds a cut
 pt("${full_out}" "cut 2" c2)

@@ -124,6 +124,10 @@ void withoutGridClips(const App& a, Song& s, const std::function<void(Song&)>& f
 
 // ---- the main view: clip grid or arrangement (one at a time, Tab swaps) ----
 bool gridView(const App& a);
+// c080-clips-c: the clip grid's tile size (View > Clip tiles), a person's setting ("clips.tileSize"):
+// livegrid::kTilesCompact, kTilesNormal (the default) or kTilesLarge.
+int tileSizeSetting(const App& a);
+void setTileSize(App& a, int size);
 void showView(App& a, bool grid);
 // hunt-clips-1119: a slot pressed in the clip grid or its clips carried to the Arrangement: Tab belongs
 // to that drag (it carries the clips over), not to the view swap (it swapped straight back).
@@ -162,6 +166,8 @@ bool dropGridClips(App& a, int track, Tick at);
 // Per frame while Live is active: keeps exactly one of the two views open (a view closed from a
 // menu brings the other one back), and Tab swaps them when no text field has the keyboard.
 void viewFrame(App& a);
+// clips-audit (P6): the top of the clip or device band when one is shown (floating editors stay above it), else 0.
+float bandTop(const App& a);
 // Checkpoint 56, every frame in every layout: the engine's loop range (Clips: the loop brace, the song's
 // cycle while it is on; the other layouts: the playlist's time selection, as before), the Clips
 // Arrangement's start and its stop at the end with Loop off (N55-02), and Clips' own Punch switch
@@ -256,7 +262,36 @@ void drawStatusBar(App& a);
 // area, and a track's slot in it holds the clips that start there (Studio's live area, unchanged).
 // Under the slots each column has its mixer controls, aligned with the column.
 constexpr int kSceneBars = 4;
-void drawClipGrid(App& a);
+// c080-pads-dock: the Pads window (Studio, Smooth) draws this same clip grid, with its own additions passed in
+// GridExtras: a row under the stop row (the crossfader sides), more menu items (controller links), what a
+// double-click on a clip opens, and an overlay drawn last inside the grid (the controller ring box, its dev
+// targets) from the grid's own geometry (GridView, valid during that call only). Clips passes none: as before.
+struct GridRect {
+  ImVec2 a, b;
+};
+struct GridView {
+  ImDrawList* dl = nullptr;
+  int nScenes = 0, rows = 0;
+  std::vector<int> cols;                        // the shown track columns, left to right (a folded group's members left out)
+  std::function<GridRect(int t, int k)> slot;   // track t's slot in scene row k, as drawn
+  std::function<GridRect(int k)> scene;         // scene row k's launch cell
+  std::function<GridRect(int t)> stop;          // track t's stop cell
+  float launchW = 0;                            // a tile's launch key, from its left
+  ImVec2 clip0, clip1;                          // where slot rows show (the track columns' visible part)
+  bool hovered = false;                         // the grid's window is under the pointer
+};
+struct GridExtras {
+  float footH = 0;                                         // a pinned row under the stop row (0: none)
+  bool wholeColumns = false;                               // a track column the pinned scene column would cut is not shown (it scrolls in)
+  std::function<void(int t, ImVec2 q0, ImVec2 q1)> footCell;  // each track column's cell of that row
+  std::function<void(ImVec2 q0, ImVec2 q1)> footMain;        // the scene column's cell of it
+  std::function<void(int t, int k)> slotMenu;              // items after a slot's menu
+  std::function<void(int k)> sceneMenu;                    // after a scene's menu
+  std::function<void(int t)> titleMenu;                    // after a track title's menu
+  std::function<void(ObjectId clip)> clipOpened;           // a double-click on a clip (none: Clips' clip view)
+  std::function<void(const GridView&)> overlay;
+};
+void drawClipGrid(App& a, const GridExtras* extras = nullptr);
 // The Mixer window's body in the Clips layout (its mixer band): the clip grid's titles and strips,
 // returns beside Main at the right; edits go to the same mixer parameters.
 void drawMixerBand(App& a);
@@ -345,10 +380,8 @@ void infoCorner(App& a);  // the hovered thing's name and what it does
 // by the width. The column is a child of the caller's window, and the caller's content stays in its
 // own window (indented, not wrapped in a child), so focus, hover and popups work as before.
 float clipColumn(App& a);
-// Checkpoint 58 (N57-06): a clip view column's width, and whether a band `bandW` wide shows the clip
-// view's two sections side by side (1440 and up) instead of one scrolling column.
+// Checkpoint 58 (N57-06): a clip view column's width (c080-clips-c: three of them side by side).
 constexpr float kClipColumnW = 188.0f;
-bool clipViewTwoColumns(float bandW);
 // K-112 (dev, --menu device): the device band's menu of the first effect on the selected channel's
 // mixer track (none: of its instrument), as its title bar opens it.
 void devDeviceMenu(App& a);

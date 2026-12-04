@@ -33,6 +33,7 @@ File > Export > Render again with the last settings...			e-
 File > Export > Song as MIDI file...	Ctrl+Shift+M	file.exportMidi	e-
 File > Export > Pattern as MIDI file...			e-
 File > Export > Time selection as MIDI file...			--
+File > Export > Chord track as MIDI file...			--
 File > Export > Project data files...			e-
 File > Export > Project bones...			e-
 File > Export > Gridline zipped project (.gridlinez)...			e-
@@ -41,6 +42,7 @@ File > Export > Leave out frozen audio			e-
 File > Export > FL Studio project (.flp)...			e-
 File > Export > FL Studio zipped loop package (.zip)...			e-
 File > Export > FL Studio export report...			--
+File > Export > Tracker module (.xm)...			e-
 File > Locate missing samples...			e-
 File > New collaborative project...			e-
 File > Open collaborative project...			e-
@@ -123,6 +125,7 @@ View > Channel settings			e-
 View > Master chain			e-
 View > Pads			e-
 View > Undo history	Alt+Z	edit.history	e-
+View > History timeline			e-
 View > Performance			e-
 View > Groove editor			e-
 View > Stage			e-
@@ -137,6 +140,8 @@ View > Panels > Files			e-
 View > Panels > Notes			e-
 View > Panels > Pattern editor			e-
 View > Panels > Order list			e-
+View > Panels > Chord lane > Show the chord lane			e-
+View > Panels > Chord lane > Fold the chord lane			--
 View > Zoom in	PgUp	playlist.zoomIn	e-
 View > Zoom out	PgDn	playlist.zoomOut	e-
 View > Zoom to fit the song	Home	playlist.zoomFit	e-
@@ -146,8 +151,8 @@ View > Close plugin windows	Alt+F12	view.closePlugins	e-
 View > Close all windows	F12	view.closeAll	e-
 View > Bring all windows back into Gridline			--
 View > Window layout > Studio			ec
-View > Window layout > Clips			e-
-View > Window layout > Smooth			e-
+View > Window layout > Clips	Beta		e-
+View > Window layout > Smooth	Beta		e-
 View > Window layout > Tracker			e-
 View > Window layout > Layout settings...			e-
 View > Workspaces > New workspace			e-

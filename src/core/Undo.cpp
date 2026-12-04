@@ -1,6 +1,11 @@
 #include "Undo.h"
+#include <ctime>
 
 namespace gl {
+
+namespace {
+int64_t nowEpochSeconds() { return static_cast<int64_t>(std::time(nullptr)); }
+}  // namespace
 
 size_t UndoStack::stepBytes(size_t i) const {
   size_t n = cmds_[i]->approxBytes();
@@ -17,11 +22,13 @@ void UndoStack::pushApplied(CommandPtr cmd) {
   if (mergeOpen_ && pos_ > 0 && cmd->mergeKey() != 0 && cmds_[pos_ - 1]->mergeKey() == cmd->mergeKey() &&
       cmds_[pos_ - 1]->mergeWith(*cmd)) {
     serials_[pos_ - 1] = nextSerial_++;
+    timestamps_[pos_ - 1] = nowEpochSeconds();
     touchBytes(pos_ - 1);
     return;
   }
   cmds_.push_back(std::move(cmd));
   serials_.push_back(nextSerial_++);
+  timestamps_.push_back(nowEpochSeconds());
   notes_.push_back({});
   sizes_.push_back(0);
   touchBytes(cmds_.size() - 1);
@@ -46,6 +53,7 @@ void UndoStack::amendTop(CommandPtr cmd) {
     top = std::move(group);
   }
   serials_[pos_ - 1] = nextSerial_++;
+  timestamps_[pos_ - 1] = nowEpochSeconds();
   touchBytes(pos_ - 1);
   trim();
 }
@@ -60,10 +68,12 @@ bool UndoStack::squashTop(size_t n, const std::string& label) {
   }
   cmds_.resize(from);
   serials_.resize(from);
+  timestamps_.resize(from);
   notes_.resize(from);
   sizes_.resize(from);
   cmds_.push_back(std::move(group));
   serials_.push_back(nextSerial_++);
+  timestamps_.push_back(nowEpochSeconds());
   notes_.push_back({});
   sizes_.push_back(0);
   touchBytes(from);
@@ -110,6 +120,7 @@ void UndoStack::truncate(size_t n) {
   for (size_t i = n; i < sizes_.size(); ++i) bytes_ -= sizes_[i];
   cmds_.resize(n);
   serials_.resize(n);
+  timestamps_.resize(n);
   notes_.resize(n);
   sizes_.resize(n);
   if (pos_ > n) pos_ = n;
@@ -148,6 +159,7 @@ void UndoStack::touchBytes(size_t i) {
 void UndoStack::clear() {
   cmds_.clear();
   serials_.clear();
+  timestamps_.clear();
   notes_.clear();
   sizes_.clear();
   bytes_ = 0;
@@ -161,6 +173,7 @@ void UndoStack::dropFront() {
   bytes_ -= sizes_.front();
   cmds_.erase(cmds_.begin());
   serials_.erase(serials_.begin());
+  timestamps_.erase(timestamps_.begin());
   notes_.erase(notes_.begin());
   sizes_.erase(sizes_.begin());
   --pos_;

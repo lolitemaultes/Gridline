@@ -15,6 +15,7 @@
 #include <limits>
 #include <set>
 #include "Arrangements.h"
+#include "HeldFeatures.h"
 #include "CommandPalette.h"
 #include "Keymap.h"
 #include "McpInternal.h"
@@ -25,6 +26,8 @@
 #include "Settings.h"
 #include "StagePick.h"
 #include "StageRoomOps.h"
+#include "TrackModes.h"
+#include "../engine/pitch/ScribeCommands.h"
 
 namespace gl::mcp::detail {
 
@@ -59,11 +62,25 @@ const std::vector<Kind>& kinds() {
         {"panLaw", "0 balance, 1 constant power, 2 Stage placement"},
         {"rackAutoLanes", "the rack's automation lanes for song and mixer parameters, kept across patterns: owner, index, name, color"},
         {"stage", "the first Stage room (use room/1)"},
-        {"live", "areaEnd: clips starting before this tick are launched by hand"},
+        {"live", "the clip grid (Pads, Clips): areaEnd (clips starting before this tick are launched by hand), sceneLen (a scene's "
+                 "length in ticks, 0: four bars), scenes (use scene/N), keptSends [mixer, to, level, preFader, index]"},
+        {"perform", "the Pads view: xfade (crossfader 0..1), xfadeCurve (0 smooth, 1 sharp cut, 2 linear), macros [{name, value}] x 8"},
         {"channelGroups", "channel rack display group names"},
         {"patternGroups", "named pattern sets: name, patterns (pattern ids)"},
         {"flExportGridline", "how Gridline-only plugins are written in .flp exports: render, suite, suite+fallback"},
-        {"trackReceipt", "Track Receipt fields (object)"}}},
+        {"trackReceipt", "Track Receipt fields (object)"},
+        {"cycle", "the loop range: start, end (ticks), on"},
+        {"projectEnd", "the song's end marker in ticks (0: the end of the last clip)"},
+        {"lfos", "the LFO board (use lfo/N; a new entry without an id gets one)"},
+        {"harmony", "the chord lane and the song key: {v, keys [{id, pos, root, scale}], chords [{id, start, length, ...}]} (use the chord_lane tool)"},
+        {"smooth", "the Smooth layout's song data: controls [[strip mixer id, position 0..63, plugin owner id, parameter index]] (Smart Controls mapped by hand); library (open or closed, the Library pane) is view state the app keeps without an undo step and is not changed here"},
+        {"strictXm", "the Tracker's .xm limits: enabled, channels (0 auto, else 4..32 even)"},
+        {"ara", "ARA plug-in documents (read only: written by the plug-ins; Edit in ARA plug-in is an app command)"},
+        {"historyCheckpoints", "named undo history checkpoints (read only)"},
+        {"pluginWindows", "plugin windows open when saved [[owner, slot]] (read only: the windows tool opens them)"},
+        {"workspaces", "the opt-in copy of the person's workspaces (read only)"},
+        {"portLinks", "this computer's JACK / PipeWire port connections (read only)"},
+        {"collabChat", "the shared project's chat (read only: messages are sent from the Chat panel)"}}},
       {"channel", "channels", "A channel rack channel: instrument, strip, routing and note settings",
        {{"name", "name"},
         {"color", "colour (\"#RRGGBB\" accepted)"},
@@ -72,7 +89,13 @@ const std::vector<Kind>& kinds() {
         {"pan", "-1..1"},
         {"muted", "mute"},
         {"pitch", "semitones -24..24"},
+        {"pitchCents", "the channel's pitch knob in cents"},
+        {"transpose", "whole semitones -48..48 added to every note"},
         {"fine", "cents -200..200"},
+        {"sustainPedal", "the sustain pedal is down"},
+        {"notes", "the track notes (note text: # heading, - list, [ ] task, [label](gl:ch/<id>) references; see the notes tool)"},
+        {"braid", "the Braid board record (front panel knobs, card places, snapshots), compact JSON text"},
+        {"rackHidden", "hidden from the channel rack (it still plays)"},
         {"mixerTrack", "mixer track id it plays into (0 or absent: master)"},
         {"auxOuts", "mixer track ids of a multi-output instrument's extra outputs"},
         {"midiOutPort", "MIDI out port 0..255 of a hosted plugin (-1 none)"},
@@ -117,6 +140,7 @@ const std::vector<Kind>& kinds() {
         {"stepProps", "channel id -> per-step pitch, pan, release, fine, modX, modY, shift"},
         {"stepLoop", "channel id -> lane length (loop) in the lane's own steps"},
         {"lanes", "channel id -> {grid: steps per bar of its own (absent: the pattern's), runOn: the lane length runs on through longer clips}"},
+        {"link", "a linked pattern (an instrument's Send to project): channel, hash, cycles; its notes follow the instrument until edited"},
         {"automation", "pattern automation clips: owner, index, points [tick, value, tension, shape]"}}},
       {"mixer", "mixer", "A mixer track (mixer/0 is the master): strip, effects, sends, Stage place, recording",
        {{"name", "name"},
@@ -148,6 +172,16 @@ const std::vector<Kind>& kinds() {
         {"group", "mixer group name"},
         {"separator", "gap before the strip"},
         {"locked", "locked strip"},
+        {"hidden", "hidden from the mixer"},
+        {"narrow", "a slim strip"},
+        {"groupLink", "the group's faders move together"},
+        {"groupFolded", "the group shows as one strip"},
+        {"recordSafe", "cannot be armed"},
+        {"inputTrim", "input gain in dB -24..24"},
+        {"inputInvert", "input polarity inverted"},
+        {"macros", "the track's macro knobs: name, value 0..1"},
+        {"braid", "the Braid board record of the track, compact JSON text"},
+        {"flIcon", "icon number from an imported .flp, kept for export"},
         {"freeze", "frozen render (read only)"},
         {"hibernate", "effects unloaded until needed"}}},
       {"track", "tracks", "A playlist track: name, colour, mute, height, live launching, folding, mode",
@@ -159,13 +193,23 @@ const std::vector<Kind>& kinds() {
         {"pad", "pad mode 0 trigger, 1 gate, 2 toggle"},
         {"follow", "follow action 0 loop, 1 once, 2 next, 3 next hold, 4 next stop, 5 random, 6 shuffle"},
         {"syncStart", "launch in phase on this grid (0 off)"},
+        {"xfade", "crossfader side 0 none, 1 A, 2 B"},
         {"groupSize", "number of following tracks in its group"},
         {"folded", "group folded"},
         {"locked", "clips cannot be edited"},
         {"icon", "icon number"},
         {"mode", "0 unassigned, 1 audio, 2 instrument"},
         {"mixer", "linked mixer track id"},
-        {"channel", "linked channel id"}}},
+        {"channel", "linked channel id"},
+        {"noStop", "clip grid scenes (from 0) whose empty slot on this track has no stop button"},
+        {"autoMode", "automation mode 0 off, 1 read, 2 touch, 3 latch, 4 write"},
+        {"lane", "the automation lane under the track: owner, index (the parameter)"},
+        {"laneShown", "the automation lane is open (each person's own)"},
+        {"takeLanes", "recorded takes shown as lanes (each person's own)"},
+        {"gridFolded", "the group folded in the clip grid (each person's own)"},
+        {"sound", "the sound kept by a track without regions (channel id)"},
+        {"noteId", "the id note references use (gl:track/<id>), given when a note first refers to it"},
+        {"flIcon", "icon number from an imported .flp"}}},
       {"clip", "playlist", "A playlist clip (addressed by its id): pattern, audio or automation, with its playback settings",
        {{"pattern", "pattern id (pattern clips)"},
         {"track", "playlist track, 0 = first"},
@@ -193,7 +237,27 @@ const std::vector<Kind>& kinds() {
         {"playTranspose", "pattern clip: semitones applied as it plays"},
         {"playVelocity", "pattern clip: velocity factor"},
         {"playDelay", "pattern clip: delay"},
-        {"playQuantize", "pattern clip: quantize"}}},
+        {"playQuantize", "pattern clip: quantize"},
+        {"name", "the clip's own name"},
+        {"pan", "-1..1"},
+        {"fadeInShape", "0 smooth, 1 straight (fadeOutShape the same)"},
+        {"fadeOutShape", "0 smooth, 1 straight"},
+        {"fadeInTension", "fade curve tension (fadeOutTension the same)"},
+        {"fadeOutTension", "fade curve tension"},
+        {"fadeInManual", "the fade was set by hand (no automatic crossfade)"},
+        {"fadeOutManual", "the fade was set by hand"},
+        {"fadeInDeclick", "edge declick 0 auto, 1 on, 2 off"},
+        {"fadeOutDeclick", "edge declick 0 auto, 1 on, 2 off"},
+        {"speedPitch", "cents of the pitch that also set the speed (imported projects)"},
+        {"rateFit", "rate factor kept from imported projects (1 otherwise)"},
+        {"takeGroup", "recording take group id"},
+        {"take", "pass number in its take group"},
+        {"takeRating", "take rating 0..3"},
+        {"launched", "a live clip playing when saved"},
+        {"launchOnce", "a live clip that plays once"},
+        {"launchSet", "the clip grid clip's own launch settings and follow actions"},
+        {"scribe", "note edits saved with an audio clip (kept as they are)"},
+        {"layers", "loop layers (at most 16): source (pattern or channel id), pass, gain 0..2, muted, solo; audio: offset, seconds, bpm"}}},
       {"automation", "automations", "An automation clip of the playlist: target parameter, range and points",
        {{"name", "name"},
         {"color", "colour"},
@@ -213,7 +277,8 @@ const std::vector<Kind>& kinds() {
         {"action", "0 none, 1 loop, 2 skip, 3 pause, 4 stop, 5 song loop"},
         {"keyRoot", "key marker root 0..11 (-1 none)"},
         {"keyScale", "key marker scale index"},
-        {"meterForPatterns", "new patterns made in this meter section take its meter"}}},
+        {"meterForPatterns", "new patterns made in this meter section take its meter"},
+        {"noteId", "the id note references use (gl:marker/<id>)"}}},
       {"room", "stageRooms", "A Stage room (room/1 is the first): space, width, depth law",
        {{"name", "name"},
         {"color", "colour"},
@@ -234,7 +299,10 @@ const std::vector<Kind>& kinds() {
         {"max", "normalized range end"},
         {"source", "0 CC, 1 note, 2 pitch bend, 3 channel pressure, 4 key pressure, 5 program, 6 OSC"},
         {"port", "input port (-1 any)"},
-        {"curve", "mapping curve"},
+        {"curve", "mapping curve 0..12 (0 linear, 1 inverted, 2 fast rise, 3 slow rise, 4 switch, 5 steps, 6 first half, 7 second half, 8 centre dead zone, 9 formula, 10 exponential, 11 S curve, 12 drawn)"},
+        {"curveSteps", "steps curve: number of even values 2..32 (default 8)"},
+        {"curveBend", "exponential and S curve: bend -1..1 (default 0.5)"},
+        {"curvePoints", "drawn curve: [x 0..1, y 0..1, bend -1..1, kind 0 line, 1 smooth, 2 step] each, at most 32"},
         {"formula", "formula of input"},
         {"invert", "invert"},
         {"takeover", "0 jump, 1 pickup, 2 scale"},
@@ -242,7 +310,8 @@ const std::vector<Kind>& kinds() {
         {"sensitivity", "relative step factor"},
         {"button", "0 value, 1 momentary, 2 toggle, 3 increment"},
         {"action", "global action instead of a parameter (0 none)"},
-        {"osc", "OSC address"}}},
+        {"osc", "OSC address"},
+        {"hires", "a 14-bit CC (its fine part on CC + 32)"}}},
       {"modlink", "modLinks", "An internal controller link: a controller plugin output drives a parameter",
        {{"sourceOwner", "channel or mixer track id of the controller"},
         {"sourceSlot", "-1 the channel's instrument, 0..9 a mixer slot"},
@@ -251,10 +320,64 @@ const std::vector<Kind>& kinds() {
         {"index", "target parameter index"},
         {"min", "range start"},
         {"max", "range end"},
-        {"curve", "mapping curve 0..9"},
+        {"curve", "mapping curve 0..12 (as link curve)"},
+        {"curveSteps", "steps curve: number of even values 2..32 (default 8)"},
+        {"curveBend", "exponential and S curve: bend -1..1 (default 0.5)"},
+        {"curvePoints", "drawn curve: [x 0..1, y 0..1, bend -1..1, kind 0 line, 1 smooth, 2 step] each, at most 32"},
         {"formula", "formula"},
         {"smoothMs", "smoothing"},
-        {"enabled", "on"}}},
+        {"enabled", "on"},
+        {"mode", "0 the source sweeps min..max, 1 it swings the parameter around its own value by amount (LFO board links)"},
+        {"amount", "mode 1: -1..1 of the range"},
+        {"direction", "mode 1: 0 both ways, 1 up only, 2 down only"},
+        {"invert", "the source turned over for this link"}}},
+      {"lfo", "lfos", "An LFO of the LFO board (song-wide; its targets are modlinks with sourceSlot -3 and sourceOwner = its id)",
+       {{"name", "name (empty: LFO n)"},
+        {"colour", "board colour 0..7"},
+        {"on", "running"},
+        {"kind", "0 LFO, 1 chaos, 2 random"},
+        {"shape", "0 sine, 1 triangle, 2 saw up, 3 saw down, 4 square, 5 random hold, 6 random glide, 7 drawn"},
+        {"pulseWidth", "square: part of the cycle spent high"},
+        {"randomSteps", "random: values per cycle 1, 2, 4, 8, 16"},
+        {"seed", "random seed"},
+        {"points", "drawn shape points"},
+        {"drawnSteps", "drawn: flat steps"},
+        {"tempoSync", "rate in note values (rateNote, rateKind) else rateHz"},
+        {"rateNote", "note value index (5 = 1/4)"},
+        {"rateKind", "0 straight, 1 dotted, 2 triplet"},
+        {"rateHz", "0.01..40"},
+        {"phase", "0..360 degrees"},
+        {"depth", "0..1"},
+        {"offset", "-1..1"},
+        {"smoothMs", "0..500"},
+        {"fadeIn", "bars (seconds when not synced)"},
+        {"unipolar", "up only"},
+        {"restart", "0 free, 1 on play, 2 each note, 3 each bar (chaos)"},
+        {"noteChannel", "the channel whose notes restart it"},
+        {"character", "chaos: 0 calm .. 1 wild"},
+        {"trigger", "random: 0 tempo, 1 Hz, 2 each note, 3 roll"},
+        {"centred", "random: values gather round the middle"},
+        {"quantise", "random: 0 off, else 2..16 levels"},
+        {"roll", "random: roll presses so far"}}},
+      {"scene", "", "A scene of the clip grid (Pads, Clips): scene/1 is the first row of the live area",
+       {{"name", "name"},
+        {"color", "colour"},
+        {"tempo", "BPM applied when it launches (0 none)"},
+        {"sigNum", "time signature applied when it launches (0 none)"},
+        {"sigDen", "time signature denominator"},
+        {"follow", "follow action after it plays"},
+        {"noteId", "the id note references use (gl:scene/<id>)"}}},
+      {"plugin", "-", "A plugin state (not a path of its own: channel/N/plugin, mixer/N/slots/K/plugin)",
+       {{"type", "plugin type id"},
+        {"params", "parameter values in plugin units, by number from 0"},
+        {"data", "the plugin's own saved data (text: a sample path, a chunk ...)"},
+        {"ins", "a hosted plugin's input routing"},
+        {"original", "a stand-in: the plugin it replaces"},
+        {"ident", "a hosted plugin's identity in every format it was installed in"},
+        {"shown", "the parameters a device row shows"},
+        {"warp", "a sample's warp markers"},
+        {"loupeWarp", "Loupe's warp markers not applied yet"},
+        {"model", "a structured plugin document"}}},
   };
   return v;
 }
@@ -290,7 +413,8 @@ bool number(const std::string& s, long long& out) {
 
 const char* kPathHelp =
     "paths: song, channel/N, pattern/N, mixer/N (0 = master), track/N, clip/<clip id>, automation/N, marker/N, room/N, "
-    "arrangement/N, link/N, modlink/N (numbers from 1 as on screen, except mixer and clip ids), optionally followed by keys "
+    "arrangement/N, link/N, modlink/N, lfo/N (the LFO board), scene/N (the clip grid's scenes) (numbers from 1 as on screen, "
+    "except mixer and clip ids), optionally followed by keys "
     "inside the object (channel/2/echo)";
 
 // Where an object lives in the project document.
@@ -309,6 +433,10 @@ bool parseRef(const Song& s, const std::string& path, Ref& r, std::string& err) 
     return false;
   }
   r.kind = findKind(parts[0]);
+  if (r.kind && std::strcmp(r.kind->plural, "-") == 0) {
+    err = "\"" + parts[0] + "\" is not a path of its own: " + r.kind->about;
+    return false;
+  }
   if (!r.kind) {
     std::string p = parts[0];
     if (!p.empty() && p.back() == 's' && findKind(p.substr(0, p.size() - 1))) {
@@ -367,6 +495,12 @@ bool parseRef(const Song& s, const std::string& path, Ref& r, std::string& err) 
       if (!range(s.links.size(), 1)) return false;
     } else if (kn == "modlink") {
       if (!range(s.modLinks.size(), 1)) return false;
+    } else if (kn == "lfo") {
+      if (!range(s.lfos.size(), 1)) return false;
+      r.id = s.lfos[r.index].id;
+    } else if (kn == "scene") {
+      const size_t n = std::max(s.live.scenes.size(), static_cast<size_t>(std::max(0, trackmodes::sceneCount(s))));
+      if (!range(n, 1)) return false;
     }
   }
   r.sub.assign(parts.begin() + static_cast<long>(next), parts.end());
@@ -381,6 +515,14 @@ Json* locate(Json& doc, const Song& s, const Ref& r) {
   if (kn == "room" && r.index == 0) {
     if (!doc.find("stage")) doc.object["stage"] = Json::makeObject();
     return &doc.object["stage"];
+  }
+  if (kn == "scene") {
+    Json& live = doc.object["live"];
+    if (!live.is(Json::Type::Object)) live = Json::makeObject();
+    Json& sc = live.object["scenes"];
+    if (!sc.is(Json::Type::Array)) sc = Json::makeArray();
+    while (sc.array.size() <= r.index) sc.array.push_back(Json::makeObject());
+    return &sc.array[r.index];
   }
   if (kn == "arrangement" && !doc.find("arrangements")) {
     Json a = Json::makeArray();
@@ -438,6 +580,18 @@ bool songCollection(const std::string& k) {
   static const std::set<std::string> v = {"channels", "patterns", "playlist", "tracks", "mixer", "automations", "markers",
                                           "links", "modLinks", "stageRooms", "arrangements", "stage", "flOrigin"};
   return v.count(k) > 0;
+}
+
+// Song fields an assistant reads but does not write: the plug-ins', the session's or this computer's own.
+bool songReadOnly(const std::string& k) {
+  static const std::set<std::string> v = {"ara", "historyCheckpoints", "pluginWindows", "workspaces", "portLinks", "collabChat"};
+  return v.count(k) > 0;
+}
+
+std::string songFieldAbout(const std::string& k) {
+  for (const auto& [n, d] : findKind("song")->fields)
+    if (k == n) return d;
+  return "";
 }
 
 // Large lists inside an object read out as their size (the full object with full = true).
@@ -533,6 +687,28 @@ void verify(const Json& asked, const Json* now, const std::string& where, Json& 
   if (!sameJson(asked, *now)) adjusted.array.push_back(jobj({{"field", jstr(where)}, {"value", *now}}));
 }
 
+// New LFOs, song keys and chords written without an id get one, from the song's own id source (so
+// collaborators never hand out the same id); the document's nextId follows.
+void giveIds(Json& doc, const Song& s) {
+  Song ids;
+  ids.nextId = s.nextId, ids.idSlot = s.idSlot, ids.idStride = s.idStride;
+  bool gave = false;
+  auto fill = [&](Json* arr) {
+    if (!arr || !arr->is(Json::Type::Array)) return;
+    for (auto& e : arr->array)
+      if (e.is(Json::Type::Object) && (!e.find("id") || e.num("id", 0) <= 0)) {
+        e.object["id"] = jnum(static_cast<double>(ids.allocateId()));
+        gave = true;
+      }
+  };
+  fill(doc.find("lfos") ? &doc.object["lfos"] : nullptr);
+  if (Json* h = doc.find("harmony") ? &doc.object["harmony"] : nullptr; h && h->is(Json::Type::Object)) {
+    fill(h->find("keys") ? &h->object["keys"] : nullptr);
+    fill(h->find("chords") ? &h->object["chords"] : nullptr);
+  }
+  if (gave) doc.object["nextId"] = jnum(static_cast<double>(ids.nextId));
+}
+
 // Puts the changed object of `ns` (read back from the patched document) in place: one Document edit.
 bool transplant(Document& d, const Ref& r, const Song& ns, const Json& patchKeys, std::string& err) {
   const std::string kn = r.kind->name;
@@ -593,6 +769,14 @@ bool transplant(Document& d, const Ref& r, const Song& ns, const Json& patchKeys
     d.editSong(label, [&ns](Song& x) { x.modLinks = ns.modLinks; });
     return true;
   }
+  if (kn == "lfo") {
+    d.editSong(label, [&ns](Song& x) { x.lfos = ns.lfos; });
+    return true;
+  }
+  if (kn == "scene") {
+    d.editSong(label, [&ns](Song& x) { x.live.scenes = ns.live.scenes; });
+    return true;
+  }
   // song settings
   if (patchKeys.find("ppq")) {
     if (!d.setPpq(ns.ppq)) {
@@ -615,10 +799,24 @@ bool transplant(Document& d, const Ref& r, const Song& ns, const Json& patchKeys
     x.autoCrossfades = ns.autoCrossfades;
     x.panLaw = ns.panLaw;
     x.live = ns.live;
+    x.keptSends = ns.keptSends;
+    x.perform = ns.perform;
     x.channelGroups = ns.channelGroups;
     x.patternGroups = ns.patternGroups;
     x.trackReceipt = ns.trackReceipt;
     x.flExportGridline = ns.flExportGridline;
+    x.rackAutoLanes = ns.rackAutoLanes;
+    x.cycleStart = ns.cycleStart;
+    x.cycleEnd = ns.cycleEnd;
+    x.cycleOn = ns.cycleOn;
+    x.projectEnd = ns.projectEnd;
+    x.lfos = ns.lfos;
+    x.harmony = ns.harmony;
+    x.smooth.library = ns.smooth.library;
+    x.smooth.controls = ns.smooth.controls;
+    x.strictXm = ns.strictXm;
+    x.xmChannels = ns.xmChannels;
+    x.nextId = std::max(x.nextId, ns.nextId);  // ids given to new LFOs, keys and chords (giveIds)
   });
   return true;
 }
@@ -697,6 +895,10 @@ bool patchOne(Environment& env, const std::string& path, const Json& setIn, Json
   }
   if (kn == "song")
     for (const auto& [k, v] : set.object) {
+      if (songReadOnly(k)) {
+        err = "\"" + k + "\" is read only here: " + songFieldAbout(k);
+        return false;
+      }
       if (songCollection(k)) {
         err = "\"" + k + "\" is a collection: patch its objects (" + kPathHelp + ")";
         return false;
@@ -724,6 +926,11 @@ bool patchOne(Environment& env, const std::string& path, const Json& setIn, Json
     return false;
   }
   mergePatch(*obj, set);
+  giveIds(doc, s);
+  // K-483: the document is this build's own song, never an old file: the writer marks a song without
+  // clip grid settings as an older version, and the loader's upgrade of older files (one clip a grid
+  // slot) would then split the slots a patch just put into a new live area, doubling it.
+  doc.object["version"] = jnum(kProjectSchemaVersion);
   Song ns;
   if (!songFromJson(doc, ns, &err)) {
     err = "that change does not make a valid project: " + err;
@@ -864,6 +1071,15 @@ ToolResult tFind(Environment& env, const Json& a) {
   for (size_t i = 0; i < s.markers.size(); ++i) add("marker/" + std::to_string(i + 1), "marker", s.markers[i].name, "");
   for (int i = 0; i < roomops::roomCount(s); ++i) add("room/" + std::to_string(i + 1), "stage room", roomops::roomName(s, i), "");
   for (int i = 0; i < arrangementCount(s); ++i) add("arrangement/" + std::to_string(i + 1), "arrangement", arrangementName(s, i), "");
+  // K-483: the LFO board, the clip grid's scenes, the chord lane and the key track
+  for (size_t i = 0; i < s.lfos.size(); ++i)
+    add("lfo/" + std::to_string(i + 1), "LFO", s.lfos[i].name.empty() ? "LFO " + std::to_string(i + 1) : s.lfos[i].name, "lfo");
+  for (size_t i = 0; i < s.live.scenes.size(); ++i)
+    if (!s.live.scenes[i].name.empty()) add("scene/" + std::to_string(i + 1), "scene", s.live.scenes[i].name, "scene");
+  for (size_t i = 0; i < s.harmony.chords.size(); ++i)
+    add("chord/" + std::to_string(i + 1), "chord", s.harmony.chords[i].symbol(), "chord at beat " + dump(beatsJ(s, s.harmony.chords[i].start)) + " (chord_lane)");
+  for (size_t i = 0; i < s.harmony.keys.size(); ++i)
+    add("key/" + std::to_string(i + 1), "song key", harmony::keyName(s.harmony.keys[i]), "key from beat " + dump(beatsJ(s, s.harmony.keys[i].pos)) + " (chord_lane)");
   if (argBool(a, "includePlugins", true)) {
     for (const auto& p : pluginCatalog())
       if (!p.hidden) add("plugin:" + p.type, "plugin type", p.name, p.type + " " + p.category + " " + pluginKeywords(p.type));
@@ -1342,16 +1558,7 @@ ToolResult tArrangement(Environment& env, const Json& a) {
 // ================================================================ the app ====
 const char* kNeedsApp = "this needs the Gridline app: connect to the running app (Settings > Integrations) instead of the headless server";
 
-// Commands an assistant may not run: they close or replace the open project.
-bool blockedCommand(const std::string& id) {
-  static const char* exact[] = {"cmd:file.new", "cmd:file.open", "cmd:file.quit", "cmd:file.close"};
-  for (const char* e : exact)
-    if (id == e) return true;
-  static const char* prefixes[] = {"menu:File/New", "menu:File/Open", "menu:File/Revert", "menu:File/Join", "menu:File/Welcome", "menu:File/Quit", "menu:File/Exit"};
-  for (const char* p : prefixes)
-    if (id.compare(0, std::strlen(p), p) == 0) return true;
-  return false;
-}
+bool blockedCommand(const std::string& id) { return refusedCommand(id); }
 
 ToolResult tListCommands(Environment& env, const Json& a) {
   std::vector<AppBridge::Command> rows;
@@ -1522,6 +1729,13 @@ const std::vector<std::pair<const char*, std::vector<const char*>>>& examples() 
       {"transport", {"{\"action\": \"play\", \"position\": 16}", "{\"action\": \"stop\"}"}},
       {"get_settings", {"{\"prefix\": \"ui.stage.\"}"}},
       {"set_setting", {"{\"key\": \"ui.smoothScroll\", \"value\": false}"}},
+      {"chord_lane", {"{\"action\": \"set_key\", \"key\": \"A minor\"}", "{\"action\": \"type\", \"text\": \"Am F C G\", \"start\": 0}",
+                      "{\"action\": \"to_pattern\", \"pattern\": 1, \"channel\": 3, \"octave\": 4}", "{\"action\": \"generate\", \"count\": 4, \"adventure\": 0.5}"}},
+      {"notes", {"{\"action\": \"append\", \"text\": \"## Mix\\n[ ] check the low end\"}", "{\"action\": \"reference\", \"path\": \"channel/2\"}",
+                 "{\"action\": \"todos\"}", "{\"action\": \"read\", \"target\": \"channel/2\"}"}},
+      {"layout", {"{}", "{\"switch\": \"clips\"}"}},
+      {"browse", {"{\"query\": \"kick type:audio\"}", "{\"query\": \"loop bpm:120-130 key:Am\"}"}},
+      {"add_channel", {"{\"plugin\": \"gl.synth\", \"name\": \"Lead\"}", "{\"sample\": \"Samples/kick.wav\"}"}},
   };
   return v;
 }
@@ -1531,7 +1745,10 @@ std::string overviewText() {
          "Start with get_song (compact overview), then focused reads: list_channels, get_pattern, get_playlist, get_mixer, "
          "get_parameters, get_automation, find (search anything by name). inspect reads any object as the project file holds it, "
          "with every field; patch changes any field of any object (channel, pattern, mixer track, playlist track, clip, automation, "
-         "marker, Stage room, arrangement, controller link, song settings). batch runs many calls as one undo step. "
+         "marker, Stage room, arrangement, controller link, LFO, clip grid scene, song settings such as the Pads crossfader and "
+         "macros). batch runs many calls as one undo step. chord_lane edits the song's chords and key, notes reads and writes the "
+         "project, track and Notes plugin notes (with references and to-dos), layout lists and switches the window layouts, "
+         "browse searches the browser's library and add_channel with sample makes a Sampler channel from a file. "
          "set_parameters / get_values take parameter paths (song/tempo, channel/2/volume, mixer/3/slot/1/<param>). "
          "In the app, list_commands and run_command reach every menu item, keyboard command, window, settings page and plugin of "
          "the command palette; windows opens and closes windows; get_settings / set_setting read and change the user's settings "
@@ -1580,6 +1797,13 @@ ToolResult tHelp(Environment& env, const Json& a) {
   }
   (void)env;
   return fail("no help topic \"" + topic + "\": overview, tools, paths, objects, a tool name or an object kind");
+}
+
+// K-84 phase 6: Scribe's note edits on a linked audio clip or a Scribe channel (engine/pitch/ScribeCommands.h).
+ToolResult tScribeNotes(Environment& env, const Json& a) {
+  const pitch::scribe::cmd::Result r = pitch::scribe::cmd::run(env.doc, a);
+  if (!r.ok) return fail(r.error);
+  return ok(r.data, r.summary);
 }
 
 }  // namespace
@@ -1649,7 +1873,8 @@ void addMoreTools(std::vector<Tool>& v) {
       objSchema({{"topic", strP("overview (default), tools, paths, objects, a tool name (\"patch\") or an object kind (\"channel\")", 64)}}), true, tHelp);
   add("find", "find anything",
       "Searches the project (channels, patterns, mixer tracks and their effects, playlist tracks, automation clips, markers, Stage "
-      "rooms, arrangements), the plugin types and, in the app, its commands, by name. Returns paths for inspect / patch." +
+      "rooms, arrangements, LFOs, clip grid scenes, chords and song keys), the plugin types and, in the app, its commands, by name. "
+      "Returns paths for inspect / patch." +
           ex("find"),
       objSchema({{"query", strP("Text to look for (case and separators ignored)", 128)},
                  {"includePlugins", boolP("Also plugin types (default true)")},
@@ -1726,6 +1951,48 @@ void addMoreTools(std::vector<Tool>& v) {
       "Duplicates a channel (with its notes and steps in every pattern), a pattern, or playlist clips (placed right after them). One undo step.",
       objSchema({{"channel", intP(kChannelD, 1, 999)}, {"pattern", intP(kPatternD, 1, 999)}, {"clips", arrP("Clip ids", intP("clip id", 1, 4294967295.0), 10000)}}),
       false, tDuplicate);
+  if (held::scribe())  // Scribe is held for 0.8.0 (HeldFeatures.h): no tool while it is
+  add("scribe_notes", "Scribe note edits",
+      "Lists or edits the sung or played notes Scribe found in an audio clip (after its menu's Note edits > Edit notes) or in a "
+      "Scribe instrument channel, note by note: set_pitch (value, MIDI), move_pitch (semitones, snap), centre (exactly on the snap), "
+      "correct (amount 0..1 toward the scale, drift 0..1 of the slow wander out, snap scale, semitone or chord, skip_edited), quantize "
+      "(clips: grid, strength, keep_joined), even_levels (amount), humanize (cents, ms, seed), set (field: drift, vibrato, "
+      "transition_in, transition_out, level, formant, vibrato_rate, tremolo, fade_in, fade_out, consonants, breath; value), "
+      "transition (seconds, with the next note), border (time: the border with the next touching note), split (at 0..1 of the "
+      "note), join (with the next note), copy_edits (from a note onto the notes), delete, restore, reset (aspect), set_scale (key, "
+      "scale), set_reference (hz). notes: note numbers (1 = first); none = every note. The original audio is never changed. One "
+      "undo step.",
+      objSchema({{"clip", intP("Audio clip id (get_playlist lists them)", 1, 4294967295.0)},
+                 {"channel", intP(kChannelD, 1, 999)},
+                 {"op", enumP("Operation", {"list", "set_pitch", "move_pitch", "centre", "correct", "quantize", "even_levels", "humanize", "set",
+                                            "transition", "border", "split", "join", "copy_edits", "delete", "restore", "reset", "set_scale",
+                                            "set_reference"})},
+                 {"notes", arrP("Note numbers (1 = first, in time order); none = every note", prop("integer", "Note number"), 4096)},
+                 {"value", numP("set_pitch: MIDI pitch; set: the field's value")},
+                 {"semitones", numP("move_pitch: semitones", -48, 48)},
+                 {"snap", enumP("Snap for move_pitch / centre / correct", {"off", "scale", "semitone", "chord"})},
+                 {"amount", numP("correct: how far (1 = exactly on the scale); even_levels: how far toward the mean level", 0, 1)},
+                 {"drift", numP("correct: how much of the slow wander to take out (vibrato kept)", 0, 1)},
+                 {"skip_edited", boolP("correct: leave notes already changed by hand")},
+                 {"grid", enumP("quantize: the song grid", {"bar", "beat", "1/8", "1/16", "1/8t", "1/16t"})},
+                 {"strength", numP("quantize: how far toward the grid", 0, 1)},
+                 {"keep_joined", boolP("quantize: notes that touched keep touching (default true)")},
+                 {"cents", numP("humanize: the most a centre moves", 0, 100)},
+                 {"ms", numP("humanize: the most a note moves in time", 0, 100)},
+                 {"seed", numP("humanize: random seed", 0, 1e9)},
+                 {"seconds", numP("transition: glide length (0 = automatic)", 0, 1)},
+                 {"time", numP("border: where the border goes (seconds of the source)", 0, 1e6)},
+                 {"from", prop("integer", "copy_edits: the note to copy from")},
+                 {"aspect", enumP("reset: what goes back", {"pitch", "timing", "level", "formant", "all"})},
+                 {"hz", numP("set_reference: the A4 every snap uses", 400, 480)},
+                 {"field", enumP("set: the control", {"drift", "vibrato", "transition_in", "transition_out", "level", "formant", "vibrato_rate",
+                                                       "tremolo", "fade_in", "fade_out", "consonants", "breath"})},
+                 {"at", numP("split: where in the note (0..1, default 0.5)", 0, 1)},
+                 {"key", strP("set_scale: key (C, C#, D ... or 0..11)", 8)},
+                 {"scale", strP("set_scale: major, minor, harmonic minor, melodic minor, dorian, phrygian, lydian, mixolydian, major pentatonic, "
+                                "minor pentatonic, blues, chromatic", 32)}},
+                {"op"}),
+      false, tScribeNotes);
   add("edit_notes", "edit notes",
       "Piano-roll operations on one channel's notes in a pattern, optionally only notes starting in from..to (beats) and within a "
       "pitch range: quantize (amount = grid in beats, ends), legato, transpose (semitones), nudge (beats), scale_velocity (factor), "
@@ -1863,6 +2130,39 @@ SettingAccess settingAccess(const std::string& k) {
   for (const auto& p : settingAccessRules())
     if (k.compare(0, p.size(), p) == 0) return SettingAccess::ReadOnly;
   return SettingAccess::ReadWrite;
+}
+
+// ======================================================== refused commands ====
+// Decision 2026-11-15: new, open, revert, quit, close and the like stay with the user. Every layout
+// has its own menu bar (File in Studio, Clips and the Tracker; Gridline and File in Smooth; Help holds
+// "Load demo song"; an imported DAWproject opens as a new project), so a menu row is judged by the
+// words of each step of its path, wherever that step is.
+bool refusedCommand(const std::string& id) {
+  static const char* exact[] = {"cmd:file.new", "cmd:file.open", "cmd:file.quit", "cmd:file.close", "cmd:file.revert"};
+  for (const char* e : exact)
+    if (id == e) return true;
+  if (id.compare(0, 5, "menu:") != 0) return false;
+  struct Step {
+    const char* words;
+    bool startsWith;  // also a longer step that starts with the words and a space ("New from template")
+  };
+  static const Step steps[] = {{"New", false},          {"New project", true},     {"New from", true},        {"New collaborative", true},
+                               {"Open...", false},      {"Open recent", true},     {"Open collaborative", true}, {"Open project", true},
+                               {"Revert", true},        {"Join collaborative", true}, {"Welcome screen", true}, {"Quit", true},
+                               {"Exit", false},         {"Close project", true},   {"Load demo song", true},  {"DAWproject file...", false},
+                               {"Recent projects", true}};
+  size_t at = 5;
+  while (at < id.size()) {
+    size_t end = id.find('/', at);
+    if (end == std::string::npos) end = id.size();
+    const std::string step = id.substr(at, end - at);
+    for (const Step& p : steps) {
+      const size_t n = std::strlen(p.words);
+      if (step == p.words || (p.startsWith && step.size() > n && step.compare(0, n, p.words) == 0 && step[n] == ' ')) return true;
+    }
+    at = end + 1;
+  }
+  return false;
 }
 
 }  // namespace gl::mcp

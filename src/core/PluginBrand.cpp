@@ -114,6 +114,7 @@ const std::vector<PluginBrand>& pluginBrands() {
       {"gl.minirewind", F::None, "", "reverse, backwards, reverser, mini"},
       {"gl.minihalt", F::None, "", "tape stop, slow down, spin up, brake, mini"},
       {"gl.minipulse", F::None, "", "gate sequencer, volume gate, chopper, stutter, mini"},
+      {"gl.autox", F::None, "", "pitch correction, pitch corrector, tuning, vocal tuner, retune, hard tune, scale, key, vocals"},
   };
   return v;
 }

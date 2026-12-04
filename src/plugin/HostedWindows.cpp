@@ -500,6 +500,20 @@ void hostedui::keyboardToMainWindow() {}
 bool hostedui::devDockedKey(int, bool) { return false; }
 bool hostedui::devCaptureMainWindow(const std::string&) { return false; }
 void hostedui::devCoverDocked(int) {}
+bool hostedui::standaloneWindowOpen(App& a, const PluginTarget& t) { return pluginWindowShown(a, t); }
+void hostedui::focusStandaloneWindow(App& a, const PluginTarget& t) { (void)openHostedEditor(a, t); }
+void hostedui::closeStandaloneWindow(App& a, const PluginTarget& t) { closeHostedEditor(a, t); }
+bool hostedui::isChainEmbedded(const PluginTarget&) { return false; }
+void hostedui::detachChainEmbed(const PluginTarget&, const char*) {}
+void hostedui::detachAllChainEmbeds(const char*) {}
+hostedui::ChainEmbedInfo hostedui::probeChainEmbed(App&, const PluginTarget&, float, float) { return {}; }
+bool hostedui::drawChainInterface(App&, const PluginTarget&, float, float, float, bool) { return false; }
+void hostedui::compositeDockedViewsForScreenshot(SDL_Window*, unsigned char*, int, int) {}
+void hostedui::setMainWindowVisible(bool) {}
+bool hostedui::mainWindowVisible() { return true; }
+bool hostedui::hasVisibleHostedEditor() { return !openHostedEditorTargets().empty(); }
+bool hostedui::hasFloatingOrExternalEditor() { return !openHostedEditorTargets().empty(); }
+void hostedui::devSimulateWayland(bool) {}
 
 bool screenshotHostedEditor(const PluginTarget& t, const std::string& pngPath) {
   NestedWindow* w = windowFor(&app(), t);

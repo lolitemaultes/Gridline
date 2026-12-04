@@ -68,6 +68,16 @@ std::string format(const keys::Chord& c);
 // The same for text written as a chord ("Ctrl+X"); other text comes back unchanged.
 std::string formatText(const std::string& text);
 
+// ---- K-452: one shortcut notation, the system's own ----
+// A chord as menus, tooltips and the palette show it: on macOS the system's glyphs, modifiers in the order
+// Control, Option, Shift, Command and then the key ("Ctrl+Shift+Z" as "⇧⌘Z": the shortcut sets' Ctrl is the
+// Command key there unless the set keeps them apart, keys::Keymap::separateCmd); elsewhere format() as it
+// was ("Ctrl+Shift+Z"). GRIDLINE_DEV_KEY_TEXT=1 keeps the text notation on macOS too (tests).
+bool glyphNotation();
+std::string display(const keys::Chord& c);
+// The same for text written as a chord; other text (a mouse gesture, two shortcuts) comes back unchanged.
+std::string displayText(const std::string& text);
+
 // ---- Keys named inside a sentence (tooltips, hints, status lines, help text) ----
 // A sentence is translated whole with a %s where each key goes, and the keys go in by name:
 //   withKeys(N_("Metronome (%s)"), {cmdKey("options.metronome", "Ctrl+M")})

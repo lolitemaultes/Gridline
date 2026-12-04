@@ -20,6 +20,7 @@
 #include "core/Lfo.h"
 #include "core/Project.h"
 #include "core/TrackReceipt.h"
+#include "core/TracklibLookup.h"
 #include "packs/dynamics/cabinet_ir.h"
 #include "packs/plasma/plasma_dsp.h"
 #include "core/ProjectFiles.h"
@@ -1739,6 +1740,49 @@ void testTrackReceiptMerges() {
   expect(savedOf(t.a).merges.empty() && savedOf(t.c).merges.empty() && converged(t), "receipt merges: undoing the merge reaches every peer");
 }
 
+// The licence details one person's Calculate read from the Tracklib song pages
+// (core/TracklibLookup.h) are written into Song::trackReceipt as one edit: they reach the others
+// without them asking the site (only the one who calculates fetches), a category typed by another
+// person is kept, and the undo travels too.
+void testTrackReceiptLookupSync() {
+  Trio t(79, "receiptweb");
+  settle(t.net, t.all(), t.clock);
+  const auto savedOf = [](Peer& p) { return receipt::savedFromJson(p.doc.song().trackReceipt); };
+  // Peer C typed a category for one song before.
+  receipt::Saved sc = savedOf(t.c);
+  sc.songs["Rainbird-Stormdance Pt. 1"].category = "B";
+  const std::string typed = receipt::savedToJson(sc);
+  t.c.doc.editSong("Track Receipt", [&](Song& x) { x.trackReceipt = typed; });
+  settle(t.net, t.all(), t.clock);
+  // Peer B calculates: its lookup found both songs' pages (the results as lookup() returns them).
+  receipt::online::Result felt, storm;
+  felt.key = "Felt-Look At The Sun";
+  felt.info.state = "found", felt.info.licence = "C", felt.info.url = receipt::online::pageUrl("felt", "look-at-the-sun");
+  felt.info.year = "1987", felt.info.label = "Paper Moon Records", felt.info.date = "2026-11-28";
+  storm.key = "Rainbird-Stormdance Pt. 1";
+  storm.info.state = "found", storm.info.licence = "A", storm.info.url = receipt::online::pageUrl("rainbird", "stormdance-pt-1");
+  receipt::Saved sb = savedOf(t.b);
+  expect(receipt::online::apply(sb, {felt, storm}), "receipt lookup: the results change B's receipt");
+  const std::string fetched = receipt::savedToJson(sb);
+  t.b.doc.editSong("Track Receipt: licence details from the song pages", [&](Song& x) { x.trackReceipt = fetched; });
+  settle(t.net, t.all(), t.clock);
+  for (Peer* p : {&t.a, &t.c}) {
+    const receipt::Saved s = savedOf(*p);
+    expect(s.songs.count("Felt-Look At The Sun") && s.songs.at("Felt-Look At The Sun").online.licence == "C" &&
+               s.songs.at("Felt-Look At The Sun").category == "C" && s.songs.at("Felt-Look At The Sun").categoryFrom == "online" &&
+               s.songs.at("Felt-Look At The Sun").online.url == felt.info.url,
+           "receipt lookup: the fetched licence and page reach the others");
+    expect(s.songs.at("Rainbird-Stormdance Pt. 1").category == "B" && s.songs.at("Rainbird-Stormdance Pt. 1").online.licence == "A",
+           "receipt lookup: the category C typed is kept everywhere, the page's licence beside it");
+  }
+  expect(converged(t) && t.a.s->corrections() == 0 && t.c.s->corrections() == 0, "receipt lookup: the peers converge, applied incrementally");
+  // B undoes it: everyone is back to C's typed category alone.
+  t.b.doc.undo();
+  settle(t.net, t.all(), t.clock);
+  expect(t.a.doc.song().trackReceipt == typed && t.b.doc.song().trackReceipt == typed && t.c.doc.song().trackReceipt == typed,
+         "receipt lookup: the undo reaches every peer");
+}
+
 // 0.7.8: the LFO board's Chaos and Random sources sync as the LFOs do: their kind, seed and settings,
 // a Roll press, their links; undo is each peer's own; every peer then plays the same values.
 void testChaosRandomSync() {
@@ -1854,5 +1898,6 @@ int main() {
   testRenameJoinAndStop();
   testTrackReceiptFields();
   testTrackReceiptMerges();
+  testTrackReceiptLookupSync();
   return finish();
 }

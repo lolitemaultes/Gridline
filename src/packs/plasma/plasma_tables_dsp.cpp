@@ -8,6 +8,7 @@
 #include <fstream>
 #include <map>
 #include "plasma.h"
+#include "plasma_vital.h"
 
 namespace gl::packs::plasma {
 
@@ -15,10 +16,16 @@ namespace fs = std::filesystem;
 
 namespace {
 
-bool isWavName(const fs::path& p) {
+bool isTableExt(const fs::path& p) {
   std::string e = p.extension().string();
   for (char& ch : e) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-  return e == ".wav";
+  return e == ".wav" || e == ".vitaltable";
+}
+
+bool isVitalTableName(const fs::path& p) {
+  std::string e = p.extension().string();
+  for (char& ch : e) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  return e == ".vitaltable";
 }
 
 uint32_t le32(const unsigned char* b) { return b[0] | (b[1] << 8) | (b[2] << 16) | (static_cast<uint32_t>(b[3]) << 24); }
@@ -29,6 +36,18 @@ uint16_t le16(const unsigned char* b) { return static_cast<uint16_t>(b[0] | (b[1
 // The WAV's header: RIFF / WAVE, a fmt chunk the reader knows (PCM 8..32 bit or float) and a data
 // chunk with at least one sample.
 bool tableFileReadable(const std::string& path) {
+  if (isVitalTableName(fs::u8path(path))) {
+    std::ifstream in(fs::u8path(path), std::ios::binary);
+    if (!in) return false;
+    char head[128]{};
+    in.read(head, sizeof head);
+    const std::streamsize got = in.gcount();
+    for (std::streamsize i = 0; i < got; ++i) {
+      if (head[i] == '{') return true;
+      if (!std::isspace(static_cast<unsigned char>(head[i]))) return false;
+    }
+    return false;
+  }
   std::ifstream in(fs::u8path(path), std::ios::binary);
   if (!in) return false;
   unsigned char h[12];
@@ -84,7 +103,7 @@ TableCatalog buildTableCatalog(const std::vector<std::string>& userDirs, const s
         it.disable_recursion_pending();
         continue;
       }
-      if (!it->is_regular_file(ec) || !isWavName(it->path())) continue;
+      if (!it->is_regular_file(ec) || !isTableExt(it->path())) continue;
       const std::string p = it->path().u8string();
       if (!tableFileReadable(p)) continue;
       const fs::path rel = it->path().parent_path().lexically_relative(base);

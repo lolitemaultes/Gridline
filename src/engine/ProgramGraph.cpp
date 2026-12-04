@@ -58,7 +58,9 @@ void ProgramBuilder::compileGraph(Program& prog) {
     m.latOwn = 0;
     for (auto& s : m.slots) {
       s.latency = 0;
+      s.liveSafe = false;
       if (!s.rt || !s.rt->fx) continue;
+      s.liveSafe = s.rt->fx->liveMonitorSafe(s.plugin, sampleRate_);
       int lat = clampLatency(s.rt->fx->latencyFor(s.plugin, sampleRate_));
       if (isHostedType(s.plugin.type)) liveLatency_.push_back({s.rt, nullptr, lat});
       s.latency = s.enabled ? lat : 0;

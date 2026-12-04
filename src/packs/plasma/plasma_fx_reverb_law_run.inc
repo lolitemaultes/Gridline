@@ -37,6 +37,7 @@ void reverbImported(FxUnit& u, const float* p, float* L, float* R, int n, const 
     if (rtype == 2) preS += 0.12;  // the vintage tank speaks 120 ms after its input
   }
   const float preD = static_cast<float>(std::clamp(preS * sr, 1.0, static_cast<double>(u.pre[0].n - 8)));
+  u.quietPre = static_cast<int>(preD);
   const double m = std::clamp(P("kParamWet") / 100.0, 0.0, 1.0), mw = 0.5 - 0.5 * std::cos(3.14159265358979 * m);
   const double gWet = mw * kSrcUnit, gDry = 1 - mw * mw, inv = 1.0 / kSrcUnit;
 
@@ -102,7 +103,10 @@ void reverbImported(FxUnit& u, const float* p, float* L, float* R, int n, const 
       }
     }
     if (s.aPat != pat) {
-      for (int k = 0; k < 32; ++k) s.aCur[k] = s.aTgt[k];
+      // K-398: a fresh abyss starts its stages at zero length and slews them out at 0.1 sample per sample, so the
+      // first second or so of its wet is pitched down x0.9 per stage (measured: a sine through SHAPE 0 / 72 rings at
+      // x0.9, x0.81, x0.73 while held; SHAPE 50, whose stages are short, does not); a later pattern change still jumps
+      for (int k = 0; k < 32; ++k) s.aCur[k] = s.aPat < 0 ? 0.0 : s.aTgt[k];
       if (s.aPat < 0) s.aG = std::pow(2 * fqC - 1, 3.0) >= 0 ? 0.91 + 0.07 * std::pow(2 * fqC - 1, 3.0) : -0.86 + 0.1 * std::pow(2 * fqC - 1, 3.0);
       s.aPat = pat;
     }

@@ -1,5 +1,7 @@
 // Gridline - J-192: Import from URL popup, settings and hooks (see UrlImportUi.h).
 #include "UrlImportUi.h"
+#include "GridlineVersion.h"
+#include "../core/HeldFeatures.h"
 #include "../core/ThreadName.h"
 #include "Keys.h"
 #include <algorithm>
@@ -22,6 +24,7 @@
 #include "../core/PluginInfo.h"
 #include "../core/PluginParams.h"
 #include "../core/Settings.h"
+#include "../core/Update.h"
 #include "../core/UrlImport.h"
 #include "../engine/ClipOps.h"
 #include "../engine/Sample.h"
@@ -62,12 +65,6 @@ struct SetupJob {
   std::string error;
 };
 
-// The daily yt-dlp update on a worker thread.
-struct UpdateJob {
-  std::atomic<bool> done{false};
-  std::mutex mu;
-  mt::UpdateResult result;
-};
 
 struct State {
   Screen screen = Screen::Closed;
@@ -96,8 +93,9 @@ struct State {
   Screen errorBack = Screen::Entry;
   std::string unblockError;    // macOS: a flagged tool that could not be made startable
   std::vector<std::string> js;  // "--js-runtimes deno:<path>" (YouTube), found with the tools
-  // update
-  std::shared_ptr<UpdateJob> upd;
+  // update: yt-dlp and ffmpeg (the start-up check behind the splash, on first use of the day,
+  // Settings > Update now), in the background
+  std::unique_ptr<mt::ToolsUpdater> upd;
   std::string updStatus;
   bool updChecked = false;
   // Settings: Reinstall the tools
@@ -301,69 +299,68 @@ bool toolsReady(App& a) {
   return false;
 }
 
+// The whole job's time limit: the start-up check and the daily one stop after it (nothing replaced).
+constexpr double kToolsTimeout = 15 * 60.0;
+
+// The copies Gridline keeps current, from where the tools are found (no macOS unblock copies here:
+// that waits for an import).
+mt::ToolsPlan toolsPlan() {
+  const mt::Search se = search();
+  return mt::planToolsUpdate(mt::locateYtdlp(se), mt::locateFfmpeg(se), mt::installDir(), GRIDLINE_VERSION, update::currentTarget());
+}
+
+// Starts updating yt-dlp and ffmpeg in the background. False when nothing is Gridline's to update
+// or a job is running.
+bool launchToolsUpdate(double timeout) {
+  State& s = S();
+  if (s.upd || s.reinstall) return false;
+  const mt::ToolsPlan plan = toolsPlan();
+  if (!plan.ytdlp && !plan.ffmpeg) return false;
+  s.upd = std::make_unique<mt::ToolsUpdater>();
+  s.upd->start(net(), plan, timeout);
+  s.updChecked = true;  // one check a session is enough (the start-up one or the first import's)
+  return true;
+}
+
 void maybeUpdate(App& a) {
   State& s = S();
   if (s.updChecked || s.upd || s.automated) return;
   s.updChecked = true;
   if (usingFake()) return;
-  if (s.yt.from != mt::From::Installed && s.yt.from != mt::From::Bundled) return;  // the system's copy is the system's business
   const int64_t last = static_cast<int64_t>(a.settings.getNumber("import.urlLastUpdateCheck"));
   if (!mt::updateDue(a.settings.getBool("import.urlAutoUpdate"), last, wallNow())) return;
-  a.settings.set("import.urlLastUpdateCheck", static_cast<double>(wallNow()));
-  const std::string cur = mt::recordedVersion(fs::u8path(s.yt.path).parent_path().u8string());
-  auto job = std::make_shared<UpdateJob>();
-  s.upd = job;
-  const mt::Net n = net();
-  const std::string dir = mt::installDir();
-  std::thread([job, n, dir, cur] { gl::threads::setName("gl-urlimport");
-    mt::UpdateResult r = mt::updateYtdlp(n, dir, cur, nullptr);
-    std::lock_guard<std::mutex> lk(job->mu);
-    job->result = std::move(r);
-    job->done = true;
-  }).detach();
+  launchToolsUpdate(kToolsTimeout);
 }
 
-void collectUpdate() {
+void collectUpdate(App& a) {
   State& s = S();
-  if (!s.upd || !s.upd->done) return;
-  mt::UpdateResult r;
-  {
-    std::lock_guard<std::mutex> lk(s.upd->mu);
-    r = s.upd->result;
-  }
+  if (!s.upd || !s.upd->finished()) return;
+  const mt::ToolsResult r = s.upd->result();
   s.upd.reset();
-  if (r.updated) s.updStatus = std::string(tr("Updated yt-dlp to ")) + r.version;
-  else if (r.checked && r.error.empty()) s.updStatus = std::string(tr("yt-dlp is up to date")) + (r.version.empty() ? "" : " (" + r.version + ")");
-  // (Checked with an error: a newer release was found, but it could not be installed.)
-  else if (r.checked) s.updStatus = std::string(tr("Could not update yt-dlp: ")) + r.error + ". " + mt::setupLead(r.error);
-  else s.updStatus = std::string(tr("Could not check for a newer yt-dlp: ")) + r.error + ". " + mt::setupLead(r.error);
-  if (r.updated && s.screen != Screen::Importing && s.screen != Screen::Fetching) locate();
+  // A complete check is the day's; one that failed or stopped is tried again at the next start.
+  if (r.complete()) a.settings.set("import.urlLastUpdateCheck", static_cast<double>(wallNow()));
+  std::string lead;
+  for (const mt::UpdateResult* u : {&r.ytdlp, &r.ffmpeg})
+    if (!u->error.empty() && lead.empty()) lead = mt::setupLead(u->error);
+  s.updStatus = r.summary() + (lead.empty() || r.timedOut ? std::string() : " " + lead);
+  if ((r.ytdlp.updated || r.ffmpeg.updated) && s.screen != Screen::Importing && s.screen != Screen::Fetching) locate();
+  if (s.automated) std::printf("media tools: %s\n", r.summary().c_str());
   devsig::reach("urlimport-updated");
 }
 
-// Settings: Update yt-dlp now. The newest release, checked against its SHA2-256SUMS and run once,
-// into Gridline's own tools folder (the copy inside the app is never changed).
+// Settings: Update now. yt-dlp's newest release (checked against its SHA2-256SUMS) and the newest
+// Gridline release's ffmpeg (checked against Gridline's SHA256SUMS), each run once before it is
+// used, into Gridline's own tools folder (the copy inside the app is never changed).
 void startUpdateNow(App& a) {
   State& s = S();
   if (s.upd || s.reinstall || !mayDownload()) return;
-  locate();
-  auto job = std::make_shared<UpdateJob>();
-  s.upd = job;
   s.updStatus.clear();
   s.reinstallStatus.clear();
-  const mt::Net n = net();
-  const std::string dir = mt::installDir();
-  // The version of the copy in use (the one inside the app has its version file too).
-  const std::string cur = s.yt.from == mt::From::Installed || s.yt.from == mt::From::Bundled
-                              ? mt::recordedVersion(fs::u8path(s.yt.path).parent_path().u8string())
-                              : std::string();
-  a.settings.set("import.urlLastUpdateCheck", static_cast<double>(wallNow()));
-  std::thread([job, n, dir, cur] { gl::threads::setName("gl-urlimport");
-    mt::UpdateResult r = mt::updateYtdlp(n, dir, cur, nullptr);
-    std::lock_guard<std::mutex> lk(job->mu);
-    job->result = std::move(r);
-    job->done = true;
-  }).detach();
+  if (!launchToolsUpdate(0)) {
+    s.updStatus = tr("Nothing to update: Gridline updates only its own copies of yt-dlp and FFmpeg.");
+    devsig::reach("urlimport-updated");
+  }
+  (void)a;
 }
 
 // Settings: Set up now (what is missing) / Reinstall the tools (yt-dlp, and ffmpeg unless the
@@ -601,7 +598,7 @@ std::string withRuntimeHint(const std::string& lead) {
 
 void poll(App& a) {
   State& s = S();
-  collectUpdate();
+  collectUpdate(a);
   collectReinstall();
   if (s.setup && s.setup->done) {
     std::string err;
@@ -1132,11 +1129,13 @@ const std::vector<std::string>& audioLoadingPluginTypes() {
       "gl.plasma",        // Plasma (sample / wavetable / IR)
       "gl.harmor",        // Halftone (resynthesis)
       "gl.additive",      // Facet (single-cycle analysis)
+      "gl.scribe",        // Scribe (the audio its notes are found in)
   };
   return kTypes;
 }
 
 bool pluginLoadsAudio(const std::string& type) {
+  if (type == "gl.scribe" && !held::scribe()) return false;  // held for 0.8.0 (core/HeldFeatures.h)
   const auto& types = audioLoadingPluginTypes();
   return std::find(types.begin(), types.end(), type) != types.end();
 }
@@ -1279,42 +1278,68 @@ void draw(App& a) {
 void settingsSection(App& a) {
   State& s = S();
   readEnv();
-  collectUpdate();
+  collectUpdate(a);
   const auto& P = pal();
   Settings& st = a.settings;
   ui::BeginSection(tr("IMPORT FROM URL"));
   static int64_t lastLocate = -1;
+  static std::string ytVersion, ffVersion;
   if (lastLocate != wallNow()) {  // once a second at most (file system checks)
     lastLocate = wallNow();
     if (s.screen == Screen::Closed) locate();
+    ytVersion = s.yt.found() && (s.yt.from == mt::From::Installed || s.yt.from == mt::From::Bundled)
+                    ? mt::recordedVersion(fs::u8path(s.yt.path).parent_path().u8string())
+                    : std::string();
+    ffVersion = mt::currentFfmpeg(s.ff, mt::installDir(), GRIDLINE_VERSION).version;
   }
-  auto toolLine = [&](const char* name, const mt::Tool& t) {
+  auto toolLine = [&](const char* name, const mt::Tool& t, const std::string& version) {
     std::string where;
     switch (t.from) {
       case mt::From::None: where = tr("not set up yet (set up on first use)"); break;
-      case mt::From::Override: where = tr("set by the environment"); break;
+      case mt::From::Override: where = tr("set by the environment, not updated by Gridline"); break;
       case mt::From::Installed: where = tr("installed by Gridline"); break;
       case mt::From::Bundled: where = tr("included with Gridline"); break;
-      case mt::From::System: where = tr("this computer's"); break;
+      case mt::From::System: where = tr("this computer's own, updated by your system, not by Gridline"); break;
     }
     std::string line = std::string(name) + "  \xC2\xB7  " + where;
-    if (t.found() && std::string(name) == "yt-dlp") {
-      const std::string v = mt::recordedVersion(fs::u8path(t.path).parent_path().u8string());
-      if (!v.empty()) line += "  \xC2\xB7  " + v;
-    }
+    if (!version.empty()) line += "  \xC2\xB7  " + version;
     ImGui::AlignTextToFramePadding();
     ui::TextFit(line.c_str(), std::max(80.0f, ImGui::GetContentRegionAvail().x), t.found() ? P.text : P.textDim);
     if (t.found()) ui::Hint(t.path);
   };
-  toolLine("yt-dlp", s.yt);
-  toolLine("ffmpeg", s.ff);
+  toolLine("yt-dlp", s.yt, ytVersion);
+  toolLine("FFmpeg", s.ff, ffVersion);
+  {
+    const int64_t last = static_cast<int64_t>(st.getNumber("import.urlLastUpdateCheck"));
+    std::string when = tr("never");
+    if (last > 0) {
+      std::time_t tt = static_cast<std::time_t>(last);
+      std::tm tm{};
+#if defined(_WIN32)
+      localtime_s(&tm, &tt);
+#else
+      localtime_r(&tt, &tm);
+#endif
+      char buf[64];
+      std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M", &tm);
+      when = buf;
+    }
+    ImGui::AlignTextToFramePadding();
+    ui::TextFit((std::string(tr("Last checked: ")) + when).c_str(), std::max(80.0f, ImGui::GetContentRegionAvail().x), P.textDim);
+  }
   bool on = st.getBool("import.urlAutoUpdate");
-  if (ImGui::Checkbox(tr("Keep yt-dlp up to date automatically"), &on)) st.set("import.urlAutoUpdate", on);
-  ui::Hint("Sites change often. At most once a day, when Import from URL is used, Gridline checks yt-dlp's releases on GitHub and "
-            "installs a newer one after checking its SHA-256 checksum. Nothing else is sent.");
+  if (ImGui::Checkbox(tr("Keep yt-dlp and FFmpeg up to date automatically"), &on)) st.set("import.urlAutoUpdate", on);
+  ui::Hint("At most once a day, while Gridline starts (with Check for updates on in Settings > General) and when Import from URL is "
+            "used, Gridline looks for newer copies of the two programs: yt-dlp from its releases on GitHub, FFmpeg from Gridline's own "
+            "releases. A new copy is checked against its published checksum and run once before it is used; the old one stays if "
+            "anything goes wrong. Copies installed by your system are left alone. Nothing else is sent.");
   collectReinstall();
   if (s.upd) {
-    ImGui::TextColored(theme::vec(P.textFaint), "%s", tr("Checking for a newer yt-dlp..."));
+    const int64_t got = s.upd->got(), total = s.upd->total();
+    std::string line = std::string(tr("Checking for updates")) + "  " + (s.upd->step() == 0 ? "yt-dlp" : "FFmpeg");
+    if (got > 0) line += "  " + (total > 0 ? mb(got) + " / " + mb(total) : mb(got));
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(theme::vec(P.textFaint), "%s", line.c_str());
   } else if (s.reinstall) {
     const int64_t got = s.reinstall->got.load(), total = s.reinstall->total.load();
     std::string line = std::string(tr("Downloading and checking")) + "  " + (s.reinstall->step == 0 ? "yt-dlp" : "ffmpeg");
@@ -1327,7 +1352,7 @@ void settingsSection(App& a) {
     if (missing) {
       if (ui::TextButton("Set up now", false, 0, "Download yt-dlp and FFmpeg now and check them against their published checksums"))
         startReinstall(a, false);
-    } else if (ui::TextButton("Update yt-dlp now", false, 0, "Download and check the newest yt-dlp now")) {
+    } else if (ui::TextButton("Update now", false, 0, "Look for newer yt-dlp and FFmpeg now, and install them after checking them")) {
       startUpdateNow(a);
     }
     if (!missing) {
@@ -1383,11 +1408,25 @@ void shutdown() {
   stopJobs();
   for (int i = 0; i < 40 && ((s.job && !s.job->done) || (s.setup && !s.setup->done)); ++i)
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  s.upd.reset();  // a tools update in progress is cancelled (nothing is replaced; tried again at the next start)
   std::error_code ec;
   if (!s.workDir.empty()) fs::remove_all(fs::u8path(s.workDir), ec);
 }
 
 void start(bool automated) { S().automated = automated; }
+
+bool startupUpdate(App& a, bool automated, bool disabled) {
+  State& s = S();
+  readEnv();
+  if (disabled || s.upd || update::disabledByEnvironment()) return false;
+  if (automated && !usingFake()) return false;  // scripted runs never touch the network (the offline stand-in may run)
+  const Settings& st = a.settings;
+  const int64_t last = static_cast<int64_t>(st.getNumber("import.urlLastUpdateCheck"));
+  if (!mt::startupDue(st.getBool("update.auto"), st.getBool("import.urlAutoUpdate"), last, wallNow(), false)) return false;
+  return launchToolsUpdate(kToolsTimeout);
+}
+
+bool toolsUpdateRunning() { return S().upd != nullptr; }
 
 namespace {
 // A plugin named in a dev script: a channel's index, "sel" (the selected one), "open" (its window is open) or "last", "-1-slot" for the master's slots, or
@@ -1435,6 +1474,10 @@ void devCommand(App& a, const std::vector<std::string>& args) {
     std::printf("urlimport has %s: %d type %s undo %zu \"%s\" name \"%s\" channels %zu text \"%s\"\n", args[1].c_str(), n, st ? st->type.c_str() : "-",
                 a.doc.history().position(), a.doc.history().undoLabel().c_str(), ch ? ch->name.c_str() : "", sg.channels.size(), args[2].c_str());
     std::fflush(stdout);
+  } else if (cmd == "audiopath") {  // audiopath <plugin>: the audio "URL source" / Replace from URL reads (tests)
+    const PluginState* st = devTarget(a, arg).state(a.doc.song());
+    std::printf("urlimport audiopath %s: %s\n", arg.c_str(), st ? pluginAudioPath(*st).c_str() : "-");
+    std::fflush(stdout);
   } else if (cmd == "clipboard") {
     s.devClipboard = arg;
     s.devClipboardSet = true;
@@ -1458,7 +1501,7 @@ void devCommand(App& a, const std::vector<std::string>& args) {
   } else if (cmd == "playlist") {
     s.playlistMode = arg == "all" ? 1 : 0;
     std::fill(s.picked.begin(), s.picked.end(), 1);
-  } else if (cmd == "update") {  // Settings: Update yt-dlp now (signal urlimport-updated)
+  } else if (cmd == "update") {  // Settings: Update now, yt-dlp and FFmpeg (signal urlimport-updated)
     devsig::forget("urlimport-updated");
     startUpdateNow(a);
   } else if (cmd == "reinstall" || cmd == "setup") {  // Settings: Reinstall the tools / Set up now

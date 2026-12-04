@@ -21,9 +21,11 @@ enum Engine {
   EngSvf, EngLadder, EngComb, EngFlange, EngPhaser, EngEq, EngRing, EngSnh, EngCombs, EngAllpass, EngRoom, EngScream,
   EngBass, EngFormant, EngReject, EngDistComb, EngDj, EngPz, EngExp,
   // matched voicing (imports, "Boost" drive mode): designs fitted to measured responses
-  EngMSvf, EngMLad, EngMX, EngMPass, EngMRing, EngMDiff, EngMComb, EngMPhaser, EngMAllp, EngMCombs, EngMComb2, EngMScream, EngMEq, EngMReverb, EngMDj, EngMForm, EngMBass,
+  EngMSvf, EngMLad, EngMX, EngMPz, EngMRing, EngMDiff, EngMComb, EngMPhaser, EngMAllp, EngMCombs, EngMComb2, EngMScream, EngMEq, EngMReverb, EngMDj, EngMForm, EngMBass,
   // distorting types (J-203k): ring mods, sample and hold, distorted combs, screamer, dirty ladder
-  EngWRing, EngWSnh, EngWDist, EngWScream, EngWDirty
+  EngWRing, EngWSnh, EngWDist, EngWScream, EngWDirty,
+  // K-427: Vital 8 filter models (Analog, Dirty, Ladder, Digital, Diode, Formant 2D, Comb +/-, Phaser)
+  EngVital
 };
 // Imports: the source runs most types' drive stage ahead of the dry / wet split, so the filter's MIX blends
 // the filtered signal with the DRIVEN input (fitted on held saws, filter mix 0: +3.3 / +7.7 / +13.5 / +24.1 dB
@@ -64,7 +66,7 @@ int engineMatched(int t) {
   if (t == 102) return EngWDirty;
   if (t == 84 || (t >= 99 && t <= 102)) return EngMLad;
   if (t == 89 || t == 96 || t == 105 || t == 106) return EngMX;
-  if (t == 103) return EngMPass;  // the pole-zero type measures as a straight wire at every setting
+  if (t == 103) return EngMPz;  // pole-zero cascade (up to 8 morphed 2-pole sections, or straight wire when no bank)
   if (t == 76 || t == 77) return EngWRing;
   if (t == 78 || t == 79) return EngWSnh;
   if (t >= 90 && t <= 93) return EngWDist;
@@ -343,6 +345,13 @@ struct Filter::Ch {
   SvfSd ds1, ds2;
   double lg = 0, lk = 0, la2 = 0, la3 = 0, la4 = 0, li2 = 0, li3 = 0, ld1 = 1;  // matched ladder
   Bq bq;
+  struct PzSec {
+    SvfCd svf;
+    double kz = 0.5, wAct = 1.0;
+    int type = 2;
+  };
+  PzSec pzSec[8];
+  int pzCount = 0;
   float g = 0, G = 0, k = 0, drv = 1, head = 0, mix = 0, fb = 0, var = 0, outGain = 1;  // head > 0: boost drive (see set)
   float delay = 100, delay2 = 100;     // samples
   float apA = 0;                        // first-order allpass coefficient
@@ -361,15 +370,25 @@ struct Filter::Ch {
   double dg = 0, dk = 1;  // imports: the drive stage's gain ahead of the dry / wet split (0: the dry path is the raw input)
   bool dPad = false, inv = false;
   float dry = 0;  // last sample's dry path
+  // K-427: Vital filter model coefficients
+  int vModel = 0, vStyle = 0;
+  float vBlend = 0.f, vDrive = 1.f, vFb = 0.f, vRes = 0.f;
+  float vApCoeff[8] = {};
   // state (cleared by clear())
   SvfS ss1, ss2, ss3, fs[3];
   OpS o1, o2, o3, o4, od, oe[8];
   BqS b1, b2;
+  SvfSd pzS[8];
   float lad[4] = {};
   double ls[4] = {};
+  // Vital Diode: high-pass pre-stage (2 one-poles), 4 coupled one-pole stages and a 20 Hz
+  // high-pass in the coupling path; each stage keeps its running and saturated state
+  double dvHp[2] = {}, dvFb = 0, dvSt[4] = {}, dvSat[4] = {}, dvOut[4] = {};
   float ap[16] = {};
   double mh[8] = {}, ml[8] = {};  // matched loop filter states
   SvfSd fz[5];                    // matched formant band-passes
+  SvfSd dif[64];                  // matched diffuser: the allpass cascade (difN sections in use)
+  int difN = 0;
   SatS sat1, sat2;
   double wfbS = 0, wdcS = 0, wenv = 0, wlp[4] = {}, wtr[4] = {}, wu = 0;
   bool wInit = false;
@@ -385,12 +404,16 @@ struct Filter::Ch {
     o1 = o2 = o3 = o4 = od = OpS{};
     for (auto& v : oe) v = OpS{};
     b1 = b2 = BqS{};
+    for (auto& v : pzS) v = SvfSd{};
     for (float& v : lad) v = 0;
     for (double& v : ls) v = 0;
+    dvHp[0] = dvHp[1] = dvFb = 0;
+    for (int i = 0; i < 4; ++i) dvSt[i] = dvSat[i] = dvOut[i] = 0;
     for (float& v : ap) v = 0;
     for (double& v : mh) v = 0;
     for (double& v : ml) v = 0;
     for (auto& v : fz) v = SvfSd{};
+    for (auto& v : dif) v = SvfSd{};
     fbState = rmPh = rmPh2 = snhPh = snhHold = 0;
     sat1 = sat2 = SatS{};
     wfbS = wdcS = wenv = wu = 0;
@@ -436,7 +459,8 @@ void Filter::reset() {
   ch_[1].clear();
 }
 
-void Filter::set(int type, double sr, double hz, double res, double drive, double var, double spreadSt, bool boost, bool pad) {
+void Filter::set(int type, double sr, double hz, double res, double drive, double var, double spreadSt, bool boost, bool pad,
+                 const PzBank* pz, double px, double py) {
   type = std::clamp(type, 0, 106);
   const int eng = boost ? engineMatched(type) : engineOf(type);
   if (type != type_ || eng != ch_[0].eng) {
@@ -467,7 +491,7 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
       // whose output ceiling sits 8.5 dB above Plasma's leveled one; the Mg and EMS ladders
       // barely clip, the acid ladder 2.5 dB later, the dirty ladder 5.5 dB earlier.
       h.drv = static_cast<float>(std::pow(10.0, 1.2 * std::pow(drive, 0.8)));
-      h.head = type == 99 || type == 101 ? 16.f : type == 100 ? 3.5f : type == 102 ? 0.53f : 2.66f;
+      h.head = type == 99 || type == 101 ? 16.f : type == 100 ? 9.0f : type == 102 ? 0.53f : 2.66f;
       // J-203f, measured on the filter effect (saw, drive 60 / 100 %): with PAD on the level rises by the
       // drive's small-signal gain alone (+16.4 / +24 dB over drive 0), so the clip moves 24 dB up
       if (pad) h.head *= 16.f;
@@ -555,7 +579,10 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
         h.drv = 1, h.head = 0;
         h.sc1.set(sr, f, 2 - 2 * std::pow(0.15 * res, 0.25));
         const double fv = 329.3 * std::exp(7.39357 * (var - 0.5));
-        h.wD = std::clamp(static_cast<int>(sr / (2 * fv) + 1.5), 1, std::min(kBuf / 2 - 2, static_cast<int>(0.0185 * sr)));
+        // K-398: DistComb2 (type 92/93) allpass sections use full-period sr/fv delay (measured exact
+        // by autocorrelation lag across var=10..50%: 2804/1851/292 samples at 48 kHz) capped at 58.5 ms.
+        h.wD = one ? std::clamp(static_cast<int>(sr / (2 * fv) + 1.5), 1, std::min(kBuf / 2 - 2, static_cast<int>(0.0185 * sr)))
+                   : std::clamp(static_cast<int>(sr / fv + 1.5), 1, std::min(kBuf / 2 - 2, static_cast<int>(0.0585 * sr)));
         h.wa = one ? 0.99 * res : 1 - 0.99 * res;
         h.wG = (one ? 0.0625 + 0.3 * drive * drive : 0.25 + 0.75 * drive * drive) * 4.0 / 3.0;
         h.wdc = 1 - std::exp(-kPi2 * 4.0 / sr);
@@ -563,7 +590,7 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
         // type 1: the source's loop gives back level as the resonance rises (white noise, VAR 0 / 50 / 100:
         // +1.1 / +4.4 / +10 dB at resonance 30 / 60 / 90 % over the allpass pair at VAR 0, 3/4 of it at
         // VAR 50, none at VAR 100): 12.3 r^2 dB x (1 - VAR^2)
-        h.wOut = one ? std::pow(10.0, 12.3 * res * res * (1 - var * var) / 20) : 1.0;
+        h.wOut = (one ? std::pow(10.0, 12.3 * res * res * (1 - var * var) / 20) : 1.0) * (pad ? std::pow(1.0 + drive, one ? 3.6 : 1.2) : 1.0);
         break;
       }
       case EngWScream: {
@@ -603,8 +630,59 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
         h.wOut = 0.9;
         break;
       }
-      case EngMPass:
+      case EngMPz: {
+        // Pole-zero filter (type 103, matched voicing): up to 8 series 2-pole sections morphed across
+        // 4 snapshots (2x2 XY pad). Measured on white noise (K-398): section frequency tracks
+        // f * 2^(11.4107 * (fp - 0.5)), effective Q combines qp + (2*res - 1) in [0, 1], output gain
+        // is 4 * gain^2 (0.5 = 0 dB, 1.0 = +12 dB), type 0 = 2-pole HP, 1 = 2-pole LP, 2 = bypass,
+        // 3 & 5 = 2-pole allpass, 4 = 2-pole bandpass, 6 = 0-dB-DC/Nyquist parametric bell EQ.
+        h.pzCount = 0;
+        if (!pz || !pz->has) break;
+        const double mx = std::clamp(px, 0.0, 1.0), my = std::clamp(py, 0.0, 1.0);
+        const double ws[4] = {(1.0 - mx) * (1.0 - my), mx * (1.0 - my), (1.0 - mx) * my, mx * my};
+        double gMorph = 0.0;
+        for (int s = 0; s < 4; ++s) gMorph += ws[s] * static_cast<double>(pz->slots[static_cast<size_t>(s)].gain);
+        h.outGain = static_cast<float>(4.0 * gMorph * gMorph);
+        for (int b = 0; b < 8; ++b) {
+          int btype = 2;
+          double bestW = -1.0, wAct = 0.0, fp = 0.0, qp = 0.0;
+          for (int s = 0; s < 4; ++s) {
+            if (ws[s] <= 1e-6) continue;
+            const PzSlot& sl = pz->slots[static_cast<size_t>(s)];
+            const int bt = sl.types[static_cast<size_t>(b)];
+            if (bt == 2) continue;
+            wAct += ws[s];
+            fp += ws[s] * sl.fp[static_cast<size_t>(b)];
+            qp += ws[s] * sl.qp[static_cast<size_t>(b)];
+            if (ws[s] > bestW) bestW = ws[s], btype = bt;
+          }
+          if (wAct <= 1e-4 || btype == 2) continue;
+          fp /= wAct, qp /= wAct;
+          const double fPole = std::clamp(f * std::exp2(11.4107 * (fp - 0.5)), 10.0, sr * 0.47);
+          const double qEff = std::clamp(qp + (2.0 * res - 1.0), 0.0, 1.0);
+          double kp = svfDamping(std::clamp(qEff, 0.0, 0.97));
+          double kz = kp;
+          if (btype == 6) {
+            // Measured high-Q pole-zero bell/notch (K-398): qEff = 0.5 unity, <0.5 notch, >0.5 sharp resonant peak.
+            const double d = 2.0 * (qEff - 0.5);
+            if (std::fabs(d) < 1e-6) {
+              kp = kz = 0.5;
+            } else if (d > 0.0) {
+              kp = std::max(0.0018, 0.0035 * (1.0 - 0.5 * d));
+              kz = kp + 0.25 * std::pow(d, 2.3);
+            } else {
+              kz = 0.083;
+              kp = kz + 1.425 * std::pow(-d, 0.6);
+            }
+          }
+          Ch::PzSec& sec = h.pzSec[h.pzCount++];
+          sec.svf.set(sr, fPole, kp);
+          sec.kz = kz;
+          sec.wAct = wAct;
+          sec.type = btype;
+        }
         break;
+      }
       case EngMRing:
         h.rmInc = static_cast<float>(f / sr);
         break;
@@ -701,7 +779,7 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
         // (heard in the mix and the feedback); L6 opens from f / 32 to 128 f, H6 closes from f / 64 to
         // 64 f, HL6 is a band from f / 16 .. f at VAR 0 that has opened fully by about VAR 50 %
         if (type == 63 || type == 64) h.damp.set(sr, std::min(sr * 0.45, f * std::exp2(12 * var - 5)));
-        else if (type == 65 || type == 66) h.damp.set(sr, std::min(sr * 0.45, f * std::exp2(12 * var - 6)));
+        else if (type == 65 || type == 66) h.damp.set(sr, std::clamp(f * std::exp2(16 * var - 9.5), 5.0, sr * 0.45));
         else if (type == 67 || type == 68) {
           h.damp.set(sr, std::min(sr * 0.45, f * std::exp2(10 * var)));
           h.op2.set(sr, f * std::exp2(-4 - 10 * var));
@@ -755,8 +833,8 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
         const double P = sr / f;
         for (int i = 0; i < 4; ++i) h.lens[i] = std::clamp(static_cast<int>(std::lround(P * kR[i])), 1, kBuf / 4 - 2);
         h.fb = static_cast<float>(std::min(0.989 * res, 0.999));
-        const double hz = 157.0;
-        h.mA = std::exp(-kPi2 * hz / sr);                    // one-pole high-pass pole
+        // K-398: fixed discrete-time HPF pole (157 Hz at 96 kHz voice rate, 78.5 Hz at 48 kHz FX rack rate)
+        h.mA = std::exp(-kPi2 * 157.0 / 96000.0);            // one-pole high-pass pole
         h.mB = std::pow(var, 96000.0 / sr);                  // low-pass pole (VAR at 96 kHz)
         h.mC = 1 - h.mB;
         break;
@@ -885,15 +963,28 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
         h.lk = 1 - std::exp(-kPi2 * f / sr);
         break;
       }
+      case EngMDiff: {
+        // K-469 r25, measured (clicks through the filter effect and the voice filter, group delay per 1/6 octave;
+        // held saws for the level): a cascade of 2nd-order allpasses, each the bilinear (s^2 - k w s + w^2) /
+        // (s^2 + k w s + w^2) at the cutoff, round(64 VAR) of them (3 / 6 / 16 / 48 at 5 / 10 / 25 / 75 %; one at 0 %,
+        // where its low notes still lag, 2.3 ms at 50 Hz at FREQ 0.5, and a parallel filter sums against that), with
+        // k = 33.5 x 10^(-2.75 RES) (17 / 6.8 / 1.4 / 0.06 at 10 / 25 / 50 / 100 %). At RES 0 the poles sit a
+        // factor 1100 apart around the cutoff, so low notes are held back (11 ms plateau below 1.9 kHz at FREQ
+        // 0.25, 1/f^2 below 450 Hz at 0.5) and the start stays at once; the level stays flat (+-0.1 dB)
+        const int n = std::clamp(static_cast<int>(std::lround(64.0 * var)), 1, 64);
+        for (int i = h.difN; i < n; ++i) h.dif[i] = SvfSd{};
+        h.difN = n;
+        h.d1.set(sr, f, 33.5 * std::pow(10.0, -2.75 * res));
+        break;
+      }
       case EngCombs:
       case EngAllpass:
-      case EngMDiff:
       case EngRoom: {
         static const double r[8] = {1.0, 1.31, 1.73, 2.09, 2.47, 2.91, 3.37, 3.83};
         const double base = std::min(static_cast<double>(kBuf / 8 - 4), sr / f);
         for (int i = 0; i < 8; ++i) {
           const double sp = 1.0 + (r[i] - 1.0) * (eng == EngRoom ? (0.5 + var) : (0.2 + var * 1.6));
-          h.lens[i] = std::clamp(static_cast<int>(base * sp * (c && eng != EngMDiff ? 1.07 : 1.0)), 2, kBuf / 8 - 2);
+          h.lens[i] = std::clamp(static_cast<int>(base * sp * (c ? 1.07 : 1.0)), 2, kBuf / 8 - 2);
         }
         h.fb = static_cast<float>(eng == EngRoom ? 0.5 + res * 0.47 : res * 0.9);
         h.damp.set(sr, 1500 + 15000 * (1 - res * 0.5));
@@ -957,6 +1048,185 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
   }
 }
 
+void Filter::setVital(int model, int style, double sr, double hz, double res, double driveDb, double blend, double blendTranspose,
+                      double formantX, double formantY, double formantTranspose, double formantRes, double formantSpread, double spreadSt) {
+  model = std::clamp(model, 0, 7);
+  style = std::clamp(style, 0, 7);
+  const int vType = 1000 + model * 16 + style;
+  if (vType != type_ || ch_[0].eng != EngVital) {
+    type_ = vType;
+    reset();
+  }
+  sr_ = sr;
+  res = std::clamp(res, 0.0, 1.0);
+  blend = std::clamp(blend, 0.0, 2.0);
+  const double driveGain = std::pow(10.0, std::clamp(driveDb, 0.0, 24.0) / 20.0);
+
+  // Formant vowel corner tables (Hz): 4 formants per vowel (A, E, I, O, U)
+  struct Vowel { double f[4]; double g[4]; };
+  static constexpr Vowel kA{{730.0, 1090.0, 2440.0, 3400.0}, {1.0, 0.70, 0.35, 0.18}};
+  static constexpr Vowel kE{{530.0, 1840.0, 2480.0, 3500.0}, {1.0, 0.75, 0.42, 0.20}};
+  static constexpr Vowel kI{{270.0, 2290.0, 3010.0, 3700.0}, {1.0, 0.72, 0.45, 0.22}};
+  static constexpr Vowel kO{{570.0, 840.0, 2410.0, 3300.0}, {1.0, 0.68, 0.30, 0.15}};
+  static constexpr Vowel kU{{300.0, 870.0, 2240.0, 3200.0}, {1.0, 0.65, 0.28, 0.14}};
+
+  for (int c = 0; c < 2; ++c) {
+    Ch& h = ch_[c];
+    h.eng = EngVital;
+    h.vModel = model;
+    h.vStyle = style;
+    h.vBlend = static_cast<float>(blend);
+    h.vDrive = static_cast<float>(driveGain);
+    h.vRes = static_cast<float>(res);
+    h.dg = 0;
+    h.head = 0;
+    h.drv = 1.f;
+    h.inv = false;
+
+    const double f = std::clamp(hz * std::exp2((c ? spreadSt : -spreadSt) / 12.0), 8.0, sr * 0.485);
+    switch (model) {
+      case 0: {  // Analog: a 2-pole (12 dB) or two cascaded (24 dB) zero-delay stages, tanh at the
+                 // resonant stage's input; resonance 0..2.15 by sqrt(res), the input scaled down by
+                 // 1 + 2 res and the output brought back by 1 / sqrt(scale x drive)
+        const double w = 3.14159265358979 * std::clamp(f, 1.0, sr * 0.45) / sr;
+        h.lg = std::tan(std::min(0.499 * 3.14159265358979, w / (w + 1.0)));
+        const double driveDbC = std::clamp(driveDb, 0.0, 36.0);
+        h.lk = 2.15 * std::sqrt(res) + (driveDbC / 36.0) * res * 1.1;
+        const double scale = 2.0 * res + 1.0;
+        double drive = driveGain / scale;
+        const double bl = std::clamp(blend - 1.0, -1.0, 1.0);
+        double lo = 0, bd = 0, hi = 0;
+        if (style == 3) {  // dual notch / band
+          const double t = bl * 0.5 + 0.5, dt = std::min(1.0 - bl, 1.0);
+          drive = driveGain + (drive * (2.0 - t) - driveGain) * dt;
+          lo = t, bd = 0, hi = 1;
+        } else if (style == 2) {  // notch / pass swap
+          drive = driveGain + (drive - driveGain) * std::fabs(bl);
+          lo = std::min(1.0 - bl, 1.0), bd = 0, hi = std::min(bl + 1.0, 1.0);
+        } else if (style == 4) {  // band / peak / notch
+          const double dt = std::min(1.0 - bl, 1.0), inv = 1.0 - dt;
+          drive = driveGain + (drive - driveGain) * dt;
+          const double mult = std::sqrt(inv * inv * 0.5 + 0.5), peak = -std::max(-bl, 0.0);
+          lo = mult * (peak + 1.0), bd = mult * (peak - bl + 1.0) * 2.0, hi = lo;
+        } else {  // low -> band -> high
+          bd = std::sqrt(std::max(0.0, 1.0 - bl * bl));
+          lo = bl < 0 ? -bl : 0.0, hi = bl > 0 ? bl : 0.0;
+        }
+        h.ld1 = drive;
+        h.la3 = 1.0 / std::sqrt(scale * drive);
+        h.la2 = lo, h.li2 = bd, h.li3 = hi;
+        break;
+      }
+      case 3: {  // Digital: trapezoidal state-variable stages (k = 1 / Q, Q 0.5..16 by res^3), a soft
+                 // clip after each stage, input / (1 + 2 res^3), output / sqrt(drive)
+        h.lg = std::tan(std::min(0.499, std::clamp(f, 1.0, sr * 0.45) / sr) * 3.14159265358979);
+        const double r3 = res * res * res;
+        h.lk = 1.0 / (0.5 + 15.5 * r3);
+        double drive = driveGain / (2.0 * r3 + 1.0);
+        const double bl = std::clamp(blend - 1.0, -1.0, 1.0);
+        double lo = 0, bd = 0, hi = 0;
+        if (style == 3) {
+          const double t = bl * 0.5 + 0.5, dt = std::min(1.0 - bl, 1.0);
+          drive = driveGain + (drive * (2.0 - t) - driveGain) * dt;
+          lo = t, hi = 1;
+        } else if (style == 2) {
+          drive = driveGain + (drive - driveGain) * std::fabs(bl);
+          lo = std::min(1.0 - bl, 1.0), hi = std::min(bl + 1.0, 1.0);
+        } else if (style == 4) {
+          const double dt = std::min(1.0 - bl, 1.0), inv = 1.0 - dt;
+          drive = driveGain + (drive - driveGain) * dt;
+          const double mult = std::sqrt(inv * inv * 0.5 + 0.5), peak = -std::max(-bl, 0.0);
+          lo = mult * (peak + 1.0), bd = mult * (peak - bl + 1.0) * 2.0, hi = lo;
+        } else {
+          bd = std::sqrt(std::max(0.0, 1.0 - bl * bl));
+          lo = bl < 0 ? -bl : 0.0, hi = bl > 0 ? bl : 0.0;
+        }
+        h.ld1 = drive;
+        h.la3 = 1.0 / std::sqrt(driveGain);
+        h.la2 = lo, h.li2 = bd, h.li3 = hi;
+        break;
+      }
+      case 1: {  // Dirty
+        const double k1 = std::max(0.05, 2.0 * (1.0 - 0.96 * res));
+        const double k2 = std::max(0.15, 2.0 * (1.0 - 0.88 * res));
+        h.d1.set(sr, f, k1);
+        h.d2.set(sr, f, k2);
+        break;
+      }
+      case 2: {  // Ladder
+        h.lg = std::tan(3.14159265358979 * std::clamp(f, 8.0, sr * 0.47) / sr);
+        h.lk = 3.92 * res;
+        break;
+      }
+      case 4: {  // Diode (Vital's law: one-pole step = tan(min(0.499 pi, w / (w + 1))), w = pi f / sr)
+        auto step = [sr](double hzv) {
+          const double w = 3.14159265358979 * std::clamp(hzv, 1.0, sr * 0.5) / sr;
+          return std::tan(std::min(0.499 * 3.14159265358979, w / (w + 1.0)));
+        };
+        h.lg = step(f);
+        const double r3 = res * res * res;
+        h.lk = 0.7 + (17.0 - 0.7) * r3;                // loop feedback 0.7 .. 17
+        h.la4 = step(20.0);                            // coupling-path high-pass
+        h.la3 = 1.0 / std::sqrt(driveGain);            // output make-up
+        h.ld1 = (0.5 * h.lk + 1.0) * driveGain;        // input gain
+        const double half = 0.5 * blend;
+        if (style == 0) {  // Low Shelf: fixed high-pass an octave below, mixed in by blend^2
+          h.la2 = 0.5;
+          h.li2 = half * half;
+        } else {           // Low Cut: the high-pass sweeps from 2^-9 to 2^-1 of the cutoff
+          h.la2 = std::exp2(half * 8.0 - 9.0);
+          h.li2 = 1.0;
+        }
+        break;
+      }
+      case 5: {  // 2D Formant (AOIE style 0, AIUO style 1)
+        const Vowel& v00 = kA;
+        const Vowel& v10 = (style == 1) ? kI : kO;
+        const Vowel& v01 = (style == 1) ? kU : kI;
+        const Vowel& v11 = (style == 1) ? kO : kE;
+        const double fx = std::clamp(formantX, 0.0, 1.0);
+        const double fy = std::clamp(formantY, 0.0, 1.0);
+        const double sideSt = (c ? 1.0 : -1.0) * formantSpread * 6.0;
+        const double shift = std::exp2((formantTranspose + sideSt) / 12.0);
+        const double q = 3.0 + 21.0 * std::clamp(formantRes, 0.0, 1.0);
+        const double kk = 1.0 / q;
+        for (int i = 0; i < 4; ++i) {
+          const double l0 = std::log(v00.f[i]) * (1.0 - fx) + std::log(v10.f[i]) * fx;
+          const double l1 = std::log(v01.f[i]) * (1.0 - fx) + std::log(v11.f[i]) * fx;
+          const double fi = std::clamp(std::exp(l0 * (1.0 - fy) + l1 * fy) * shift, 40.0, sr * 0.47);
+          const double g0 = v00.g[i] * (1.0 - fx) + v10.g[i] * fx;
+          const double g1 = v01.g[i] * (1.0 - fx) + v11.g[i] * fx;
+          h.fc[i].set(sr, fi, kk);
+          h.fg[i] = (g0 * (1.0 - fy) + g1 * fy) * (0.45 + 0.35 * q / 10.0) * kk * 2.5;
+        }
+        break;
+      }
+      case 6: {  // Comb (+/- blend morph + blendTranspose loop damping)
+        h.delay = static_cast<float>(std::clamp(sr / std::max(8.0, f), 2.0, static_cast<double>(kBuf - 4)));
+        h.vFb = static_cast<float>(0.96 * res);
+        const double dampHz = std::clamp(f * std::exp2(blendTranspose / 12.0), 40.0, sr * 0.48);
+        h.damp.set(sr, dampHz);
+        break;
+      }
+      case 7: {  // Phaser (4 or 8 pole allpass)
+        const int nPoles = (style >= 2) ? 8 : 4;
+        const double spreadOct = 0.25 + 1.4 * blend;
+        for (int p = 0; p < nPoles; ++p) {
+          const double u = nPoles > 1 ? (static_cast<double>(p) / (nPoles - 1) - 0.5) : 0.0;
+          const double pf = std::clamp(f * std::exp2(u * spreadOct), 12.0, sr * 0.47);
+          const double t = std::tan(3.14159265358979 * pf / sr);
+          h.vApCoeff[p] = static_cast<float>((1.0 - t) / (1.0 + t));
+        }
+        const double sign = (style % 2 == 1) ? -1.0 : 1.0;
+        h.vFb = static_cast<float>(sign * 0.92 * res);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+}
+
 float Filter::dry(int c) const { return ch_[c & 1].dry; }
 void Filter::process(float& l, float& r) {
   const int t = type_;
@@ -971,13 +1241,13 @@ void Filter::process(float& l, float& r) {
     float x = *io[c];
     float y = x;
     h.dry = h.dg > 0 ? static_cast<float>(h.dk * (h.dPad ? x * h.dg : kSrcUnit * cubicClip(x * h.dg / kSrcUnit))) : x;
-    if (h.dg > 0 && h.head > 0 && eng != EngScream && eng != EngLadder && eng != EngMLad && eng != EngMScream) {
+    if (h.dg > 0 && h.head > 0 && eng != EngScream && eng != EngLadder && eng != EngMLad && eng != EngMScream && eng != EngVital) {
       // imports: the filter runs on the same driven signal as the dry path (combs held within 0.1 dB at drive
       // 50 / 100 %, where the separate soft clip of the Classic voicing read 1.3 / 1.7 dB low)
       x = h.dry / static_cast<float>(h.dk);
     } else if (h.head > 0) {
-      if (eng != EngScream && eng != EngLadder && eng != EngMLad && eng != EngMScream) x = h.head * fastTanh(x * h.drv / h.head);
-    } else if (h.drv > 1.0001f && eng != EngScream && eng != EngLadder && eng != EngMLad) {
+      if (eng != EngScream && eng != EngLadder && eng != EngMLad && eng != EngMScream && eng != EngVital) x = h.head * fastTanh(x * h.drv / h.head);
+    } else if (h.drv > 1.0001f && eng != EngScream && eng != EngLadder && eng != EngMLad && eng != EngVital) {
       x = fastTanh(x * h.drv) / std::sqrt(h.drv);
     }
     switch (eng) {
@@ -1036,7 +1306,12 @@ void Filter::process(float& l, float& r) {
               const double v5 = h.dg > 0 ? kSrcUnit * cubicClip(v / kSrcUnit) : v;  // imports: as the 24 dB types
               double l2, b2, h2;
               h.ds2.run(h.d2, v5, l2, b2, h2);
-              y = static_cast<float>(h.w1 * resp(d.a, v, l2, b2, h2, 0) + h.w2 * resp(d.b, v, l2, b2, h2, 0) + h.w3 * resp(d.c, v, l2, b2, h2, 0));
+              // K-398: LPH24 (type 34) stage-2 HP tap is inverted relative to Peak, producing the measured
+              // HF cancellation at Var=75% (-30 dB) and -6.4 dB shelf at Var=87% while keeping P12/P24/LPH12/BPN24 exact.
+              // Pass clipped stage-1 v5 into resp() so Peak and HP cancel cleanly under Drive > 0.
+              const double h2s = (t == 34) ? -h2 : h2;
+              y = static_cast<float>(h.w1 * resp(d.a, v5, l2, b2, h2s, 0) + h.w2 * resp(d.b, v5, l2, b2, h2, 0) +
+                                     h.w3 * resp(d.c, v5, l2, b2, h2s, 0));
             }
             break;
           }
@@ -1130,7 +1405,7 @@ void Filter::process(float& l, float& r) {
         break;
       }
       case EngWRing: {
-        if (!h.wInit) h.sat1.bp = h.sat2.bp = 0.01, h.wInit = true;
+        if (!h.wInit) h.sat1.bp = h.sat2.bp = 0.003, h.wInit = true;
         // the drive stage clips at the source's full scale (drive 60 %: within 0.1 dB, 6.6 dB low at a unit clip)
         const double xi = kSrcUnit * cubicClip(x * h.wg / kSrcUnit);
         double o1, b1, o2, b2;
@@ -1242,9 +1517,23 @@ void Filter::process(float& l, float& r) {
         y = static_cast<float>(ys[3] * h.wOut);
         break;
       }
-      case EngMPass:
-        y = x;
+      case EngMPz: {
+        double v = static_cast<double>(x);
+        for (int b = 0; b < h.pzCount; ++b) {
+          const Ch::PzSec& sec = h.pzSec[b];
+          double lp, bp, hp;
+          h.pzS[b].run(sec.svf, v, lp, bp, hp);
+          double out = v;
+          if (sec.type == 0) out = hp;
+          else if (sec.type == 1) out = lp;
+          else if (sec.type == 3 || sec.type == 5) out = v - 2.0 * sec.svf.k * bp;
+          else if (sec.type == 4) out = sec.svf.k * bp;
+          else if (sec.type == 6) out = v + (sec.kz - sec.svf.k) * bp;
+          v = sec.wAct < 0.999 ? (1.0 - sec.wAct) * v + sec.wAct * out : out;
+        }
+        y = static_cast<float>(v * static_cast<double>(h.outGain));
         break;
+      }
       case EngMRing: {  // ring modulation by a sine at the cutoff (white noise comes out 3 dB down, flat)
         h.rmPh += h.rmInc;
         h.rmPh -= std::floor(h.rmPh);
@@ -1284,7 +1573,9 @@ void Filter::process(float& l, float& r) {
           }
           yo = in;
         }
-        y = static_cast<float>(yo * h.outGain);
+        double out = yo * h.outGain;
+        if (t == 100 && h.head > 0 && !h.dPad) out = 4.2 * fastTanh(static_cast<float>(out / 4.2));
+        y = static_cast<float>(out);
         break;
       }
       case EngLadder: {
@@ -1482,8 +1773,10 @@ void Filter::process(float& l, float& r) {
         break;
       }
       case EngMScream: {
+        // K-398: Scream3LP/BP (94/95) hard-limit the driven stage input ahead of the 3-pole SVF (verified across drv 0..100%).
         double lp, bp, hp;
-        h.ds1.run(h.d1, static_cast<double>(x) * h.drv, lp, bp, hp);
+        const double xin = (t == 94 || t == 95) ? std::clamp(static_cast<double>(x) * h.drv, -1.92, 1.92) : static_cast<double>(x) * h.drv;
+        h.ds1.run(h.d1, xin, lp, bp, hp);
         const double v = (t == 95 ? bp : lp) * h.outGain;
         y = h.head * fastTanh(static_cast<float>(v / h.head));
         break;
@@ -1569,8 +1862,22 @@ void Filter::process(float& l, float& r) {
         y = (x + acc * 0.35f) * 0.6f;
         break;
       }
-      case EngAllpass:
       case EngMDiff: {
+        double v = x;
+        const double k2 = 2.0 * h.d1.k;
+        for (int i = 0; i < h.difN; ++i) {
+          SvfSd& st = h.dif[i];
+          const double v3 = v - st.ic2;
+          const double v1 = h.d1.a1 * st.ic1 + h.d1.a2 * v3;
+          const double v2 = st.ic2 + h.d1.a2 * st.ic1 + h.d1.a3 * v3;
+          st.ic1 = 2 * v1 - st.ic1;
+          st.ic2 = 2 * v2 - st.ic2;
+          v -= k2 * v1;  // allpass = input - 2 k band-pass
+        }
+        y = static_cast<float>(v);
+        break;
+      }
+      case EngAllpass: {
         const int seg = kBuf / 8;
         float v = x;
         const int n = t == 98 ? 6 : 4;
@@ -1585,7 +1892,7 @@ void Filter::process(float& l, float& r) {
           v = o;
         }
         h.w = (h.w + 1) % (kBuf / 8);
-        y = eng == EngMDiff ? v : t == 98 ? x * (1 - h.var) + v * h.var : (x + v) * 0.5f;
+        y = t == 98 ? x * (1 - h.var) + v * h.var : (x + v) * 0.5f;
         break;
       }
       case EngRoom: {  // 4-line feedback delay network
@@ -1646,6 +1953,223 @@ void Filter::process(float& l, float& r) {
         h.ss1.run(h.s1, x, lp, bp, hp);
         h.ss2.run(h.s2, lp, lp2, bp2, hp2);
         y = lp + (lp - lp2) * (h.var * 2 - 1);  // zero moves around the pole
+        break;
+      }
+      case EngVital: {
+        // K-427: Vital 8 filter models (0 Analog, 1 Dirty, 2 Ladder, 3 Digital, 4 Diode, 5 Formant 2D, 6 Comb +/-, 7 Phaser)
+        const double drv = h.vDrive;
+        const double b = h.vBlend;
+        switch (h.vModel) {
+          case 0: {  // Analog
+            const double c = h.lg, cc = c * c, fbm = 2.0 * c - cc - 1.0;
+            auto pole = [](double& st, double v, double k) {
+              const double d = k * (v - st);
+              st += d;
+              const double out = st;
+              st += d;
+              return out;
+            };
+            double in = static_cast<double>(x);
+            const int st = h.vStyle;
+            if (st != 0) {  // linear 2-pole pre-stage (24 dB and the notch / band styles)
+              const double pin = (in - (fbm * h.dvHp[0] + (1.0 - c) * h.dvHp[1])) / (cc - c + 1.0);
+              const double p1 = pole(h.dvHp[0], pin, c), p2 = pole(h.dvHp[1], p1, c);
+              const double pbp = p1 - p2, php = pin - p1 - pbp;
+              in = st == 3 ? h.la2 * p2 + h.li3 * php : h.la2 * p2 + h.li2 * pbp + h.li3 * php;
+            }
+            const double r = h.lk / std::max(1.0, 2.0 * c * 0.09 + 0.97);
+            const double u = std::tanh((h.ld1 * in - r * (fbm * h.dvSt[0] + (1.0 - c) * h.dvSt[1])) / (r * (cc - c) + 1.0));
+            const double s1 = pole(h.dvSt[0], u, c), s2 = pole(h.dvSt[1], s1, c);
+            double v;
+            if (st == 3) v = h.li3 * s2 + h.la2 * (u - 2.0 * s1 + s2);
+            else v = h.la2 * s2 + h.li2 * (s1 - s2) + h.li3 * (u - s1 - (s1 - s2));
+            y = static_cast<float>(v * h.la3);
+            break;
+          }
+          case 3: {  // Digital
+            const double g = h.lg, k = h.lk;
+            auto soft = [](double v) {  // linear to +-0.66, then a tanh knee
+              const double c = std::clamp(v, -0.66, 0.66);
+              return c + std::tanh((v - c) / 0.34) * 0.34;
+            };
+            // one trapezoidal SVF step on (ic1, ic2); returns band (v1) and low (v2)
+            auto svf = [](double& ic1, double& ic2, double in, double gg, double kk, double& v1, double& v2) {
+              const double a0 = 1.0 / (gg * gg + gg * kk + 1.0), a1 = a0 * gg, a2 = a0 * gg * gg;
+              const double v3 = in - ic2;
+              v1 = a0 * ic1 + a1 * v3;
+              v2 = ic2 + a1 * ic1 + a2 * v3;
+              ic1 = 2.0 * v1 - ic1;
+              ic2 = 2.0 * v2 - ic2;
+            };
+            const int st = h.vStyle;
+            // output weights on (input, band, low): high = in - k band - low
+            const double lo = h.la2, bd = h.li2, hi = h.li3;
+            double w0 = hi, w1 = bd - k * hi, w2 = lo - hi;     // first (or only) stage
+            double u0 = w0, u1 = w1, u2 = w2;                    // second stage
+            if (st == 3) u0 = lo, u1 = -k * lo, u2 = hi - lo;
+            double in = h.ld1 * static_cast<double>(x), v1 = 0, v2 = 0;
+            if (st != 0) {
+              svf(h.dvHp[0], h.dvHp[1], in, g, 1.0, v1, v2);
+              in = soft(w0 * in + w1 * v1 + w2 * v2);
+            }
+            svf(h.dvSt[0], h.dvSt[1], in, g, k, v1, v2);
+            y = static_cast<float>(soft(u0 * in + u1 * v1 + u2 * v2) * h.la3);
+            break;
+          }
+          case 1: {  // Dirty SVF
+            const bool dirty = (h.vModel == 1);
+            const bool analog = (h.vModel == 0);
+            double in = static_cast<double>(x) * drv;
+            if (dirty) in = std::tanh(in * 1.15 + 0.06 * in * in);
+            else if (analog) in = std::tanh(in);
+            auto mixResp = [&](double lp, double bp, double hp) -> double {
+              const int family = h.vStyle / 2;
+              if (family == 0) {  // LP -> BP -> HP
+                return b <= 1.0 ? lp * (1.0 - b) + bp * b : bp * (2.0 - b) + hp * (b - 1.0);
+              } else if (family == 1) {  // LP -> Notch -> HP
+                const double notch = lp + hp;
+                return b <= 1.0 ? lp * (1.0 - b) + notch * b : notch * (2.0 - b) + hp * (b - 1.0);
+              } else {  // BP -> Peak -> Notch
+                const double peak = lp - hp;
+                const double notch = lp + hp;
+                return b <= 1.0 ? bp * (1.0 - b) + peak * b : peak * (2.0 - b) + notch * (b - 1.0);
+              }
+            };
+            double lp1 = 0, bp1 = 0, hp1 = 0;
+            h.ds1.run(h.d1, in, lp1, bp1, hp1);
+            double v = mixResp(lp1, bp1, hp1);
+            if (h.vStyle % 2 == 1) {  // 24 dB second stage
+              if (dirty) v = std::tanh(v * 1.1);
+              else if (analog) v = std::tanh(v);
+              double lp2 = 0, bp2 = 0, hp2 = 0;
+              h.ds2.run(h.d2, v, lp2, bp2, hp2);
+              v = mixResp(lp2, bp2, hp2);
+            }
+            if (drv > 1.01) v /= std::sqrt(drv);
+            y = static_cast<float>(v);
+            break;
+          }
+          case 2: {  // Ladder (4-pole ZDF saturating ladder with blendable LP/BP/HP tap)
+            const double G = h.lg / (1.0 + h.lg);
+            const double G2 = G * G, G3 = G2 * G, G4 = G2 * G2;
+            const double S = G3 * h.ls[0] + G2 * h.ls[1] + G * h.ls[2] + h.ls[3];
+            const double in = std::tanh(static_cast<double>(x) * drv);
+            double u = (in - h.lk * S) / (1.0 + h.lk * G4);
+            u = std::tanh(u);
+            double yStage[4];
+            double sig = u;
+            for (int st = 0; st < 4; ++st) {
+              const double v = (sig - h.ls[st]) * G;
+              const double out = v + h.ls[st];
+              h.ls[st] = out + v;
+              sig = std::tanh(out);
+              yStage[st] = sig;
+            }
+            const bool is24 = (h.vStyle % 2 == 1);
+            const double lp = is24 ? yStage[3] : yStage[1];
+            const double bp = is24 ? (yStage[1] - yStage[3]) * 2.0 : (yStage[0] - yStage[1]) * 2.0;
+            const double hp = is24 ? (u - 4.0 * yStage[0] + 6.0 * yStage[1] - 4.0 * yStage[2] + yStage[3])
+                                   : (u - 2.0 * yStage[0] + yStage[1]);
+            double v = b <= 1.0 ? lp * (1.0 - b) + bp * b : bp * (2.0 - b) + hp * (b - 1.0);
+            v *= (1.0 + 0.35 * h.lk);
+            if (drv > 1.01) v /= std::sqrt(drv);
+            y = static_cast<float>(v);
+            break;
+          }
+          case 4: {  // Diode: 2-pole high-pass pre-stage, then a 4-stage diode ladder whose stages
+                     // average their neighbours; tanh at the input, a hard clip on the last stage
+            const double in = static_cast<double>(x);
+            const double g = h.lg, hg = g * h.la2;
+            // 2-pole high-pass solved for its input (zero-delay feedback around two one-poles)
+            const double hpIn = (in - ((2.0 * hg - hg * hg - 1.0) * h.dvHp[0] + (1.0 - hg) * h.dvHp[1])) / (hg * hg - hg + 1.0);
+            auto pole = [](double& st, double v, double c) {  // returns the mid-step value
+              const double d = c * (v - st);
+              st += d;
+              const double out = st;
+              st += d;
+              return out;
+            };
+            const double h1 = pole(h.dvHp[0], hpIn, hg);
+            const double h2 = pole(h.dvHp[1], h1, hg);
+            const double hp = in + (hpIn - 2.0 * h1 + h2 - in) * h.li2;
+            const double fin = std::tanh((h.ld1 * hp - h.lk * h.dvSat[3]) * 0.5);
+            const double fbIn = fin + h.dvSat[1];
+            const double fbLow = pole(h.dvFb, fbIn, h.la4);
+            // stages: input minus the coupling path's low part; each reads its neighbour's saturated state
+            auto stage = [&](int i, double v, int satMode) {
+              const double d = g * (v - h.dvSat[i]);
+              h.dvSt[i] += d;
+              const double mid = h.dvSt[i];
+              h.dvOut[i] = satMode == 1 ? std::tanh(mid) : (satMode == 2 ? std::clamp(mid, -1.0, 1.0) : mid);
+              h.dvSt[i] += d;
+              h.dvSat[i] = satMode == 1 ? std::tanh(h.dvSt[i]) : (satMode == 2 ? std::clamp(h.dvSt[i], -1.0, 1.0) : h.dvSt[i]);
+            };
+            stage(0, fbIn - fbLow, 1);
+            stage(1, (h.dvOut[0] + h.dvSat[2]) * 0.5, 0);
+            stage(2, (h.dvOut[1] + h.dvSat[3]) * 0.5, 0);
+            stage(3, h.dvOut[2], 2);
+            y = static_cast<float>(h.dvOut[3] * h.la3);
+            (void)drv;
+            (void)b;
+            break;
+          }
+          case 5: {  // 2D Formant (4 parallel resonant bandpasses interpolated over (X, Y))
+            const double in = std::tanh(static_cast<double>(x) * drv);
+            double acc = 0.0;
+            for (int i = 0; i < 4; ++i) {
+              double lp = 0, bp = 0, hp = 0;
+              h.fz[i].run(h.fc[i], in, lp, bp, hp);
+              acc += bp * h.fg[i];
+            }
+            if (drv > 1.01) acc /= std::sqrt(drv);
+            y = static_cast<float>(acc);
+            break;
+          }
+          case 6: {  // Comb (+/- blend morph + blendTranspose loop damping)
+            const float in = static_cast<float>(std::tanh(static_cast<double>(x) * drv));
+            const float dFull = h.tapCubic(h.delay);
+            const float dHalf = h.tapCubic(std::max(1.5f, h.delay * 0.5f));
+            const float dampFull = h.o1.lp(h.damp, dFull);
+            const float dampHalf = h.o2.lp(h.damp, dHalf);
+            float fbTap = 0.f;
+            if (h.vStyle == 1) {  // Flange+
+              fbTap = dampFull;
+            } else if (h.vStyle == 2) {  // Flange-
+              fbTap = -dampFull;
+            } else {  // Comb continuous +1 -> dual -> -1 across blend 0..2
+              const float posW = static_cast<float>(std::clamp(1.0 - b, 0.0, 1.0));
+              const float negW = static_cast<float>(std::clamp(b - 1.0, 0.0, 1.0));
+              const float midW = 1.0f - posW - negW;
+              fbTap = posW * dampFull - negW * dampFull + midW * (0.55f * dampFull - 0.55f * dampHalf);
+            }
+            const float fbSig = std::tanh(in + h.vFb * fbTap);
+            h.push(fbSig);
+            double v = static_cast<double>(fbSig);
+            if (drv > 1.01) v /= std::sqrt(drv);
+            y = static_cast<float>(v);
+            break;
+          }
+          case 7: {  // Phaser (4 or 8 pole allpass chain with positive/negative feedback)
+            const float in = static_cast<float>(std::tanh(static_cast<double>(x) * drv));
+            float v = in + h.fbState * h.vFb;
+            const int nPoles = (h.vStyle >= 2) ? 8 : 4;
+            for (int p = 0; p < nPoles; ++p) {
+              const float a = h.vApCoeff[p];
+              const float o = -a * v + h.ap[p];
+              h.ap[p] = v + a * o;
+              v = o;
+            }
+            h.fbState = std::clamp(v, -2.f, 2.f);
+            const bool neg = (h.vStyle % 2 == 1);
+            double out = 0.5 * (static_cast<double>(in) + (neg ? -static_cast<double>(v) : static_cast<double>(v)));
+            if (drv > 1.01) out /= std::sqrt(drv);
+            y = static_cast<float>(out);
+            break;
+          }
+          default:
+            y = x;
+            break;
+        }
         break;
       }
       default: {  // exponential low / band

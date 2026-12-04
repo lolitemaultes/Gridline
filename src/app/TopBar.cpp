@@ -61,7 +61,10 @@
 #include "SystemMenu.h"
 #include "UndoUi.h"
 #include "ToolbarUi.h"
+#include "J31Ui.h"
+#include "../core/Harmony.h"
 #include "../core/Toolbar.h"
+#include "EndlessDragUi.h"
 
 namespace gl {
 
@@ -69,6 +72,10 @@ using theme::pal;
 namespace fs = std::filesystem;
 
 namespace {
+
+// c080-hype-bugs (dev): the Clips toolbar key box's text as last drawn ("Db / Major")
+std::string gKeyBoxText;
+void noteKeyBox(const std::string& t) { gKeyBoxText = t; }
 
 // ---- geometry (design tokens) ----
 constexpr float kPad = theme::kS3;          // outer padding left/right
@@ -124,8 +131,9 @@ BigTempo bigTempoLayout(App& a, double v, ImVec2 p, float width) {
   while (!f.empty() && f.back() == '0') f.pop_back();
   b.frac = f.empty() ? std::string() : "." + f;
   b.size = theme::kFontTitle;  // about half the position digits, as the reference displays show it
-  b.wholeW = a.fontBold->CalcTextSizeA(b.size, 1e9f, 0, b.whole.c_str()).x;
-  b.fracW = b.frac.empty() ? 0.0f : a.fontBold->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, b.frac.c_str()).x;
+  // K-452: the digits in the LCD's face (mono bold), as every Gridline display sets its numbers.
+  b.wholeW = a.fontMonoBold->CalcTextSizeA(b.size, 1e9f, 0, b.whole.c_str()).x;
+  b.fracW = b.frac.empty() ? 0.0f : a.fontMonoBold->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, b.frac.c_str()).x;
   b.x = std::round(p.x + (width - b.wholeW - b.fracW) * 0.5f);
   return b;
 }
@@ -214,20 +222,14 @@ bool tempoLcd(App& a, double* v, float width, float lcdH = kBtn, bool big = fals
   bool changed = false;
   ImGuiIO& io = ImGui::GetIO();
   char buf[32];
-  // K-112c (Live): the tempo in the sans face with two decimals, as the refs' control bars show it.
-  const bool live = livelook::active(a);
-  const char* fmt = live ? "%.2f" : "%.3f";
+  // K-452: one tempo display in every layout but the Tracker: Studio's LCD with three decimals (Clips had
+  // its own sans field with two).
+  const char* fmt = "%.3f";
   std::snprintf(buf, sizeof buf, fmt, *v);
-  const float fsT = theme::kFontCaption + 1;
-  auto liveDotX = [&](const char* b) {
-    const float tw = a.fontRegular->CalcTextSizeA(fsT, 1e9f, 0, b).x;
-    const float x0 = std::round(p.x + (width - tw) * 0.5f);
-    return x0 + a.fontRegular->CalcTextSizeA(fsT, 1e9f, 0, b, b + std::strcspn(b, ".")).x;
-  };
   // Two zones split at the decimal point: dragging the whole part steps whole BPM and keeps the
   // decimals (96.250 -> 97.250); dragging the decimals moves smoothly (0.25 BPM per pixel).
   const BigTempo bt0 = big ? bigTempoLayout(a, *v, p, width) : BigTempo{};
-  const float dotX = big ? bt0.x + bt0.wholeW : live ? liveDotX(buf) : ui::LcdCharX(p, ImVec2(width, lcdH), buf, static_cast<int>(std::strcspn(buf, ".")));
+  const float dotX = big ? bt0.x + bt0.wholeW : ui::LcdCharX(p, ImVec2(width, lcdH), buf, static_cast<int>(std::strcspn(buf, ".")));
   enum Zone { None, Whole, Fraction };
   static Zone zone = None;
   static double startBpm = 0, dragPx = 0;
@@ -236,10 +238,13 @@ bool tempoLcd(App& a, double* v, float width, float lcdH = kBtn, bool big = fals
     startBpm = *v, dragPx = 0;
   }
   if (!act) zone = None;
-  if (act && io.MouseDelta.y != 0) {
+  // GitHub #93: the drag has no edge: once it moves, the pointer is hidden and held where it started
+  // (EndlessDragUi.h), the motion still comes, and the pointer shows there again at the release.
+  const float dragDy = endlessdrag::heldDelta(act).y;
+  if (act && dragDy != 0) {
     if (zone == Whole) {
       constexpr double kPxPerBpm = 4.0, kFinePxPerBpm = 16.0;  // Shift: slower, still whole steps
-      dragPx -= static_cast<double>(io.MouseDelta.y) / (io.KeyShift ? kFinePxPerBpm : kPxPerBpm);
+      dragPx -= static_cast<double>(dragDy) / (io.KeyShift ? kFinePxPerBpm : kPxPerBpm);
       const double steps = std::trunc(dragPx);
       double to = startBpm + steps;
       if (to > 522.0) to -= std::ceil(to - 522.0);  // stay in range, keeping the decimals
@@ -247,7 +252,7 @@ bool tempoLcd(App& a, double* v, float width, float lcdH = kBtn, bool big = fals
       to = std::clamp(to, 10.0, 522.0);
       if (to != *v) *v = to, changed = true;
     } else {
-      *v = std::clamp(*v - io.MouseDelta.y * 0.25 * (io.KeyShift ? 0.1 : 1.0), 10.0, 522.0);
+      *v = std::clamp(*v - static_cast<double>(dragDy) * 0.25 * (io.KeyShift ? 0.1 : 1.0), 10.0, 522.0);
       changed = true;
     }
   }
@@ -277,15 +282,12 @@ bool tempoLcd(App& a, double* v, float width, float lcdH = kBtn, bool big = fals
     // cp53 (polish): the tempo on the display's values line, its caption on the captions' row (the
     // "KEEP" line under it crowded the 36 px display, and the tempo's caption already names it).
     const float ty = std::round(p.y + kLcdMid - bt.size * 0.55f);
-    dl->AddText(a.fontBold, bt.size, ImVec2(bt.x, ty), act ? P.hot : P.text, bt.whole.c_str());
+    // K-452: lit digits in the LCD's colour (the whole BPM), the decimals a step back toward the well.
+    const ImU32 ink = ui::LcdInk();
+    dl->AddText(a.fontMonoBold, bt.size, ImVec2(bt.x, ty), act ? theme::mix(ink, P.text, 0.3f) : ink, bt.whole.c_str());
     if (!bt.frac.empty())
-      dl->AddText(a.fontBold, theme::kFontCaption, ImVec2(bt.x + bt.wholeW + 1, std::round(ty + bt.size - theme::kFontCaption)), P.textDim, bt.frac.c_str());
-  } else if (live) {
-    const auto& P = pal();
-    const ImVec2 q1(p.x + width, p.y + lcdH);
-    dl->AddRectFilled(p, q1, hov || act ? theme::mix(P.field, P.surface800, 0.5f) : (P.dark ? P.field : P.surface950), theme::kRadiusSm);
-    dl->AddRect(p, q1, theme::mix(P.dark ? P.field : P.surface950, IM_COL32(0, 0, 0, 255), 0.35f), theme::kRadiusSm);
-    theme::centreText(dl, a.fontRegular, fsT, p, q1, act ? P.hot : P.text, buf);  // K-112c (round 28): the text colour, lit while dragged (276, 280, 357)
+      dl->AddText(a.fontMonoBold, theme::kFontCaption, ImVec2(bt.x + bt.wholeW + 1, std::round(ty + bt.size - theme::kFontCaption)), theme::mix(ink, ui::LcdWell(), 0.3f), bt.frac.c_str());
+    (void)P;
   } else {
     ui::Lcd(dl, p, ImVec2(width, lcdH), buf, hov, act);
   }
@@ -335,13 +337,23 @@ void tapButton(App& a, float size) {
     ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + size, p.y + size), theme::withAlpha(pal().hot, 0.32f * static_cast<float>(1.0 - age / kFlash)), theme::kRadius);
 }
 
-void panel(ImDrawList* dl, float x, float w, float top) {
+// A group panel of the top bar (Studio's; K-452: Smooth's and Clips' bars group their controls in it too).
+void panelRect(ImDrawList* dl, ImVec2 p0, ImVec2 p1) {
   const auto& P = pal();
   theme::devNote("topbar.panel", P.surface900);  // K-177 dev
-  dl->AddRectFilled(ImVec2(x, top), ImVec2(x + w, top + kPanelH), P.surface900, theme::kRadiusLg);
-  if (P.dark) dl->AddLine(ImVec2(x + 3, top + 0.5f), ImVec2(x + w - 3, top + 0.5f), theme::withAlpha(P.paper, 0.07f));
-  dl->AddRect(ImVec2(x, top), ImVec2(x + w, top + kPanelH), P.dark ? theme::withAlpha(P.ink, 0.5f) : P.line, theme::kRadiusLg);
+  dl->AddRectFilled(p0, p1, P.surface900, theme::kRadiusLg);
+  if (P.dark) dl->AddLine(ImVec2(p0.x + 3, p0.y + 0.5f), ImVec2(p1.x - 3, p0.y + 0.5f), theme::withAlpha(P.paper, 0.07f));
+  dl->AddRect(p0, p1, P.dark ? theme::withAlpha(P.ink, 0.5f) : P.line, theme::kRadiusLg);
+  static int frame = -1, n = 0;  // dev: the bar's group panels as "bar_group0".. in the order drawn
+  if (frame != ImGui::GetFrameCount()) frame = ImGui::GetFrameCount(), n = 0;
+  if (n < 8) {
+    const std::string nm = "bar_group" + std::to_string(n);
+    noteRectAt(nm.c_str(), p0, p1);
+  }
+  ++n;
 }
+
+void panel(ImDrawList* dl, float x, float w, float top) { panelRect(dl, ImVec2(x, top), ImVec2(x + w, top + kPanelH)); }
 
 // J-143: the OUT meter. The master bus peak per channel (left on top, right
 // below) with the shared ballistics, on the mixer master meter's -60..+6 dB
@@ -418,7 +430,7 @@ struct DevRect {
 };
 DevRect gDevRects[] = {{"play", {}, {}}, {"stop", {}, {}}, {"rec", {}, {}}, {"metro", {}, {}}, {"brsearch", {}, {}}, {"brclear", {}, {}}, {"chroute", {}, {}}, {"chroutefree", {}, {}}, {"ceroutefree", {}, {}}, {"chroutelist", {}, {}},
                      // 0.7.8: the Audio clip window's mixer track box (ChannelRoute.h box), its first item and first tracks
-                     {"ceroute", {}, {}}, {"ceroutelist", {}, {}}, {"ceroutetrack0", {}, {}}, {"ceroutetrack1", {}, {}}, {"ceroutetrack2", {}, {}}, {"ceroutetrack3", {}, {}}, {"ceview", {}, {}}, {"ceviewmain", {}, {}}, {"ceviewadvanced", {}, {}}, {"tempoint", {}, {}}, {"tempofrac", {}, {}}, {"tempotype", {}, {}}, {"loupedrag", {}, {}}, {"taptempo", {}, {}}, {"tapmenu", {}, {}}, {"tapmenutap", {}, {}}, {"menutools", {}, {}}, {"bar_transport", {}, {}}, {"bar_tempo", {}, {}}, {"bar_pos", {}, {}}, {"bar_pattern", {}, {}}, {"bar_master", {}, {}}, {"bar_monitor", {}, {}}, {"bar_windows", {}, {}}, {"bar_more", {}, {}}, {"prstamp", {}, {}}, {"prstamplbl", {}, {}}, {"prstampchip", {}, {}}, {"brcollapse", {}, {}}, {"capture", {}, {}}, {"sessrec", {}, {}}, {"drawmode", {}, {}}, {"devswap", {}, {}}, {"devsave", {}, {}}, {"brchip", {}, {}}, {"devfold", {}, {}}, {"devwindow", {}, {}}, {"ptabsrc", {}, {}}, {"ptabdst", {}, {}}, {"follow", {}, {}}, {"loop", {}, {}},
+                     {"ceroute", {}, {}}, {"ceroutelist", {}, {}}, {"ceroutetrack0", {}, {}}, {"ceroutetrack1", {}, {}}, {"ceroutetrack2", {}, {}}, {"ceroutetrack3", {}, {}}, {"ceview", {}, {}}, {"ceviewmain", {}, {}}, {"ceviewadvanced", {}, {}}, {"tempoint", {}, {}}, {"tempofrac", {}, {}}, {"tempoval", {}, {}}, {"tempotype", {}, {}}, {"loupedrag", {}, {}}, {"taptempo", {}, {}}, {"tapmenu", {}, {}}, {"tapmenutap", {}, {}}, {"menutools", {}, {}}, {"menufile", {}, {}}, {"bar_transport", {}, {}}, {"bar_tempo", {}, {}}, {"bar_pos", {}, {}}, {"bar_pattern", {}, {}}, {"bar_master", {}, {}}, {"bar_monitor", {}, {}}, {"bar_windows", {}, {}}, {"bar_more", {}, {}}, {"prstamp", {}, {}}, {"prstamplbl", {}, {}}, {"prstampchip", {}, {}}, {"brcollapse", {}, {}}, {"capture", {}, {}}, {"sessrec", {}, {}}, {"drawmode", {}, {}}, {"devswap", {}, {}}, {"devsave", {}, {}}, {"brchip", {}, {}}, {"devfold", {}, {}}, {"devwindow", {}, {}}, {"ptabsrc", {}, {}}, {"ptabdst", {}, {}}, {"follow", {}, {}}, {"loop", {}, {}},
                      // K-337: the browser tab strip, its menus and the Clips / Smooth places
                      {"braddtab", {}, {}}, {"braddfolder", {}, {}}, {"brfilemenu", {}, {}}, {"brtabmrename", {}, {}}, {"brtabmclose", {}, {}}, {"brtabname", {}, {}},
                      {"brtab0", {}, {}}, {"brtab1", {}, {}}, {"brtab2", {}, {}}, {"brtab3", {}, {}}, {"brtab4", {}, {}}, {"brtab5", {}, {}},
@@ -428,6 +440,7 @@ DevRect gDevRects[] = {{"play", {}, {}}, {"stop", {}, {}}, {"rec", {}, {}}, {"me
                      // hidden browser folders and mixer strips
                      {"brhidefolder", {}, {}}, {"brshowfolder", {}, {}}, {"brshowhidden", {}, {}}, {"mixhidden", {}, {}}, {"mixshowall", {}, {}}, {"clipshiddenstrip", {}, {}},
                      {"trkmixhidden", {}, {}}, {"fxslotempty", {}, {}},
+                     {"clipsviewtoggle", {}, {}},  // c080-clips-arr: Clips' view toggle
                      {"sb_mix", {}, {}}, {"sb_dev", {}, {}}, {"sb_clip", {}, {}},  // 0.7.8: the Clips status bar's band buttons
                      // 0.7.8: the Clips control bar's meter, metronome menu arrow and launch grid
                      {"clipssig", {}, {}}, {"clipsmetroarrow", {}, {}}, {"clipsquant", {}, {}},
@@ -437,7 +450,17 @@ DevRect gDevRects[] = {{"play", {}, {}}, {"stop", {}, {}}, {"rec", {}, {}}, {"me
                      // K-428: pattern context menu targets
                      {"patbtn", {}, {}}, {"patrow0", {}, {}}, {"patmenurename", {}, {}}, {"brpat0", {}, {}}, {"plsrc", {}, {}}, {"trpat0", {}, {}},
                      // K-445: Show in Finder / Files in a browser menu; Seltmann's LOOP and MIDI drag chips
-                     {"brreveal", {}, {}}, {"selloop", {}, {}}, {"selmidi", {}, {}}, {"smlibpatch", {}, {}}};
+                     {"brreveal", {}, {}}, {"selloop", {}, {}}, {"selmidi", {}, {}}, {"smlibpatch", {}, {}},
+                     // K-452: Smooth's display and bar, Clips' Main title, the bars' groups and the status bars
+                     {"bar_display", {}, {}}, {"logic_bar", {}, {}}, {"clipsmaintitle", {}, {}}, {"bar_group0", {}, {}}, {"bar_group1", {}, {}},
+                     {"bar_group2", {}, {}}, {"bar_group3", {}, {}}, {"bar_group4", {}, {}}, {"bar_group5", {}, {}}, {"bar_group6", {}, {}},
+                     {"bar_group7", {}, {}}, {"bar_mark", {}, {}}, {"statusbar", {}, {}}, {"clipsview", {}, {}}, {"clipstempo", {}, {}},
+                     {"clipspos", {}, {}}, {"browsertoggle", {}, {}}, {"sb_info", {}, {}},
+                     {"betabadge", {}, {}},  // the Beta tag of Clips and Smooth (menu row, else Smooth's bar or Clips' status bar)
+                     // c080: Smooth's channel card (LayoutParts.cpp channelCard)
+                     {"cardown", {}, {}}, {"carddest", {}, {}}, {"cardmenu", {}, {}}, {"cardlevel", {}, {}}, {"cardpan", {}, {}}, {"cardmute", {}, {}},
+                     {"cardsolo", {}, {}}, {"cardrec", {}, {}}, {"cardinst", {}, {}}, {"cardfx0", {}, {}}, {"cardfx1", {}, {}}, {"cardfx2", {}, {}},
+                     {"cardsend0", {}, {}}, {"cardsend1", {}, {}}, {"cardsendadd", {}, {}}, {"cardout", {}, {}}, {"cardgroup", {}, {}}, {"cardauto", {}, {}}};
 float gMetroMirror = 1.0f;
 bool gClipsMetroLeft = false;  // (dev: the Clips metronome's left circle is the filled one: an odd beat while playing)
 bool gClipsMetroMenu = false;  // (dev: its menu is open)
@@ -511,7 +534,39 @@ bool topBarMetronomeTicking(double* anchorBeat) {
 static float drawTopBarLogic(App& a);
 static float drawTopBarLive(App& a);
 static float drawLogicControlBar(App& a);
+// K-452: a Smooth or Clips bar control says what it does in a tooltip after the hover delay, as Studio's
+// icon buttons do (ui::IconButton), as well as on the hint line.
+static void barTip(const char* text) {
+  ui::Hint(text);
+  ui::Tooltip(text);
+}
+static void barTip(const std::string& text) { barTip(text.c_str()); }
 static float drawTrackerMenuRow(App& a);
+
+// c080-clips-arr / c080-pads-polish (user 2026-12-01: Smooth's switch "just like is currently implemented in
+// Clips"): the main-view button of Clips' and Smooth's bars, one control for both. One icon button flips the
+// view (the arrangement and the clip grid: in Smooth the Pads). It shows the view a click goes to, as a
+// "go there" button: the clip grid's tiles in the arrangement, the arrangement's lanes in the grid; its hint
+// names that view and the shortcut. Never lit: it is an action. Size: Clips' (26 x 22).
+static constexpr float kViewToggleW = 26, kViewToggleH = 22;
+static void viewToggleButton(App& a, ImDrawList* dl, ImVec2 p) {
+  const bool grid = livelook::active(a) ? livelook::gridView(a) : layoutui::padsInFront(a);
+  const char* k = keys::label("view.toggleMain");
+  const std::string hint = std::string(i18n::tr(grid ? "Show the arrangement: the tracks as lanes along the song's time"
+                                                     : "Show the clip grid: the tracks as columns of clip slots, scenes as rows")) +
+                           (k ? std::string(" (") + k + ")" : std::string());
+  ImGui::SetCursorScreenPos(p);
+  const bool click = ImGui::InvisibleButton("##vtoggle", ImVec2(kViewToggleW, kViewToggleH));
+  const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+  const ImVec2 p1(p.x + kViewToggleW, p.y + kViewToggleH);
+  ui::IconFace(dl, p, p1, hov, held, false);
+  barTip(hint);
+  if (ImGui::IsItemFocused() && GImGui->NavCursorVisible) dl->AddRect(ImVec2(p.x - 1, p.y - 1), ImVec2(p1.x + 1, p1.y + 1), pal().accent, theme::kRadius + 1, 0, 1.5f);
+  noteRect("clipsview");
+  noteRect("clipsviewtoggle");
+  ui::drawIconFit(dl, grid ? ui::Icon::ArrangementLanes : ui::Icon::ClipTiles, ImVec2(p.x + 6, p.y + 5), ImVec2(p.x + 20, p1.y - 5), ui::IconInk(hov, false));
+  if (click) layoutui::toggleMainView(a);  // (Clips: livelook::showView; Smooth: the Pads or the Playlist to the front)
+}
 
 // K-256: a pinned command's button on a bar: its glyph (or its name) on a flat face; a click runs it, a
 // right-click opens its menu (name or icon, where it shows, order, unpin).
@@ -961,9 +1016,9 @@ float drawTopBar(App& a) {
     dl->AddText(a.fontMono, lf, ImVec2(p.x, p.y), P.textFaint, "OUT");
     outMeter(dl, ImVec2(p.x + labelW, p.y + 1), ImVec2(w - labelW, rowH - 1), out);
     // J-61: an overloaded engine reads as a full meter (100 %), never more.
-    const float load = std::clamp(a.engine.cpuLoad(), 0.0f, 1.0f);
+    const float load = std::clamp(a.cpuLoadShown(), 0.0f, 1.0f);
     char cpu[16];
-    std::snprintf(cpu, sizeof cpu, "%d%%", CpuMeter::displayPercent(a.engine.cpuLoad()));
+    std::snprintf(cpu, sizeof cpu, a.cpuLoadShown() < 0.0f ? "%s" : "%s%%", App::cpuNumber(a.cpuLoadShown()).c_str());
     const float y2 = p.y + rowH + 4;
     const ImU32 col = load > 0.8f ? P.danger : P.textDim;
     dl->AddText(a.fontMono, lf, ImVec2(p.x, y2), P.textFaint, "CPU");
@@ -1214,7 +1269,7 @@ static float drawTopBarLogic(App& a) {
     ImGui::InvisibleButton("##mark", ImVec2(kMenuBtnH, kMenuBtnH));
     const bool mh = ImGui::IsItemHovered() || ImGui::IsPopupOpen("##programmenu");
     theme::drawMark(dl, ImVec2(x + 2, my + 2), kMenuBtnH - 4, P.logo, P.surface950, mh ? 0.8f : 1.0f);
-    ui::Hint(program ? "Gridline: settings, shortcuts, the welcome screen" : "Home: recent projects and templates");
+    barTip(program ? "Gridline: settings, shortcuts, the welcome screen" : "Home: recent projects and templates");
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
       if (program) ImGui::OpenPopup("##programmenu");
       else a.home.showHome(a.now);
@@ -1381,7 +1436,7 @@ static float drawTopBarLogic(App& a) {
     }
     ui::Lcd(dl, ImVec2(cx, btnTop), ImVec2(posW, kBtn), posText.c_str(), false, false);
     noteCounter("position", ImVec2(cx, btnTop), ImVec2(cx + posW, btnTop + kBtn));
-    ui::Hint("Song position (right-click: bars and beats, minutes and seconds, or timecode)");
+    barTip("Song position (right-click: bars and beats, minutes and seconds, or timecode)");
     cx += posW + kInner;
     static TempoMap map;
     static uint64_t mapRev = ~0ull;
@@ -1418,7 +1473,7 @@ static float drawTopBarLogic(App& a) {
     ui::Lcd(dl, ImVec2(cx, btnTop), ImVec2(sigW, kBtn), sig, false, false);
     ImGui::SetCursorScreenPos(ImVec2(cx, btnTop));
     if (ImGui::InvisibleButton("##sig", ImVec2(sigW, kBtn))) meterui::openEditor(a, songTime ? meter::changeAt(s, at) : -1);
-    ui::Hint(songTime ? "Meter at the song position (click to edit)" : "Meter of the pattern (click: the song's meter at the start)");
+    barTip(songTime ? "Meter at the song position (click to edit)" : "Meter of the pattern (click: the song's meter at the start)");
     x += wDisplay + kGap;
   }
   // Modes: metronome, count-in, pattern / song / live.
@@ -1461,7 +1516,7 @@ static float drawTopBarLogic(App& a) {
     theme::textEllipsis(dl, a.fontRegular, theme::kFontBody, ImVec2(p.x + 20, std::round(p.y + (kBtn - theme::kFontBody) * 0.5f)), patW - 20 - 24, P.text,
                         cur ? cur->name.c_str() : "No pattern");
     ui::drawIcon(dl, ui::Icon::ChevronDown, ImVec2(p.x + patW - 13, p.y + kBtn * 0.5f), 12, P.textDim);
-    ui::Hint("Selected pattern: click to choose, right-click: rename & options");
+    barTip("Selected pattern: click to choose, right-click: rename & options");
     if (curId != kNoId && ImGui::BeginPopupContextItem("##patctx")) {
       patternContextMenu(a, curId);
       ImGui::EndPopup();
@@ -1497,9 +1552,9 @@ static float drawTopBarLogic(App& a) {
     const float w = wMonitor - kPanelPad * 2 - 8, lf = theme::kFontLabel, labelW = 26.0f;
     dl->AddText(a.fontMono, lf, p, P.textFaint, "OUT");
     outMeter(dl, ImVec2(p.x + labelW, p.y + 1), ImVec2(w - labelW, 9.0f), out);
-    const float load = std::clamp(a.engine.cpuLoad(), 0.0f, 1.0f);
+    const float load = std::clamp(a.cpuLoadShown(), 0.0f, 1.0f);
     char cpu[16];
-    std::snprintf(cpu, sizeof cpu, "%d%%", CpuMeter::displayPercent(a.engine.cpuLoad()));
+    std::snprintf(cpu, sizeof cpu, a.cpuLoadShown() < 0.0f ? "%s" : "%s%%", App::cpuNumber(a.cpuLoadShown()).c_str());
     const float y2 = p.y + 14;
     const ImU32 col = load > 0.8f ? P.danger : P.textDim;
     dl->AddText(a.fontMono, lf, ImVec2(p.x, y2), P.textFaint, "CPU");
@@ -1508,7 +1563,7 @@ static float drawTopBarLogic(App& a) {
     noteCounter("load", ImVec2(p.x + labelW, y2), ImVec2(p.x + w, y2 + lf + 1));
     ImGui::SetCursorScreenPos(ImVec2(rx, panelTop));
     if (ImGui::InvisibleButton("##mon", ImVec2(wMonitor, kPanelH))) a.showPerformance = !a.showPerformance;
-    ui::Hint("Master output level and audio processing load (click: Performance window)");
+    barTip("Master output level and audio processing load (click: Performance window)");
   }
   ImGui::End();
   return h;
@@ -1517,7 +1572,7 @@ static float drawTopBarLogic(App& a) {
 // K-112c: the Live layout's bar. The menus on a row of their own (the system menu bar takes them
 // on macOS), then one flat control row: the tempo group and the launch grid on the left; the
 // position, the transport, Back to arrangement and the loop range in the middle; CPU, the typing
-// keyboard and the Grid | Arrangement switch on the right. Every control runs the command Studio's
+// keyboard and the view toggle (clip grid or arrangement) on the right. Every control runs the command Studio's
 // bar runs; narrow windows drop the loop range first, then CPU and the keyboard.
 // K-106: the Tracker's bar is its menu row alone, the output meter and load at its right end; the
 // header band below holds every control (position, tempo, pattern, play, stop, record, metronome,
@@ -1578,6 +1633,7 @@ static float drawTrackerMenuRow(App& a) {
       ImGui::PushID(static_cast<int>(i));
       const bool clicked = ImGui::InvisibleButton("##m", ImVec2(mw, btnH));
       if (std::strcmp(menus[i]->name, "Tools") == 0) noteRect("menutools");
+      if (std::strcmp(menus[i]->name, "File") == 0) noteRect("menufile");  // (dev: "sdlat menufile", the Tracker's File menu)
       const bool hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup);
       ImGui::PopID();
       bool isOpen = ImGui::IsPopupOpen(pid.c_str());
@@ -1608,7 +1664,7 @@ static float drawTrackerMenuRow(App& a) {
   // peak in dB in figures.
   const float lf = std::round(ImGui::GetFontSize() * 0.92f);
   char cpu[16];
-  std::snprintf(cpu, sizeof cpu, "%3d%%", CpuMeter::displayPercent(a.engine.cpuLoad()));
+  std::snprintf(cpu, sizeof cpu, a.cpuLoadShown() < 0.0f ? "%3s" : "%3s%%", App::cpuNumber(a.cpuLoadShown()).c_str());
   const float labelW = std::ceil(mono->CalcTextSizeA(lf, FLT_MAX, 0, "OUT").x) + 6;
   const float dbW = std::ceil(mono->CalcTextSizeA(lf, FLT_MAX, 0, "-00.0").x) + 6;
   // K-106 cp13: a hidden (scripted) run shows no load: its audio runs on the silent test driver beside
@@ -1662,7 +1718,7 @@ static float drawTrackerMenuRow(App& a) {
       const float tw = mono->CalcTextSizeA(lf, FLT_MAX, 0, db).x;
       dl->AddText(mono, lf, ImVec2(l1.x + 6 + dbW - 6 - tw, ty), hd > 0.0f ? P.danger : hd > LevelMeter::kFloorDb ? P.text : P.textFaint, db);
     }
-    const float load = std::clamp(a.engine.cpuLoad(), 0.0f, 1.0f);
+    const float load = std::clamp(a.cpuLoadShown(), 0.0f, 1.0f);
     std::string c = std::string("CPU ") + cpu;
     if (showCpu) {
       dl->AddText(mono, lf, ImVec2(b1.x - 6 - cpuW, ty), load > 0.8f ? P.danger : P.textDim, c.c_str());
@@ -1709,19 +1765,34 @@ static float drawTopBarLive(App& a) {
     const std::vector<const menustyle::Menu*> menus = barMenus(a, &program);
     float x = wp.x + 6;
     const float my = wp.y + (kMenuRowH - kMenuBtnH) * 0.5f;
-    if (program) {  // the program menu (settings, shortcuts, the welcome screen) behind a small mark
+    {  // K-452: the Gridline mark at the start of the row, as Studio's bar has it: a click shows the home
+       // screen (or the program menu, where a menu style has one), a right-click every menu.
       ImGui::SetCursorScreenPos(ImVec2(x, my));
       ImGui::InvisibleButton("##mark", ImVec2(kMenuBtnH, kMenuBtnH));
-      const bool mh = ImGui::IsItemHovered() || ImGui::IsPopupOpen("##programmenu");
-      theme::drawMark(dl, ImVec2(x + 3, my + 3), kMenuBtnH - 6, P.logo, P.surface950, mh ? 0.8f : 1.0f);
-      ui::Hint("Gridline: settings, shortcuts, the welcome screen");
-      if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) ImGui::OpenPopup("##programmenu");
+      noteRect("bar_mark");
+      const bool mh = ImGui::IsItemHovered() || ImGui::IsPopupOpen("##programmenu") || ImGui::IsPopupOpen("##mainmenu");
+      theme::drawMark(dl, ImVec2(x + 1, my + 1), kMenuBtnH - 2, P.logo, P.surface950, mh ? 0.8f : 1.0f);
+      barTip(program ? "Gridline: settings, shortcuts, the welcome screen (right-click: every menu)" : "Home: recent projects and templates (right-click: every menu)");
+      if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+        if (program) ImGui::OpenPopup("##programmenu");
+        else a.home.showHome(a.now);
+      }
+      if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##mainmenu");
       menuAt(ImVec2(x, wp.y + kMenuRowH - 1));
-      if (ImGui::BeginPopup("##programmenu")) {
+      if (ImGui::BeginPopup("##mainmenu")) {
+        for (const menustyle::Menu* m : menus)
+          if (ImGui::BeginMenu(i18n::tr(m->name))) {
+            drawStyleMenu(a, *m);
+            ImGui::EndMenu();
+          }
+        ImGui::EndPopup();
+      }
+      menuAt(ImVec2(x, wp.y + kMenuRowH - 1));
+      if (program && ImGui::BeginPopup("##programmenu")) {
         drawStyleMenu(a, *program);
         ImGui::EndPopup();
       }
-      x += kMenuBtnH + 2;
+      x += kMenuBtnH + 4;
     }
     static int openMenu = -1;
     bool anyOpen = false;
@@ -1754,41 +1825,64 @@ static float drawTopBarLive(App& a) {
       x += mw;
     }
     if (!anyOpen) openMenu = -1;
+    // Still being finished: the Beta tag after the menus (with the menus in the system's menu bar, the
+    // status bar carries it, LiveLook.cpp).
+    if (layout::isBeta(layout::Preset::Live)) {
+      const float bh = 16, bx = std::round(x + 10), by = std::round(wp.y + (kMenuRowH - bh) * 0.5f);
+      const float bw = ui::BetaBadge(dl, ImVec2(bx, by), bh);
+      noteRectAt("betabadge", ImVec2(bx, by), ImVec2(bx + bw, by + bh));
+    }
   }
 
   // ---- control row: flat fields and buttons ----
   const float cy = std::round(wp.y + rowTop + (kCtrlRowH - kH) * 0.5f);
-  // K-112c: the readouts in the sans face, as the refs set a control bar's numbers.
+  // K-112c: the pickers' words in the sans face.
   const float fsNum = theme::kFontCaption + 1;
-  // A dark field with lit text (a readout); returns the click.
-  auto field = [&](const char* id, const char* text, float x, float w, bool dim, const char* hint) {
+  // K-452 (Studio's controls): numbers in Studio's LCD (its well, its lit mono digits, `dim` a step back
+  // toward the well), the words of a picker in a Studio field (the frame colour, its outline).
+  auto lcdText = [&](ImVec2 p0, ImVec2 p1, const char* text, bool dim) {
+    std::string t;
+    for (const char* c = text; *c; ++c)
+      if (*c != ' ') t += *c;  // "1 . 1 . 1" as "1.1.1": the LCD's mono digits need no spacing
+    float fs = std::min(theme::kFontLcd, p1.y - p0.y - 8);
+    ImVec2 ts = a.fontMonoBold->CalcTextSizeA(fs, 1e9f, 0, t.c_str());
+    const float room = p1.x - p0.x - 10;
+    if (ts.x > room && ts.x > 0) fs = std::max(9.0f, std::floor(fs * room / ts.x)), ts = a.fontMonoBold->CalcTextSizeA(fs, 1e9f, 0, t.c_str());
+    const ImU32 ink = ui::LcdInk();
+    dl->AddText(a.fontMonoBold, fs, ImVec2(std::round((p0.x + p1.x - ts.x) * 0.5f), std::round((p0.y + p1.y - ts.y) * 0.5f)),
+                dim ? theme::mix(ink, ui::LcdWell(), 0.45f) : ink, t.c_str());
+  };
+  auto field = [&](const char* id, const char* text, float x, float w, bool dim, const char* hint, bool lcd = false) {
     ImGui::SetCursorScreenPos(ImVec2(x, cy));
     const bool click = ImGui::InvisibleButton(id, ImVec2(w, kH));
     const bool hov = ImGui::IsItemHovered();
-    dl->AddRectFilled(ImVec2(x, cy), ImVec2(x + w, cy + kH), hov ? theme::mix(P.field, P.surface800, 0.5f) : (P.dark ? P.field : P.surface950), theme::kRadiusSm);
-    // K-112c: a 1 px rim a shade darker than the face, as the refs' control bars outline each field.
-    dl->AddRect(ImVec2(x, cy), ImVec2(x + w, cy + kH), theme::mix(P.dark ? P.field : P.surface950, IM_COL32(0, 0, 0, 255), 0.35f), theme::kRadiusSm);
-    // K-112c (round 28): the readout in the text colour, as every dark ref's control bar (276, 280, 357);
-    // the lit colour is kept for switches that are on.
-    theme::centreText(dl, a.fontRegular, fsNum, ImVec2(x, cy), ImVec2(x + w, cy + kH), dim ? P.textDim : P.text, text);
-    if (hint) ui::Hint(hint);
+    const ImVec2 p0(x, cy), p1(x + w, cy + kH);
+    if (lcd) {
+      ui::Lcd(dl, p0, ImVec2(w, kH), "", hov, false);
+      lcdText(p0, p1, text, dim);
+    } else {
+      const float r = ImGui::GetStyle().FrameRounding;
+      dl->AddRectFilled(p0, p1, ImGui::GetColorU32(hov ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), r);
+      dl->AddRect(p0, p1, ImGui::GetColorU32(ImGuiCol_Border), r);
+      theme::centreText(dl, a.fontRegular, fsNum, p0, p1, dim ? P.textDim : P.text, text);
+    }
+    if (hint) barTip(hint);
     return click;
   };
-  // A flat button: lit (the hot role) while on.
+  // K-452: Studio's icon button (nothing at rest, a lift on hover, a tinted inset and a lit glyph while on);
+  // it was a boxed button filled with the accent while on.
+  bool flatHov = false;  // the last button's hover (its glyph's colour)
   auto flat = [&](const char* id, float x, float w, bool on, const char* hint, bool press = false) {
     ImGui::SetCursorScreenPos(ImVec2(x, cy));
     bool click = ImGui::InvisibleButton(id, ImVec2(w, kH));
     if (press) click = ImGui::IsItemActivated();
     const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
-    // K-112c (round 31): every state answers the pointer: hover lifts, a press sinks, lit or not.
-    const ImU32 face = on ? (held ? theme::mix(P.hot, IM_COL32(0, 0, 0, 255), 0.15f) : hov ? theme::mix(P.hot, P.text, 0.12f) : P.hot)
-                          : held ? P.surface600 : hov ? P.surface700 : P.surface800;
-    dl->AddRectFilled(ImVec2(x, cy), ImVec2(x + w, cy + kH), face, theme::kRadiusSm);
-    dl->AddRect(ImVec2(x, cy), ImVec2(x + w, cy + kH), theme::mix(face, IM_COL32(0, 0, 0, 255), 0.35f), theme::kRadiusSm);  // K-112c: the rim
-    if (hint) ui::Hint(hint);
+    flatHov = hov;
+    ui::IconFace(dl, ImVec2(x, cy), ImVec2(x + w, cy + kH), hov, held, on);
+    if (hint) barTip(hint);
     return click;
   };
-  auto glyphCol = [&](bool on) { return on ? theme::contrastText(P.hot) : P.text; };
+  auto glyphCol = [&](bool on) { return ui::IconInk(flatHov, on); };
   auto keyHint = [](const char* text, const char* cmd) {
     const char* k = keys::label(cmd);
     return std::string(i18n::tr(text)) + (k ? std::string(" (") + k + ")" : std::string());
@@ -1817,9 +1911,8 @@ static float drawTopBarLive(App& a) {
   // bar model's order inside its group; parts switched off in the bar list are left out, and on a narrow
   // window they leave by the model's leave order (the loop range, the key and scale, the CPU, draw and
   // typing switches, then loop and punch), as they always did; a part marked always shown stays.
-  constexpr float kIn = 4, kGroup = 12;
+  constexpr float kIn = 4, kGroup = 14;  // K-452: 14 between groups: their Studio panels (4 px outside the controls) stand 6 px apart
   const float posW = 80, loopW = 64, backW = 26;
-  const float segGridW = 68, segArrW = std::ceil(a.fontRegular->CalcTextSizeA(theme::kFontBody - 1, 1e9f, 0, i18n::tr("Arrangement")).x) + 32;
   const float keyW = 30, scaleW = 92;  // the key and scale group
   const toolbar::Bar& bar = toolbarui::model(a).bar;
   const std::vector<toolbar::Pin> pins = toolbarui::barPins(a);
@@ -1836,12 +1929,12 @@ static float drawTopBarLive(App& a) {
   // Checkpoint 55 (gap 6): Follow after Back to arrangement; the loop switch beside punch and the range.
   // Checkpoint 58 (N57-13): the system group ends a group gap before the view switch.
   const Item kItems[] = {
-      {"browser", 26, kGroup}, {"tempo", 40 + kIn + 64, kIn}, {"meter", 44, kIn}, {"metronome", 50, kIn}, {"quantise", 54, kGroup},
+      {"browser", 26, kGroup}, {"tempo", 40 + kIn + 72, kIn}, {"meter", 44, kIn}, {"metronome", 50, kIn}, {"quantise", 54, kGroup},
       {"key", keyW + kIn + scaleW, kGroup},
       {"position", posW, kGroup}, {"transport", 26 * 3 + kIn * 2, kIn}, {"recording", 26 * 3 + kIn * 2, kIn},  // N59-01: + Re-enable automation
       {"capture", 26, kIn}, {"sessionRecord", 26, kGroup}, {"recordMenu", 26, kGroup}, {toolbar::kPins, pinsW, kGroup},
       {"back", backW, kIn}, {"follow", 26, kGroup}, {"loop", 26, kIn}, {"punch", 26, kIn}, {"range", loopW + kIn + loopW, 0},
-      {"cpu", 66, kIn}, {"draw", 26, kIn}, {"typing", 40, kGroup}, {"view", segGridW + segArrW, 0},
+      {"cpu", 66, kIn}, {"draw", 26, kIn}, {"typing", 40, kGroup}, {"view", 26, 0},
   };
   auto item = [&](const std::string& id) -> const Item* {
     for (const Item& it : kItems)
@@ -1904,11 +1997,11 @@ static float drawTopBarLive(App& a) {
         actionLinkMenuItems(a, RemoteAction::TapTempo);
         ImGui::EndPopup();
       }
-      const bool tapHot = ImGui::IsItemHovered() || a.tapListening();
-      dl->AddRectFilled(ImVec2(x, cy), ImVec2(x + 40, cy + kH), tapHot ? theme::mix(P.field, P.surface800, 0.5f) : (P.dark ? P.field : P.surface950), theme::kRadiusSm);
-      dl->AddRect(ImVec2(x, cy), ImVec2(x + 40, cy + kH), theme::mix(P.dark ? P.field : P.surface950, IM_COL32(0, 0, 0, 255), 0.35f), theme::kRadiusSm);
-      theme::centreText(dl, a.fontRegular, fsNum, ImVec2(x, cy), ImVec2(x + 40, cy + kH), a.tapListening() ? P.hot : P.text, i18n::tr("Tap"));  // K-112c (round 28): lit while it counts
-      ui::Hint(keyHint("Tap tempo: click on every beat. The tempo follows from the second tap, and a pause of over 2 seconds starts over.", "transport.tapTempo").c_str());
+      // K-452: Studio's button (lit while a run of taps is open)
+      const bool tapHov = ImGui::IsItemHovered();
+      ui::IconFace(dl, ImVec2(x, cy), ImVec2(x + 40, cy + kH), tapHov, ImGui::IsItemActive(), a.tapListening());
+      theme::centreText(dl, a.fontRegular, fsNum, ImVec2(x, cy), ImVec2(x + 40, cy + kH), ui::IconInk(tapHov, a.tapListening()), i18n::tr("Tap"));
+      barTip(keyHint("Tap tempo: click on every beat. The tempo follows from the second tap, and a pause of over 2 seconds starts over.", "transport.tapTempo").c_str());
       noteRect("taptempo");
       x += 40 + kIn;
       static TempoMap map;
@@ -1925,15 +2018,16 @@ static float drawTopBarLive(App& a) {
       double tempo = modulated ? liveTempo : automated ? map.bpmAt(a.engine.position()) : s.tempo;
       const double shown = tempo;
       ImGui::SetCursorScreenPos(ImVec2(x, cy));
-      if (tempoLcd(a, &tempo, 64, kH) && !((automated || modulated) && tempo == shown)) a.doc.setParam(songParam(SongParam::Tempo), tempo, true);
+      if (tempoLcd(a, &tempo, 72, kH) && !((automated || modulated) && tempo == shown)) a.doc.setParam(songParam(SongParam::Tempo), tempo, true);
+      noteRect("clipstempo");
       if (ImGui::IsItemDeactivated()) a.doc.endGesture();
     } else if (id == "meter") {
       int sigNum = s.timeSigNum, sigDen = s.timeSigDen;
       const Tick at = static_cast<Tick>(a.engine.position());
       meter::meterAt(s, at, sigNum, sigDen);
       char sig[16];
-      std::snprintf(sig, sizeof sig, "%d / %d", sigNum, sigDen);
-      const bool sigClick = field("##siglive", sig, x, 44, false, "Meter at the song position (click to edit)");
+      std::snprintf(sig, sizeof sig, "%d/%d", sigNum, sigDen);
+      const bool sigClick = field("##siglive", sig, x, 44, false, "Meter at the song position (click to edit)", true);
       noteRect("clipssig");
       if (sigClick) meterui::openEditor(a, meter::changeAt(s, at));
     } else if (id == "metronome") {
@@ -1949,27 +2043,22 @@ static float drawTopBarLive(App& a) {
       const bool mainClick = ImGui::InvisibleButton("##metrolive", ImVec2(mainW, kH));
       const bool mainHov = ImGui::IsItemHovered(), mainHeld = ImGui::IsItemActive();
       noteRect("metro");
-      ui::Hint(keyHint("Metronome", "options.metronome").c_str());
+      barTip(keyHint("Metronome", "options.metronome").c_str());
       if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##metromenulive");
       if (mainClick) a.metronome = !a.metronome;
       ImGui::SetCursorScreenPos(ImVec2(x + mainW, cy));
       const bool arrowClick = ImGui::InvisibleButton("##metroarrowlive", ImVec2(kArrowW, kH));
       const bool arrowHov = ImGui::IsItemHovered(), arrowHeld = ImGui::IsItemActive();
       noteRect("clipsmetroarrow");
-      ui::Hint(i18n::tr("Metronome options: count-in and controller link"));
+      barTip(i18n::tr("Metronome options: count-in and controller link"));
       if (arrowClick || ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##metromenulive");
       const bool menuOpen = ImGui::IsPopupOpen("##metromenulive");
       const bool on = a.metronome, hov = mainHov || arrowHov || menuOpen, held = mainHeld || arrowHeld;
-      // The faces: off as the bar's other fields (its readouts), on in the lit colour; hover lifts, a press sinks.
-      const ImU32 rest = P.dark ? P.field : P.surface950;
-      // (lit: hover a lighter orange in either theme, a press darker)
-      const ImU32 face = on ? (held ? theme::mix(P.hot, IM_COL32(0, 0, 0, 255), 0.15f) : hov ? theme::mix(P.hot, P.paper, 0.22f) : P.hot)
-                            : held ? P.surface800 : hov ? theme::mix(P.field, P.surface800, 0.5f) : rest;
+      // K-452: Studio's button: a tinted inset and lit circles while on (it was a box filled with the lit
+      // colour, the circles dark on it); hover lifts, a press sinks.
       const ImVec2 b0(x, cy), b1(x + kMetroW, cy + kH);
-      dl->AddRectFilled(b0, b1, face, theme::kRadiusSm);
-      dl->AddRect(b0, b1, theme::mix(on ? face : rest, IM_COL32(0, 0, 0, 255), 0.35f), theme::kRadiusSm);
-      // The icon on the lit box is always dark ink (as the refs draw it), in the light theme too.
-      const ImU32 ink = on ? IM_COL32(20, 22, 24, 255) : P.text;
+      ui::IconFace(dl, b0, b1, hov, held, on);
+      const ImU32 ink = ui::IconInk(hov, on);
       // The beat: the song's beats (the meter map's, as the transport counts them) while playing.
       bool left = false;
       if (a.engine.playing()) {
@@ -2027,9 +2116,16 @@ static float drawTopBarLive(App& a) {
       }
     } else if (id == "key") {
       // The key and scale (the notes editor's scale highlighting): root, then the scale.
-      static const char* const kRoots[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+      // c080-hype-bugs: the song's key from its key marker (or key track) at the shown pattern's place, every
+      // frame: before, the box showed whatever the notes editor last synced (C and no scale in a run where
+      // the notes editor never drew, C# in one where it had), and named flat keys with sharps.
+      j31::pianoKey(a, a.piano.scaleRoot, a.piano.scale);
+      static const char* const kSharps[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+      static const char* const kFlats[] = {"C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"};
       const auto& sc = tools::scales();
       const bool on = a.piano.scale > 0 && a.piano.scale < static_cast<int>(sc.size());
+      const char* const* kRoots = harmony::keyUsesFlats(std::clamp(a.piano.scaleRoot, 0, 11), on ? a.piano.scale : 1) ? kFlats : kSharps;
+      noteKeyBox(std::string(kRoots[std::clamp(a.piano.scaleRoot, 0, 11)]) + " / " + (on ? sc[static_cast<size_t>(a.piano.scale)].name : std::string("No scale")));
       if (field("##rootlive", kRoots[std::clamp(a.piano.scaleRoot, 0, 11)], x, keyW, !on, "Key: the root of the scale the notes editor shows"))
         ImGui::OpenPopup("##rootpop");
       ImGui::SetNextWindowPos(ImVec2(x, cy + kH + 2));
@@ -2051,30 +2147,9 @@ static float drawTopBarLive(App& a) {
         ImGui::EndPopup();
       }
     } else if (id == "view") {
-      const float rx = x;
-      const bool grid = livelook::gridView(a);
-      // K-112c (round 31): the switch is as tall as every other control on the bar (it stood 2 px taller),
-      // its labels centred by the font's capital band, as the other fields.
-      ImGui::SetCursorScreenPos(ImVec2(rx, cy));
-      if (ImGui::InvisibleButton("##vgrid", ImVec2(segGridW, kH)) && !grid) livelook::showView(a, true);
-      const bool hg = ImGui::IsItemHovered(), pg = ImGui::IsItemActive();
-      ui::Hint("Clip grid: the tracks as columns of clip slots, scenes as rows (Tab switches the view)");
-      ImGui::SetCursorScreenPos(ImVec2(rx + segGridW, cy));
-      if (ImGui::InvisibleButton("##varr", ImVec2(segArrW, kH)) && grid) livelook::showView(a, false);
-      const bool ha = ImGui::IsItemHovered(), pa = ImGui::IsItemActive();
-      ui::Hint("Arrangement: the tracks as lanes along the song's time (Tab switches the view)");
-      const ImVec2 g0(rx, cy), g1(rx + segGridW, cy + kH), a1(rx + segGridW + segArrW, cy + kH);
-      auto segFill = [&](bool on, bool hov, bool held) { return on ? P.hot : held ? P.surface600 : hov ? P.surface700 : P.surface800; };
-      dl->AddRectFilled(g0, g1, segFill(grid, hg, pg), theme::kRadiusSm, ImDrawFlags_RoundCornersLeft);
-      dl->AddRectFilled(ImVec2(g1.x, g0.y), a1, segFill(!grid, ha, pa), theme::kRadiusSm, ImDrawFlags_RoundCornersRight);
-      dl->AddRect(g0, a1, theme::mix(P.surface800, IM_COL32(0, 0, 0, 255), 0.35f), theme::kRadiusSm);  // the rim, as the bar's buttons
-      const float fsb = theme::kFontBody - 1;
-      const char* tg = i18n::tr("Grid");
-      const char* ta = i18n::tr("Arrangement");
-      const float s1 = a.fontRegular->CalcTextSizeA(fsb, 1e9f, 0, tg).x, s2 = a.fontRegular->CalcTextSizeA(fsb, 1e9f, 0, ta).x;
-      const float ty = theme::textTop(a.fontRegular, fsb, cy, kH);
-      dl->AddText(a.fontRegular, fsb, ImVec2(std::round(g0.x + (segGridW - s1) * 0.5f), ty), glyphCol(grid), tg);
-      dl->AddText(a.fontRegular, fsb, ImVec2(std::round(g1.x + (segArrW - s2) * 0.5f), ty), glyphCol(!grid), ta);
+      // c080-clips-arr: one icon button flips the view (it was a two-segment Grid | Arrangement switch); Smooth's
+      // bar has the same button (viewToggleButton).
+      viewToggleButton(a, dl, ImVec2(x, cy));
     } else if (id == "typing") {
       if (flat("##keylive", x, 40, a.typingKeyboard, keyHint("Computer keyboard as a piano keyboard", "options.typingKeyboard").c_str())) a.typingKeyboard = !a.typingKeyboard;
       const ImVec2 ks = a.fontRegular->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, "KEY");
@@ -2089,7 +2164,7 @@ static float drawTopBarLive(App& a) {
       // hunt-clips2-1119: the readout keeps its place whatever the number: laid out for the widest one
       // ("CPU 100 %"), the number right-aligned in its slot (centred, "CPU 9 %" to "CPU 11 %" moved every part).
       char num[8];
-      std::snprintf(num, sizeof num, "%d", CpuMeter::displayPercent(a.engine.cpuLoad()));
+      std::snprintf(num, sizeof num, "%s", App::cpuNumber(a.cpuLoadShown()).c_str());
       if (field("##cpulive", "", x, 66, false, "Audio processing load (click: the Performance panel)")) {
         a.showPerformance = !a.showPerformance;
       }
@@ -2101,13 +2176,14 @@ static float drawTopBarLive(App& a) {
       const float numR = x0 + wHead + wNum;
       dl->AddText(f, fsNum, ImVec2(x0, ty), P.text, "CPU");
       dl->AddText(f, fsNum, ImVec2(std::round(numR - f->CalcTextSizeA(fsNum, FLT_MAX, 0, num).x), ty), P.text, num);
-      dl->AddText(f, fsNum, ImVec2(numR, ty), P.text, " %");
+      if (a.cpuLoadShown() >= 0.0f) dl->AddText(f, fsNum, ImVec2(numR, ty), P.text, " %");  // (no reading: "CPU --")
     } else if (id == "position") {
       // C44-20: in the song, counted from the arrangement's start (the end of the clip grid's storage);
       // while clips play from the grid, the transport's own count.
       const Tick posOrigin = a.engine.mode() == PlayMode::Song ? livelook::arrangementOrigin(a) : 0;
       const std::string pos = bbt(std::max<Tick>(0, static_cast<Tick>(a.engine.position()) - posOrigin), false);
-      field("##poslive", pos.c_str(), x, posW, false, "Song position: bars . beats . sixteenths");
+      field("##poslive", pos.c_str(), x, posW, false, "Song position: bars . beats . sixteenths", true);
+      noteRect("clipspos");
       noteCounter("position", ImVec2(x, cy), ImVec2(x + posW, cy + kH));
     } else if (id == "transport") {
       float mx = x;
@@ -2127,7 +2203,7 @@ static float drawTopBarLive(App& a) {
         menuparity::stopMenuItems(a);
         ImGui::EndPopup();
       }
-      ui::drawIconFit(dl, ui::Icon::Stop, ImVec2(mx + 8, cy + 6), ImVec2(mx + 18, cy + kH - 6), P.text);
+      ui::drawIconFit(dl, ui::Icon::Stop, ImVec2(mx + 8, cy + 6), ImVec2(mx + 18, cy + kH - 6), glyphCol(false));
       mx += 26 + kIn;
       if (flat("##reclive", mx, 26, false, keyHint("Record (right-click: what to record, punch, count-in)", "transport.record").c_str(), true))
         livelook::toggleArrangementRecord(a), recordcard::recordClicked(a, ImGui::GetIO().KeyShift);  // K-123: the card
@@ -2169,7 +2245,7 @@ static float drawTopBarLive(App& a) {
       if (flat("##capturelive", x, 26, false, "Capture: the notes you just played, while nothing recorded, into the clip the selected track plays, or a new clip in its slot") && kept)
         livelook::captureNow(a);
       noteRect("capture");
-      ui::drawIconFit(dl, ui::Icon::Download, ImVec2(x + 7, cy + 5), ImVec2(x + 19, cy + kH - 5), kept ? P.text : P.textFaint);
+      ui::drawIconFit(dl, ui::Icon::Download, ImVec2(x + 7, cy + 5), ImVec2(x + 19, cy + kH - 5), kept ? glyphCol(false) : P.textFaint);
     } else if (id == "sessionRecord") {
       // K-112c: Session record: records into the current pattern, looping it (the record button in
       // pattern mode); lit while that runs.
@@ -2178,11 +2254,11 @@ static float drawTopBarLive(App& a) {
         livelook::toggleSessionRecord(a);
       noteRect("sessrec");
       const ImVec2 c(std::round(x + 13.0f), std::round(cy + kH * 0.5f));
-      ui::drawIconFitC(dl, ui::Icon::SessionRecordFrame, c, ImVec2(13.0f, 13.0f), on ? glyphCol(true) : P.text);
+      ui::drawIconFitC(dl, ui::Icon::SessionRecordFrame, c, ImVec2(13.0f, 13.0f), glyphCol(on));
       ui::drawIconFitC(dl, ui::Icon::Record, c, ImVec2(6.5f, 6.5f), on ? glyphCol(true) : P.arm);
     } else if (id == "recordMenu") {
       if (flat("##recoptlive", x, 26, false, "Recording options: what to record, punch, count-in")) ImGui::OpenPopup("##recoptpop");
-      ui::drawIconFit(dl, ui::Icon::More, ImVec2(x + 7, cy + kH * 0.5f - 1), ImVec2(x + 19, cy + kH * 0.5f + 2), P.text);
+      ui::drawIconFit(dl, ui::Icon::More, ImVec2(x + 7, cy + kH * 0.5f - 1), ImVec2(x + 19, cy + kH * 0.5f + 2), glyphCol(false));
       ImGui::SetNextWindowPos(ImVec2(x, cy + kH + 2));
       if (ImGui::BeginPopup("##recoptpop")) {
         recordOptionsMenu(a);
@@ -2204,7 +2280,7 @@ static float drawTopBarLive(App& a) {
         }
         ImGui::PopID();
         if (pn.icon) ui::drawIconFitC(dl, toolbarui::pinIcon(pn), ImVec2(px + w * 0.5f, cy + kH * 0.5f), ImVec2(14, 14), glyphCol(false));
-        else theme::centreText(dl, a.fontRegular, fsNum, ImVec2(px, cy), ImVec2(px + w, cy + kH), P.text, label.c_str());
+        else theme::centreText(dl, a.fontRegular, fsNum, ImVec2(px, cy), ImVec2(px + w, cy + kH), glyphCol(false), label.c_str());
         px += w + kIn;
       }
     } else if (id == "back") {
@@ -2248,12 +2324,24 @@ static float drawTopBarLive(App& a) {
       const Tick org = livelook::arrangementOrigin(a);
       const Tick l0 = brace ? std::max(org, s.cycleStart) : org, l1 = brace ? std::max(l0, s.cycleEnd) : std::max(org, songEnd);
       const std::string ls = bbt(l0 - org, false), ll = bbt(std::max<Tick>(0, l1 - l0), true);
-      field("##loopstart", ls.c_str(), x, loopW, !on, keys::withKeys(i18n::N_("Loop start: the loop brace (drag it in the ruler, or %s on a time selection)"), {keys::cmdKey("playlist.loopMarkers", "Cmd+L")}));
-      field("##looplen", ll.c_str(), x + loopW + kIn, loopW, !on, "Loop length: bars . beats . sixteenths of the loop brace");
+      field("##loopstart", ls.c_str(), x, loopW, !on, keys::withKeys(i18n::N_("Loop start: the loop brace (drag it in the ruler, or %s on a time selection)"), {keys::cmdKey("playlist.loopMarkers", "Cmd+L")}), true);
+      field("##looplen", ll.c_str(), x + loopW + kIn, loopW, !on, "Loop length: bars . beats . sixteenths of the loop brace", true);
     }
   };
   auto drawSection = [&](const char* sec, float x) {
     const std::vector<std::string> ids = sectionIds(sec);
+    {  // K-452: each group of the section (parts a group gap apart) on a Studio group panel, 4 px outside its controls
+      float gx0 = x, gx = x;
+      for (size_t i = 0; i < ids.size(); ++i) {
+        const float w = item(ids[i])->w, g = i + 1 < ids.size() ? gapBetween(ids[i], ids[i + 1], ids) : kGroup;
+        gx += w;
+        if (g >= kGroup || i + 1 == ids.size()) {
+          panelRect(dl, ImVec2(gx0 - 4, cy - 4), ImVec2(gx + 4, cy + kH + 4));
+          gx0 = gx + g;
+        }
+        gx += g;
+      }
+    }
     for (size_t i = 0; i < ids.size(); ++i) {
       drawPart(ids[i], x);
       toolbarui::notePart(ids[i], sec, x, x + item(ids[i])->w);
@@ -2295,21 +2383,14 @@ bool logicRegionShown(App& a, const char* region) {
   return layout::visible(layout::shell(p), layoutui::regionState(a, p), region);
 }
 
-// A rounded button of the control bar: an icon or a short label. While on, its glyph is lit (the
-// pane toggles and switches); a strong one fills with the accent (play while playing).
+// A button of the control bar: an icon or a short label. K-452 (Studio's styling): Studio's icon button,
+// nothing at rest, a lift on hover, a tinted inset and a lit glyph while on; a strong one fills with the
+// accent.
 bool gBigGlyphs = false;  // cp53: the transport's pills (16 px glyphs at any height)
-bool gGrouped = false;  // the pills sit in a shared group container (drawn by barGroup): no face of their own at rest
 
-// The rounded container a run of pills shares (the pane toggles, the transport, the switches).
-// K-112b (close-range pass): a capsule (ends fully round), as 216 and 125 draw every group of the bar.
-void barGroup(ImDrawList* dl, ImVec2 p0, ImVec2 p1) {
-  const auto& P = pal();
-  const float r = std::floor((p1.y - p0.y + 6) * 0.5f);
-  dl->AddRectFilled(ImVec2(p0.x - 3, p0.y - 3), ImVec2(p1.x + 3, p1.y + 3), P.surface700, r);
-  // R14-07: the outline lies inside the capsule (centred on its edge it stood half a pixel out, so at
-  // 2x the groups measured 74 device px against the display's 72).
-  dl->AddRect(ImVec2(p0.x - 2.5f, p0.y - 2.5f), ImVec2(p1.x + 2.5f, p1.y + 2.5f), P.lineStrong, r - 0.5f);
-}
+// The container a run of buttons shares (the pane toggles, the transport, the switches): K-452: Studio's
+// group panel, 3 px outside the buttons (it was a capsule of its own).
+void barGroup(ImDrawList* dl, ImVec2 p0, ImVec2 p1) { panelRect(dl, ImVec2(p0.x - 3, p0.y - 3), ImVec2(p1.x + 3, p1.y + 3)); }
 
 bool barPill(const char* id, ImVec2 p, ImVec2 size, ui::Icon icon, const char* label, bool on, const char* hint, ImU32 iconCol = 0, bool strong = false) {
   const auto& P = pal();
@@ -2323,17 +2404,12 @@ bool barPill(const char* id, ImVec2 p, ImVec2 size, ui::Icon icon, const char* l
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const ImVec2 q(p.x + size.x, p.y + size.y);
   const bool filled = on && strong;
-  // K-112b (checkpoint 22): one quiet hover for the Tracks layout's own controls, the rest face 8 % toward the text (14 % open or held)
-  const ImU32 face = filled ? P.hot : held ? theme::mix(P.surface700, P.text, 0.14f) : hov || on ? theme::mix(P.surface700, P.text, 0.08f) : P.surface700;
-  // K-112b (close-range pass): inside a capsule a pill's face is round too (216, 125: the lit pane
-  // button is a round highlight), so it follows the group's curve at its ends.
-  if (!gGrouped || filled || held || hov || on) dl->AddRectFilled(p, q, face, gGrouped ? std::floor(size.y * 0.5f) : 6.0f);
-  if (!gGrouped || filled) dl->AddRect(p, q, filled ? P.hot : on ? theme::withAlpha(P.hot, 0.55f) : P.lineStrong, gGrouped ? std::floor(size.y * 0.5f) : 6.0f);
-  // Checkpoint 30: glyphs at rest a step under the text (126 and 150 draw them near white), full text on hover.
-  const ImU32 ink = filled ? theme::contrastText(P.hot) : on ? P.hot : iconCol ? iconCol : hov ? P.text : theme::mix(P.textDim, P.text, 0.6f);
+  if (filled) dl->AddRectFilled(p, q, P.hot, theme::kRadius);
+  else ui::IconFace(dl, p, q, hov, held, on);
+  const ImU32 ink = filled ? theme::contrastText(P.hot) : on ? ui::IconInk(hov, true) : iconCol ? iconCol : ui::IconInk(hov, false);
   if (label) {
     // K-112b (checkpoint 27): centred by the label's ink (the advance box put "1234" 2.5 px right of centre).
-    theme::centreText(dl, ImGui::GetFont(), theme::kFontCaption, p, q, on ? ink : P.text, label);
+    theme::centreText(dl, ImGui::GetFont(), theme::kFontCaption, p, q, ink, label);
   } else {
     // An icon's first draw rasterises it (a few ms each): a few new ones a frame, so the first
     // frame of this layout (a switch to it on a big project) stays quick; the rest follow.
@@ -2361,7 +2437,7 @@ bool barPill(const char* id, ImVec2 p, ImVec2 size, ui::Icon icon, const char* l
       ui::drawIcon(dl, icon, c, isz, ink);
     }
   }
-  if (hint) ui::Hint(hint);
+  if (hint) barTip(hint);
   return click;
 }
 
@@ -2651,12 +2727,50 @@ static float drawLogicControlBar(App& a) {
       }
       x += mw;
     };
-    if (program) menuButtonAt(-1, "Gridline", a.fontBold, program, "##programmenu");
+    {  // K-452: the Gridline mark at the start of the row, as Studio's bar has it (it was the word "Gridline" in bold).
+      // A click opens the program menu (Studio: the home screen); a right-click every menu.
+      const float mk = rowH - 6;
+      const ImVec2 mp(x, wp.y + 3);
+      ImGui::SetCursorScreenPos(mp);
+      ImGui::InvisibleButton("##mark", ImVec2(mk, mk));
+      noteRect("bar_mark");
+      const bool mh = ImGui::IsItemHovered() || ImGui::IsPopupOpen("##programmenu") || ImGui::IsPopupOpen("##mainmenu");
+      theme::drawMark(dl, mp, mk, P.logo, P.chrome, mh ? 0.8f : 1.0f);
+      barTip(program ? "Gridline: settings, shortcuts, the welcome screen (right-click: every menu)" : "Home: recent projects and templates (right-click: every menu)");
+      if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+        if (program) ImGui::OpenPopup("##programmenu");
+        else a.home.showHome(a.now);
+      }
+      if (program && !ImGui::IsPopupOpen("##programmenu") && devMenuTake("Gridline")) ImGui::OpenPopup("##programmenu");  // dev: "menu open Gridline"
+      if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##mainmenu");
+      menuAt(ImVec2(x, wp.y + rowH - 1));
+      if (ImGui::BeginPopup("##mainmenu")) {
+        for (const menustyle::Menu* m : menus)
+          if (ImGui::BeginMenu(i18n::tr(m->name))) {
+            drawStyleMenu(a, *m);
+            ImGui::EndMenu();
+          }
+        ImGui::EndPopup();
+      }
+      menuAt(ImVec2(x, wp.y + rowH - 1));
+      if (program && ImGui::BeginPopup("##programmenu")) {
+        drawStyleMenu(a, *program);
+        ImGui::EndPopup();
+      }
+      x += mk + 6;
+    }
     for (size_t i = 0; i < menus.size(); ++i) {
       const std::string pid = std::string("##menu_") + menus[i]->name;
       menuButtonAt(static_cast<int>(i), i18n::tr(menus[i]->name), a.fontRegular, menus[i], pid.c_str());
     }
     if (!anyOpen) openMenu = kNone;
+    // Still being finished: the Beta tag after the menus (without the menu row, the bar carries it below).
+    if (layout::isBeta(layout::Preset::Logic)) {
+      const float bh = 16, bx = std::round(x + 10), by = std::round(wp.y + (rowH - bh) * 0.5f);
+      const float bw = ui::BetaBadge(dl, ImVec2(bx, by), bh);
+      noteRectAt("betabadge", ImVec2(bx, by), ImVec2(bx + bw, by + bh));
+      x = bx + bw;
+    }
     // The project and its save state, as the window's title: centred in the row when it fits,
     // else at the row's right end (the status bar's, which this layout has not).
     std::string proj = a.projectFile().empty() ? i18n::tr("Untitled project") : fs::path(a.projectFile()).stem().string();
@@ -2729,13 +2843,13 @@ static float drawLogicControlBar(App& a) {
       const bool click = ImGui::InvisibleButton(b.id, ImVec2(bw, bh));
       const bool hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled), held = ImGui::IsItemActive();
       ImGui::EndDisabled();
-      if (hov || held) dl->AddRectFilled(p0, p1, theme::mix(P.surface700, P.text, held ? 0.14f : 0.08f), 8.0f);
-      const ImU32 ink = !en ? P.textFaint : hov ? P.text : theme::mix(P.textDim, P.text, 0.6f);
+      ui::IconFace(dl, p0, p1, hov && en, held && en, false);  // K-452: Studio's button face
+      const ImU32 ink = !en ? P.textFaint : ui::IconInk(hov, false);
       ui::drawIcon(dl, b.icon, ImVec2(std::round((p0.x + p1.x) * 0.5f), p0.y + 13), 16, ink);
       theme::centreText(dl, a.fontRegular, theme::kFontCaption, ImVec2(p0.x, p0.y + 24), ImVec2(p1.x, p1.y - 2), ink, i18n::tr(b.name));
       if (hov) {
         const char* k = keys::label(b.cmd);
-        ui::Hint(std::string(i18n::tr(b.hint)) + (k ? std::string(" (") + k + ")" : std::string()));
+        barTip(std::string(i18n::tr(b.hint)) + (k ? std::string(" (") + k + ")" : std::string()));
       }
       if (click && en) b.run(a);
       bx += bw + 2;
@@ -2752,6 +2866,14 @@ static float drawLogicControlBar(App& a) {
   const float pillH = kGroupH - 2 * kRim, pillW = 34, gap = 6, gi = 2;  // gi: between the pills of one group
   const float py = std::round(top + (barH - pillH) * 0.5f);
   float x = wp.x + kPad + 3;
+  {
+    // c080-pads-polish (user 2026-12-01): the main view's button, Clips' own (viewToggleButton), first on the
+    // bar as in Clips, in a capsule of its own: the arrangement and the Pads take the main area in turns.
+    const float capW = kViewToggleW + 4;
+    barGroup(dl, ImVec2(x, py), ImVec2(x + capW, py + pillH));
+    viewToggleButton(a, dl, ImVec2(x + 2, std::round(py + (pillH - kViewToggleH) * 0.5f)));
+    x += capW + kGroupGap + 2 * kRim;
+  }
   {
     struct Pane {
       const char* id;
@@ -2776,7 +2898,6 @@ static float drawLogicControlBar(App& a) {
       const float x2 = x + pillW * kFirstGroup + gi * (kFirstGroup - 1) + kGroupGap + 2 * kRim;
       barGroup(dl, ImVec2(x2, py), ImVec2(x2 + pillW * 3 + gi * 2, py + pillH));
     }
-    gGrouped = true;
     int paneIndex = 0;
     for (const Pane& pn : panes) {
       if (paneIndex++ == kFirstGroup) x += kGroupGap + 2 * kRim - gi;  // the second group's own capsule
@@ -2805,7 +2926,6 @@ static float drawLogicControlBar(App& a) {
       }
       x += pillW + gi;
     }
-    gGrouped = false;
     x += gap - gi + 3;
   }
   const float leftEnd = x;
@@ -2876,7 +2996,12 @@ static float drawLogicControlBar(App& a) {
     const float tW = tb * static_cast<float>(n) + gi * static_cast<float>(n - 1);
     return kRim + tW + kRim + kGroupGap + lcdW + (modesW > 0 ? kGroupGap + 2 * kRim + modesW : 0.0f);
   };
-  auto clusterRoom = [&] { return rightRim - kGroupGap - (masterW > 0 ? masterW + 2 * kRim + kGroupGap : 0.0f) - (leftRim + kGroupGap); };
+  // Without the menu row the Beta tag stands in this bar, after the cluster: its room is kept first, so
+  // on a narrow bar the parts below leave for it as they do for each other.
+  const float betaRoom = !menusHere && layout::isBeta(layout::Preset::Logic) ? ui::BetaBadgeWidth(16) + 2 * kGroupGap + 8 : 0.0f;
+  auto clusterRoom = [&] {
+    return rightRim - kGroupGap - (masterW > 0 ? masterW + 2 * kRim + kGroupGap : 0.0f) - (leftRim + kGroupGap) - betaRoom;
+  };
   {
     // Checkpoint 33 / cp54 / R14-06: on a narrow bar, first the start, back and forward buttons go, then
     // the master volume takes its compact pill, then the display narrows (down to 220 px), then the
@@ -2916,7 +3041,6 @@ static float drawLogicControlBar(App& a) {
     float cx = gx;
     barGroup(dl, ImVec2(cx, ty), ImVec2(cx + transportW, ty + tbH));
     gBigGlyphs = true;  // (the transport's glyphs stay 16 px in the lower capsule)
-    gGrouped = true;
     if (showNav) {
     if (showStart) {
       if (barPill("##lb_start", ImVec2(cx, ty), ImVec2(tb, tbH), ui::Icon::SkipBack, nullptr, false, hintWithKey("Go to the start", "transport.toStart").c_str()))
@@ -2965,7 +3089,7 @@ static float drawLogicControlBar(App& a) {
         recordcard::recordClicked(a, ImGui::GetIO().KeyShift);
       }
     }
-    if (a.recordArmed) dl->AddRect(ImVec2(cx, ty), ImVec2(cx + tb, ty + tbH), P.arm, std::floor(tbH * 0.5f), 0, 1.5f);
+    if (a.recordArmed) dl->AddRect(ImVec2(cx, ty), ImVec2(cx + tb, ty + tbH), P.arm, theme::kRadius, 0, 1.5f);
     noteRect("rec");
     if (ImGui::BeginPopupContextItem("##recmenu")) {
       recordOptionsMenu(a);
@@ -2978,7 +3102,6 @@ static float drawLogicControlBar(App& a) {
                   hintWithKey("Cycle: playback loops inside the time selection (off: the whole song)", nullptr).c_str()))
         toggleCycle(a);
     }
-    gGrouped = false;
     gBigGlyphs = false;
     cx += tb + kRim + kGroupGap;
     // The display: position, tempo, metre and key.
@@ -2987,21 +3110,29 @@ static float drawLogicControlBar(App& a) {
     // captioned), the tempo, then the meter over the key.
     // Checkpoint 52 (polish): a cool slate rather than near black, as 133, 146 and 101 show the display.
     // R14-07: a capsule as the groups are (its corners were 8 px beside their fully round 18).
-    const float lcdR = std::floor(lcdH * 0.5f);
-    dl->AddRectFilled(l0, l1, theme::mix(theme::mix(P.field, P.ink, 0.45f), P.accent, 0.07f), lcdR);
-    // A5 (checkpoint 49): recessed, as the reference's: a soft inner shadow along the top, no stroke
-    // (R14-07: it follows the capsule's curve).
-    dl->PushClipRect(l0, ImVec2(l1.x, l0.y + 5), true);
-    dl->AddRect(ImVec2(l0.x + 1.5f, l0.y + 1.5f), ImVec2(l1.x - 1.5f, l1.y - 1.5f), theme::withAlpha(P.ink, 0.26f), lcdR - 1.5f, 0, 1.5f);
-    dl->PopClipRect();
-    // Checkpoint 30: no outline (150, 205, 001: the display is a dark field on the bar, no stroke).
+    // K-452 (Studio's look): the display is Studio's LCD well (the control style's field, its rim and
+    // corners), its numbers lit in the LCD's colour. It was a capsule of its own (a dark slab in Light,
+    // its captions and leading zeros unreadable there).
+    // c080 (Smooth redesign A): a calm display, a flat panel in the bar's own tones (its groups' face and
+    // rim) with the digits in the text colour; it was a lit LCD well. Studio's bar keeps its LCD.
+    dl->AddRectFilled(l0, l1, P.surface900, theme::kRadiusLg);
+    dl->AddRect(l0, l1, P.dark ? theme::withAlpha(P.ink, 0.5f) : P.line, theme::kRadiusLg);
+    const ImU32 lcdWell = P.surface900, lcdInk = P.text;
+    // a colour toward the well that still reads on it: `minRatio` against the well at least
+    auto onWell = [&](ImU32 c, float minRatio) {
+      for (int i = 0; i < 16 && theme::contrastRatio(c, lcdWell) < minRatio; ++i) c = theme::mix(c, theme::contrastText(lcdWell), 0.12f);
+      return c;
+    };
+    const ImU32 lcdSub = onWell(theme::mix(lcdInk, lcdWell, 0.3f), 3.0f);    // second values (the key, the decimals)
+    const ImU32 lcdCap = onWell(theme::mix(theme::contrastText(lcdWell), lcdWell, 0.45f), 3.0f);  // captions
+    const ImU32 lcdZero = onWell(theme::mix(lcdInk, lcdWell, 0.6f), 1.6f);  // the padding zeros: quiet, still visible
     noteRectAt("bar_display", l0, l1);
     const float chevW = 18;  // the mode chevron at the right end
     const float posW = lcdAlone ? lcdW - chevW : std::round(lcdW * (lcdCustom ? 0.27f : 0.48f)), locW = lcdCustom ? std::round(lcdW * 0.25f) : 0.0f;
     const float tempoW = std::round(lcdW * (lcdCustom ? 0.22f : 0.28f));
     const float third = posW + locW;  // where the tempo section starts
     for (const float sx : {lcdAlone ? -1.0f : posW, locW > 0 ? third : -1.0f, lcdAlone ? -1.0f : third + tempoW, lcdW - chevW})
-      if (sx > 0) dl->AddLine(ImVec2(l0.x + sx, l0.y + 8), ImVec2(l0.x + sx, l1.y - 8), theme::withAlpha(P.line, 0.6f));  // A5: quieter
+      if (sx > 0) dl->AddLine(ImVec2(l0.x + sx, l0.y + 8), ImVec2(l0.x + sx, l1.y - 8), theme::withAlpha(lcdInk, 0.22f));  // A5: quieter
     // Two rows of a field (custom mode), right-aligned, each in its own colour.
     const float rowF = theme::kFontBody;
     auto bars = [&](double tick) {  // bars : beats : ticks without the bar's leading zeros ("1:01:000")
@@ -3027,7 +3158,7 @@ static float drawLogicControlBar(App& a) {
       for (char& ch : t)
         if (static_cast<unsigned char>(ch) < 128) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
       const float w = a.fontRegular->CalcTextSizeA(cf, 1e9f, 0, t.c_str()).x;
-      dl->AddText(a.fontRegular, cf, ImVec2(std::round(cx0 - w * 0.5f), std::round(l1.y - cf - 4)), P.textFaint, t.c_str());
+      dl->AddText(a.fontRegular, cf, ImVec2(std::round(cx0 - w * 0.5f), std::round(l1.y - cf - 4)), lcdCap, t.c_str());
     };
     {
       ImGui::SetCursorScreenPos(l0);
@@ -3048,7 +3179,7 @@ static float drawLogicControlBar(App& a) {
         menuparity::timeFormatMenu(a);
         ImGui::EndPopup();
       }
-      ui::Hint(lcdCustom ? "Song position (double-click: type one; right-click: bars and beats, minutes and seconds, or timecode)"
+      barTip(lcdCustom ? "Song position (double-click: type one; right-click: bars and beats, minutes and seconds, or timecode)"
                          : "Song position (double-click: type one, as bar beat division tick or h:mm:ss)");
       ImGui::SetNextWindowPos(ImVec2(l0.x, l1.y + 4));
       if (ImGui::BeginPopup("##lcdposedit")) {
@@ -3066,26 +3197,26 @@ static float drawLogicControlBar(App& a) {
       // and its captions one row under them.
       const float fs = std::round(lcdH * 0.56f);
       // Checkpoint 28: in the regular weight, as 216, 205 and 150 set the position (it was the bold face).
-      ImFont* pf = a.fontRegular;
+      ImFont* pf = a.fontMonoBold;  // K-452: the LCD's face
       const float cy = std::round(l0.y + kLcdMid - fs * 0.55f);
       const bool barsBeats = static_cast<int>(a.settings.getNumber("ui.timeFormat")) == 0;
       const size_t c1 = posText.find(':'), c2 = c1 == std::string::npos ? c1 : posText.find(':', c1 + 1);
       const double at = a.engine.position();
       if (lcdCustom) {  // clock time over the position in bars
         rows(l0.x, posW, lcdClock(s, at), bars(at),  // R07-12: the clock as the other modes write it
-             P.textDim, P.text);
+             lcdSub, lcdInk);
       } else if (lcdMode == 3) {  // R05-16: beats and time: the position in bars over the clock time
         const Lbbdt q = lcdBbdt(s, at);
         char top[48];
         std::snprintf(top, sizeof top, "%lld %d %d %d", static_cast<long long>(q.bar), q.beat, q.div, q.tick);
-        rows(l0.x, posW, top, lcdClock(s, at), P.text, P.textDim);
+        rows(l0.x, posW, top, lcdClock(s, at), lcdInk, lcdSub);
       } else if (lcdMode == 2 || lcdMode == 5) {  // R05-16: the clock time, large
         const std::string clk = lcdClock(s, at);
         const float f0 = lcdMode == 5 ? fs : std::round(fs * 0.8f);
         const float tw0 = pf->CalcTextSizeA(f0, 1e9f, 0, clk.c_str()).x;
         const float f = tw0 > posW - 16 ? f0 * (posW - 16) / tw0 : f0;
         const float w = pf->CalcTextSizeA(f, 1e9f, 0, clk.c_str()).x;
-        dl->AddText(pf, f, ImVec2(std::round(l0.x + (posW - w) * 0.5f), std::round(l0.y + (lcdH - f) * 0.5f - lcdH * 0.08f)), P.text, clk.c_str());
+        dl->AddText(pf, f, ImVec2(std::round(l0.x + (posW - w) * 0.5f), std::round(l0.y + (lcdH - f) * 0.5f - lcdH * 0.08f)), lcdInk, clk.c_str());
         caption(l0.x + posW * 0.5f, i18n::N_("Time"));
       } else if (lcdMode == 4 || lcdMode == 0) {
         // R05-16: bar, beat, division and tick, each captioned (ref 300). In beats and project the
@@ -3096,7 +3227,7 @@ static float drawLogicControlBar(App& a) {
         const Lbbdt q = lcdBbdt(s, at);
         const std::string f1 = std::to_string(q.bar), f2 = std::to_string(q.beat), f3 = std::to_string(q.div), f4 = std::to_string(q.tick);
         const float big = fs, small = lcdMode == 4 ? fs : std::round(fs * 0.55f);
-        const ImU32 dim = theme::mix(P.textFaint, theme::mix(P.field, P.ink, 0.55f), 0.6f);
+        const ImU32 dim = lcdZero;
         // Fixed fields so the digits do not jump: bar 3 digits (dim leading zeros), beat and division 1, tick 3.
         const float dig = pf->CalcTextSizeA(big, 1e9f, 0, "0").x, sdig = pf->CalcTextSizeA(small, 1e9f, 0, "0").x;
         const float gapBig = std::round(dig * 0.45f), gapSmall = std::round(sdig * 0.6f);
@@ -3110,7 +3241,7 @@ static float drawLogicControlBar(App& a) {
             const std::string z(3 - t.size(), '0');
             dl->AddText(pf, size, ImVec2(x + w - tw - pf->CalcTextSizeA(size, 1e9f, 0, z.c_str()).x, y), dim, z.c_str());
           }
-          dl->AddText(pf, size, ImVec2(x + w - tw, y), P.text, t.c_str());
+          dl->AddText(pf, size, ImVec2(x + w - tw, y), lcdInk, t.c_str());
           const float c = x + w * 0.5f;
           x += w;
           return c;
@@ -3140,11 +3271,11 @@ static float drawLogicControlBar(App& a) {
         if (barS.size() < 3) {
           const std::string pad(3 - barS.size(), '0');
           const float zw = pf->CalcTextSizeA(fs, 1e9f, 0, pad.c_str()).x;
-          dl->AddText(pf, fs, ImVec2(dotX - bw - zw, cy), theme::mix(P.textFaint, theme::mix(P.field, P.ink, 0.55f), 0.6f), pad.c_str());
+          dl->AddText(pf, fs, ImVec2(dotX - bw - zw, cy), lcdZero, pad.c_str());
         }
-        dl->AddText(pf, fs, ImVec2(dotX - bw, cy), P.text, barS.c_str());
-        dl->AddText(pf, fs, ImVec2(dotX, cy), P.text, ".");
-        dl->AddText(pf, fs, ImVec2(dotX + dw, cy), P.text, beatS.c_str());
+        dl->AddText(pf, fs, ImVec2(dotX - bw, cy), lcdInk, barS.c_str());
+        dl->AddText(pf, fs, ImVec2(dotX, cy), lcdInk, ".");
+        dl->AddText(pf, fs, ImVec2(dotX + dw, cy), lcdInk, beatS.c_str());
         // Each caption under its number, kept apart by at least a space (single digits are narrow).
         const float cf = theme::kFontLabel - 1;
         const float barW = a.fontRegular->CalcTextSizeA(cf, 1e9f, 0, i18n::tr("Bar")).x, beatW = a.fontRegular->CalcTextSizeA(cf, 1e9f, 0, i18n::tr("Beat")).x;
@@ -3159,7 +3290,7 @@ static float drawLogicControlBar(App& a) {
         const ImVec2 ts = pf->CalcTextSizeA(f0, 1e9f, 0, posText.c_str());
         const float f = ts.x > posW - 16 ? f0 * (posW - 16) / ts.x : f0;
         const float w = pf->CalcTextSizeA(f, 1e9f, 0, posText.c_str()).x;
-        dl->AddText(pf, f, ImVec2(std::round(l0.x + (posW - w) * 0.5f), std::round(l0.y + (lcdH - f) * 0.5f - lcdH * 0.08f)), P.text,
+        dl->AddText(pf, f, ImVec2(std::round(l0.x + (posW - w) * 0.5f), std::round(l0.y + (lcdH - f) * 0.5f - lcdH * 0.08f)), lcdInk,
                     posText.c_str());
         caption(l0.x + posW * 0.5f, i18n::N_("Position"));
       }
@@ -3169,10 +3300,10 @@ static float drawLogicControlBar(App& a) {
       const bool has = locators(a, ll, lr), on = a.playlist.selEnd > a.playlist.selStart;
       ImGui::SetCursorScreenPos(ImVec2(l0.x + posW, l0.y));
       ImGui::InvisibleButton("##lcdloc", ImVec2(locW, lcdH));
-      ui::Hint("Locators: the left over the right (click one to go there)");
+      barTip("Locators: the left over the right (click one to go there)");
       if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && has) gotoLocator(a, ImGui::GetIO().MousePos.y > l0.y + lcdH * 0.5f);
       noteRectAt("lcd_locators", ImVec2(l0.x + posW, l0.y), ImVec2(l0.x + third, l1.y));
-      const ImU32 lc = on ? P.text : has ? P.textDim : P.textFaint;
+      const ImU32 lc = on ? lcdInk : has ? lcdSub : lcdZero;
       rows(l0.x + posW, locW, bars(static_cast<double>(ll)), bars(static_cast<double>(has ? lr : ll)), lc, lc);
     }
     if (!lcdAlone) caption(l0.x + third + tempoW * 0.5f, i18n::N_("Tempo"));
@@ -3209,9 +3340,9 @@ static float drawLogicControlBar(App& a) {
       const float x0 = l0.x + third + tempoW, w = l1.x - chevW - x0;
       ImGui::SetCursorScreenPos(ImVec2(x0, l0.y));
       if (ImGui::InvisibleButton("##sig", ImVec2(w, lcdH))) meterui::openEditor(a, songTime ? meter::changeAt(s, at) : -1);
-      ui::Hint(songTime ? "Meter at the song position (click to edit)" : "Meter of the pattern (click: the song's meter at the start)");
+      barTip(songTime ? "Meter at the song position (click to edit)" : "Meter of the pattern (click: the song's meter at the start)");
       const float mf = theme::kFontTitle;  // a size the app already uses
-      const float sw = a.fontBold->CalcTextSizeA(mf, 1e9f, 0, sig).x;
+      const float sw = a.fontMonoBold->CalcTextSizeA(mf, 1e9f, 0, sig).x;
       std::string grid = a.playlist.effGrid > 0 ? timeline::gridName(s, a.playlist.effGrid) : std::string();
       if (lcdCustom && a.playlist.effGrid > 0 && (4 * static_cast<Tick>(s.ppq)) % a.playlist.effGrid == 0)  // R07-12: the division, "/16"
         grid = "/" + std::to_string((4 * static_cast<Tick>(s.ppq)) / a.playlist.effGrid);
@@ -3223,7 +3354,10 @@ static float drawLogicControlBar(App& a) {
         const std::string sn = m.keyScale >= 0 && static_cast<size_t>(m.keyScale) < sc.size() ? sc[static_cast<size_t>(m.keyScale)].name : std::string();
         std::string mode = sn.find("minor") != std::string::npos ? "min" : sn == "Major" || sn == "Chromatic" || sn.empty() ? "maj" : sn.substr(0, 3);
         for (char& ch : mode) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        return chord::noteName(m.keyRoot) + mode;
+        // c080-hype-bugs: a flat key with flats ("Dbmaj", as the key box and the chord lane name it; it read "C#maj")
+        static const char* const kFlats[] = {"C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"};
+        const int root = ((m.keyRoot % 12) + 12) % 12;
+        return (harmony::keyUsesFlats(root, m.keyScale > 0 ? m.keyScale : 1) ? std::string(kFlats[root]) : chord::noteName(root)) + mode;
       };
       // R01-26: with no key marker the project's key is C major, shown as the reference always shows one.
       const std::string under = lcdCustom ? grid : (key ? shortKey(*key) : std::string("Cmaj"));
@@ -3232,10 +3366,10 @@ static float drawLogicControlBar(App& a) {
       // a step brighter than a caption, so the display reads as two even rows.
       const float uf = theme::kFontLabel;
       const float my = std::round(l0.y + kLcdMid - mf * 0.55f);
-      dl->AddText(a.fontBold, mf, ImVec2(std::round(x0 + (w - sw) * 0.5f), my), P.text, sig);
+      dl->AddText(a.fontMonoBold, mf, ImVec2(std::round(x0 + (w - sw) * 0.5f), my), lcdInk, sig);
       if (hasKey) {
         const float kw = std::min(w - 8, a.fontRegular->CalcTextSizeA(uf, 1e9f, 0, under.c_str()).x);
-        theme::textEllipsis(dl, a.fontRegular, uf, ImVec2(std::round(x0 + (w - kw) * 0.5f), std::round(l1.y - uf - 4)), w - 8, P.textDim, under.c_str());
+        theme::textEllipsis(dl, a.fontRegular, uf, ImVec2(std::round(x0 + (w - kw) * 0.5f), std::round(l1.y - uf - 4)), w - 8, lcdSub, under.c_str());
       }
     }
     {  // the mode chevron
@@ -3243,8 +3377,8 @@ static float drawLogicControlBar(App& a) {
       ImGui::SetCursorScreenPos(c0);
       const bool click = ImGui::InvisibleButton("##lcdmode", ImVec2(chevW, lcdH));
       const bool hov = ImGui::IsItemHovered();
-      ui::Hint("Display mode");
-      ui::drawIcon(dl, ui::Icon::ChevronDown, ImVec2(std::round(c0.x + chevW * 0.5f) - 1.0f, std::round(l0.y + lcdH * 0.5f)), 9, hov ? P.text : P.textDim);
+      barTip("Display mode");
+      ui::drawIcon(dl, ui::Icon::ChevronDown, ImVec2(std::round(c0.x + chevW * 0.5f) - 1.0f, std::round(l0.y + lcdH * 0.5f)), 9, hov ? lcdInk : lcdSub);
       noteRectAt("lcd_mode", c0, ImVec2(l1.x, l1.y));
       if (click) ImGui::OpenPopup("##lcdmodes");
       // cp54 (polish): the menu hangs from the display's right edge, its right side flush with it (it began at
@@ -3303,7 +3437,6 @@ static float drawLogicControlBar(App& a) {
       }
     }
     for (const auto& g : groups) barGroup(dl, ImVec2(g.first, py), ImVec2(g.second, py + pillH));
-    gGrouped = true;
     for (const Slot& sl : slots) {
       const float x = sl.x, w = sl.w;
       if (sl.pin >= 0) {  // K-256: a pinned command, as a pill with its name or its glyph
@@ -3328,7 +3461,7 @@ static float drawLogicControlBar(App& a) {
           // pill's own rounded edge, as the Studio bar pulses its play button.
           const float ph = static_cast<float>(std::fmod(a.now, 0.5) / 0.5), grow = std::round(ph * 3.0f);
           dl->AddRect(ImVec2(x - grow, py - grow), ImVec2(x + w + grow, py + pillH + grow), theme::withAlpha(P.hot, 1.0f - ph),
-                      std::floor(pillH * 0.5f) + grow, 0, 1.5f);
+                      theme::kRadius + grow, 0, 1.5f);
         }
       } else if (sl.id == "click") {
         if (barPill("##lb_click", ImVec2(x, py), ImVec2(w, pillH), ui::Icon::Metronome, nullptr, a.metronome, i18n::tr("Metronome"))) a.metronome = !a.metronome;
@@ -3346,7 +3479,6 @@ static float drawLogicControlBar(App& a) {
       }
       mx = x + w + gi;
     }
-    gGrouped = false;
     mx += gap - gi;
   }
 
@@ -3366,7 +3498,6 @@ static float drawLogicControlBar(App& a) {
     float rx = wp.x + W - kPad - 3 - (pillW * 3 + gi * 2);
     float right0 = rx;
     barGroup(dl, ImVec2(rx, py), ImVec2(rx + pillW * 3 + gi * 2, py + pillH));
-    gGrouped = true;
     for (const Side& sd : sides) {
       // Lit while the right pane shows it; a click shows it there (switching the open pane to it), or
       // closes the pane when it is what the pane shows.
@@ -3375,7 +3506,6 @@ static float drawLogicControlBar(App& a) {
         layoutui::smoothViewToggle(a, sd.cmd);
       rx += pillW + gi;
     }
-    gGrouped = false;
     // The master volume: a slider over the master's level meter, left of the right group.
     // R14-06: in a pill of the bar's height, as every other part (it was a bare 15 px slider), 10 px
     // (rim to rim) before the right group; on a narrow bar it takes a compact pill before it goes.
@@ -3431,7 +3561,7 @@ static float drawLogicControlBar(App& a) {
         dl->AddCircleFilled(ImVec2(tx, cy), kr, hov || act ? theme::mix(P.text, P.surface700, 0.05f) : theme::mix(P.text, P.surface700, 0.16f), 20);
         if (hov || act) {
           const std::string tip = std::string(i18n::tr("Master volume")) + ": " + d->format(v.value_or(d->def));
-          ui::Hint(tip.c_str());
+          barTip(tip.c_str());
         }
       }
       noteRectAt("logic_mvol", ImVec2(px0 - kRim, py - kRim), ImVec2(px0 + masterW + kRim, py + pillH + kRim));
@@ -3440,6 +3570,16 @@ static float drawLogicControlBar(App& a) {
     // Without the menu row (the system's menu bar holds the menus): the project and its save state here.
     std::string proj = a.projectFile().empty() ? i18n::tr("Untitled project") : fs::path(a.projectFile()).stem().string();
     if (std::string shared = collabui::projectTitle(a); !shared.empty()) proj = shared;
+    // ... and the Beta tag (the menu row has it when there is one), before the project's name.
+    if (!menusHere && layout::isBeta(layout::Preset::Logic)) {
+      const float bh = 16, bw = ui::BetaBadgeWidth(bh);
+      if (right0 - 12 - (mx + 8) > bw + 4) {
+        const float bx = std::round(right0 - 12 - bw), by = std::round(top + (barH - bh) * 0.5f);
+        ui::BetaBadge(dl, ImVec2(bx, by), bh);
+        noteRectAt("betabadge", ImVec2(bx, by), ImVec2(bx + bw, by + bh));
+        right0 = bx - 2;
+      }
+    }
     const float room = right0 - 12 - (mx + 8);
     if (!menusHere && room > 60) {
       const float tw = std::min(a.fontRegular->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, proj.c_str()).x, std::min(room - 14, 220.0f));
@@ -3507,6 +3647,7 @@ void drawStatusBar(App& a) {
   const float W = ImGui::GetWindowWidth();
   const float fs = theme::kFontCaption;
   const float ty = std::round(wp.y + (h - fs) * 0.5f) - 1;
+  noteRectAt("statusbar", wp, ImVec2(wp.x + W, wp.y + h));  // (dev: K-452 checks Smooth's against Studio's)
   dl->AddLine(wp, ImVec2(wp.x + W, wp.y), P.line);
 
   float rx = wp.x + W - theme::kS3;
@@ -3811,5 +3952,7 @@ static void drawNotifications(App& a, ImVec2 wp, float W, float fs) {
   }
   ImGui::End();
 }
+
+std::string devClipsKeyBox() { return gKeyBoxText; }
 
 }  // namespace gl

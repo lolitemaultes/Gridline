@@ -787,8 +787,9 @@ void drawMoreFx(App& a) {
     } else {
       const ImGuiViewport* vp = ImGui::GetMainViewport();
       const float step = 28.0f * static_cast<float>(i + 1);
-      ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f - step, vp->WorkPos.y + vp->WorkSize.y * 0.42f - step), ImGuiCond_Appearing,
-                              ImVec2(0.5f, 0.5f));
+      ImVec2 c0(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.42f);
+      layoutui::smoothFloatCentre(a, &c0);  // c080 (L10): over the tracks, not the Library and inspector
+      ImGui::SetNextWindowPos(ImVec2(c0.x - step, c0.y - step), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     }
     // An earlier window goes behind the effect window (the newest stays in front), cascaded.
     const bool appearing = ImGui::FindWindowByName(title.c_str()) == nullptr || !ImGui::FindWindowByName(title.c_str())->WasActive;
@@ -2106,11 +2107,11 @@ void smartControls(App& a) {
   used += gap * (nb - 1);
   float x = std::round(q0.x + std::max(bandPad + platePad, (areaW - used) * 0.5f));  // the boxes centred on the band
   const float y0 = std::round(q0.y + std::max(bandPad + platePad, (areaH - boxH) * 0.5f));
-  {  // D7 (R13-06): the faceplate under the boxes: a tinted, top-lit plate with a soft rim (050's blue, 262's red),
-     // here a cool slate so it reads in both themes; the boxes' frames sit on it.
+  {  // D7 (R13-06): the faceplate under the boxes: a top-lit plate with a soft rim; the boxes' frames sit on it.
+     // Smooth audit: Studio's slate panel faces (it was tinted a fixed blue, Smooth's old accent, which read
+     // as a mid-blue slab in Light).
     const ImVec2 f0(x - platePad, y0 - platePad), f1(std::min(x + used + platePad, p1.x - 4), y0 + boxH + platePad);
-    const ImU32 tint = theme::rgb(0x3C5A82);
-    const ImU32 top = theme::mix(theme::mix(P.surface800, tint, 0.55f), P.text, 0.06f), bot = theme::mix(P.surface900, tint, 0.40f);
+    const ImU32 top = theme::mix(P.surface700, P.text, 0.04f), bot = P.surface800;
     dl->AddRectFilledMultiColor(f0, f1, top, top, bot, bot);
     dl->AddRect(f0, f1, theme::withAlpha(P.ink, 0.55f), 0.0f, 0, 1.0f);
     dl->AddLine(ImVec2(f0.x + 1, f0.y + 1), ImVec2(f1.x - 1, f0.y + 1), theme::withAlpha(P.text, 0.16f));

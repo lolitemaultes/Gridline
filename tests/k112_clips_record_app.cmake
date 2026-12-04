@@ -45,8 +45,14 @@ if(NOT m)
   message(FATAL_ERROR "FAIL: the new set's grid printed no first row")
 endif()
 set(y0 "${CMAKE_MATCH_1}")
-math(EXPR bx "${cx} - 36")   # the launch / record button cell at the slot's left (cells are 96 wide)
-math(EXPR y2 "${y0} + 40")   # the third slot (rows 20 apart)
+# c080-clips-c: the launch / record key at the tile's left (normal tiles: 148 px wide, the key's centre 15 px in),
+# the third slot where the grid prints its row.
+math(EXPR bx "${cx} - 1 - 74 + 15")
+string(REGEX MATCH "livegrid row 2 y ([0-9]+)\\.[0-9]" m "${probe_log}")
+if(NOT m)
+  message(FATAL_ERROR "FAIL: the new set's grid printed no third row")
+endif()
+set(y2 "${CMAKE_MATCH_1}")
 
 # 1 and 2. Select the first slot (its track is armed), record into the third slot, type, stop.
 # N48-08 (checkpoint 49): Clips plays the A-row note keys (A = C, D = E, G = G; Z X C V set the octave and velocity).
@@ -87,7 +93,8 @@ message(STATUS "ok - recorded into the clicked slot, notes kept, whole bars, sti
 
 # 3. Capture: a clip in the second slot first (the track's instrument: the typing keyboard plays it),
 # then select the first slot, play two notes, Capture: a new clip there, which plays.
-math(EXPR y1 "${y0} + 20")
+string(REGEX MATCH "livegrid row 1 y ([0-9]+)\\.[0-9]" m "${probe_log}")  # c080-clips-c: the second slot where the grid prints it
+set(y1 "${CMAKE_MATCH_1}")
 run(cap "6 move ${cx} ${y1}\n7 down 0\n8 up 0\n9 down 0\n10 up 0\n20 move ${cx} ${y0}\n21 down 0\n22 up 0\n30 sdlkey a down\n36 sdlkey a up\n46 sdlkey g down\n52 sdlkey g up\n60 sdlat capture\n61 sdldown 0\n62 sdlup 0\n90 dump\n91 notes\n92 playstate\n93 transport\n100 quit discard\n" 110)
 string(REGEX MATCH "dump frame 90: 2 clips[^\n]*\n(  clip [^\n]*\n)*  clip [0-9]+ kind 0 track 0 start 0 len ([0-9]+)" m "${cap_log}")
 if(NOT m)
@@ -109,7 +116,7 @@ message(STATUS "ok - Capture made a clip of the notes in the selected slot, and 
 # Arrangement (from the clip grid's end, 1536 for one scene), on a lane right under 3 Audio (track 3),
 # never in the clip grid. (b) Session record into the third slot of 1 MIDI while its instrument's volume
 # moves: the moves go into the recording clip (its pattern's automation), not the playlist.
-math(EXPR lx "${cx} - 36")
+set(lx "${bx}")  # the launch key (c080-clips-c: at the tile's left, as bx)
 set(pans "60 mcp call edit_mixer_track {'mixer': 1, 'pan': -0.5}\n64 mcp call edit_mixer_track {'mixer': 1, 'pan': -0.2}\n68 mcp call edit_mixer_track {'mixer': 1, 'pan': 0.3}\n72 mcp call edit_mixer_track {'mixer': 1, 'pan': 0.6}\n")
 run(autoarr "10 move ${cx} ${y0}\n11 down 0\n12 up 0\n13 down 0\n14 up 0\n30 move ${lx} ${y0}\n31 down 0\n32 up 0\n50 key f9\n${pans}130 key space\n150 dump\n152 toastlist\n153 save \"${OUT}/autoarr.gridline\"\n154 undo\n156 dump\n158 quit discard\n" 170)
 string(REGEX MATCH "\n  clip [0-9]+ kind 2 track ([0-9]+) start ([0-9]+) len" m "${autoarr_log}")

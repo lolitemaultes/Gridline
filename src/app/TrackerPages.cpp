@@ -30,6 +30,7 @@
 #include "../core/Params.h"
 #include "../core/TrackerData.h"
 #include "../core/TrackerGrid.h"
+#include "../core/XmCompat.h"
 #include "App.h"
 #include "ContextMenus.h"
 #include "MidiUi.h"
@@ -45,8 +46,14 @@
 #include "TrackerLook.h"
 #include "TrackerOrder.h"
 #include "TrackerView.h"
+#include "PadsView.h"
+#include "LiveLook.h"
+#include "MidiUi.h"
+#include "../core/Perform.h"
+#include "../core/TrackModes.h"
 #include "Widgets.h"
 #include "Windows.h"
+#include "XmExportUi.h"
 #include "RenderSheetUi.h"
 
 namespace gl::trackerpages {
@@ -445,8 +452,15 @@ void stepEntryPattern(App& a, const std::vector<trk::OrderEntry>& ol, int i, int
   setEntryPattern(a, ol, i, s.patterns[static_cast<size_t>(pi)].id);
 }
 
-void insertEntry(App& a, const std::vector<trk::OrderEntry>& /*ol*/, int at, ObjectId p) {
+void insertEntry(App& a, const std::vector<trk::OrderEntry>& ol, int at, ObjectId p) {
   if (p == kNoId) return;
+  {
+    std::string xmWhy;
+    if (!xm::canAddOrderEntry(a.doc.song(), static_cast<int>(ol.size()), &xmWhy)) {
+      a.notify(xmWhy, true);
+      return;
+    }
+  }
   gMark = -1;
   const trk::OrderEdit r = trk::orderInsert(a.doc, at, p);
   sayOrder(r);
@@ -704,20 +718,26 @@ void arranger(App& a, ImVec2 o, ImVec2 av, float th) {
       const char* hint;
       bool on;
     };
-    const B bs[6] = {{i18n::N_("New"), i18n::N_("A new empty pattern after the last, as long as the current one"), true},
-                     {i18n::N_("Duplicate"), i18n::N_("A copy of the picked pattern after it, shown (one undo step)"), sp != nullptr},
+    const int nextBarRows = sp ? (sp->bars + 1) * std::max(1, trk::gridOf(s, *sp).rows / std::max(1, sp->bars)) : 0;
+    const B bs[6] = {{i18n::N_("New"), i18n::N_("A new empty pattern after the last, as long as the current one"), xm::canAddPattern(s)},
+                     {i18n::N_("Duplicate"), i18n::N_("A copy of the picked pattern after it, shown (one undo step)"), sp != nullptr && xm::canAddPattern(s)},
                      {i18n::N_("Set"), i18n::N_("The current entry plays the picked pattern"), sp != nullptr && cur >= 0},
-                     {i18n::N_("Append"), i18n::N_("Adds the picked pattern at the end of the song"), sp != nullptr},
+                     {i18n::N_("Append"), i18n::N_("Adds the picked pattern at the end of the song"), sp != nullptr && xm::canAddOrderEntry(s, static_cast<int>(ol.size()))},
                      {i18n::N_("Bars -"), i18n::N_("The picked pattern a bar shorter (the song after it moves up)"), sp && sp->bars > 1},
-                     {i18n::N_("Bars +"), i18n::N_("The picked pattern a bar longer (the song after it moves down)"), sp && sp->bars < 64}};
+                     {i18n::N_("Bars +"), i18n::N_("The picked pattern a bar longer (the song after it moves down)"), sp && sp->bars < 64 && xm::canSetPatternRows(s, nextBarRows)}};
     for (int k = 0; k < 6; ++k) {
       const float bx = xP + pad + static_cast<float>(k % 3) * (bw + kGap), bx1 = k % 3 == 2 ? xP + wPat - pad : bx + bw;
       const float by = k < 3 ? by0 : by1;
       ImGui::PushID(720 + k);
       if (!bs[k].on) ImGui::BeginDisabled();
       if (bevelButton(a, "##patb", bs[k].label, ImVec2(bx, by), ImVec2(bx1, by + bh), false, bs[k].hint)) {
+        std::string xmWhy;
         switch (k) {
           case 0: {
+            if (!xm::canAddPattern(s, &xmWhy)) {
+              a.notify(xmWhy, true);
+              break;
+            }
             // HUNT2-1119: as long as the current pattern (cp21: always 64 rows).
             const trackerview::NewPatternSize ns = trackerview::newPatternSize(a);
             const ObjectId id = a.doc.addPattern(std::string(i18n::tr("Pattern")) + " " + std::to_string(s.patterns.size() + 1), ns.bars, ns.steps);
@@ -725,12 +745,22 @@ void arranger(App& a, ImVec2 o, ImVec2 av, float th) {
             break;
           }
           case 1:
+            if (!xm::canAddPattern(s, &xmWhy)) {
+              a.notify(xmWhy, true);
+              break;
+            }
             if (const ObjectId id = a.doc.clonePattern(sp->id)) a.selectPattern(id);
             break;
           case 2: setEntryPattern(a, ol, cur, sp->id); break;
           case 3: insertEntry(a, ol, static_cast<int>(ol.size()), sp->id); break;
           case 4: trk::setPatternLengthInSong(a.doc, sp->id, sp->bars - 1, sp->stepsPerBar); break;
-          default: trk::setPatternLengthInSong(a.doc, sp->id, sp->bars + 1, sp->stepsPerBar); break;
+          default:
+            if (!xm::canSetPatternRows(s, nextBarRows, &xmWhy)) {
+              a.notify(xmWhy, true);
+              break;
+            }
+            trk::setPatternLengthInSong(a.doc, sp->id, sp->bars + 1, sp->stepsPerBar);
+            break;
         }
       }
       if (!bs[k].on) ImGui::EndDisabled();
@@ -777,7 +807,8 @@ void arranger(App& a, ImVec2 o, ImVec2 av, float th) {
     }
     double typedBpm = std::nan("");
     if (const int d = stepper(a, "sgbpm", "Tempo", bpm, ImVec2(x, y), w, bh,
-                              "The song tempo in beats per minute: click, double-click or right-click to type (Shift: steps of 0.1)", w, false, &typedBpm)) {
+                              "The song tempo in beats per minute: click, double-click or right-click to type (Shift: steps of 0.1)", w, false, &typedBpm,
+                              true)) {
       const double t = ImGui::GetIO().KeyShift ? std::round(s.tempo * 10 + d) / 10.0 : std::round(s.tempo) + d;
       a.doc.setParam(songParam(SongParam::Tempo), std::clamp(t, 10.0, 522.0), true);
     }
@@ -857,6 +888,64 @@ void arranger(App& a, ImVec2 o, ImVec2 av, float th) {
       dl->AddText(bold, fs, ImVec2(x, y + std::round((rh - fs) * 0.5f)), P.text, title);
       y += rh;
     };
+    // K-433 (GitHub #81): FastTracker II (.xm) strict compatibility mode & export controls.
+    if (y + rh * 3 + bh * 2 + tsp::kGap * 4 < bottom) {
+      section(i18n::tr(".xm modules"));
+      if (trackerview::checkRow(a, "##sgstrictxm", "Strict .xm mode", ImVec2(x, y), ImVec2(x + w, y + rh), s.strictXm,
+                                "Enforce .xm limits: 4 to 32 channels, 128 instruments, 256 rows, .xm effects")) {
+        xm::setStrictXm(a.doc, !s.strictXm);
+      }
+      y += rh + tsp::kGap;
+      // From the cached check: the channel count is not recounted every frame.
+      const xm::ValidationReport& xmCached = xmexportui::cachedReport(a);
+      const int xmUsed = xmCached.usedChannels;
+      const int xmLim = s.strictXm ? xmCached.channelLimit : xm::clampChannelLimit(std::max(xm::kDefaultChannels, xmUsed));
+      char xmChBuf[24];
+      std::snprintf(xmChBuf, sizeof xmChBuf, "%d/%d", xmUsed, xmLim);
+      if (!s.strictXm) ImGui::BeginDisabled();
+      if (const int d = stepper(a, "sgxmch", "Channels", xmChBuf, ImVec2(x, y), w, bh, ".xm channel limit (4 to 32 even channels)", w)) {
+        xm::setStrictXmChannels(a.doc, xmLim + d * 2);
+      }
+      if (!s.strictXm) ImGui::EndDisabled();
+      y += bh + tsp::kGap;
+      const xm::ValidationReport& xmRep = xmexportui::cachedReport(a);
+      {
+        const float dotR = std::max(3.0f, std::round(fs * 0.24f));
+        const ImU32 dotCol = xmRep.clean() ? P.led : xmRep.errors > 0 ? P.danger : P.hot;
+        const float cy = std::round(y + rh * 0.5f);
+        dl->AddCircleFilled(ImVec2(std::round(x + dotR + 2.0f), cy), dotR, dotCol);
+        std::string statusTxt;
+        if (xmRep.clean()) {
+          statusTxt = i18n::tr("Compatible (XM OK)");
+        } else if (xmRep.errors > 0 && xmRep.warnings > 0) {
+          char b[64];
+          std::snprintf(b, sizeof b, "%d %s, %d %s", xmRep.errors, xmRep.errors == 1 ? i18n::tr("error") : i18n::tr("errors"), xmRep.warnings,
+                        xmRep.warnings == 1 ? i18n::tr("warning") : i18n::tr("warnings"));
+          statusTxt = b;
+        } else if (xmRep.errors > 0) {
+          char b[64];
+          std::snprintf(b, sizeof b, "%d %s", xmRep.errors, xmRep.errors == 1 ? i18n::tr("error") : i18n::tr("errors"));
+          statusTxt = b;
+        } else {
+          char b[64];
+          std::snprintf(b, sizeof b, "%d %s", xmRep.warnings, xmRep.warnings == 1 ? i18n::tr("warning") : i18n::tr("warnings"));
+          statusTxt = b;
+        }
+        const float tx = std::round(x + dotR * 2.0f + 8.0f);
+        theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(tx, std::round(y + (rh - fs) * 0.5f)), std::max(0.0f, x + w - tx),
+                            xmRep.errors > 0 ? P.danger : xmRep.warnings > 0 ? P.hot : P.textDim, statusTxt.c_str());
+        y += rh + tsp::kGap;
+      }
+      if (bevelButton(a, "##sgxmchk", "Check .xm", ImVec2(x, y), ImVec2(x + hw, y + bh), xmexportui::compatCheckOpen(),
+                      "Open the .xm compatibility check window")) {
+        xmexportui::openCompatCheck(a);
+      }
+      if (bevelButton(a, "##sgxmexp", "Export .xm", ImVec2(x + hw + kGap, y), ImVec2(x + w, y + bh), xmexportui::exportDialogOpen(),
+                      "Export this project as a .xm module")) {
+        xmexportui::openExportDialog(a);
+      }
+      y += bh + tsp::kGroup;
+    }
     const float lineH = rh;
     if (cur >= 0 && cur < static_cast<int>(ol.size()) && y + lineH * 6 < bottom) {
       const trk::OrderEntry& e = ol[static_cast<size_t>(cur)];
@@ -1325,7 +1414,16 @@ GL_STEPS_FN void steps(App& a) {
     const float cellsW = static_cast<float>(view) * (cw + 1) - 1 + gap * static_cast<float>(beats - 1);
     for (size_t ci = 0; ci < s.channels.size(); ++ci) {
       stepRow(a, pat, ci, c0, nameW, lampW, gx, cellsW, rh, cw, gap, first, view, nSteps, playStep);
+      // Audio, presets and instruments dropped on a row, as on the channel rack (a drop that adds
+      // channels replaces the list this loop walks: the rest is drawn next frame).
+      const uint64_t rev = a.doc.revision();
+      rackRowDropTarget(a, s.channels[ci], static_cast<int>(ci), ImVec2(c0.x + 2, std::round(c0.y + 2 + static_cast<float>(ci) * rh)), W - 4, rh - 1, 1,
+                        nameW + kGap);
+      if (a.doc.revision() != rev) break;
     }
+    // The space below the rows: new channels after the last one.
+    const float rowsEnd = std::round(c0.y + 2 + static_cast<float>(s.channels.size()) * rh);
+    rackFreeDropTarget(a, ImVec2(c0.x, rowsEnd), ImVec2(c0.x + W, std::max(rowsEnd, b1.y)), nameW + kGap);
     endBody(a, contentH);
   }
   if (view < nSteps) {
@@ -1454,8 +1552,7 @@ void clipBox(App& a, ImVec2 p0, ImVec2 p1) {
           if (x.id == id && s.clipLength(x) <= len) {
             // R4-08: said in the box's title row (a toast would cover its fields); the Offset hint
             // only when an earlier offset has audio to give.
-            gBoxNote = i18n::tr(c->audioStart > 0.0005 ? "The audio ends there: the clip plays no longer (an earlier Offset gives it more)"
-                                                       : "The audio ends there: the clip plays no longer");
+            gBoxNote = (c->audioStart > 0.0005 ? i18n::tr("The audio ends there: the clip plays no longer (an earlier Offset gives it more)") : i18n::tr("The audio ends there: the clip plays no longer"));
             gBoxNoteUntil = a.now + 4.0;
           }
       a.doc.editClips("resize clips", [&after](std::vector<Clip>& cs) {
@@ -1932,6 +2029,13 @@ void openEffect(App& a, ObjectId track, int slot) {
 
 // An effect in the track's first free slot, its editor open (false: no free slot).
 bool addEffect(App& a, ObjectId track, const std::string& type) {
+  {
+    std::string xmWhy;
+    if (!xm::canAddMixerEffect(a.doc.song(), &xmWhy)) {
+      a.notify(xmWhy, true);
+      return false;
+    }
+  }
   const MixerTrack* mt = a.doc.song().mixerTrack(track);
   for (int k = 0; mt && k < kEffectSlots; ++k) {
     if (mt->slots[static_cast<size_t>(k)].plugin.empty()) {
@@ -1946,6 +2050,13 @@ bool addEffect(App& a, ObjectId track, const std::string& type) {
 }
 
 void replaceEffect(App& a, ObjectId track, int slot, const std::string& type) {
+  if (!type.empty()) {
+    std::string xmWhy;
+    if (!xm::canAddMixerEffect(a.doc.song(), &xmWhy)) {
+      a.notify(xmWhy, true);
+      return;
+    }
+  }
   if (a.doc.setSlotPlugin(track, slot, type)) {
     pui::pluginReplaced(PluginTarget{track, slot});
     openEffect(a, track, slot);
@@ -1964,6 +2075,7 @@ void effectMenu(App& a, ObjectId track) {
   if (!m) {
     return;
   }
+  const bool xmBlock = a.doc.song().strictXm;
   int used = 0;
   for (int k = 0; k < kEffectSlots; ++k) {
     const EffectSlot& sl = m->slots[static_cast<size_t>(k)];
@@ -1993,11 +2105,13 @@ void effectMenu(App& a, ObjectId track) {
       if (ImGui::MenuItem(i18n::tr("Open editor"))) {
         openEffect(a, track, k);
       }
+      if (xmBlock) ImGui::BeginDisabled();
       if (ImGui::BeginMenu(i18n::tr("Replace with"))) {
         const std::string cur = sl.plugin.type;
         menus::effectItems([&a, track, k](const std::string& t) { a.later([&a, track, k, t] { replaceEffect(a, track, k, t); }); }, cur);
         ImGui::EndMenu();
       }
+      if (xmBlock) ImGui::EndDisabled();
       if (ImGui::MenuItem(i18n::tr("Bypass"), nullptr, !sl.enabled)) {
         const bool on = !sl.enabled;
         a.later([&a, track, k, on] { ops::setSlotEnabled(a.doc, track, k, on); });
@@ -2010,6 +2124,10 @@ void effectMenu(App& a, ObjectId track) {
   }
   if (used > 0) {
     ImGui::Separator();
+  }
+  if (xmBlock) {
+    ImGui::MenuItem(i18n::tr("Mixer effects disabled in Strict .xm mode"), nullptr, false, false);
+    return;
   }
   if (used >= kEffectSlots) {
     ImGui::BeginDisabled();
@@ -2257,14 +2375,27 @@ void pads(App& a) {
   ImFont* mono = monoFont(a);
   const ImVec2 o = ImGui::GetCursorScreenPos(), av = ImGui::GetContentRegionAvail();
   const bool live = a.engine.mode() == PlayMode::Live;
-  // Title bar with the page's two controls at its right (Live mode is this page's own switch).
-  const float th = titleBar(a, o, av.x, "Pads", "");
-  {
-    const float bw = std::ceil(std::max(a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, i18n::tr("Live mode")).x,
-                                        a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, i18n::tr("Stop all")).x)) + 24;
-    const float x1 = o.x + av.x - 3, y0 = o.y + 2, y1 = o.y + th - 2;
+  // Title bar with the page's controls at its right, left of its Exit (Live mode is this page's own switch).
+  float bw = 0;
+  for (const char* l : {"Live mode", "Follow", "Record set", "Stop all"}) bw = std::max(bw, a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, i18n::tr(l)).x);
+  bw = std::ceil(bw) + 24;
+  const float th = titleBar(a, o, av.x, "Pads", "", bw * 4 + 8);
+  {  // K-100: Live mode, Follow, Record set, Stop all
+    const float ew = std::ceil(a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, i18n::tr("Exit")).x) + 24;  // (titleBar's Exit)
+    const float x1 = o.x + av.x - 2 - ew - 4, y0 = o.y + 2, y1 = o.y + th - 2;
     if (bevelButton(a, "##stopall", "Stop all", ImVec2(x1 - bw, y0), ImVec2(x1, y1), false, "Stops every track at its launch grid")) a.engine.stopAllLive();
-    if (bevelButton(a, "##livemode", "Live mode", ImVec2(x1 - bw * 2 - 2, y0), ImVec2(x1 - bw - 2, y1), live,
+    padsview::devTarget("pads.stopall", x1 - bw, y0, x1, y1);
+    if (bevelButton(a, "##recset", "Record set", ImVec2(x1 - bw * 2 - 2, y0), ImVec2(x1 - bw - 2, y1), a.recordArmed,
+                    "Record set: what you launch is written into the song as you play it (when you stop)"))
+      livelook::toggleArrangementRecord(a);
+    padsview::devTarget("pads.recset", x1 - bw * 2 - 2, y0, x1 - bw - 2, y1);
+    const bool follow = a.engine.followActions();
+    if (bevelButton(a, "##follow", "Follow", ImVec2(x1 - bw * 3 - 4, y0), ImVec2(x1 - bw * 2 - 4, y1), follow, "Follow actions on for every pad and scene")) {
+      a.engine.setFollowActions(!follow);
+      a.settings.set("clips.followActions", !follow);
+    }
+    padsview::devTarget("pads.follow", x1 - bw * 3 - 4, y0, x1 - bw * 2 - 4, y1);
+    if (bevelButton(a, "##livemode", "Live mode", ImVec2(x1 - bw * 4 - 6, y0), ImVec2(x1 - bw * 3 - 6, y1), live,
                     "Live mode: the transport runs freely and plays only the clips launched here"))
       a.engine.setMode(live ? PlayMode::Song : PlayMode::Live);
   }
@@ -2305,7 +2436,7 @@ void pads(App& a) {
         const std::string num = trk::hex2(static_cast<int>(i) + 1);
         cl->AddText(mono, fs, ImVec2(q.x + 6, q.y + 8), on ? tc : P.textDim, num.c_str());
         char bars[24];
-        std::snprintf(bars, sizeof bars, "%d %s", p.bars, i18n::tr(p.bars == 1 ? "bar" : "bars"));
+        std::snprintf(bars, sizeof bars, "%d %s", p.bars, p.bars == 1 ? i18n::tr("bar") : i18n::tr("bars"));
         const float bw = a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, bars).x;
         cl->AddText(a.fontRegular, fs, ImVec2(std::round(q1.x - 6 - bw), q.y + 8), on ? tc : P.textFaint, bars);
         theme::textEllipsis(cl, a.fontRegular, fs, ImVec2(q.x + 6, std::round(q.y + 8 + fs + 3)), pw - 12, tc, p.name.c_str());
@@ -2326,81 +2457,191 @@ void pads(App& a) {
       }
       endBody(a, contentH);
     }
-    dl->AddText(a.fontRegular, fs, ImVec2(b0.x + 8, std::round(b1.y - noteH + (noteH - fs) * 0.5f)), P.textFaint,
-                i18n::tr("The song's patterns. Clips placed before the live area's end (Song menu, Live area) become launch pads here."), nullptr,
-                b1.x - b0.x - 16);
+    // K-100: a new project makes its clip grid from the song here.
+    const char* makeL = i18n::tr("Make a clip grid from this song");
+    const float mw = std::ceil(a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, makeL).x) + 24;
+    const float my0 = std::round(b1.y - noteH + 2), my1 = b1.y - 2;
+    if (bevelButton(a, "##makegrid", makeL, ImVec2(b1.x - 4 - mw, my0), ImVec2(b1.x - 4, my1), false,
+                    "Copies the song's parts into a clip grid as scenes (or makes an empty grid of four scenes). One undo step")) {
+      const int n = perform::makeClipGrid(a.doc);
+      if (n > 0) a.notify(i18n::plural(n, "Clip grid made: %d scene", "Clip grid made: %d scenes"));
+    }
+    padsview::devTarget("pads.make", b1.x - 4 - mw, my0, b1.x - 4, my1);
+    theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(b0.x + 8, std::round(b1.y - noteH + (noteH - fs) * 0.5f)), b1.x - b0.x - 28 - mw, P.textFaint,
+                        i18n::tr("The song's patterns. Clips placed before the live area's end become launch pads here."));
     ImGui::SetCursorScreenPos(ImVec2(o.x, b1.y));
     ImGui::Dummy(ImVec2(1, 0));
     return;
   }
-  const float rh = std::round(rowHeight() * 2 + 2), nameW = std::round(std::max(150.0f, fs * 12)), padW = std::round(fs * 8);
-  std::vector<int> rows;
-  for (int tr = 0; tr < static_cast<int>(s.tracks.size()); ++tr)
-    if (!liveClips(s, tr).empty()) rows.push_back(tr);
-  const float contentH = static_cast<float>(rows.size()) * (rh + kGap) + kGap;
-  if (beginBody("##padsbody", b0, b1, contentH)) {
-    static ObjectId held = kNoId;
-    const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(a.now) * 8.0f);
-    const ImVec2 c0 = ImGui::GetCursorScreenPos();
+  // K-100: the clip grid in the Tracker's look: tracks as columns ("01 Drums"), scenes as hex rows, the
+  // stop row ("OFF"), the crossfader side row ("X"), and the performer box at the right.
+  const std::vector<int> cols = livelook::surface::columns(a);
+  const int nScenes = std::max(1, livelook::surface::scenes(a));
+  const float rh0 = rowHeight();
+  const float cellH = std::round(rh0 * 2 + 4), numW = std::round(fs * 4), perfW = av.x >= 760 ? std::round(std::max(300.0f, fs * 22)) : 0.0f;
+  const float gridW = b1.x - b0.x - perfW - (perfW > 0 ? kGap * 4 : 0);
+  const float colW = std::clamp(std::floor((gridW - numW - 8) / std::max<float>(1, static_cast<float>(cols.size()))) - kGap * 2, fs * 6, fs * 9);
+  const float contentH = rh0 + 6 + static_cast<float>(nScenes) * (cellH + kGap * 2) + (rh0 + 4) * 2 + 16;
+  const float contentW = numW + 8 + static_cast<float>(cols.size()) * (colW + kGap * 2);
+  if (perfW > 0) {
+    const ImVec2 q0(b1.x - perfW, b0.y), q1 = b1;
+    bevelBox(dl, q0, q1, true);
+    padsview::drawPerformer(a, q0.x + 2, q0.y + 2, q1.x - 2, q1.y - 2);
+  }
+  if (beginBody("##padsbody", b0, ImVec2(b0.x + gridW, b1.y), contentH)) {
     ImDrawList* cl = ImGui::GetWindowDrawList();
-    for (size_t r = 0; r < rows.size(); ++r) {
-      const int tr = rows[r];
-      const PlaylistTrack& t = s.tracks[static_cast<size_t>(tr)];
-      const float y = c0.y + kGap + static_cast<float>(r) * (rh + kGap), x = c0.x + kGap;
-      ImGui::PushID(tr);
-      nameField(a, ImVec2(x, y), ImVec2(x + nameW, y + rowHeight()), tr + 1, t.color, playlistTrackName(s, static_cast<size_t>(tr)), false, false);
-      const std::string mode = std::string(padModeName(t.pad)) + " \xC2\xB7 " + followModeName(t.follow);
-      theme::textEllipsis(cl, a.fontRegular, fs, ImVec2(x + 9, std::round(y + rowHeight() + 2 + (rh - rowHeight() - 2 - fs) * 0.5f)), nameW - 60, P.textFaint,
-                          mode.c_str());
-      if (bevelButton(a, "##stop", "Stop", ImVec2(x + nameW - 48, y + rowHeight() + 2), ImVec2(x + nameW, y + rh), false,
-                      "Stops this track (right-click: its live settings)"))
-        a.engine.stopLiveTrack(tr);
+    const ImVec2 c0 = ImGui::GetCursorScreenPos();
+    const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(a.now) * 8.0f);
+    auto colX = [&](size_t i) { return std::round(c0.x + 4 + numW + 4 + static_cast<float>(i) * (colW + kGap * 2)); };
+    auto rowY = [&](int k) { return std::round(c0.y + 4 + rh0 + 6 + static_cast<float>(k) * (cellH + kGap * 2)); };
+    // Track names.
+    for (size_t i = 0; i < cols.size(); ++i) {
+      const int t = cols[i];
+      if (t < 0 || static_cast<size_t>(t) >= s.tracks.size()) continue;
+      const PlaylistTrack& tr = s.tracks[static_cast<size_t>(t)];
+      const ImVec2 h0(colX(i), c0.y + 4), h1(colX(i) + colW, c0.y + 4 + rh0);
+      nameField(a, h0, h1, t + 1, tr.color, playlistTrackName(s, static_cast<size_t>(t)), false, false);
+      const bool lit = a.engine.liveActive(t) != kNoId;
+      cl->AddRectFilled(ImVec2(h1.x - 12, h0.y + 5), ImVec2(h1.x - 5, h1.y - 5), lit ? P.led : theme::withAlpha(P.textFaint, 0.6f));
+      ImGui::SetCursorScreenPos(h0);
+      ImGui::PushID(t);
+      ImGui::InvisibleButton("##trname", ImVec2(colW, rh0));
+      ui::Hint("The track (its lamp is lit while a pad plays). Right-click: its launch settings");
       if (ImGui::BeginPopupContextItem("##trlive")) {
-        liveTrackMenu(a, tr);
+        liveTrackMenu(a, t);
         ImGui::EndPopup();
       }
-      const std::vector<int> clips = liveClips(s, tr);
-      const ObjectId act = a.engine.liveActive(tr), que = a.engine.liveQueued(tr);
-      for (size_t k = 0; k < clips.size(); ++k) {
-        const Clip& c = s.playlist[static_cast<size_t>(clips[k])];
-        ImGui::PushID(static_cast<int>(c.id));
-        const ImVec2 q(x + nameW + kGap + static_cast<float>(k) * (padW + kGap), y), q1(q.x + padW, y + rh);
+      ImGui::PopID();
+    }
+    // Scene rows: the hex number launches the row; the pads.
+    ObjectId hovered = kNoId;
+    for (int k = 0; k < nScenes; ++k) {
+      const float y = rowY(k);
+      const bool sceneOn = a.engine.liveScene() == k;
+      const ImVec2 n0(c0.x + 4, y), n1(c0.x + 4 + numW, y + cellH);
+      ImGui::SetCursorScreenPos(n0);
+      ImGui::PushID(300000 + k);
+      const bool sclick = ImGui::InvisibleButton("##scene", ImVec2(numW, cellH));
+      const bool shov = ImGui::IsItemHovered();
+      padsview::devTarget("pads.scene." + std::to_string(k), n0.x, n0.y, n1.x, n1.y);
+      ui::Hint("Scene: launches every track's pad in this row (Enter launches the selected row)");
+      if (ImGui::BeginPopupContextItem("##scmenu")) {
+        if (ImGui::MenuItem(i18n::tr("Launch the scene"))) padsview::launchSceneRow(a, k);
+        actionLinkMenuItems(a, RemoteAction::NextScene);
+        actionLinkMenuItems(a, RemoteAction::PrevScene);
+        ImGui::EndPopup();
+      }
+      ImGui::PopID();
+      if (sclick) padsview::launchSceneRow(a, k);
+      bevelBox(cl, n0, n1, sceneOn || ImGui::IsItemActive());
+      if (sceneOn) cl->AddRectFilled(ImVec2(n0.x + 1, n0.y + 1), ImVec2(n1.x - 1, n1.y - 1), theme::withAlpha(P.hot, 0.85f));
+      else if (shov) cl->AddRectFilled(ImVec2(n0.x + 1, n0.y + 1), ImVec2(n1.x - 1, n1.y - 1), theme::withAlpha(P.surface600, 0.5f));
+      const std::string hx = trk::hex2(k);
+      const float hw = mono->CalcTextSizeA(fs, FLT_MAX, 0, hx.c_str()).x;
+      cl->AddText(mono, fs, ImVec2(std::round((n0.x + n1.x - hw) * 0.5f), std::round(y + (cellH - fs) * 0.5f)), sceneOn ? theme::contrastText(P.hot) : P.text, hx.c_str());
+      for (size_t i = 0; i < cols.size(); ++i) {
+        const int t = cols[i];
+        if (t < 0 || static_cast<size_t>(t) >= s.tracks.size()) continue;
+        const ObjectId id = livelook::surface::slotClip(a, t, k);
+        const Clip* c = s.clip(id);
+        const ImVec2 q(colX(i), y), q1(colX(i) + colW, y + cellH);
         ImGui::SetCursorScreenPos(q);
-        ImGui::InvisibleButton("##pad", ImVec2(padW, rh));
-        if (ImGui::IsItemActivated()) {
-          if (!live) a.engine.setMode(PlayMode::Live);
-          a.engine.launchClip(c.id);
-          held = c.id;
+        ImGui::PushID(t * 4096 + k);
+        ImGui::InvisibleButton("##pad", ImVec2(colW, cellH));
+        if (ImGui::IsItemActivated()) padsview::pressSlot(a, t, k);
+        const bool hov = ImGui::IsItemHovered();
+        if (hov) hovered = id;
+        padsview::devTarget("pads.slot." + std::to_string(t) + "." + std::to_string(k), q.x, q.y, q1.x, q1.y);
+        if (ImGui::BeginPopupContextItem("##padmenu")) {
+          padsview::slotMenu(a, t, k);
+          ImGui::EndPopup();
         }
-        const bool hov = ImGui::IsItemHovered(), on = act == c.id, waiting = que == c.id;
+        ImGui::PopID();
+        if (!c) {
+          bevelBox(cl, q, q1, true);
+          if (trackmodes::hasStopButton(s, t, k))
+            cl->AddText(mono, fs, ImVec2(q.x + 6, std::round(y + (cellH - fs) * 0.5f)), P.textFaint, "\xC2\xB7 \xC2\xB7 \xC2\xB7");
+          if (hov) ui::Hint("Empty pad: stops the track");
+          continue;
+        }
+        const bool on = a.engine.liveActive(t) == id, waiting = a.engine.liveQueued(t) == id, sel = a.playlist.selected.count(id) > 0;
         Rgb rgb = 0x50565E;
         std::string nm;
-        int num = 0;
-        if (c.kind == ClipKind::Pattern) {
-          if (const Pattern* pt = s.pattern(c.pattern)) rgb = pt->color, nm = pt->name, num = trk::patternNumber(s, pt->id);
-        } else if (c.kind == ClipKind::Audio) {
-          if (const Channel* ch = s.channel(c.source)) rgb = ch->color, nm = ch->name;
-        } else if (const AutomationClip* au = s.automation(c.source)) {
+        if (c->kind == ClipKind::Pattern) {
+          if (const Pattern* pt = s.pattern(c->pattern)) rgb = pt->color, nm = pt->name;
+        } else if (c->kind == ClipKind::Audio) {
+          if (const Channel* ch = s.channel(c->source)) rgb = ch->color, nm = ch->name;
+        } else if (const AutomationClip* au = s.automation(c->source)) {
           rgb = au->color, nm = au->name;
         }
         bevelBox(cl, q, q1, on || ImGui::IsItemActive());
         if (on) cl->AddRectFilled(ImVec2(q.x + 1, q.y + 1), ImVec2(q1.x - 1, q1.y - 1), theme::withAlpha(P.hot, 0.85f));
         else if (hov) cl->AddRectFilled(ImVec2(q.x + 1, q.y + 1), ImVec2(q1.x - 1, q1.y - 1), theme::withAlpha(P.surface600, 0.5f));
-        cl->AddRectFilled(ImVec2(q.x + 2, q.y + 2), ImVec2(q1.x - 2, q.y + 5), theme::rgb(rgb));
+        cl->AddRectFilled(ImVec2(q.x + 1, q.y + 1), ImVec2(q.x + 4, q1.y - 1), theme::rgb(rgb));
         if (waiting) cl->AddRect(ImVec2(q.x + 1, q.y + 1), ImVec2(q1.x - 1, q1.y - 1), theme::withAlpha(P.hot, 0.35f + 0.65f * pulse), 0, 0, 2.0f);
+        else if (sel) cl->AddRect(ImVec2(q.x + 1, q.y + 1), ImVec2(q1.x - 1, q1.y - 1), P.text, 0, 0, 1.0f);
         const ImU32 tc = on ? theme::contrastText(P.hot) : P.text;
-        const std::string n = num ? trk::hex2(num) : std::string("--");
-        cl->AddText(mono, fs, ImVec2(q.x + 5, q.y + 7), on ? tc : P.textDim, n.c_str());
-        theme::textEllipsis(cl, a.fontRegular, fs, ImVec2(q.x + 5, q.y + 7 + fs + 1), padW - 10, tc, nm.c_str());
-        ui::Hint("Press to launch (on the track's launch grid)");
-        ImGui::PopID();
+        float nameR = q1.x - 6;
+        if (!c->layers.empty()) {
+          const std::string lt = "L" + std::to_string(c->layers.size() + 1);
+          const float lw = mono->CalcTextSizeA(fs, FLT_MAX, 0, lt.c_str()).x;
+          cl->AddText(mono, fs, ImVec2(q1.x - 6 - lw, std::round(y + (cellH - fs) * 0.5f)), tc, lt.c_str());
+          nameR = q1.x - 10 - lw;
+        }
+        theme::textEllipsis(cl, mono, fs, ImVec2(q.x + 9, std::round(y + (cellH - fs) * 0.5f)), nameR - q.x - 9, tc, nm.c_str());
+        if (padsview::layerRecordClip() == id) cl->AddRectFilled(ImVec2(q1.x - 6, q.y + 3), ImVec2(q1.x - 3, q.y + 6), P.danger);
+        if (hov) ui::Hint("Press to launch (on the track's launch grid). Double-click: edit it. Right-click: loop layers, controller link");
+        if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && c->kind == ClipKind::Pattern) {
+          a.selectPattern(c->pattern);
+          trackerview::showPage(a, "Pattern editor");
+        }
       }
+    }
+    // OFF: each track's stop; X: each track's crossfader side.
+    const float sy = rowY(nScenes) + 2, xy = sy + rh0 + 6;
+    cl->AddText(mono, fs, ImVec2(c0.x + 4 + std::round((numW - mono->CalcTextSizeA(fs, FLT_MAX, 0, "OFF").x) * 0.5f), sy + 2), P.text, "OFF");
+    cl->AddText(mono, fs, ImVec2(c0.x + 4 + std::round((numW - mono->CalcTextSizeA(fs, FLT_MAX, 0, "X").x) * 0.5f), xy + 2), P.textDim, "X");
+    ImGui::SetCursorScreenPos(ImVec2(c0.x + 4, sy));
+    if (ImGui::InvisibleButton("##offall", ImVec2(numW, rh0 + 2))) a.engine.stopAllLive();
+    ui::Hint("OFF: stops every track at its launch grid");
+    for (size_t i = 0; i < cols.size(); ++i) {
+      const int t = cols[i];
+      if (t < 0 || static_cast<size_t>(t) >= s.tracks.size()) continue;
+      ImGui::PushID(t);
+      const std::string stopId = "pads.stop." + std::to_string(t);
+      if (bevelButton(a, "##stop", "Stop", ImVec2(colX(i), sy), ImVec2(colX(i) + colW, sy + rh0 + 2), a.engine.liveStopping(t), "Stops this track at its launch grid"))
+        a.engine.stopLiveTrack(t);
+      padsview::devTarget(stopId, colX(i), sy, colX(i) + colW, sy + rh0 + 2);
+      const int side = s.tracks[static_cast<size_t>(t)].xfade;
+      const char* sl = side == 1 ? "A" : side == 2 ? "B" : "-";
+      const ImVec2 x0(colX(i), xy), x1(colX(i) + colW, xy + rh0 + 2);
+      ImGui::SetCursorScreenPos(x0);
+      const bool xclick = ImGui::InvisibleButton("##side", ImVec2(colW, rh0 + 2));
+      const bool xh = ImGui::IsItemHovered();
+      padsview::devTarget("pads.side." + std::to_string(t), x0.x, x0.y, x1.x, x1.y);
+      ui::Hint("The track's crossfader side: click for - (none), A, B");
+      bevelBox(cl, x0, x1, true);
+      if (xh) cl->AddRectFilled(ImVec2(x0.x + 1, x0.y + 1), ImVec2(x1.x - 1, x1.y - 1), theme::withAlpha(P.surface600, 0.5f));
+      const float lw = mono->CalcTextSizeA(fs, FLT_MAX, 0, sl).x;
+      cl->AddText(mono, fs, ImVec2(std::round((x0.x + x1.x - lw) * 0.5f), x0.y + 1), side ? P.hot : P.textFaint, sl);
+      if (xclick) padsview::cycleSide(a, t);
       ImGui::PopID();
     }
-    if (held != kNoId && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-      a.engine.releaseClip(held);
-      held = kNoId;
+    // The controller ring, while the pointer is over the pads.
+    const bool over = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(colX(0), rowY(0)), ImVec2(c0.x + contentW, rowY(nScenes)));
+    padsview::setRingShown(over);
+    if (over && !cols.empty()) {
+      const int t0 = std::min(padsview::ringTrack(), static_cast<int>(cols.size()) - 1);
+      const int t1 = std::min(padsview::ringTrack() + padsview::ringSize(), static_cast<int>(cols.size())) - 1;
+      const int k0 = std::min(padsview::ringScene(), nScenes - 1), k1 = std::min(padsview::ringScene() + padsview::ringSize(), nScenes) - 1;
+      if (t0 <= t1 && k0 <= k1) {
+        const ImVec2 r0(colX(static_cast<size_t>(t0)) - 2, rowY(k0) - 2), r1(colX(static_cast<size_t>(t1)) + colW + 2, rowY(k1) + cellH + 2);
+        cl->AddRect(r0, r1, theme::withAlpha(P.hot, 0.9f), 0, 0, 1.0f);
+        padsview::devTarget("pads.ringbox", r0.x, r0.y, r1.x, r1.y);
+      }
     }
+    (void)hovered;
+    padsview::releaseHeld(a);
     endBody(a, contentH);
   }
   ImGui::SetCursorScreenPos(ImVec2(o.x, b1.y));

@@ -15,32 +15,28 @@
 // few milliseconds.
 //
 // Physics (per deck). Scratching follows the approach of Mixxx (GPL-2.0-or-
-// later, see NOTICE.md), re-done here on Platter's sample-exact step grid:
-//   jog     a touched wheel moves the record after the hand: every step the
-//           ticks that arrived (controller MIDI is stamped when it arrives and
-//           laid out over the next block: the touch, the ticks and the release
-//           each on their own sample) go to the hand follower (K-273): what the
-//           hand moved is played out over about the time its last moves took
-//           (the hand's speed from the tick timing, as Mixxx's wheel filter
-//           estimates it from the tick rate), re-planned at every message, and
-//           a second order tracker moves the record after that path. Its poles
-//           are the wheel's alpha-beta pair (per controller profile, set at 1 ms
-//           and mapped to the step length so any rate and block size give the
-//           same curve); Hand feel speeds them up or slows them down, and so
-//           does the hand: quick while it starts, turns or changes speed (a
-//           flick is followed within a tick or two), calmer on a steady hand
-//           (no wobble from the report grid). The record always ends where the
-//           hand put it. A touch catches the record at its own speed (a playing
-//           record stops within ~50 ms, never swinging back), a still hand lets
-//           it settle to rest (silence), a release moves the hand on as the
-//           motor would until the record has the motor's speed (or rest), then
-//           the motor has it;
-//   mouse   a drag on the record or the waveform sets a target travel, once a
-//           UI frame, each taking effect at the time it came; the same follower
-//           and tracker move the record after it (played over a little longer
-//           and tracked calmer: the moves come in whole pixels). A release
-//           faster than 2.5x throws the record: it slows exponentially (100x to
-//           the motor speed in 1 s);
+// later, see NOTICE.md); the controller's jog wheel runs Mixxx's own code:
+//   jog     (c080-mixxx-jog) Mixxx 2.4.2's scratch code, ported in
+//           platter_mixxx_scratch.h (GPL-2.0-or-later, Mixxx Development Team):
+//           a touch is the DDJ-200 mapping's scratchEnable (the profile's
+//           alpha-beta pair, 128 ticks a turn at 33 1/3 rpm), top turns are
+//           scratchTick at the time they arrived, the 1 ms timer turns them into
+//           the scratch rate, which the deck reads once per audio buffer and
+//           ramps to across it (EngineBufferScaleLinear, frame by frame); a
+//           release is the ramped scratchDisable (to the motor's speed or rest),
+//           the side of the wheel is Mixxx's jog control (averaged over 25
+//           buffers, x 0.1; stopped it scrubs at 18x). So it lags a quick scratch
+//           55 to 70 ms and depends on the buffer size, as Mixxx does. A pass
+//           (strict) runs it on its steps with 256-frame buffers from the touch;
+//   mouse   a drag on the record or the waveform sets the hand's travel (the
+//           platter's angle at 33 1/3 rpm), the latest one counting; Mixxx's
+//           scratch position loop, on a steady 23 ms control period, turns the
+//           error between the hand's travel and the record's own into a speed
+//           (low-passed error, 30 % closed per look, held while the mouse is
+//           late, a stopped hand pulls the record onto it), reached on a
+//           straight ramp across the period. A release faster than 2.5x throws
+//           the record: it slows exponentially (100x to the motor speed in
+//           1 s); slower, the motor has it back within one period;
 //   level   a record's level follows its speed (-6 dB at 0.3x, silent at rest
 //           and through a turn), per sample;
 //   motor   playing pulls the platter to its speed at a torque set by Start
@@ -74,6 +70,7 @@
 #include "../../engine/TimeStretch.h"
 #include "../../engine/pitch/Kernel.h"
 #include "platter.h"
+#include "platter_mixxx_scratch.h"
 
 namespace gl::packs::platter {
 
@@ -81,6 +78,11 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr int kFade = 128;  // jump / path crossfade (samples)
+// c080: the vinyl path and the key lock engine are not the same samples (the engine keeps the
+// key, the vinyl path's pitch follows the speed): switching between them crossfades for 10 ms,
+// equal power, so the switch is heard as neither a click nor a dip (longer fades let the two
+// pitches beat against each other on a kick).
+constexpr int kKeyFade = 441;
 const double kInvLog5 = 1.0 / std::log(5.0);
 constexpr double kGlideSec = 256.0 / 44100.0;  // a scratch speed change is reached over this (one 256-frame callback at 44.1 kHz)
 
@@ -238,6 +240,11 @@ struct Shared {
   // gives back): `p` is set from `raw` (or the lanes) at each step start only.
   std::array<float, PCount> raw{};
   bool strict = false;
+  // c080 round 5 (live): how often the editor's frames bring the hand's places (s, smoothed) and the
+  // last audio block (samples): a frame's places are read a block at a time, so the mouse loop has
+  // the hand's path on both sides of a time a frame and a block back
+  double handFrame = 1.0 / 60.0;
+  double handBlock = 256;
   bool replay = false;  // following: the performance lanes (and command keys) drive the decks
   // Transport tick at a sample (an anchor set where the position jumped, so the same
   // sample gives the same tick whatever the block sizes).
@@ -335,18 +342,57 @@ class Deck {
   bool gridOk() const { return dm_ && src_ && !inTake_; }
 
   // ---------------------------------------------------------------- tempo
-  double ownBpm() const { return dm_ && src_ ? bpmOf(model()) * (1.0 + P(DPitch) * pitchRangeOf(ipar(DPitchRange))) : 0.0; }
+  // c080-tempo: the tempo fader's speed factor (1 + fader * range; the fader's top is the slowest)
+  double tempoFactor() const { return tempoFactorOf(P(DPitch), tempoRangeOf(ipar(DTempoRange), ipar(DPitchRange))); }
+  double ownBpm() const { return dm_ && src_ ? bpmOf(model()) * tempoFactor() : 0.0; }
   // Speed of the motor (frames per output sample) at the current position.
   double baseSpeed() const {
     if (!loaded()) return 0;
     if (on(DSync) && leader_ >= 0 && syncBpm_ > 1) {
-      const double b = beatAt(model(), pos_);
-      const double fb = std::floor(b);
-      double len = frameAt(model(), fb + 1) - frameAt(model(), fb);
-      if (!(len > 1)) len = 60.0 * srcRate() / bpmOf(model());
-      return len / (sh_->sr * 60.0 / syncBpm_);
+      // (the beat length glides from one smoothed beat's to the next's across the beat: no step)
+      // (c080: the track's own tempo, the same all through: an analysed grid's beats sit a few
+      // ms early or late each, and a deck that played each beat at its own length moved its pitch
+      // at every beat (0.86x to 1.15x at the project's own tempo on real music); the phase lock
+      // keeps it on the beat)
+      return 60.0 * srcRate() / bpmOf(model()) / (sh_->sr * 60.0 / syncBpm_);
     }
-    return unity() * (1.0 + P(DPitch) * pitchRangeOf(ipar(DPitchRange)));
+    return unity() * tempoFactor();
+  }
+  // The grid smoothed over kSyncBeats beats (c080): an analysed grid's beats sit on the hits, a
+  // few ms early or late each, so a beat's own length jumps from beat to beat; a synced deck
+  // played each beat at its own length and its pitch jumped at every beat (0.86x to 1.15x at the
+  // project's own tempo on real music). The smoothed grid's beat k is the mean of beats
+  // k - kSyncBeats / 2 .. k + kSyncBeats / 2; `beat`: the place's beat on it, `len`: its beat's
+  // length (source frames).
+  void smoothBeat(double x, double& beat, double& len) const {
+    const DeckModel& m = model();
+    constexpr int H = kSyncBeats / 2;
+    // (near the grid's ends the window slides inside it, shifted back by the beats it moved:
+    // the mean of beats k - H + c .. k + H + c, less c beats of the window's own length)
+    const double last = static_cast<double>(m.grid.beats.size()) - 1.0;
+    auto F = [&](double k) {
+      double c = 0;
+      if (last >= 2.0 * H) c = std::clamp(k, static_cast<double>(H), last - H) - k;
+      double s = 0;
+      for (int j = -H; j <= H; ++j) s += frameAt(m, k + c + j);
+      const double mean = s / (2 * H + 1);
+      if (c == 0) return mean;
+      const double per = (frameAt(m, k + c + H) - frameAt(m, k + c - H)) / (2.0 * H);
+      return mean - c * per;
+    };
+    const double k = std::floor(beatAt(m, x));
+    double a = F(k), e = F(k + 1);
+    // (the smoothed beat k can start after x or end before it: step to the one that holds x)
+    for (int i = 0; i < 4 && x < a; ++i) e = a, a = F(k - 1 - i);
+    double kk = k - (x < F(k) ? 1 : 0);
+    for (int i = 0; i < 4 && x >= e; ++i) a = e, e = F(kk + 2 + i), kk += 1;
+    len = e - a;
+    if (!(len > 1)) {
+      len = 60.0 * srcRate() / bpmOf(m);
+      beat = beatAt(m, x);
+      return;
+    }
+    beat = kk + (x - a) / len;
   }
   double effectiveBpm() const {
     if (!loaded()) return 0;
@@ -400,8 +446,11 @@ class Deck {
     jumpTo_ = target;
     jumpPending_ = true;  // (the mouse loop counts the record's travel, never its jumps)
   }
-  void startMotor(bool instant) {
-    if (!motor_ && on(DSync) && on(DQuantize) && loaded() && !hand_) {
+  // `fromMark`: a cue or hot cue preview starts on its mark itself (c080: with sync on it was
+  // moved to the leader's phase first, up to half a beat off the mark, so quick taps of the cue
+  // played a different bit each time)
+  void startMotor(bool instant, bool fromMark = false) {
+    if (!motor_ && !fromMark && on(DSync) && on(DQuantize) && loaded() && !hand_) {
       // land in phase with what the deck follows
       double want = 0;
       if (leaderPhase(static_cast<double>(sh_->clock - sh_->blockClock), want)) {
@@ -411,6 +460,10 @@ class Deck {
         if (tgt - db > 0.5) tgt -= 1;
         if (db - tgt > 0.5) tgt += 1;
         jump(frameAt(model(), tgt));
+        // (c080: and up to speed at once, as the beat it lands on is: a start-up ramp left it behind
+        // the beat, and the speed lock then chased it with a pitch swoop; a pass being recorded or
+        // played keeps the start-up its replays and pick-ups follow)
+        if (!sh_->strict) instant = true;
       }
     }
     motor_ = true;
@@ -443,7 +496,7 @@ class Deck {
         if (std::fabs(pos_ - cue_) < 0.5 * srcRate() * 0.01 + 1) {
           cuePreview_ = true;
           playLatched_ = false;
-          startMotor(true);
+          startMotor(true, true);
         } else {
           cue_ = quantized(pos_);
           marksChanged();
@@ -482,7 +535,7 @@ class Deck {
       if (!wasPlaying) {
         hotPreview_ = k;
         playLatched_ = false;
-        startMotor(true);
+        startMotor(true, true);
       }
     } else if (hotPreview_ == k) {
       hotPreview_ = -1;
@@ -548,164 +601,127 @@ class Deck {
   }
   double speedNow() const { return vel_ / std::max(1e-9, unity()); }
 
-  // -- the hand: ticks or mouse moves -> the record follows it
-  // Two stages, the same for the jog wheel and the mouse. The hand follower turns the
-  // hand's moves (a jog message's ticks, a mouse move), each at the time it was made, into a
-  // smooth path: what the hand moved is played out over about the time its last moves took
-  // (Mixxx's wheel filter estimates the hand's speed from the tick rate; here the time
-  // between moves gives it), re-planned at every move, so a hand speeding up, turning or
-  // stopping is followed within a move or two and a steady hand gives a steady speed (the
-  // time is an average that takes a big change at once and averages out the small ups and
-  // downs). The time is each move's own stamp: a controller's message when the driver
-  // handed it over, a mouse move the start of the UI frame that read it (not the moment the
-  // editor got round to drawing, which wanders by milliseconds from frame to frame).
-  //
-  // The tracker then moves the record after that path: `jogE_` is how far the record is
-  // from it (seconds of record), `jogV_` its speed. Its two poles are the wheel's
-  // alpha-beta pair (given per millisecond, as Mixxx's mappings give it), carried to the
-  // step length and scaled by Hand feel and by the speed-up: quick (an eighth of the
-  // standard time) while the hand starts, turns or changes speed, calmer on a steady hand,
-  // the standard smoothing once it stops (a touch catching a playing record, a release).
-  // When the hand has stopped, the record comes to rest on it from the side it comes from,
-  // on a curve that starts at its speed, and never runs past and back. The record always
-  // ends where the hand put it. Only the moves and their times go in, so a live pass, its
-  // capture and its replay from the travel lanes run the same.
-  static constexpr double kJogMaxSpeedUp = 8.0;      // while the hand changes its speed
-  static constexpr double kJogSpeedUpRise = 0.001;   // the speed-up comes over this (s)
-  static constexpr double kJogSpeedUpFall = 0.03;    // back to the standard smoothing (s)
-  static constexpr double kFollowMin = 0.004;        // a move is played over at least this (s)
-  static constexpr double kFollowQuickHold = 0.012;  // the quick tracker stays on this long after a change (s)
-  // Per input: how long a move is played over (x the time the moves take), the tracker's
-  // speed-up on a steady hand, a change of speed that counts as one (fraction), the longest
-  // gap between moves of one motion (s; longer: the hand starts afresh). The mouse is played
-  // over longer and tracked calmer.
-  struct FollowKind {
-    double stretch, steady, change, gap;
-  };
-  static constexpr FollowKind kFollowJog{1.25, 2.0, 0.35, 0.045};
-  static constexpr FollowKind kFollowMouse{1.6, 1.0, 0.5, 0.1};
-  const FollowKind& followKind() const { return scr_ == ScrPos ? kFollowMouse : kFollowJog; }
-  // The wheel's poles per millisecond (z^2 - (2 - a - b) z + (1 - a)), as logs (cached).
-  void jogPoles() {
-    const double a = sh_->aux ? sh_->aux->jog.alpha : JogFilter{}.alpha, b = sh_->aux ? sh_->aux->jog.beta : JogFilter{}.beta;
-    if (a == jpA_ && b == jpB_) return;
-    jpA_ = a, jpB_ = b;
-    using C = std::complex<double>;
-    const double s = 2.0 - a - b, q = 1.0 - a;
-    const C root = std::sqrt(C(s * s - 4.0 * q, 0.0));
-    const C z[2] = {(C(s, 0.0) + root) * 0.5, (C(s, 0.0) - root) * 0.5};
-    for (int i = 0; i < 2; ++i) {
-      jpZero_[i] = std::abs(z[i]) < 1e-12;
-      jpLog_[i] = jpZero_[i] ? C(0.0, 0.0) : std::log(z[i]);
-    }
+  // -- the controller's jog wheel: Mixxx's own scratch code (c080-mixxx-jog)
+  // A touched wheel scratches exactly as Mixxx 2.4.2 does with a controller mapping that calls
+  // engine.scratchEnable / scratchTick / scratchDisable (its DDJ-200 mapping: 128 ticks a turn,
+  // 33 1/3 rpm, alpha 1/8, beta 1/256, ramped): the code is Mixxx's, ported in
+  // platter_mixxx_scratch.{h,cpp} (GPL-2.0-or-later, see the notice there and NOTICE.md).
+  //   - the touch starts the scratch filter at the deck's speed (a playing record: its rate); the
+  //     top's ticks are summed and a 1 ms timer feeds them to the alpha-beta filter, whose speed
+  //     is the deck's scratch rate; the release ramps the filter to the deck's rate (or to rest)
+  //     and the scratch ends once it is there (within 1e-5);
+  //   - the engine reads the scratch rate once per audio buffer, at its start, and plays the
+  //     buffer on a straight ramp from the last buffer's rate to it (through zero in the middle on
+  //     a turn), as Mixxx's linear scaler does. So the record lags the hand by about a buffer and
+  //     the filter's own time (55 to 70 ms on scratches with 1024-frame buffers, as in Mixxx), and
+  //     the sound depends on the buffer size, as Mixxx's does;
+  //   - the side of the wheel sets the deck's jog control: a moving average over 25 buffers, x 0.1
+  //     added to the rate while it plays, x 1.8 its rate while it is stopped (Mixxx's
+  //     getJogFactor / calculateSpeed).
+  // Gridline's own: the jog sensitivity scales the ticks; a top turn while the deck thinks no
+  // hand is on it grabs again on a DDJ-200 (topRegrab); the motor (start / stop times, sync)
+  // takes over after the scratch. Live, the wheel's messages act at the time they arrived and the
+  // buffer is the host's callback. A performance pass (strict) runs the same code on its own steps:
+  // the messages at the step start and buffers of kStrictBuffer from the touch (or from the first
+  // side turn while the jog control is at rest) on, so its capture, its replay and a replay picked
+  // up in the middle play the same.
+  static constexpr double kJogRpm = 100.0 / 3.0;          // 33 1/3 rpm (kSecondsPerRev)
+  static constexpr double kStrictBuffer = 256.0 / 44100.0;  // a pass's buffer (s)
+  double nowSec(double t) const { return t / sh_->sr; }
+  // When a wheel message acts: live, the time it came; in a pass (strict), the step start (its
+  // replay has only the step).
+  double jogNow() const { return sh_->strict ? static_cast<double>(sh_->clock) : sh_->evAt; }
+  // The deck's rate for Mixxx (getDeckRate: rate_ratio, negative in reverse; x its own speed).
+  double deckRate() const {
+    const double r = baseSpeed() * (1.0 + bend_) / std::max(1e-9, unity());
+    return censor_ ? -r : r;
   }
-  // The tracker's gains for a step of `len` samples: e' = e - dx + (u + u') / 2 with
-  // u' = (1 - B) u - A (e - dx) (u: the speed times the step), whose poles are w0, w1:
-  // A = (1 - w0)(1 - w1), B = 1.5 - (w0 + w1) / 2 - w0 w1 / 2. `slow`: the slower pole.
-  void jogGains(int len, double& A, double& B, double& slow) {
-    jogPoles();
-    using C = std::complex<double>;
-    const double ratio = feelK() * jogS_ * static_cast<double>(len) / sh_->sr / 0.001;
-    C w[2];
-    for (int i = 0; i < 2; ++i) w[i] = jpZero_[i] ? C(0.0, 0.0) : std::exp(jpLog_[i] * ratio);
-    const double T = (w[0] + w[1]).real(), D = (w[0] * w[1]).real();
-    A = 1.0 - T + D;
-    B = 1.5 - 0.5 * T - 0.5 * D;
-    slow = std::max(std::abs(w[0]), std::abs(w[1]));
+  // A pass's buffer (samples, whole steps).
+  double strictBuffer() const { return static_cast<double>(std::max(kStep, static_cast<int>(std::lround(sh_->sr * kStrictBuffer / kStep)) * kStep)); }
+  double jogAlpha() const { return sh_->aux ? sh_->aux->jog.alpha : JogFilter{}.alpha; }
+  double jogBeta() const { return sh_->aux ? sh_->aux->jog.beta : JogFilter{}.beta; }
+  // The filter's state into the slots a pass's start state holds.
+  void mxSync() {
+    jogE_ = mx_.position();
+    jogV_ = mx_.velocity();
+    jogRelease_ = mx_.ramping();
+    releaseTo_ = mx_.rampTo();
   }
-  // The follower starts afresh (the standard smoothing). `keep`: what the hand moved that is
-  // still to play goes into the tracker's distance (the record still ends where the hand is);
-  // otherwise it is dropped (a restored pass start: its own state says where the record is).
-  void jogReset(bool keep = true) {
-    if (keep) jogE_ -= fD_;
-    jogS_ = 1.0;
+  // The scratch timer up to sample time `t`.
+  void mxRun(double t) {
+    if (!mx_.timerOn()) return;
+    mx_.runUntil(nowSec(t));
+    mxSync();
+  }
+  // The follower starts afresh: the mouse loop's slots are cleared (not jogE_ / jogV_: the jog's
+  // filter keeps them).
+  void jogReset() {
     fD_ = 0, fV_ = 0, fLeft_ = 0, fTg_ = 0, fQuick_ = 0;
     fLast_ = -1e300;
-    fDir_ = 0;
   }
-  // The hand moved `dx` (seconds of record) at sample time `t`: the path is re-planned.
-  void followKnot(double dx, double t) {
-    if (dx == 0.0) return;
-    const FollowKind& k = followKind();
-    const double sr = sh_->sr, cap = k.gap * sr;
-    const int dir = dx > 0 ? 1 : -1;
-    const double since = t - fLast_;
-    const bool fresh = dir != fDir_ || since >= cap || fTg_ <= 0;
-    const double gap = std::clamp(since, 1.0, cap);
-    if (fresh) {
-      fTg_ = gap;
-    } else {  // (a big change at once, the small ups and downs averaged out)
-      const double w = std::clamp(std::fabs(gap - fTg_) / fTg_, 0.1, 1.0);
-      fTg_ += w * (gap - fTg_);
-    }
-    fDir_ = dir;
-    fLast_ = t;
-    fD_ += dx;
-    const double T = std::clamp(fTg_ * k.stretch, kFollowMin * sr, cap);
-    const double v = fD_ * sr / T;  // (x the record's own speed)
-    if (fresh || std::fabs(v - fV_) > k.change * std::max(std::fabs(v), std::fabs(fV_)))
-      fQuick_ = std::max(kFollowQuickHold * sr, 2.0 * T);
-    fV_ = v;
-    fLeft_ = T;
+  // Where a pass starts (its capture, its replay): the jog's filter restarts from the state the
+  // pass holds, its timer and the buffer grid from now, the jog control's average from zero.
+  void jogRestart() {
+    const double now = static_cast<double>(sh_->clock);
+    jogRot_.clear();
+    jogVal_ = jogFactor_ = 0;
+    nuFrom_ = nuTo_ = pjFrom_ = pjTo_ = nudge_ = 0, nuAt_ = now, nuLen_ = 0;
+    vcbNext_ = now;
+    vcbOn_ = scr_ == ScrJog;
+    cbFrom_ = cbTo_ = speedNow(), cbAt_ = now, cbLen_ = 0;
+    if (scr_ == ScrJog)
+      mx_.restart(nowSec(now), jogE_, jogV_, ticksPerRev(), kJogRpm, jogAlpha(), jogBeta(), jogRelease_, releaseTo_);
+    else
+      mx_.reset();
   }
-  // One step of the path: how far it moves (seconds of record); the tracker's speed-up.
-  double followStep(int len, bool& moving) {
-    const double fl = static_cast<double>(len);
-    double a = 0;
-    if (fLeft_ > 0) {
-      a = fLeft_ <= fl ? fD_ : fV_ * fl / sh_->sr;
-      fLeft_ = std::max(0.0, fLeft_ - fl);
-      fD_ -= a;
-    }
-    moving = a != 0.0 || fLeft_ > 0;
-    const double dt = fl / sh_->sr;
-    const double target = !moving ? 1.0 : fQuick_ > 0 ? kJogMaxSpeedUp : followKind().steady;
-    fQuick_ = std::max(0.0, fQuick_ - fl);
-    if (target > jogS_) jogS_ += (target - jogS_) * (1.0 - std::exp(-dt / kJogSpeedUpRise));
-    else jogS_ = std::max(target, 1.0 + (jogS_ - 1.0) * std::exp(-dt / kJogSpeedUpFall));
-    return a;
-  }
-  // The wheel is touched: scratching starts at the record's present speed. The hand
-  // catches it: the record runs on to a stop on the tracker's slow mode (never back).
+  // DDJ200.touch, on: engine.scratchEnable(deck, ticks a turn, 33 1/3, alpha, beta) (ramped). The
+  // engine keeps playing the buffer it is on; the next buffer reads the scratch rate.
   void jogTouch(bool soft) {
     if (!loaded()) return;
-    const bool already = scr_ == ScrJog && hand_;  // (a soft hand that becomes a touch keeps going)
+    const bool already = scr_ == ScrJog && hand_;
     hand_ = true;
     softHand_ = soft;
-    if (already) {
-      jogRelease_ = false;
-      return;
+    if (already) return;
+    const double t = jogNow();
+    mxRun(t);
+    if (scr_ != ScrJog) {
+      tqTail_ = tqHead_;  // (no ticks of an earlier hand are left)
+      cbFrom_ = cbTo_ = speedNow(), cbAt_ = t, cbLen_ = 0;
     }
-    if (scr_ != ScrJog) tqTail_ = tqHead_;  // (no ticks of an earlier hand are left)
+    // (the mouse's throw or glide under the hand: the filter starts at the record's speed)
+    const bool mouse = scr_ != ScrOff && scr_ != ScrJog;
+    if (mouse) mx_.stop();
+    mx_.enable(nowSec(t), ticksPerRev(), kJogRpm, jogAlpha(), jogBeta(), true, motor_ || mouse, mouse ? speedNow() : deckRate());
+    mxSync();
     jogRelease_ = false;
-    jogReset(false);
-    jogV_ = speedNow();
-    jogCatch();
     scr_ = ScrJog;
+    // (a pass: the buffers from the scratch timer's first tick on, so the first one reads it)
+    if (sh_->strict) vcbOn_ = true, vcbNext_ = t + std::ceil(sh_->sr * mixxx::kScratchTimerSec / kStep) * kStep;
   }
-  // The record at speed jogV_ under a still hand: the place it stops at is the hand's (the
-  // state on the tracker's slow mode, so it slows down without swinging back).
-  void jogCatch() {
-    double A = 0, B = 0, w = 0;
-    jogGains(kStep, A, B, w);
-    const double den = 1.0 - 0.5 * A - w;
-    jogE_ = std::fabs(den) > 1e-9 ? -(1.0 - 0.5 * B) * jogV_ * (static_cast<double>(kStep) / sh_->sr) / den : 0.0;
-  }
-  // The wheel is let go: the filter glides to the motor speed (or to rest).
+  // DDJ200.touch, off: engine.scratchDisable(deck) (ramped to the deck's rate, or to rest).
   void jogLetGo(bool muteRim) {
     if (!hand_) return;
     hand_ = false;
     softHand_ = false;
     if (scr_ == ScrJog) {
-      jogRelease_ = true;
-      releaseTo_ = releaseSpeed();
+      const double t = jogNow();
+      mxRun(t);
+      mx_.disable(nowSec(t), true, motor_, deckRate());
+      mxSync();
     }
-    // a wheel still spinning after the release does not bend the record for a moment
-    if (muteRim) rimMuteUntil_ = sh_->clock + static_cast<uint64_t>(sh_->sr * 0.9);
+    // DDJ200.touch: the side of the wheel does not set the jog control again for 900 ms
+    if (muteRim) rimMuteUntil_ = static_cast<uint64_t>(std::max(0.0, jogNow())) + static_cast<uint64_t>(sh_->sr * 0.9);
   }
-  // Jog ticks (already scaled) for the filter, at their sample time.
+  // DDJ200.scratch: engine.scratchTick(deck, ticks) (ticks already scaled by the sensitivity), at
+  // the time they came. A pass (strict) takes them at its step start (jogDrain).
   void jogTicks(double ticks) {
     if (wheelLane_) return;  // (J-159: a wheel travel lane gives the filter its travel)
+    if (!sh_->strict) {
+      const double t = sh_->evAt;
+      mxRun(t);
+      mx_.tick(nowSec(t), ticks);
+      return;
+    }
     const size_t h = tqHead_;
     const double sec = ticks * secondsPerTick();
     if (h - tqTail_ >= tq_.size()) {  // (full: the newest takes them, nothing is lost)
@@ -715,8 +731,10 @@ class Deck {
     tq_[h % tq_.size()] = Tick{sh_->evAt + sh_->evDelay, sec};
     tqHead_ = h + 1;
   }
-  // One step of the jog tracker; the speed at the step's end (x the record's own speed).
-  double jogStep(int len, double t0) {
+  // A pass's step start: the ticks that are due go to the filter (J-159: through the wheel travel
+  // lane's values, summed, wrapping: the filter takes the difference of two lane values, live and
+  // in a replay alike).
+  void jogDrain(double t0) {
     double dx = 0;
     bool moved = false;
     while (tqTail_ != tqHead_ && tq_[tqTail_ % tq_.size()].at <= t0) {
@@ -724,60 +742,250 @@ class Deck {
       moved = true;
       ++tqTail_;
     }
-    if (sh_->strict) {
-      // J-159: the travel goes through the wheel travel lane's values (summed, wrapping): the
-      // filter takes the difference of two lane values, live and in a replay alike
-      const int k = deckParam(idx_, DWheel);
-      float n = wheelN_;
-      if (wheelLane_) {
-        n = wheelLaneN_;
-      } else if (moved) {
-        wheelRaw_ += dx / kSecondsPerRev;
-        wheelRaw_ = wrapTurns(wheelRaw_);
-        n = normOf(k, wheelRaw_);
-      }
-      const double d = wrapTurns(static_cast<double>(valueOfN(k, n)) - static_cast<double>(valueOfN(k, wheelN_)));
-      wheelN_ = n;
-      dx = d * kSecondsPerRev;
-      moved = d != 0.0;
+    const int k = deckParam(idx_, DWheel);
+    float n = wheelN_;
+    if (wheelLane_) {
+      n = wheelLaneN_;
+    } else if (moved) {
+      wheelRaw_ += dx / kSecondsPerRev;
+      wheelRaw_ = wrapTurns(wheelRaw_);
+      n = normOf(k, wheelRaw_);
     }
-    if (moved) followKnot(dx, t0);
-    bool moving = false;
-    const double a = followStep(len, moving);
-    return jogTrack(len, a, moving);
+    const double d = wrapTurns(static_cast<double>(valueOfN(k, n)) - static_cast<double>(valueOfN(k, wheelN_)));
+    wheelN_ = n;
+    if (d == 0.0) return;
+    mxRun(t0);
+    mx_.tick(nowSec(t0), d * kSecondsPerRev / secondsPerTick());
   }
-  // The tracker over one step in which the hand's path moved `dx` (seconds of record).
-  double jogTrack(int len, double dx, bool moved) {
-    double A = 0, B = 0, w = 0;
-    jogGains(len, A, B, w);
-    const double dt = static_cast<double>(len) / sh_->sr;
-    // releasing (and the wheel has stopped): the hand goes on as the motor would move it
-    if (jogRelease_ && !moved) dx = releaseTo_ * dt;
-    const double eps = jogE_ - dx, u = jogV_ * dt;
-    const double u1 = (1.0 - B) * u - A * eps;
-    jogE_ = eps + 0.5 * (u + u1);
-    jogV_ = u1 / dt;
-    if (jogRelease_) {
-      // there: the motor has it (live, once the wheel's last ticks are in; a pass's wheel lane
-      // has only what reached the tracker, so there it ends as soon as the speed is there)
-      if (std::fabs(jogV_ - releaseTo_) <= 1e-5 && fD_ == 0.0 && (sh_->strict || tqTail_ == tqHead_)) {
-        scr_ = ScrOff;
-        jogRelease_ = false;
-        jogE_ = 0;
-        tqTail_ = tqHead_;
-        return releaseTo_;
-      }
-    } else if (!moved && std::fabs(jogV_) < 1e-4 && std::fabs(jogE_) < 1e-5) {
-      jogV_ = jogE_ = 0;  // a still hand holds the record still: silence
+  // The start of an audio buffer of `len` samples at sample time `t` (live: each host callback; a
+  // pass: its own grid): Mixxx's RateControl reads the jog control and the scratch rate.
+  void engineBuffer(double t, double len) {
+    if (!loaded()) return;
+    // RateControl::getJogFactor: the jog control is an accumulator, read and reset per buffer
+    const double jv = jogVal_;
+    jogVal_ = 0;
+    jogFactor_ = jogRot_.filter(jv) * mixxx::kJogSensitivity;
+    if (std::isnan(jogFactor_)) jogFactor_ = 0;
+    // the jog control while it plays: added to its rate (as nudge_, a share of the motor's speed);
+    // stopped: it scrubs (calculateSpeed, x kPausedJogMultiplier)
+    // (each on this buffer's ramp from where it is, as the engine's rate)
+    const double own = baseSpeed() / std::max(1e-9, unity());
+    nuFrom_ = jogNudgeAt(t, nuFrom_, nuTo_), pjFrom_ = jogNudgeAt(t, pjFrom_, pjTo_);
+    nuTo_ = motor_ && std::fabs(own) > 1e-9 ? jogFactor_ / own : 0.0;
+    pjTo_ = motor_ ? 0.0 : mixxx::calculateSpeed(true, 0.0, false, 0.0, jogFactor_);
+    nuAt_ = t, nuLen_ = len;
+    if (scr_ != ScrJog) return;
+    mxRun(t);
+    if (!mx_.scratch2Enable()) {  // the scratch has ended: the motor has the record
+      mx_.stop();
+      scr_ = ScrOff;
+      jogRelease_ = false;
+      jogE_ = 0;
+      tqTail_ = tqHead_;
+      return;
     }
-    return jogV_;
+    cbFrom_ = speedNow();
+    cbTo_ = mixxx::calculateSpeed(!motor_, deckRate(), true, mx_.scratch2(), jogFactor_);
+    cbAt_ = t;
+    cbLen_ = len;
+  }
+  // The jog control's share at sample time `t` on this buffer's ramp from `a` to `b`.
+  double jogNudgeAt(double t, double a, double b) const { return mixxx::bufferRate(a, b, nuLen_, t - nuAt_); }
+  // The jog's speed at sample time `t` (x the record's own speed): on this buffer's ramp.
+  double jogStep(int len, double t0) {
+    const double t = t0 + len;
+    return mixxx::bufferRate(cbFrom_, cbTo_, cbLen_, t - cbAt_);
   }
 
-  // -- mouse: the hand follower on the mouse's moves (its travel since the grab)
-  // The UI sends where the hand has the record once a frame; each move takes effect at the
-  // time it came (live: an audio block later, as the wheel's ticks), and the follower plays
-  // it as it does the wheel's (Mixxx samples its mouse every 16 ms into a position loop;
-  // following each move as it comes keeps quick scratches whole).
+  // -- mouse: the record is where the hand puts it, as on a turntable (c080 round 2)
+  // The editor sends the hand's travel since the press: the pointer's angle round the platter's
+  // centre, at 33 1/3 rpm (a turn of the hand is 1.8 s of record, so the record moves exactly as
+  // far as the hand turned it), for every pointer place, each at its own time (c080 round 4: read
+  // once per UI frame, the travel per period beat between one and two frames and the record
+  // warbled). Only the latest travel counts: moves that come between two looks are overtaken. A position loop on a steady clock (after the scratch position loop of
+  // the open source DJ software Mixxx, GPL-2.0-or-later, see NOTICE.md; re-done here on the step
+  // grid) turns it into a speed:
+  //   - the loop looks once per control period (one 1024-frame buffer at 44.1 kHz, 23 ms, the
+  //     length the studied loop runs at by default): error = the hand's travel - the record's own
+  //     travel (counted from the steps it really played, never from jumps);
+  //   - the error is smoothed (a first order low-pass of 0.4 per look, not on a strong slow-down,
+  //     so the record never runs past a hand that stops) and 30 % of it is closed per look (Hand
+  //     feel scales that: loose halves it, tight doubles it);
+  //   - the new speed is reached on a straight ramp across the period (through a stop at the
+  //     period's middle when it turns), so the speed is a continuous line, never a step;
+  //   - the hand did not move since the last look: under 40 ms the speed is kept (a late mouse,
+  //     not a stop); after that the loop pulls the record onto the hand and it stops there (a
+  //     hand that never moved since the grab: the record stops where it is). Under 0.01x the
+  //     record stands still (silent, no creep), and once at rest under a still hand it stays put
+  //     until the hand moves again (a change from the studied loop, whose filter could creep a
+  //     few frames back long after the stop).
+  // The periods sit on a fixed grid of the deck's clock, as audio callbacks do, and the press and
+  // the release act on the next period start (c080 round 4). A grab starts the loop as if it had
+  // been following a hand at the record's speed (a playing record runs on for a period or two,
+  // then the hand has it; travel before the grab does not count). A release faster than 2.5x
+  // throws the record: the release's period keeps the speed, then it slows by the period,
+  // exponentially, 100x to the motor speed in 1 s. Anything slower ends the hand's part on the
+  // release's period start: a turning platter takes the record back to its speed over one period
+  // (the platter turned on under the slipmat); a stopped one stops it at once while the last
+  // period's sound runs on at its pitch and fades out over one period (no pitch dive).
+  static constexpr double kMouseBuffer = 1024.0 / 44100.0;  // the control period (s)
+  static constexpr double kMouseLook = 0.016;               // the loop looks at the hand this often at most (s)
+  static constexpr double kMouseLate = 0.04;                // no move for this long: the hand has stopped (s)
+  static constexpr double kMouseGain = 0.3;                 // the part of the error closed per look
+  static constexpr double kMouseSmooth = 0.4;               // the error's low-pass per look
+  static constexpr double kMouseBrake = 0.1;                // a fall of the error by this x the period's travel at 1x: not smoothed
+  static constexpr double kMouseRest = 0.01;                // under this speed (x own) the record stands still
+  static constexpr double kMouseThrow = 2.5;                // a release faster than this throws the record
+  static constexpr double kNoTarget = -1e30;                // (no look yet since the grab)
+  static constexpr double kMouseFit = 0.2;                  // the hand's places of this long are fitted with a line (s)
+  static constexpr double kMouseTurn = 0.1;                 // back and forth by this part of the travel: the hand turned
+  static constexpr double kMouseMargin = 0.004;             // (live: a frame and a block back and this, s)
+  static constexpr double kMouseBlend = 1.0;                // the record takes to the steady path again in this (s)
+  // The loop's state (in the slots a pass's snapshot holds, shared with the jog's follower: the
+  // two never run at once): jogV_ the speed the period ramps to (x own), fV_ the speed it ramps
+  // from, fLeft_ samples left in the period, jogE_ the smoothed error and fD_ the record's travel
+  // since the grab (s of record), fTg_ the hand's travel at the last look (s), fQuick_ how long
+  // it has not moved (s), releaseTo_ the time since the last look (s), posTarget_ the hand's
+  // travel now (source frames).
+  int mousePeriod() const { return std::max(kStep, static_cast<int>(std::lround(sh_->sr * kMouseBuffer / kStep)) * kStep); }
+  double mouseDt() const { return static_cast<double>(mousePeriod()) / sh_->sr; }
+  double mouseLooks() const { return std::max(1.0, std::ceil(kMouseLook / mouseDt() - 1e-9)); }  // periods per look
+  double mouseGain() const { return kMouseGain * feelK(); }
+  void handPt(double at, double x) {
+    hp_[hpN_ % hp_.size()] = HandPt{at, x};
+    ++hpN_;
+  }
+  // Where the loop takes the hand to be at sample time `t` (seconds of record since the grab; c080
+  // round 5). The studied loop takes the hand's newest place. A place comes with a UI frame (60 a
+  // second) and the loop looks every 23 ms, so a look saw one or two new places, 0 to 23 ms old: a
+  // hand riding the record at its own speed warbled it by 3 to 5 % (the studied loop too, given the
+  // same input). A steady hand on a playing record (no turn among its places of the last 200 ms) is
+  // taken instead from
+  // its path a frame and an audio block back, where its places lie on both sides (the places come a
+  // frame at a time and are read a block at a time), as a line through those places, which takes
+  // out the pixels' steps: it plays the record about as steadily as the motor, never past where the
+  // hand stopped. A hand that turned (a scratch) is taken at its newest place, as the studied loop
+  // does, so a scratch is as quick as there. A stopped record is always taken at the newest place.
+  // A grab on a playing record starts on the steady path; the target goes
+  // to the newest place at a turn (where the hand is nearly still) and back over 1 s, so the
+  // record never jumps.
+  double handTarget(double t, double raw) {
+    const double sr = sh_->sr;
+    if (!motor_) {  // (a stopped record: scratches and drags take the newest place, as the studied loop does)
+      hW_ = 0;
+      return raw;
+    }
+    const size_t have = std::min(hpN_, hp_.size());
+    double path = raw;
+    bool steady = false, turned = false;
+    if (have >= 2) {
+      auto pt = [&](size_t back) -> const HandPt& { return hp_[(hpN_ - 1 - back) % hp_.size()]; };
+      const HandPt& last = pt(0);
+      const double back = std::clamp(sh_->handFrame, 0.004, 0.05) * sr + std::min(sh_->handBlock, 0.05 * sr) + kMouseMargin * sr;
+      const double at = t - back;
+      if (last.at > at) {
+        size_t k = 0;
+        double fwd = 0, bwd = 0;
+        for (; k < have; ++k) {
+          if (pt(k).at < at - kMouseFit * sr) break;
+          if (k > 0) {
+            const double dx = pt(k - 1).x - pt(k).x;
+            (dx > 0 ? fwd : bwd) += std::fabs(dx);
+          }
+        }
+        // (it turned: back and forth among those places, or its two newest steps both go against
+        // the way it was going; one stray pixel back is not a turn)
+        const double way = fwd >= bwd ? 1.0 : -1.0;
+        const bool justTurned = have >= 3 && (pt(0).x - pt(1).x) * way < 0 && (pt(1).x - pt(2).x) * way < 0;
+        turned = justTurned || std::min(fwd, bwd) > kMouseTurn * std::max(fwd, bwd);
+        steady = k >= 4 && !turned;
+        if (steady) {  // (a line through the places)
+          double st = 0, sx = 0;
+          for (size_t i = 0; i < k; ++i) st += pt(i).at - at, sx += pt(i).x;
+          const double tm = st / static_cast<double>(k), xm = sx / static_cast<double>(k);
+          double stt = 0, stx = 0;
+          for (size_t i = 0; i < k; ++i) {
+            const double d = pt(i).at - at - tm;
+            stt += d * d, stx += d * (pt(i).x - xm);
+          }
+          if (stt > 0) path = xm - stx / stt * tm;
+          else steady = false;
+        }
+        if (!steady) {  // (the path between the two places around that time)
+          for (size_t i = 0; i + 1 < have; ++i) {
+            const HandPt& b = pt(i);
+            const HandPt& a = pt(i + 1);
+            if (a.at > at) continue;
+            path = at <= a.at || b.at <= a.at ? a.x : a.x + (b.x - a.x) * (at - a.at) / (b.at - a.at);
+            break;
+          }
+        }
+      }
+    }
+    // (the share of the path slides, so the record never jumps where it changes over: a grab of a
+    // playing record starts on it, it leaves it at once where the hand turns (the hand is
+    // nearly still there, so its path and its newest place are together) and comes over 1 s on a steady hand (no dip
+    // in the record's speed); a look without a place after that time keeps it)
+    const double look = mouseDt() * mouseLooks();
+    if (steady) hW_ = std::min(1.0, hW_ + look / kMouseBlend);
+    else if (turned) hW_ = 0;
+    return raw + hW_ * (path - raw);
+  }
+  // A new control period starts at sample time `t`: the loop looks at the hand (when it is time)
+  // and sets the speed this period ramps to.
+  void mousePeriodStart(double t) {
+    const double dt = mouseDt(), looks = mouseLooks(), p = mouseGain();
+    fV_ = jogV_;
+    releaseTo_ += dt;
+    if (releaseTo_ < kMouseLook - 1e-9) return;
+    releaseTo_ = 0;
+    const double raw = posTarget_ / srcRate();
+    bool calc = true;
+    // (a hand that has not moved since the grab keeps fTg_ at kNoTarget: told apart from one that
+    // moved and came back to exactly where it grabbed, which the studied loop mistook for it and
+    // so left the record where it was instead of where the hand put it)
+    const bool never = fTg_ == kNoTarget && raw == 0.0;
+    // (a pass captured as a performance and its replay take the newest place, as before: a replay
+    // has to be the pass to the sample)
+    const double target = never || sh_->strict ? raw : handTarget(t, raw);
+    if (target == fTg_ || never) {
+      fQuick_ += dt * looks;
+      if (fQuick_ < kMouseLate) {
+        calc = false;  // (a late move: the speed carries on)
+      } else if (jogV_ == 0.0) {
+        calc = false;  // (the hand is still and the record has come to rest: it stays there, no late creep)
+      } else if (never) {
+        // a hand that never moved: the record comes to rest where it is, over this period (the
+        // travel of the ramp down is not counted as running away from the hand, so the record
+        // does not creep back once the hand starts to move)
+        jogE_ = rawE_ = 0, fD_ = -0.5 * fV_ * dt;
+        jogV_ = 0;
+        calc = false;
+      }
+    } else {
+      fQuick_ = 0;
+      fTg_ = target;
+    }
+    if (!calc) return;
+    {
+      const double er = raw - fD_;
+      if (std::fabs(er) - std::fabs(rawE_) > -kMouseBrake * dt) rawE_ += kMouseSmooth * (er - rawE_);
+      else rawE_ = er;
+    }
+    const double e = target - fD_;
+    if (std::fabs(e) - std::fabs(jogE_) > -kMouseBrake * dt) jogE_ += kMouseSmooth * (e - jogE_);
+    else jogE_ = e;  // (a strong slow-down: at once, never past the hand)
+    double v = p * jogE_ / (dt * looks);
+    if (std::fabs(v) < kMouseRest) v = 0;
+    jogV_ = v;
+  }
+  // The speed at `u` (0..1) of the period: a straight ramp from fV_ to jogV_, through a stop at
+  // the middle when the direction changes.
+  double mouseRamp(double u) const {
+    if (fV_ * jogV_ < 0) return u < 0.5 ? fV_ * (1.0 - 2.0 * u) : jogV_ * (2.0 * u - 1.0);
+    return fV_ + (jogV_ - fV_) * u;
+  }
+
   double glideLen() const { return std::max(1.0, std::round(sh_->sr * kGlideSec)); }
   double glideAt(double t) const {
     if (t >= glT1_) return glB_;
@@ -787,35 +995,48 @@ class Deck {
   void glideTo(double target, double t0, double len = 0) {
     glA_ = speedNow(), glB_ = target, glT0_ = t0, glT1_ = t0 + (len > 0 ? len : glideLen());
   }
-  // A hand lets go of the record: a running motor takes it back to its speed as the start or stop
-  // time says, on a ramp of at least kReleaseMin. With the motor off the record stops at once, and a
-  // synced deck is back at its speed and phase at once (the sync keeps it on the beat).
-  static constexpr double kReleaseMin = 0.035;  // (s)
-  double releaseLen(double from, double to) const {
-    if (to == 0.0 || on(DSync)) return glideLen();
-    const double t = std::fabs(to) > std::fabs(from) ? P(DStartTime) : P(DStopTime);
-    const double sec = std::clamp(std::fabs(to - from) * static_cast<double>(t), kReleaseMin, 3.0);
-    return std::round(sec * sh_->sr);
-  }
-  // The mouse grabs the record: the hand catches it as a touch on the wheel does.
+  // The mouse presses the record. (c080: like the turntable loop studied, the deck sees the hand at
+  // the start of a control period, as an audio callback reads the controls: the grab and the release
+  // act on the next period start; a press let go before it never touches the record.)
   void handDown() {
     if (!loaded()) return;
+    if (!handWant_) {  // (the travel of this press starts at 0; a hand still on, let go and pressed
+      mouseOff_ -= mouseNow_;  // again before the period started, keeps its place)
+      mouseNow_ = 0;
+    }
+    handWant_ = true;
+  }
+  // The grab, on a period start: the loop starts settled on the record's present speed, the hand's
+  // travel counted from here.
+  void grabNow() {
     hand_ = true;
     softHand_ = false;
     jogRelease_ = false;
+    nudge_ = 0;
+    throw_ = false;
     scr_ = ScrPos;
+    mouseOff_ = mouseNow_;
     posTarget_ = 0;
     mouseN_ = normOf(deckParam(idx_, DMouse), 0.0);
     mouseTurns_ = 0;
-    mqTail_ = mqHead_;
-    jogReset(false);
-    jogV_ = speedNow();
-    jogCatch();
-    glA_ = glB_ = jogV_, glT0_ = glT1_ = static_cast<double>(sh_->clock);
+    const double left = fLeft_;
+    mx_.stop();
+    jogReset();
+    fLeft_ = left;  // (the period grid runs on)
+    const double v = speedNow(), dt = mouseDt(), looks = mouseLooks();
+    jogV_ = fV_ = v;  // (this period goes on at the present speed; the first look is the next one)
+    fD_ = -(v / mouseGain()) * looks * dt;  // (the error a loop following a hand at this speed has)
+    jogE_ = rawE_ = -fD_;
+    fTg_ = kNoTarget;
+    fQuick_ = 0;
+    releaseTo_ = 0;
+    hpN_ = 0;
+    handPt(static_cast<double>(sh_->clock), 0.0);
+    hW_ = motor_ ? 1.0 : 0.0;
   }
-  // The hand's travel since the grab is `turns` (it takes effect at the input's time).
+  // The hand's travel since the press is `turns` (it takes effect at the input's time).
   void handMove(double turns) {
-    if (!(scr_ == ScrPos && hand_)) return;
+    if (!handWant_ && !(scr_ == ScrPos && hand_)) return;
     const size_t h = mqHead_;
     const MouseMove m{sh_->evAt + sh_->evDelay, turns};
     if (h - mqTail_ >= mq_.size()) {  // (full: the newest wins)
@@ -831,50 +1052,118 @@ class Deck {
     const int k = deckParam(idx_, DMouse);
     mouseTurns_ += wrapTurns(static_cast<double>(valueOfN(k, n)) - static_cast<double>(valueOfN(k, mouseN_)));
     mouseN_ = static_cast<float>(n);
-    if (scr_ == ScrPos && hand_) mouseTo(mouseTurns_ * srcRate() * kSecondsPerRev);
+    if (scr_ == ScrPos && hand_) {
+      posTarget_ = mouseTurns_ * srcRate() * kSecondsPerRev;
+      const double x = mouseTurns_ * kSecondsPerRev;
+      if (hpN_ == 0 || hp_[(hpN_ - 1) % hp_.size()].x != x) handPt(static_cast<double>(sh_->clock), x);
+    }
   }
-  // The hand's target (frames of travel since the grab) is now `target`: the follower takes the move.
-  void mouseTo(double target) {
-    const double dx = (target - posTarget_) / srcRate();
-    posTarget_ = target;
-    followKnot(dx, static_cast<double>(sh_->clock));
-  }
-  // The mouse lets go: a throw (faster than 2.5x) coasts, anything slower goes back to the motor.
+  // The mouse lets go (on the next period start: see mouseEdge).
   void handUp() {
-    if (!hand_) return;
-    if (scr_ != ScrPos) {
-      jogLetGo(false);
+    const bool wanted = handWant_;
+    handWant_ = false;
+    if (wanted && !hand_) {  // (let go before the grab: nothing happened)
+      mqTail_ = mqHead_;
       return;
     }
-    hand_ = false;
-    softHand_ = false;
-    mqTail_ = mqHead_;
-    const double rel = releaseSpeed(), v = speedNow();
-    if (std::fabs(v) > 2.5) {
-      scr_ = ScrThrow;
-      thrRate_ = v;
-      thrFloor_ = std::max(std::fabs(rel), 0.01);
-    } else {
-      scr_ = ScrGlide;
-      glideTo(rel, static_cast<double>(sh_->clock), releaseLen(v, rel));
-    }
+    if (!hand_) return;
+    if (scr_ != ScrPos) jogLetGo(false);
   }
-  // One step of the mouse: its moves that are due, then the follower and the tracker.
-  double mouseStep(int len, double t0) {
+  // The hand's moves that are due by `t0` (several: the last one).
+  void mouseDrain(double t0) {
     bool any = false;
-    double turns = 0;
     while (mqTail_ != mqHead_ && mq_[mqTail_ % mq_.size()].at <= t0) {
-      turns = mq_[mqTail_ % mq_.size()].turns;  // (several in one step: the last one)
+      mouseNow_ = mq_[mqTail_ % mq_.size()].turns;
+      if (scr_ == ScrPos && hand_ && !sh_->strict) {
+        const double x = (mouseNow_ - mouseOff_) * kSecondsPerRev;
+        if (hpN_ == 0 || hp_[(hpN_ - 1) % hp_.size()].x != x) handPt(mq_[mqTail_ % mq_.size()].at, x);
+      }
       any = true;
       ++mqTail_;
     }
-    if (any) {
-      if (sh_->strict) setMouse(normOf(deckParam(idx_, DMouse), wrapTurns(turns)));  // (as the mouse travel lane holds it)
-      else mouseTo(turns * srcRate() * kSecondsPerRev);
+    if (!any || !(scr_ == ScrPos && hand_)) return;
+    const double turns = mouseNow_ - mouseOff_;
+    if (sh_->strict) setMouse(normOf(deckParam(idx_, DMouse), wrapTurns(turns)));  // (as the mouse travel lane holds it)
+    else posTarget_ = turns * srcRate() * kSecondsPerRev;
+  }
+  // A step of the live deck from `t0`: the moves that are due, and on a period start the grab,
+  // the loop's look, the release or a throw's slowing. The periods run on from step to step
+  // (fLeft_: samples left in this one; a pass's start state holds it, so a replay has the same
+  // grid; the jog's follower has the slot while it runs, and a press then grabs at once).
+  void mouseGrid(int len, double t0) {
+    mouseDrain(t0);
+    if (scr_ == ScrJog) {
+      if (handWant_ && !hand_) {
+        grabNow();
+        fLeft_ = mousePeriod() - len;
+      }
+      return;
     }
-    bool moving = false;
-    const double a = followStep(len, moving);
-    return jogTrack(len, a, moving);
+    const double L = mousePeriod();
+    const bool edge = fLeft_ <= 0;
+    while (fLeft_ <= 0) fLeft_ += L;
+    fLeft_ -= len;
+    if (!edge) return;
+    if (handWant_ && !hand_) grabNow();
+    else if (scr_ == ScrPos) mouseEdge(t0);
+  }
+  void mouseEdge(double t0) {
+    if (hand_ && handWant_) {
+      mousePeriodStart(t0);
+      return;
+    }
+    fV_ = jogV_;
+    if (hand_) {  // let go: faster than 2.5x it is thrown (this period holds the speed), else it ends here
+      hand_ = false;
+      softHand_ = false;
+      mqTail_ = mqHead_;
+      // (c080 round 5: a throw goes by the hand's own last place, not its path a frame before: the
+      // look the studied loop makes on the release's period)
+      if (fQuick_ < kMouseLate && !sh_->strict) {
+        const double e = posTarget_ / srcRate() - fD_;
+        const double v = mouseGain() * (rawE_ + kMouseSmooth * (e - rawE_)) / (mouseDt() * mouseLooks());
+        if (std::fabs(v) > kMouseThrow && v * jogV_ > 0 && std::fabs(v) > std::fabs(jogV_)) jogV_ = v;
+      }
+      if (std::fabs(jogV_) > kMouseThrow) {
+        throw_ = true;
+        thrFloor_ = std::max(std::fabs(releaseSpeed()), kMouseRest);
+        return;
+      }
+      mouseEnd(t0);
+      return;
+    }
+    if (throw_) {  // thrown: slows by the period, 100x to the floor in a second
+      jogV_ *= std::exp(std::log(thrFloor_ / 100.0) * mouseDt());
+      if (std::fabs(jogV_) < thrFloor_) mouseEnd(t0);
+    }
+  }
+  // The hand's part ends: a turning platter takes the record back to its speed over one period; a
+  // stopped one stops it at once, and the last period's sound runs on at its speed, fading out over
+  // one period (a scratch let go on a stopped deck ends at its pitch, it does not dive).
+  void mouseEnd(double t0) {
+    throw_ = false;
+    const double rel = releaseSpeed();
+    if (rel != 0.0) {
+      scr_ = ScrGlide;
+      glA_ = fV_, glB_ = rel, glT0_ = t0, glT1_ = t0 + mousePeriod();
+      return;
+    }
+    scratchOff();
+    if (std::fabs(vel_) > 1e-9) {
+      ghost_.pos = pos_;
+      ghost_.rate = vel_;
+      keyGhost_ = -1;
+      ghostSq_ = true;
+      ghost_.left = ghostLen_ = mousePeriod();
+    }
+    vel_ = 0;
+    prevRate_ = 0;
+    fresh_ = true;
+  }
+  // The mouse's speed at the step's end: on the period's ramp.
+  double mouseStep(int, double) {
+    const double L = mousePeriod();
+    return mouseRamp(std::clamp((L - fLeft_) / L, 0.0, 1.0));
   }
   // One step of any scratch mode but the jog's: the speed at the step's end.
   double scratchStep(int len, double t0) {
@@ -886,7 +1175,7 @@ class Deck {
         thrRate_ *= std::exp(std::log(thrFloor_ / 100.0) * static_cast<double>(len) / sh_->sr);
         if (std::fabs(thrRate_) < thrFloor_) {
           scr_ = ScrGlide;
-          glA_ = thrRate_, glB_ = releaseSpeed(), glT0_ = t0, glT1_ = t0 + glideLen();
+          glA_ = thrRate_, glB_ = releaseSpeed(), glT0_ = t0, glT1_ = t0 + mousePeriod();
           return glideAt(t1);
         }
         return thrRate_;
@@ -901,8 +1190,9 @@ class Deck {
   }
   void scratchOff() {
     scr_ = ScrOff;
-    hand_ = softHand_ = jogRelease_ = false;
-    jogReset(false);
+    hand_ = softHand_ = jogRelease_ = handWant_ = throw_ = false;
+    mx_.stop();
+    jogReset();
     jogV_ = jogE_ = 0;
     tqTail_ = tqHead_;
     mqTail_ = mqHead_;
@@ -916,17 +1206,21 @@ class Deck {
       while (nudgeSum_ >= span) nudgeSum_ -= 2 * span;
       while (nudgeSum_ < -span) nudgeSum_ += 2 * span;
     }
-    if (motor_ && !hand_) {
-      nudge_ = std::clamp(nudge_ + ticks * 0.6 / ticksPerRev(), -0.5, 0.5);
-    } else if (!motor_) {
-      // stopped: the wheel moves the record by hand (it lets go after a moment)
-      if (!hand_) jogTouch(true);
-      jogTicks(ticks * 0.5 * jogSens());
-      softUntil_ = sh_->clock + static_cast<uint64_t>(sh_->sr * 0.08);
-    }
+    // DDJ200.jog: engine.setValue(group, "jog", ticks) (Mixxx: the engine reads it at the next
+    // buffer, see engineBuffer); Gridline's jog sensitivity scales the ticks (1: Mixxx's)
+    jogVal_ = ticks * jogSens();
+    if (sh_->strict && !vcbOn_) vcbOn_ = true, vcbNext_ = static_cast<double>(sh_->clock);  // (a pass: the buffers from here on)
   }
 
   // ---------------------------------------------------------------- inputs
+  // A DDJ-200 sends its top's turns only while the top is touched, but its touch sensor can
+  // report a release while the hand goes on scratching (seen on a recorded DDJ-200: the top's
+  // turns went on for 1.6 s after its release). A top turn while the deck thinks no hand is on
+  // it: the hand is on it again (until the next release). (c080; not in a pass's strict steps)
+  void topRegrab() {
+    if (hand_ || sh_->strict || !on(DVinyl) || !sh_->aux || sh_->aux->m.map.profile != "ddj200") return;
+    jogTouch(false);
+  }
   void input(const InEvent& e) {
     const int c = e.control;
     switch (c) {
@@ -951,15 +1245,16 @@ class Deck {
         else if (!e.down && scr_ == ScrJog && hand_ && !softHand_) jogLetGo(true);
         break;
       case CtlJogPlatter:
+        topRegrab();
         // touched (or a wheel still turning while it glides back after a release): scratch
         if (scr_ == ScrJog && !softHand_ && (hand_ || jogRelease_)) jogTicks(e.ticks * jogSens());
-        else if (sh_->clock >= rimMuteUntil_ || !on(DVinyl)) nudgeTicks(e.ticks);
+        else if (jogNow() >= static_cast<double>(rimMuteUntil_) || !on(DVinyl)) nudgeTicks(e.ticks);
         break;
       case CtlJogRim:
-        if (!hand_ && sh_->clock >= rimMuteUntil_) nudgeTicks(e.ticks);
+        if (!hand_ && jogNow() >= static_cast<double>(rimMuteUntil_)) nudgeTicks(e.ticks);
         break;
       case CtlJogSearch: searchTicks_ += e.ticks; break;
-      case CtlPitch: setCtl(DPitch, static_cast<float>(e.value * 2.0 - 1.0)); break;
+      case CtlPitch: setCtl(DPitch, static_cast<float>(e.value * 2.0 - 1.0)); break;  // (a DDJ-200 sends 0 at the top: slowest)
       case CtlVolume: setCtl(DVolume, e.value); break;
       case CtlEqHigh: setCtl(DEqHigh, static_cast<float>(eqDbOf(e.value))); break;
       case CtlEqMid: setCtl(DEqMid, static_cast<float>(eqDbOf(e.value))); break;
@@ -1067,7 +1362,7 @@ class Deck {
     ghost_.left = 0;
     fresh_ = true;
   }
-  bool active() const { return rs() && (motor_ || hand_ || scratching() || std::fabs(vel_) > 1e-9 || ghost_.left > 0 || inTake_); }
+  bool active() const { return rs() && (motor_ || hand_ || handWant_ || scratching() || std::fabs(vel_) > 1e-9 || ghost_.left > 0 || inTake_); }
 
   // ---------------------------------------------------------------- performances (J-159)
   // While a pass is captured as a performance (and while one plays back) the decks work
@@ -1090,13 +1385,17 @@ class Deck {
   }
   // The lane values a pass starts from (the record position where the record is).
   void perfReset() {
-    jogReset(true);  // (J-197: a pass's replay starts the speed-up afresh: so does the pass)
+    if (scr_ != ScrPos) jogReset();  // (the mouse loop goes on)
+    jogRestart();  // (a pass's replay restarts the jog's filter where it starts: so does the pass)
     posN_ = loaded() && frames() > 0 ? normOf(deckParam(idx_, DPos), std::clamp((jumpPending_ ? jumpTo_ : pos_) / frames(), 0.0, 1.0)) : 0.f;
     wheelRaw_ = 0;
     wheelN_ = normOf(deckParam(idx_, DWheel), 0.0);
     nudgeSum_ = 0;
     mouseTurns_ = scr_ == ScrPos && hand_ ? posTarget_ / (srcRate() * kSecondsPerRev) : 0.0;
     mouseN_ = normOf(deckParam(idx_, DMouse), wrapTurns(mouseTurns_));
+    hpN_ = 0;  // (c080 round 5: a pass and its replay see the hand's places from the pass's start on)
+    rawE_ = jogE_;
+    hW_ = motor_ ? 1.0 : 0.0;
   }
   float laneOut(int d) const {
     switch (d) {
@@ -1162,12 +1461,15 @@ class Deck {
   }
   // Restored: the rest of what a step carries (the next one starts fresh where the pass did).
   void perfRestored() {
-    relock_ = false;
     wheelRaw_ = 0;
     wheelN_ = normOf(deckParam(idx_, DWheel), 0.0);
     nudgeSum_ = 0;
     tqTail_ = tqHead_;
-    jogReset(false);
+    if (scr_ != ScrPos) jogReset();  // (the mouse loop's state is the snapshot's)
+    jogRestart();
+    hpN_ = 0;
+    rawE_ = jogE_;
+    hW_ = motor_ ? 1.0 : 0.0;
     keyRestart_ = keyOn_;
     marksChanged();
   }
@@ -1176,7 +1478,7 @@ class Deck {
   // The scale of this deck's position lanes (its own track).
   PosScale scale() const { return src_ ? PosScale(static_cast<double>(src_->frames()), src_->sampleRate) : PosScale(); }
   bool touchOn() const { return scr_ == ScrJog && hand_ && !softHand_; }  // a hand on the wheel's top
-  bool mouseOn() const { return scr_ == ScrPos && hand_; }                 // the mouse holds the record
+  bool mouseOn() const { return handWant_; }  // the mouse is pressed on the record (c080: it takes it on the next period start)
   int bendState() const { return bend_ < 0 ? BendDown : bend_ > 0 ? BendUp : BendOff; }
   // A pass's start state was restored here (the cues stay as they are now).
   void passRestored() {
@@ -1184,7 +1486,11 @@ class Deck {
     wheelN_ = normOf(deckParam(idx_, DWheel), 0.0);
     nudgeSum_ = 0;
     tqTail_ = tqHead_;
-    jogReset(false);
+    if (scr_ != ScrPos) jogReset();  // (the mouse loop's state is the snapshot's)
+    jogRestart();
+    hpN_ = 0;
+    rawE_ = jogE_;
+    hW_ = motor_ ? 1.0 : 0.0;
     keyRestart_ = keyOn_;
   }
   // One step of a pass's state lanes, where the hands acted when it was recorded (the step
@@ -1265,19 +1571,31 @@ class Deck {
     if (s.touch > 0 && on(DVinyl)) {
       jogTouch(false);
       if (s.warmN > 0 && s.warmDx) {  // (the filter runs over the hand's last steps: its speed and lag as they were)
-        // (from the touch, as it caught the record then: the tracker's state comes out as it was)
-        jogReset(false);
-        jogV_ = s.warmV / std::max(1e-9, unity());
-        jogCatch();
+        // (from those steps' start, the touch when they reach it: the filter, its timer and the
+        // pass's buffers come out as they were)
         const double now = static_cast<double>(sh_->clock);
-        for (int i = 0; i < s.warmN; ++i) {
-          const double dx = s.warmDx[i];
-          if (dx != 0.0) followKnot(dx, now - static_cast<double>((s.warmN - i) * kStep));
-          bool moving = false;
-          const double a = followStep(kStep, moving);
-          jogTrack(kStep, a, moving);
+        const double t0 = now - static_cast<double>(s.warmN * kStep);
+        const bool fromTouch = s.warmN < DriveStep::kWarm;
+        const double v0 = s.warmV / std::max(1e-9, unity());
+        mx_.restart(nowSec(t0), 0.0, fromTouch ? (motor_ ? deckRate() : 0.0) : v0, ticksPerRev(), kJogRpm, jogAlpha(), jogBeta(), false, 0.0);
+        const double L = strictBuffer();
+        double nb = t0 + std::ceil(sh_->sr * mixxx::kScratchTimerSec / kStep) * kStep;
+        cbFrom_ = cbTo_ = v0, cbAt_ = t0, cbLen_ = 0;
+        for (int i = 0; i <= s.warmN; ++i) {
+          const double ti = t0 + static_cast<double>(i * kStep);
+          mx_.runUntil(nowSec(ti));
+          if (i < s.warmN && s.warmDx[i] != 0.0) mx_.tick(nowSec(ti), s.warmDx[i] / secondsPerTick());
+          if (i < s.warmN && ti >= nb) {  // (a buffer started on this step)
+            const double from = mixxx::bufferRate(cbFrom_, cbTo_, cbLen_, ti - cbAt_);
+            cbTo_ = mixxx::calculateSpeed(!motor_, deckRate(), true, mx_.scratch2(), 0.0);
+            cbFrom_ = from, cbAt_ = ti, cbLen_ = L;
+            nb = ti + L;
+          }
         }
-        vel_ = prevRate_ = tan_ = jogV_ * unity();  // (the speed this step starts from)
+        mxSync();
+        const double vNow = mixxx::bufferRate(cbFrom_, cbTo_, cbLen_, now - cbAt_);
+        vel_ = prevRate_ = tan_ = vNow * unity();  // (the speed this step starts from)
+        vcbNext_ = nb, vcbOn_ = true;
       }
     } else if (s.hand > 0) {
       handDown();
@@ -1374,6 +1692,20 @@ class Deck {
     plan_.len = len;
     pointOk_ = false;
     if (!rs()) return;
+    // the mouse (c080: on the control period's grid; before the step reads the record's motion)
+    if (!inTake_) mouseGrid(len, static_cast<double>(sh_->clock));
+    // the jog in a pass (strict): its ticks at the step start, Mixxx's buffers on the pass's grid
+    if (!inTake_ && sh_->strict) {
+      const double now = static_cast<double>(sh_->clock);
+      if (scr_ == ScrJog) jogDrain(now);
+      if (vcbOn_ && now >= vcbNext_) {
+        const double L = strictBuffer();
+        engineBuffer(now, L);
+        vcbNext_ = now + L;
+        // (no scratch and the jog control at rest: no buffers until the next touch or side turn)
+        if (scr_ != ScrJog && jogVal_ == 0.0 && jogRot_.idle()) vcbOn_ = false;
+      }
+    }
     const double fLen = static_cast<double>(len);
     const double x0 = pos_;
     const double v0 = vel_;
@@ -1464,35 +1796,43 @@ class Deck {
         // across the step (the record's travel is what the mouse loop compares)
         v1 = scratchStep(len, static_cast<double>(clock)) * unity();
         x1 = start + 0.5 * (v0 + v1) * fLen;
+        // (the controller's wheel: the travel Mixxx's scaler gives these frames, frame by frame)
+        if (scr_ == ScrJog && len > 0) x1 = start + mixxx::bufferTravel(cbFrom_, cbTo_, cbLen_, static_cast<double>(clock) - cbAt_, len) * unity() * fLen / len;
         flags |= TfHand;
-        relock_ = true;
       } else {
         const double base = baseSpeed();
+        // the jog control (Mixxx's RateControl, see engineBuffer): its share of the motor's speed;
+        // stopped, it scrubs
+        nudge_ = jogNudgeAt(static_cast<double>(clock) + fLen, nuFrom_, nuTo_);
         double target = motor_ ? base * (1.0 + bend_ + nudge_) : 0.0;
         if (censor_) target = -std::fabs(target);
+        if (!motor_) target = jogNudgeAt(static_cast<double>(clock) + fLen, pjFrom_, pjTo_) * unity();
         // phase lock to what the deck follows (sync, motor running steadily)
         // (not while a nudge or bend moves the phase on purpose)
         double want = 0;
-        if (leader_ == kLeadDeck && other_ && other_->scratching()) relock_ = true;  // what it follows is being moved by hand
         if (motor_ && on(DSync) && !censor_ && bend_ == 0 && nudge_ == 0 && std::fabs(v0 - target) <= 0.05 * std::fabs(target) && noteHot_ < 0 &&
             !loopOn_ && leaderPhase(static_cast<double>(clock - sh_->blockClock), want)) {
-          const double db = beatAt(model(), start);
+          double db = 0, blen = 0;
+          smoothBeat(start, db, blen);
+          // (c080: after a hand the record is never jumped back onto the beat, heard as a skip
+          // after every release: the speed lock alone brings it back, by at most kPhaseNudge)
           double err = (db - std::floor(db)) - want;
           if (err > 0.5) err -= 1;
           if (err < -0.5) err += 1;
-          if (relock_ && std::fabs(err) > kRelockBeats) jump(frameAt(model(), db - err) + target * fLen);
-          else target *= 1.0 + std::clamp(-err * 0.6, -0.04, 0.04);
-          relock_ = false;
+          // (c080: gentle, and nothing inside kPhaseDead: the record's speed holds steady once it
+          // is in time, rather than chasing every small error)
+          const double e = std::fabs(err) <= kPhaseDead ? 0.0 : err - std::copysign(kPhaseDead, err);
+          target *= 1.0 + std::clamp(-e * kPhaseGain, -kPhaseNudge, kPhaseNudge);
         }
         const double t = motor_ && std::fabs(target) >= std::fabs(v0) ? P(DStartTime) : P(DStopTime);
         const double slope = t > 1e-4 ? std::max(unity(), std::fabs(base)) * fLen / (static_cast<double>(t) * sh_->sr) : 1e9;
         v1 = v0 + std::clamp(target - v0, -slope, slope);
+        // (stopped, the jog's scrub is the engine's rate itself, as in Mixxx: no brake curve; a
+        // record still coasting faster than the scrub brakes down to it first)
+        if (!motor_ && (pjFrom_ != 0.0 || pjTo_ != 0.0) && std::fabs(v0) <= std::max(std::fabs(pjFrom_), std::fabs(pjTo_)) * unity() + slope) v1 = target;
         if (!motor_ && std::fabs(v1) < 1e-5 * unity()) v1 = 0;
         x1 = start + 0.5 * (v0 + v1) * fLen;
         if (motor_) flags |= TfMotor;
-        // nudge decays (about 120 ms)
-        nudge_ *= std::exp(-fLen / (0.12 * sh_->sr));
-        if (std::fabs(nudge_) < 1e-4) nudge_ = 0;
         // loop: wrap the step that crosses the loop's end (either direction)
         if (loopOn_ && loopOut_ > loopIn_) {
           const double L = loopOut_ - loopIn_;
@@ -1512,6 +1852,7 @@ class Deck {
     }
     start = q256(start);
     x1 = q256(x1);
+    if (scr_ == ScrPos && !replay) fD_ += (x1 - start) / srcRate();  // (the mouse loop: the record's own travel, never a jump)
     if (jumped) flags |= TfJump;
     const double rate = (x1 - start) / fLen;
 
@@ -1519,10 +1860,26 @@ class Deck {
     const double rel = rate / std::max(1e-9, unity());
     // (a take replays its own choice, its last step included)
     bool wantKey = false;
-    if (replay) wantKey = sh_->pool && (flags & TfKeyLock);
-    else
-      wantKey = sh_->pool && on(DKeyLock) && (flags & TfMotor) && !(flags & TfHand) && rel > 0.5 && rel < 1.9 && !censor_ &&
-                std::fabs(v1 - v0) < 2e-3 * unity();
+    if (replay) {
+      wantKey = sh_->pool && (flags & TfKeyLock);
+    } else {
+      // (c080 key lock: a record at its own speed needs no key lock, so the engine is left out
+      // there and the deck plays the file itself, as with key lock off (within 0.2 %, 3.5 cents,
+      // which the speed lock's small corrections stay inside; out again below 0.1 %); the engine
+      // never runs under a hand, and after a hand, a jog or a change of speed it waits until the
+      // motor has run steadily for kKeySettle before it takes over)
+      const double inv = 1.0 / std::max(1e-9, unity()), tol = keyOn_ ? 0.001 : 0.002;
+      const bool atOwnSpeed = std::fabs(v0 * inv - 1.0) < tol && std::fabs(v1 * inv - 1.0) < tol;
+      const bool steady = on(DKeyLock) && (flags & TfMotor) && !(flags & TfHand) && !scratching() && !hand_ && rel > 0.5 && rel < 1.9 &&
+                          !censor_ && std::fabs(v1 - v0) < 2e-3 * unity() && !atOwnSpeed;
+      keySteady_ = steady ? keySteady_ + len : 0;
+      wantKey = sh_->pool && steady && (keyOn_ || keySteady_ >= static_cast<int64_t>(kKeySettle * sh_->sr));
+    }
+    // (c080: the switch between the vinyl path and the key lock engine waits for the last switch's
+    // crossfade to end: a speed that wavers round its mark as the motor settles after a release
+    // once turned the engine off and on again within one fade, and the second fade cut the first
+    // off with a click)
+    if (!replay && !jumped && ghost_.left > 0 && wantKey != keyOn_) wantKey = keyOn_;
     if (wantKey) flags |= TfKeyLock;
     else flags &= static_cast<uint8_t>(~TfKeyLock);
 
@@ -1572,18 +1929,18 @@ class Deck {
         ghost_.rate = prevRate_;
         keyGhost_ = -1;
       }
-      ghost_.left = kFade;
+      ghostSq_ = false, ghost_.left = ghostLen_ = kFade;
     }
     // the key lock engine: (re)start on entering it, on jumps and when a take starts
     if (keyMode) {
       if (!keyOn_ || jumped || keyRestart_) {
         if (keyOn_ && !jumped) {  // a fresh engine, the old one fades out
           keyGhost_ = keyCur_;
-          ghost_.left = kFade;
+          ghostSq_ = false, ghost_.left = ghostLen_ = kKeyFade;
         } else if (!keyOn_ && !jumped) {  // from the vinyl path: it fades out as a ghost
           ghost_.pos = x0;
           ghost_.rate = prevRate_;
-          ghost_.left = kFade;
+          ghostSq_ = false, ghost_.left = ghostLen_ = kKeyFade;
           keyGhost_ = -1;
         }
         if (keyGhost_ == keyCur_) keyCur_ = 1 - keyCur_;
@@ -1599,7 +1956,7 @@ class Deck {
     } else if (keyOn_) {
       // back to the vinyl path: the key lock engine fades out as the ghost
       keyGhost_ = keyCur_;
-      ghost_.left = kFade;
+      ghostSq_ = false, ghost_.left = ghostLen_ = jumped ? kFade : kKeyFade;
       keyOn_ = false;
     }
     Pl.ghostRate = std::fabs(prevRate_) > 1e-9 ? std::fabs(prevRate_) : unity();
@@ -1645,8 +2002,10 @@ class Deck {
     KeyPool* pool = sh_->pool;
     float kl[2][kStep], kg[2][kStep];
     if (Pl.key) {
+      stretch::Voice& vo = pool->v[idx_][keyCur_];
+      Reader& rd = pool->rd[idx_][keyCur_];
       float* out[2] = {kl[0], kl[1]};
-      pool->v[idx_][keyCur_].render(out, count, Pl.rate, ratio, readFrames, &pool->rd[idx_][keyCur_]);
+      vo.render(out, count, Pl.rate, ratio, readFrames, &rd);
     }
     const bool keyGhostNow = keyGhost_ >= 0 && ghost_.left > 0 && pool;
     if (keyGhostNow) {
@@ -1691,11 +2050,11 @@ class Deck {
           gl = o[0] * gsg, gr = o[1] * gsg;
           ghost_.pos += ghost_.rate;
         }
-        const double w = static_cast<double>(ghost_.left) / kFade;  // 1 -> 0
-        const double wg = std::sin(w * kPi * 0.5), wm = std::cos(w * kPi * 0.5);
+        const double w = std::min(1.0, static_cast<double>(ghost_.left) / std::max(1, ghostLen_));  // 1 -> 0
+        const double wg = ghostSq_ ? w * w : std::sin(w * kPi * 0.5), wm = std::cos(w * kPi * 0.5);
         l = l * wm + gl * wg;
         r = r * wm + gr * wg;
-        if (--ghost_.left == 0) keyGhost_ = -1;
+        if (--ghost_.left == 0) keyGhost_ = -1, ghostSq_ = false;
       }
       l *= Pl.trim, r *= Pl.trim;
       // isolator EQ (the bands sum back to the input exactly; flat skips it)
@@ -1745,6 +2104,7 @@ class Deck {
     peak_ = pre_ = 0;
     pubLoaded_.store(loaded(), std::memory_order_relaxed);
     pubPos_.store(pos_, std::memory_order_relaxed);
+    pubNs_.store(hub::nowNs(), std::memory_order_relaxed);
     pubSpeed_.store(prevRate_ / std::max(1e-9, unity()), std::memory_order_relaxed);
     pubMotor_.store(motor_, std::memory_order_relaxed);
     pubHand_.store(hand_ && !softHand_, std::memory_order_relaxed);
@@ -1786,6 +2146,7 @@ class Deck {
     v.valid = true;
     v.loaded = pubLoaded_.load(std::memory_order_relaxed);
     v.pos = pubPos_.load(std::memory_order_relaxed);
+    v.posNs = pubNs_.load(std::memory_order_relaxed);
     v.speed = pubSpeed_.load(std::memory_order_relaxed);
     v.playing = pubMotor_.load(std::memory_order_relaxed);
     v.touched = pubHand_.load(std::memory_order_relaxed);
@@ -1819,7 +2180,12 @@ class Deck {
 
   // ---------------------------------------------------------------- state (the generator reads some)
   static constexpr int kLeadNone = -1, kLeadProject = 0, kLeadDeck = 1;
-  static constexpr double kRelockBeats = 0.01;  // out of phase by less than this after a scratch: the speed lock takes it
+  static constexpr double kPhaseNudge = 0.01;   // sync: the speed lock's largest correction (c080: was 4 %, heard as a pitch swoop;
+                                                // a small error gets kPhaseGain of it, 0.3 % for 2 % of a beat)
+  static constexpr double kPhaseGain = 0.6;    // sync: the correction per beat of phase error
+  static constexpr double kPhaseDead = 0.004;   // sync: a phase error this small (beats, 2 ms at 120 BPM) is left alone
+  static constexpr int kSyncBeats = 32;         // sync: the grid is smoothed over this many beats
+  static constexpr double kKeySettle = 0.3;  // s of steady motor before key lock takes over (after a hand, a jog, a speed change)
   int idx_ = 0;
   Shared* sh_ = nullptr;
   const Deck* other_ = nullptr;
@@ -1834,18 +2200,24 @@ class Deck {
   // scratching (speeds in times the record's own speed)
   enum Scr : uint8_t { ScrOff = 0, ScrJog, ScrPos, ScrThrow, ScrGlide };
   uint8_t scr_ = ScrOff;
-  // jog (J-197): the tracker (e: the record's place less the hand's, seconds of record; v: its
-  // speed), its speed-up (the last moving steps: their gaps (s) and ticks), the wheel's poles
-  // (logs per millisecond, cached), the ticks waiting for their time
-  double jogE_ = 0, jogV_ = 0, jogS_ = 1;
-  // the hand follower: still to play (seconds of record), the path's speed (x), samples of it
-  // left, the average time between the hand's moves (samples), the quick tracker's time left
-  // (samples), the last move's time and direction
+  // the mouse loop's state (see the mouse section); the jog keeps its filter's place and speed in
+  // jogE_ / jogV_ (a pass's start state holds them)
+  double jogE_ = 0, jogV_ = 0;
   double fD_ = 0, fV_ = 0, fLeft_ = 0, fTg_ = 0, fQuick_ = 0, fLast_ = -1e300;
-  int fDir_ = 0;
-  double jpA_ = -1, jpB_ = -1;
-  std::array<std::complex<double>, 2> jpLog_{};
-  std::array<bool, 2> jpZero_{};
+  // jog (c080-mixxx-jog): Mixxx's scratch filter and the jog control's moving average; the jog
+  // control's value waiting for the next buffer, its factor now; this buffer's rate ramp (from,
+  // to, its start and length in samples); a pass's buffer grid (strict: the next buffer's start)
+  mixxx::ScratchFilter mx_;
+  mixxx::Rotary jogRot_ = [] {
+    mixxx::Rotary r;
+    r.setFilterLength(mixxx::kJogFilterLength);
+    return r;
+  }();
+  double jogVal_ = 0, jogFactor_ = 0;
+  double nuFrom_ = 0, nuTo_ = 0, pjFrom_ = 0, pjTo_ = 0, nuAt_ = 0, nuLen_ = 0;  // (the jog control's share of the motor's speed; stopped: its scrub speed)
+  double cbFrom_ = 0, cbTo_ = 0, cbAt_ = 0, cbLen_ = 0;
+  double vcbNext_ = 0;
+  bool vcbOn_ = false;
   bool jogRelease_ = false;
   double releaseTo_ = 0;
   struct Tick {
@@ -1860,6 +2232,19 @@ class Deck {
   };
   std::array<MouseMove, 64> mq_{};
   size_t mqHead_ = 0, mqTail_ = 0;
+  // c080 round 5: the hand's places since the grab (sample time, seconds of record), newest last,
+  // for the loop's look (handTarget)
+  struct HandPt {
+    double at = 0, x = 0;
+  };
+  std::array<HandPt, 64> hp_{};
+  size_t hpN_ = 0;
+  double rawE_ = 0;  // (the studied loop's smoothed error on the hand's own newest place: a throw's speed)
+  double hW_ = 1;  // (handTarget: the steady path's share, 0..1)
+  // the mouse wants the record (it takes it on the next period start); the hand's travel since the
+  // press (turns) and where it was at the grab; the record was thrown
+  bool handWant_ = false, throw_ = false;
+  double mouseNow_ = 0, mouseOff_ = 0;
   // a speed ramp (from glA_ at glT0_ to glB_ at glT1_, sample times) and a throw
   double glA_ = 0, glB_ = 0, glT0_ = 0, glT1_ = 0, thrRate_ = 0, thrFloor_ = 0.01;
   double tan_ = 0;     // speed at the start of the next step
@@ -1877,7 +2262,6 @@ class Deck {
   bool loopOn_ = false, marksDirty_ = false;
   bool slipping_ = false;
   double slipPos_ = 0;
-  bool relock_ = false;  // a scratch moved the phase: fall back in it once the motor has the record
 
   // performances (J-159): the lane values of this deck (live: what the pass records; replay:
   // what the lanes said last), the wheel lane playing this step
@@ -1898,6 +2282,7 @@ class Deck {
   TakePoint pt_;
   bool pointOk_ = false;
   bool keyRestart_ = false, keyOn_ = false;
+  int64_t keySteady_ = 0;  // samples the motor has run steadily in key lock's range (live)
   float lastGain_ = 1;
 
  private:
@@ -1926,6 +2311,8 @@ class Deck {
   Plan plan_;
   float peak_ = 0, pre_ = 0;
   Ghost ghost_;
+  int ghostLen_ = kFade;  // the running crossfade's length (samples)
+  bool ghostSq_ = false;  // the ghost fades as the square of its weight (a release onto a stopped deck)
   Isolator eq_;
   double eqRate_ = 0;
   double eqGain_[3] = {1, 1, 1};
@@ -1939,6 +2326,7 @@ class Deck {
       pubTempo_{0}, pubBeat_{0};
   std::array<std::atomic<double>, kHotCues> pubHot_{};
   std::atomic<uint32_t> pubHotTaps_{0};
+  std::atomic<int64_t> pubNs_{0};  // when pubPos_ was published (hub::nowNs)
   uint32_t hotTaps_ = 0;
   std::atomic<uint32_t> pubFlags_{0};
   std::atomic<uint64_t> pubWheel_{0};
@@ -2022,6 +2410,10 @@ class PlatterGen final : public Generator {
     (void)descOf(0);  // (J-159: built here, not on the audio thread)
     lastP_ = sh_.p;
     sh_.raw = sh_.p;
+    if (const char* tp = std::getenv("GRIDLINE_PLATTER_TAPE"); tp && *tp) {  // (dev tape: made here, never on the audio thread)
+      tapeRecs_.resize(kTapeRecs);
+      tapeLr_.resize(2 * kTapeFrames);
+    }
   }
   ~PlatterGen() override {
     delete sh_.pool;
@@ -2187,6 +2579,7 @@ class PlatterGen final : public Generator {
     sh_.blockTick = ctx.tick;
     sh_.blockClock = sh_.clock;
     lastBlock_ = static_cast<double>(blockAcc_);
+    if (blockAcc_ > 0) sh_.handBlock = lastBlock_;
     blockAcc_ = 0;
     // Input that arrived while the last block played (controller MIDI, editor
     // moves) is handled now, but the hand takes it at the sample time it
@@ -2288,8 +2681,16 @@ class PlatterGen final : public Generator {
         for (int i = 0; i < n; ++i) {
           // J-197: the wheel (its touch, its turns) acts at the time it came, laid out over
           // this block as the ticks are: a touch, the ticks and the release stay in order
-          if (live && timedInput(ev[i].control)) later(ev[i], sh_.evAt + sh_.evDelay);
-          else input(ev[i]);
+          // (c080-mixxx-jog: the jog wheel's touch and turns act now, each at the time it came, as
+          // Mixxx's controller thread takes them; the engine reads the result at the buffer start)
+          if (live && timedInput(ev[i].control) && !jogInput(ev[i].control)) {
+            later(ev[i], sh_.evAt + sh_.evDelay);
+          } else {
+            const double delay = sh_.evDelay;
+            if (jogInput(ev[i].control)) sh_.evDelay = 0;
+            input(ev[i]);
+            sh_.evDelay = delay;
+          }
         }
       }
     } else {
@@ -2333,15 +2734,48 @@ class PlatterGen final : public Generator {
     if (following_ && (!wasFollowing || ctx.jumped)) cut();
     // editor commands
     for (size_t t = cmdTail_.load(std::memory_order_relaxed); t != cmdHead_.load(std::memory_order_acquire); ++t) {
+      const Cmd& c = cmds_[t % cmds_.size()];
       sh_.evAt = arrival(cmdNs_[t % cmds_.size()]);
       sh_.evDelay = live ? lastBlock_ : 0.0;
-      command(cmds_[t % cmds_.size()]);
+      if (live && c.w > 0 && (c.kind == CmdHandDown || c.kind == CmdHandMove || c.kind == CmdHandUp)) {
+        // (c080: the hand's every pointer place with its time, `w` s later: the UI frame they came
+        // in; the press at its time, as the grab waits for a period start anyway; in order)
+        if (handHead_ - handTail_ >= handQ_.size()) runHand(std::numeric_limits<double>::infinity(), 1);
+        // (`w` s after the frame's stamp, placed within this block: the editor spreads a frame's
+        // moves by it, so they keep their spacing whatever the audio blocks do)
+        double at = sh_.evAt + (c.kind == CmdHandDown ? 0.0 : std::min(c.w, 0.05) * sh_.sr);
+        if (c.kind == CmdHandMove) {  // (a new frame's places: the frames' spacing)
+          const int64_t ns = cmdNs_[t % cmds_.size()];
+          if (ns > 0 && ns != handNs_) {
+            const double f = handNs_ > 0 ? static_cast<double>(ns - handNs_) * 1e-9 : 0.0;
+            if (f > 0.002 && f < 0.1) sh_.handFrame += 0.1 * (f - sh_.handFrame);
+            handNs_ = ns;
+          }
+        }
+        if (handTail_ != handHead_) at = std::max(at, lastHandAt_);
+        lastHandAt_ = at;
+        handQ_[handHead_ % handQ_.size()] = HandCmd{at, c};
+        ++handHead_;
+      } else {
+        command(c);
+      }
       cmdTail_.store(t + 1, std::memory_order_release);
+    }
+    // c080-mixxx-jog: this callback is one of Mixxx's audio buffers: the decks read their jog
+    // control and scratch rate at its start (a pass's strict steps keep their own grid)
+    if (!sh_.strict) {
+      const double len = lastBlock_ > 0 ? lastBlock_ : 256.0;
+      for (auto& d : deck_) d.engineBuffer(static_cast<double>(sh_.clock), len);
     }
   }
 
   void render(float* L, float* R, int n) override {
     blockAcc_ += n;
+    if (!tapeRecs_.empty()) {
+      TapeRec b;
+      b.clock = sh_.clock, b.pos = static_cast<double>(hub::nowNs()), b.kind = 1, b.len = static_cast<uint16_t>(std::min(n, 65535));
+      tapeRec(b);
+    }
     int i = 0;
     while (i < n) {
       if (wrapAt_ >= 0 && static_cast<int64_t>(sh_.clock) >= wrapAt_) {
@@ -2398,6 +2832,7 @@ class PlatterGen final : public Generator {
       runStep(L + i, R + i, run);
       i += run;
     }
+    tapeAudio(L, R, n);
     publish();
   }
   bool handlesNotePan() const override { return true; }
@@ -2421,10 +2856,24 @@ class PlatterGen final : public Generator {
   // J-197: the controller's wheel waits for the sample it arrived on (live input is laid out
   // over the next block); everything else acts at once.
   static bool timedInput(int c) { return c == CtlTouch || c == CtlJogPlatter || c == CtlJogRim || c == CtlJogSearch; }
+  // c080-mixxx-jog: the wheel's touch and turns go to Mixxx's scratch code at their arrival.
+  static bool jogInput(int c) { return c == CtlTouch || c == CtlJogPlatter || c == CtlJogRim; }
   void later(const InEvent& e, double at) {
     if (timedHead_ - timedTail_ >= timed_.size()) runTimed(std::numeric_limits<double>::infinity(), 1);  // (full: the oldest now)
     timed_[timedHead_ % timed_.size()] = Timed{at, e};
     ++timedHead_;
+  }
+  // The editor's hand commands due by sample time `upTo` (at most `max`), in order.
+  void runHand(double upTo, size_t max = ~size_t{0}) {
+    for (size_t k = 0; k < max && handTail_ != handHead_; ++k) {
+      const HandCmd& h = handQ_[handTail_ % handQ_.size()];
+      if (h.at > upTo + 1e-3) break;
+      sh_.evAt = std::min(h.at, upTo);
+      sh_.evDelay = 0;
+      const Cmd c = h.c;
+      ++handTail_;
+      command(c);
+    }
   }
   // The waiting wheel input up to sample time `upTo` (at most `max` of them), in order. (A
   // stamp a hair past it, the clocks' rounding, counts as on it.)
@@ -2738,6 +3187,10 @@ class PlatterGen final : public Generator {
       runTimed(static_cast<double>(sh_.clock));
       sh_.evAt = static_cast<double>(sh_.clock), sh_.evDelay = 0;
     }
+    if (handTail_ != handHead_) {  // (the editor's hand, at its times)
+      runHand(static_cast<double>(sh_.clock) + kStep - 1);
+      sh_.evAt = static_cast<double>(sh_.clock), sh_.evDelay = 0;
+    }
     // a take: its mixer moves land on their steps
     double adv = 0;
     bool exact = false;
@@ -2787,6 +3240,7 @@ class PlatterGen final : public Generator {
       d.syncBpm_ = followDeck && !o.on(DSync) ? o.ownBpm() : sh_.tempo;
     }
     for (auto& d : deck_) d.computeStep(len, takeT_, adv, takeStepOut_, exact);
+    tapeStep();
     // master level ramps over the step
     master0_ = master1_;
     master1_ = masterGainOf(sh_.p[PMaster]);
@@ -3219,6 +3673,7 @@ class PlatterGen final : public Generator {
         sh_.evAt = q.at, sh_.evDelay = q.delay;
         switch (q.e.control) {
           case CtlJogPlatter:
+            k.topRegrab();
             if (k.scr_ == Deck::ScrJog && !k.softHand_ && (k.hand_ || k.jogRelease_)) k.jogTicks(q.e.ticks * k.jogSens());
             else if (sh_.clock >= k.rimMuteUntil_ || !k.on(DVinyl)) nudge[d] += q.e.ticks;
             break;
@@ -3460,6 +3915,13 @@ class PlatterGen final : public Generator {
   Decoder decoderHub_, decoderRaw_;
   uint64_t hubPos_ = 0;
   std::array<Cmd, 256> cmds_{};
+  struct HandCmd {
+    double at = 0;  // sample time
+    Cmd c;
+  };
+  std::array<HandCmd, 256> handQ_{};
+  size_t handHead_ = 0, handTail_ = 0;
+  double lastHandAt_ = 0;
   std::array<int64_t, 256> cmdNs_{};  // arrival times (hub::nowNs)
   std::array<double, kDecks> nudgeFrac_{};  // the editor rim's part of a jog tick still to send
   std::atomic<size_t> cmdHead_{0}, cmdTail_{0};
@@ -3470,11 +3932,61 @@ class PlatterGen final : public Generator {
   std::array<Timed, 1024> timed_{};  // J-197: the controller's wheel input waiting for its sample
   size_t timedHead_ = 0, timedTail_ = 0;
   double lastBlock_ = 0;    // length of the last block (live jog ticks are laid out over the next one)
+  int64_t handNs_ = 0;      // (the last hand frame's stamp)
   int64_t blockAcc_ = 0;
   double lastArrival_ = 0;  // sample time of the last controller / editor input (they stay in order)
   double clockOff_ = 0;     // sample clock minus wall clock (samples)
   bool clockOffOk_ = false;
 
+  // dev tape (GRIDLINE_PLATTER_TAPE; platter.h): single producer (audio), single consumer (UI)
+  static constexpr size_t kTapeRecs = size_t{1} << 16, kTapeFrames = size_t{1} << 21;
+  std::vector<TapeRec> tapeRecs_;
+  std::vector<float> tapeLr_;
+  std::atomic<uint64_t> tapeRecHead_{0}, tapeRecTail_{0}, tapeLrHead_{0}, tapeLrTail_{0};
+  void tapeRec(const TapeRec& r) {
+    if (tapeRecs_.empty()) return;
+    const uint64_t h = tapeRecHead_.load(std::memory_order_relaxed);
+    if (h - tapeRecTail_.load(std::memory_order_acquire) >= kTapeRecs) return;  // (full: dropped)
+    tapeRecs_[h % kTapeRecs] = r;
+    tapeRecHead_.store(h + 1, std::memory_order_release);
+  }
+  void tapeAudio(const float* L, const float* R, int n) {
+    if (tapeLr_.empty()) return;
+    uint64_t h = tapeLrHead_.load(std::memory_order_relaxed);
+    if (h - tapeLrTail_.load(std::memory_order_acquire) + static_cast<uint64_t>(n) > kTapeFrames) return;
+    for (int i = 0; i < n; ++i, ++h) {
+      tapeLr_[2 * (h % kTapeFrames)] = L[i];
+      tapeLr_[2 * (h % kTapeFrames) + 1] = R[i];
+    }
+    tapeLrHead_.store(h, std::memory_order_release);
+  }
+  void tapeStep() {
+    if (tapeRecs_.empty()) return;
+    const Deck& k = deck_[0];
+    TapeRec r;
+    r.clock = sh_.clock, r.pos = k.pos_, r.vel = k.vel_ / std::max(1e-9, k.unity());
+    r.target = k.posTarget_, r.kind = 0, r.scr = k.scr_, r.hand = k.hand_ ? 1 : 0, r.len = static_cast<uint16_t>(stepLen_);
+    tapeRec(r);
+  }
+
+ public:
+  int drainTape(TapeRec* recs, int maxRecs, float* lr, int maxFrames, int& frames) {
+    int n = 0;
+    uint64_t t = tapeRecTail_.load(std::memory_order_relaxed);
+    const uint64_t h = tapeRecHead_.load(std::memory_order_acquire);
+    for (; t != h && n < maxRecs; ++t) recs[n++] = tapeRecs_[t % kTapeRecs];
+    tapeRecTail_.store(t, std::memory_order_release);
+    uint64_t a = tapeLrTail_.load(std::memory_order_relaxed);
+    const uint64_t ah = tapeLrHead_.load(std::memory_order_acquire);
+    for (; a != ah && frames < maxFrames; ++a, ++frames) {
+      lr[2 * frames] = tapeLr_[2 * (a % kTapeFrames)];
+      lr[2 * frames + 1] = tapeLr_[2 * (a % kTapeFrames) + 1];
+    }
+    tapeLrTail_.store(a, std::memory_order_release);
+    return n;
+  }
+
+ private:
   // published
   std::atomic<float> pubMasterL_{0}, pubMasterR_{0};
   std::atomic<bool> pubTransport_{false};
@@ -3558,6 +4070,12 @@ bool command(Generator* g, const Cmd& c) {
 int drainCapture(Generator* g, CaptureEvent* out, int max) {
   PlatterGen* d = setupOf(g);
   return d ? d->drain(out, max) : 0;
+}
+
+int drainTape(Generator* g, TapeRec* recs, int maxRecs, float* lr, int maxFrames, int& frames) {
+  frames = 0;
+  PlatterGen* d = setupOf(g);
+  return d ? d->drainTape(recs, maxRecs, lr, maxFrames, frames) : 0;
 }
 
 }  // namespace gl::packs::platter

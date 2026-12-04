@@ -27,10 +27,34 @@ project opens as unsaved**: look it over before you save over the original. On W
 the last automatic one.
 
 The copies never replace your project file. They stay for 30 days, or until you recover and save,
-in the `recovery` folder of Gridline's settings folder. A normal quit removes them.
+in the `recovery` folder of Gridline's settings folder. A normal quit removes them. A new copy is
+written beside the old one and only then takes its place, so if writing it fails (on a full disk,
+for example) the last good copy stays as it was.
 
 Recovery copies are separate from the timed backups you can set in **Settings**, which are kept
 whether or not Gridline crashes.
+
+## Backups
+
+**Settings > Backup** sets how often Gridline writes a backup of a project with unsaved changes:
+**Never** (with a reminder every 10 minutes), **Rarely** (every 15 minutes), **Occasionally** (every
+10 minutes), **Regularly** (every 5 minutes, the default), **Frequently** (every 5 minutes and before
+risky edits) or **Very frequently** (every minute and before risky edits). A risky edit is one that
+replaces the whole song: restoring a backup or a checkpoint, and newly found plugins taking the
+place of their stand-ins in the project. The same page sets how many backups are kept (100 by
+default), whether they go next to a saved project or in the `Backup` folder of Gridline's settings
+folder, and lists the open project's backups to **Restore** or **Open as new project**.
+**File > Revert to last backup** loads the newest one, as one undo step.
+
+Backups belong to one project: two projects with the same name in different folders keep their
+backups apart, and Revert to last backup always loads a backup of the project that is open.
+Backups written by earlier versions are still listed.
+
+If a backup cannot be written, Gridline says so once and tries again after longer and longer waits,
+up to every 10 minutes, until one works again.
+
+Saving a project and writing a backup make sure the file is fully on the disk before it replaces
+the old one, so a power cut right after a save cannot leave an empty or cut-short file.
 
 ## When the graphics driver restarts
 

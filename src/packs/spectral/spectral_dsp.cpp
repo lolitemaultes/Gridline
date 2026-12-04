@@ -2049,8 +2049,7 @@ class ScratchFx final : public SpectralFx {
     const bool held = p.on(ScGrab) || pattern > 0;
     const bool motor = p.on(ScMotor);
     const double accel = 1.0 / std::max(1.0, p[ScStart] * sr), brake = 1.0 / std::max(1.0, p[ScStop] * sr);
-    static const double rateBeats[4] = {2.0, 1.0, 0.5, 0.25};
-    const double cycle = rateBeats[std::clamp(p.choice(ScRate), 0, 3)];
+    const double cycle = scratchCycleBeats(p.choice(ScRate));
     const double beatsPerSample = ctx.tempo / 60.0 / sr;
     // + 1e-9 beat (J-30): block start + offset rounds differently per block size; pattern
     // gates switching exactly on the grid must not flip with it.
@@ -2074,7 +2073,7 @@ class ScratchFx final : public SpectralFx {
       double gate = 1.0;
       if (held) {
         double h = p[ScHand];
-        if (pattern > 0) h = patternPos(pattern, beat / cycle, gate);
+        if (pattern > 0) h = scratchPatternPos(pattern, beat / cycle, gate);
         double target = minLag + std::clamp(h, 0.0, 1.0) * range;
         s1_ = target + (s1_ - target) * smooth;
         s2_ = s1_ + (s2_ - s1_) * smooth;
@@ -2123,16 +2122,7 @@ class ScratchFx final : public SpectralFx {
       // Crossfader: 0 = live input, 1 = deck.
       double f = fader * gate;
       double gd, gl;
-      if (curve == 0) {
-        gd = std::sin(f * kPi * 0.5);
-        gl = std::cos(f * kPi * 0.5);
-      } else if (curve == 1) {
-        gd = std::min(1.0, f * 6.0);
-        gl = std::min(1.0, (1.0 - f) * 6.0);
-      } else {
-        gd = f > 0.04 ? 1.0 : 0.0;
-        gl = f < 0.96 ? 1.0 : 0.0;
-      }
+      scratchFaderGains(curve, f, gd, gl);
       double ol = (L[i] * gl + yl * gd) * vol * pl;
       double orr = (R[i] * gl + yr * gd) * vol * pr;
       // Overview of the recorded input.
@@ -2162,37 +2152,6 @@ class ScratchFx final : public SpectralFx {
 
  private:
   static constexpr double kMaxSeconds = 6.0;
-  // Hand position (0..1) and fader gate for an auto-scratch pattern at cycle phase ph.
-  static double patternPos(int pattern, double ph, double& gate) {
-    ph -= std::floor(ph);
-    gate = 1.0;
-    switch (pattern) {
-      case 1:  // baby: smooth back and forth
-        return 0.5 - 0.5 * std::cos(2 * kPi * ph);
-      case 2:  // forward: fast push, fader closed on the way back
-        if (ph < 0.25) return 1.0 - 0.5 * (1 - std::cos(kPi * ph / 0.25));
-        gate = 0.0;
-        return 0.5 * (1 - std::cos(kPi * (ph - 0.25) / 0.75));
-      case 3: {  // chirp: fader closes around each turnaround
-        double h = 0.5 - 0.5 * std::cos(2 * kPi * ph);
-        double d = std::min(std::fabs(ph - 0.5), std::min(ph, 1 - ph));
-        gate = d < 0.08 ? 0.0 : 1.0;
-        return h;
-      }
-      case 4: {  // transform: slow stroke chopped by the fader
-        double h = 0.5 - 0.5 * std::cos(2 * kPi * ph);
-        gate = std::fmod(ph * 8.0, 1.0) < 0.5 ? 1.0 : 0.0;
-        return h;
-      }
-      case 5: {  // tear: back stroke in two parts
-        if (ph < 0.3) return 0.5 - 0.5 * std::cos(kPi * ph / 0.3);
-        if (ph < 0.5) return 1.0 - 0.45 * (1 - std::cos(kPi * (ph - 0.3) / 0.2)) * 0.5;
-        if (ph < 0.6) return 0.55;
-        return 0.55 * (0.5 + 0.5 * std::cos(kPi * (ph - 0.6) / 0.4));
-      }
-      default: return 0.0;
-    }
-  }
   void xfadeTo(double newLag) {
     xfadeFrom_ = lag_;
     xfadeLen_ = std::max(1.0, 0.02 * sr_);

@@ -20,6 +20,7 @@
 #include "../../host/net/Http.h"
 #include <fstream>
 #include "plasma_ui.h"
+#include "plasma_vital.h"
 
 namespace gl::packs::plasma::ui {
 
@@ -28,9 +29,12 @@ namespace fs = std::filesystem;
 namespace {
 
 struct Entry {
-  int kind = 0;  // 0 factory (parameters), 1 factory (data), 2 user library, 3 Serum file
+  int kind = 0;  // 0 factory (parameters), 1 factory (data), 2 user library, 3 Serum / Vital file
   int index = -1;
   std::string file;
+  std::string archiveEntry;
+  std::string style;
+  std::string author;
 };
 // A source's presets: what to open (entries) and what the list shows (rows), same order.
 struct List {
@@ -47,24 +51,41 @@ constexpr float kRowH = M(28);
 // a caps section head in the Library's folder column
 void libCaption(const Ctx& c, float x, float y, const char* s) { capsText(c, x, y + M(8) - T(9.5f) * 0.62f, s, c.P.textFaint, T(9.5f), M(1.2f)); }
 
+// Serum library scopes: "serum:" (all), "serum:<root>", "serum:<root>\n<folder path>" (and below).
+constexpr const char* kSerum = "serum:";
+bool isSerumScope(const std::string& key) { return key.compare(0, 6, kSerum) == 0; }
+// User preset scopes: "user" (all), "user:<bank>" (that subfolder bank and below).
+constexpr const char* kUserPrefix = "user:";
+bool isUserScope(const std::string& key) { return key == "user" || key.compare(0, 5, kUserPrefix) == 0; }
+
+List userList(const UserPresetSnapshot& snap, const std::string& key) {
+  List out;
+  const auto idx = userPresetsIn(snap, key);
+  out.rows.reserve(idx.size());
+  out.entries.reserve(idx.size());
+  for (int i : idx) {
+    const UserPreset& p = snap.presets[static_cast<size_t>(i)];
+    const char* src = p.native ? "User" : (p.ext == ".vital" ? ".vital" : (p.ext == ".fxp" ? "Imported (older)" : "Imported (newer)"));
+    out.add(p.name, p.bank.empty() ? "User" : p.bank, src, {p.native ? 2 : 3, -1, p.file, "", "", ""});
+  }
+  return out;
+}
+
 List scan(const App& a, const std::string& src) {
   List out;
   if (src == "factory") {
     if (const PluginInfo* in = findPlugin(kType))
-      for (int i = 0; i < static_cast<int>(in->presets.size()); ++i) out.add(in->presets[static_cast<size_t>(i)].name, "Factory", "Factory", {0, i, ""});
+      for (int i = 0; i < static_cast<int>(in->presets.size()); ++i) out.add(in->presets[static_cast<size_t>(i)].name, "Factory", "Factory", {0, i, "", "", "", ""});
     const auto& dp = factoryDataPresets();
-    for (int i = 0; i < static_cast<int>(dp.size()); ++i) out.add(dp[static_cast<size_t>(i)].name, "Factory", "Factory", {1, i, ""});
-  } else if (src == "user") {
-    for (const auto& e : listPresets(presetRoot(a.configDir()), kType)) out.add(e.name, e.folder.empty() ? "User" : e.folder, "Library", {2, -1, e.file});
+    for (int i = 0; i < static_cast<int>(dp.size()); ++i) out.add(dp[static_cast<size_t>(i)].name, "Factory", "Factory", {1, i, "", "", "", ""});
+  } else if (isUserScope(src)) {
+    userPresetsRefresh(a.configDir());
+    return userList(*userPresetsSnapshot(), src);
   }
   return out;
 }
 
 std::string libraryCache(const App& a) { return (fs::u8path(a.configDir()) / "plasma-library.json").u8string(); }
-
-// Serum library scopes: "serum:" (all), "serum:<root>", "serum:<root>\n<folder path>" (and below).
-constexpr const char* kSerum = "serum:";
-bool isSerumScope(const std::string& key) { return key.compare(0, 6, kSerum) == 0; }
 
 // The shown names of the library roots: "Presets n" by order, or the user's own name
 // (kept in plasma-library-names.txt in the config folder: one "path<TAB>name" per line).
@@ -92,20 +113,47 @@ std::string rootPath(const std::string& key) {  // "serum:<root>[\n<folder>]" ->
 }
 // Root labels in tree order.
 void nameRoots(const App& a, std::vector<LibraryFolder>& tree) {
-  int n = 0;
+  int nSerum = 0, nVital = 0;
+  for (const auto& f : tree)
+    if (f.depth == 0 && vital::isVitalRootPath(rootPath(f.key))) ++nVital;
   for (auto& f : tree)
     if (f.depth == 0) {
-      ++n;
+      const std::string rp = rootPath(f.key);
       const auto& names = rootNames(a);
-      const auto it = names.find(rootPath(f.key));
-      f.label = it != names.end() ? it->second : "Presets " + std::to_string(n);
+      const auto it = names.find(rp);
+      if (it != names.end()) {
+        f.label = it->second;
+      } else if (vital::isVitalRootPath(rp)) {
+        const fs::path p = fs::u8path(rp);
+        std::string ext = p.extension().u8string();
+        for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (ext == ".vitalbank") {
+          f.label = p.stem().u8string() + " (.vitalbank)";
+        } else if (nVital <= 1) {
+          f.label = ".vital presets";
+        } else {
+          const std::string leaf = p.filename().u8string();
+          f.label = leaf.empty() ? ".vital presets" : (".vital presets: " + leaf);
+        }
+      } else {
+        ++nSerum;
+        f.label = "Presets " + std::to_string(nSerum);
+      }
     }
 }
 
-bool isFxp(const std::string& file) {
-  std::string e = fs::u8path(file).extension().u8string();
-  for (char& ch : e) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-  return e == ".fxp";
+const char* presetSourceLabel(const LibraryPreset& p) {
+  switch (p.format) {
+    case PresetFormat::Vital: return ".vital";
+    case PresetFormat::VitalBankEntry: return ".vitalbank";
+    case PresetFormat::Serum2: return "Imported (newer)";
+    case PresetFormat::Serum1:
+    default: {
+      std::string e = fs::u8path(p.file).extension().u8string();
+      for (char& ch : e) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+      return e == ".fxp" ? "Imported (older)" : "Imported (newer)";
+    }
+  }
 }
 
 List libraryList(const LibrarySnapshot& snap, const std::string& key) {
@@ -119,10 +167,10 @@ List libraryList(const LibrarySnapshot& snap, const std::string& key) {
     std::string folder = p.bank;
     if (folder.empty()) {
       auto it = rootLabel.find(p.root);
-      if (it == rootLabel.end()) it = rootLabel.emplace(p.root, "Library").first;
+      if (it == rootLabel.end()) it = rootLabel.emplace(p.root, vital::isVitalRootPath(p.root) ? ".vital presets" : "Library").first;
       folder = it->second;
     }
-    out.add(p.name, folder, isFxp(p.file) ? "Imported (older)" : "Imported (newer)", {3, -1, p.file});
+    out.add(p.name, folder, presetSourceLabel(p), {3, -1, p.file, p.archiveEntry, p.style, p.author});
   }
   return out;
 }
@@ -156,8 +204,8 @@ bool load(Ctx& c, const Entry& e, const std::string& name, std::string& msg) {
     msg = "Could not read " + e.file;
     return false;
   }
-  // Serum presets: the same Open path as the file dialog and drops
-  if (openPreset(c, e.file)) {
+  // Serum / Vital presets: the same Open path as the file dialog and drops
+  if (openPresetEntry(c, e.file, e.archiveEntry)) {
     Model m = defaultModel();
     if (const PluginState* st = c.t.state(c.a.doc.song())) modelFromData(st->data, m);
     msg = openReportText(m);
@@ -169,7 +217,9 @@ bool load(Ctx& c, const Entry& e, const std::string& name, std::string& msg) {
 
 bool gDropUser = false;  // a save went to the user library: its list is read again
 
-std::string entryId(const Entry& e) { return std::to_string(e.kind) + "|" + std::to_string(e.index) + "|" + e.file; }
+std::string entryId(const Entry& e) {
+  return std::to_string(e.kind) + "|" + std::to_string(e.index) + "|" + e.file + "|" + e.archiveEntry;
+}
 
 // Folder-tree chevron: pointing right (closed) or down (open).
 void chevron(const Ctx& c, float x, float y, bool open, ImU32 col) {
@@ -186,7 +236,20 @@ void chevron(const Ctx& c, float x, float y, bool open, ImU32 col) {
 void saveAsButton(Ctx& c, const char* id, float x, float y, float w, float h, bool quiet) {
   ImGui::PushID(id);
     static char saveName[96] = "";
-    if (quiet ? btnLook(c, id, x, y, w, h, "Save as", true, false, T(12)) : button(c, id, x, y, w, h, "Save as\xE2\x80\xA6", false, 11.0f)) {
+    bool hit = false;
+    if (quiet) {
+      layoutBox(c, x, y, w, h, "Save as");
+      ImGui::SetCursorScreenPos(c.p(x, y));
+      hit = ImGui::InvisibleButton("##sv", c.F.sz(w, h));
+      const bool hv = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+      sgRaised(c, x, y, w, h, hv, act, 3.0f);
+      iconSave(c.dl, c.p(x + 18.f, y + h * 0.5f), c.s(13.f), hv ? c.P.text : c.P.textDim);
+      labelBeside(c, x + 32.f, y, h, "Save as", hv ? c.P.title : c.P.text, sgPx(11.5f), false);
+      if (hv) c.a.setHint("Save this sound to your preset library");
+    } else {
+      hit = button(c, id, x, y, w, h, "Save as\xE2\x80\xA6", false, 11.0f);
+    }
+    if (hit) {
       std::snprintf(saveName, sizeof saveName, "%s", c.m.presetName.c_str());
       ImGui::OpenPopup("##psave");
     }
@@ -213,6 +276,7 @@ void saveAsButton(Ctx& c, const char* id, float x, float y, float w, float h, bo
           st.data = modelToData(m);
           const bool ok = savePreset(presetRoot(c.a.configDir()), st, clean, "Plasma");
           c.a.notify(ok ? "Saved the preset" : "Could not save the preset", !ok);
+          if (ok) userPresetsRefresh(c.a.configDir(), true);  // (the list is read again on a worker)
           gDropUser = true;
           if (ok) {
             c.m.presetName = m.presetName;
@@ -252,8 +316,10 @@ void presetBrowser(Ctx& c) {
   // list, the search or the sort changes), the selected preset (by identity, kept across both)
   static std::map<std::string, List> cache;
   static std::vector<LibraryFolder> tree;
+  static std::vector<LibraryFolder> userTree;
   static std::map<std::string, bool> openSet;  // folders opened / closed by the user (else the roots are open)
   static uint64_t libGen = ~uint64_t(0);
+  static uint64_t userGen = ~uint64_t(0);
   static std::string selId, infoText;
   static int sortCol = -1;
   static bool sortDesc = false;
@@ -264,14 +330,25 @@ void presetBrowser(Ctx& c) {
   static float treeScroll = 0;
   static bool dropAll = false;  // Read again / Save as: lists read again next frame
   if (dropAll || gDropUser) {
-    if (dropAll) cache.clear();
-    else cache.erase("user");
+    if (dropAll) {
+      cache.clear();
+    } else {
+      for (auto it = cache.begin(); it != cache.end();) it = isUserScope(it->first) ? cache.erase(it) : std::next(it);
+    }
     dropAll = gDropUser = false;
     shownDirty = true;
   }
   const std::string libCache = libraryCache(c.a);
   libraryRefresh(libCache);
+  userPresetsRefresh(c.a.configDir());
   const auto snap = librarySnapshot();
+  const auto userSnap = userPresetsSnapshot();
+  if (userSnap->generation != userGen) {
+    userGen = userSnap->generation;
+    userTree = userFolderTree(*userSnap);
+    for (auto it = cache.begin(); it != cache.end();) it = isUserScope(it->first) ? cache.erase(it) : std::next(it);
+    shownDirty = true;
+  }
   if (snap->generation != libGen) {
     libGen = snap->generation;
     tree = libraryFolderTree(*snap);
@@ -280,9 +357,12 @@ void presetBrowser(Ctx& c) {
     shownDirty = true;
   }
   if (snap->generation > 0 && !snap->indexing) devsig::reach("plasma-library-ready");
+  if (userSnap->generation > 0 && !userSnap->scanning) devsig::reach("plasma-user-ready");
   const std::string scope = u.browserDir;  // the search covers the selected folder
   if (!cache.count(scope)) {
-    cache[scope] = isSerumScope(scope) ? libraryList(*snap, scope) : scan(c.a, scope);
+    if (isSerumScope(scope)) cache[scope] = libraryList(*snap, scope);
+    else if (isUserScope(scope)) cache[scope] = userList(*userSnap, scope);
+    else cache[scope] = scan(c.a, scope);
     shownDirty = true;
   }
   const List& all = cache[scope];
@@ -367,8 +447,57 @@ void presetBrowser(Ctx& c) {
   libCaption(c, SX + M(18), y, "Your sounds");
   y += M(24);
   devRow(y, -1);
-  if (row("usr", "Saved sounds", "user", 0, -1, 0, false)) u.browserDir = "user";
-  y += kRowH + M(14);
+  {
+    const bool hasUserBanks = !userTree.empty();
+    const bool userOpen = openSet.count("user") ? openSet["user"] : true;
+    const int userCount = userSnap->presets.empty() ? -1 : static_cast<int>(userSnap->presets.size());
+    const int uhit = row("usr", "Saved sounds", "user", 0, userCount, hasUserBanks ? 1 : 0, userOpen);
+    ImGui::PushID("usr");
+    if (ImGui::BeginPopupContextItem("##usrctx")) {
+      if (ImGui::MenuItem(i18n::tr("Show preset folder"))) showUserPresetFolder(c.a.configDir());
+      ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    if (uhit == 2) openSet["user"] = !userOpen;
+    else if (uhit == 1) u.browserDir = "user";
+    y += kRowH;
+    if (hasUserBanks && userOpen) {
+      std::vector<char> uopen(userTree.size(), 0);
+      for (size_t i = 0; i < userTree.size(); ++i) {
+        const auto it = openSet.find(userTree[i].key);
+        uopen[i] = it != openSet.end() ? it->second : 0;
+      }
+      const std::vector<int> uvis = libraryVisibleFolders(userTree, uopen);
+      const int maxShown = 8;
+      int drawn = 0;
+      for (int ui : uvis) {
+        if (drawn++ >= maxShown) break;
+        const LibraryFolder& uf = userTree[static_cast<size_t>(ui)];
+        devRow(y, -100 - ui);
+        ImGui::PushID(10000 + ui);
+        const int bhit = row("ub", uf.label, uf.key, uf.depth + 1, uf.count, uf.hasChildren, uopen[static_cast<size_t>(ui)] != 0);
+        ImGui::PushID("ub");
+        if (ImGui::BeginPopupContextItem("##ubctx")) {
+          if (ImGui::MenuItem(i18n::tr("Show preset folder"))) {
+            const std::string sub = uf.key.size() > 5 ? uf.key.substr(5) : std::string();
+            const std::string target = sub.empty() ? ensureUserPresetDir(c.a.configDir()) : (fs::u8path(ensureUserPresetDir(c.a.configDir())) / fs::u8path(sub)).u8string();
+            gl::http::openFolder(target);
+          }
+          ImGui::EndPopup();
+        }
+        ImGui::PopID();
+        ImGui::PopID();
+        if (bhit == 2) {
+          openSet[uf.key] = !uopen[static_cast<size_t>(ui)];
+        } else if (bhit == 1) {
+          if (uf.hasChildren) openSet[uf.key] = u.browserDir == uf.key ? !uopen[static_cast<size_t>(ui)] : true;
+          u.browserDir = uf.key;
+        }
+        y += kRowH;
+      }
+    }
+    y += M(14);
+  }
   libCaption(c, SX + M(18), y, snap->indexing ? "Installed library (looking)" : "Installed library");
   y += M(24);
   static char addPath[512] = "";
@@ -513,8 +642,13 @@ void presetBrowser(Ctx& c) {
       MonoText mono;
       text(c, SX + kSideW + M(16), ty + M(13) - T(11) * 0.68f, b, c.P.textFaint, T(11), false);
     }
-    if (btnLook(c, "refresh", kInfoX - M(16) - M(100), ty, M(100), M(26), "Read again", false, false, T(11.5f))) {
+    const float rw = M(100), sw = M(146);
+    if (btnLook(c, "showusr", kInfoX - M(16) - rw - M(8) - sw, ty, sw, M(26), "Show preset folder", false, false, T(11.5f)))
+      showUserPresetFolder(c.a.configDir());
+    if (ImGui::IsItemHovered()) c.a.setHint("Open Plasma's user preset folder in the file manager");
+    if (btnLook(c, "refresh", kInfoX - M(16) - rw, ty, rw, M(26), "Read again", false, false, T(11.5f))) {
       dropAll = true;
+      userPresetsRefresh(c.a.configDir(), true);
       libraryRefresh(libCache, true);
     }
     if (ImGui::IsItemHovered()) c.a.setHint("Read the preset folders again");
@@ -622,7 +756,7 @@ void presetBrowser(Ctx& c) {
   if (shown.empty())
     textC(c, lx + lw * 0.5f, ly + M(80),
           !query.empty()                               ? "No presets match the search"
-          : u.browserDir == "user"                     ? "No saved sounds yet: Save as stores the current sound here"
+          : isUserScope(u.browserDir)                  ? "No saved sounds yet: Save as, Import, or drop presets here"
           : isSerumScope(scope) && snap->indexing      ? "Scanning preset folders\xE2\x80\xA6"
                                                        : "No presets here",
           c.P.textFaint, T(12), false);
@@ -661,11 +795,13 @@ void presetBrowser(Ctx& c) {
       textC(c, x + w * 0.5f, wy + wh * 0.5f - T(11) * 0.68f, "Double-click or Enter to hear it", c.P.textFaint, T(11), false);
     }
     float ty = wy + wh + M(12);
-    if (has) {  // its folder and where it is from as tags
+    if (has) {  // its folder, source, style, and author as tags
       float tx = x;
-      for (const std::string* t : {&all.rows[ei].folder, &all.rows[ei].source}) {
+      const Entry& ent = all.entries[ei];
+      for (const std::string* t : {&all.rows[ei].folder, &all.rows[ei].source, &ent.style, &ent.author}) {
+        if (t->empty()) continue;
         const float tw = textW(c, t->c_str(), T(10.5f), false) + M(18);
-        if (t->empty() || tx + tw > x + w) continue;
+        if (tx + tw > x + w) continue;
         c.dl->AddRect(c.p(tx, ty), c.p(tx + tw, ty + M(20)), c.P.line, c.s(M(10)));
         text(c, tx + M(9), ty + M(10) - T(10.5f) * 0.68f, t->c_str(), c.P.textDim, T(10.5f), false);
         tx += tw + M(6);
@@ -698,9 +834,12 @@ void presetBrowser(Ctx& c) {
   // folder: -2 factory, -1 user, -3 all Serum presets, else its tree index; pt 1: x = presets opened)
   {
     int code = selCode;
-    if (code == -4)
+    if (code == -4) {
+      for (size_t i = 0; i < userTree.size(); ++i)
+        if (userTree[i].key == u.browserDir) code = -100 - static_cast<int>(i);
       for (size_t i = 0; i < tree.size(); ++i)
         if (tree[i].key == u.browserDir) code = static_cast<int>(i);
+    }
     pui::DevPoints d;
     d.pts.push_back({static_cast<double>(shown.size()), static_cast<double>(sel), static_cast<double>(code)});
     d.pts.push_back({static_cast<double>(loads), 0.0, 0.0});

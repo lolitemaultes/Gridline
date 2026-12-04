@@ -10,10 +10,12 @@
 #include <filesystem>
 #include "../core/I18n.h"
 #include "../core/KeyCaps.h"
+#include "../core/Mpe.h"
 #include "../core/Params.h"
 #include "Keys.h"
 #include "../../third_party/imgui/imgui.h"
 #include "App.h"
+#include "CurveUi.h"
 #include "MidiUi.h"
 #include "../core/Osc.h"
 #include "OscUi.h"
@@ -48,7 +50,7 @@ void label(const char* text, float x = 150.0f) {
 }
 
 std::string targetName(App& a, const ControllerLink& l) {
-  if (l.action != RemoteAction::None) return std::string("Action · ") + remoteActionName(l.action);
+  if (l.action != RemoteAction::None) return std::string("Action · ") + remoteActionTarget(l.action, l.index);
   return paramDisplayName(a.doc.song(), {l.owner, l.index});
 }
 
@@ -243,7 +245,7 @@ void saveLink(App& a) {
     // One link per target.
     s.links.erase(std::remove_if(s.links.begin(), s.links.end(),
                                  [&](const ControllerLink& x) {
-                                   return l.action != RemoteAction::None ? x.action == l.action
+                                   return l.action != RemoteAction::None ? x.action == l.action && (!remoteActionHasArg(l.action) || x.index == l.index)
                                                                          : x.action == RemoteAction::None && x.owner == l.owner && x.index == l.index;
                                  }),
                   s.links.end());
@@ -314,8 +316,9 @@ void drawRemoteDialog(App& a) {
   // Body scrolls when the window is short (small screens / large UI scale);
   // the footer buttons always stay visible.
   {
-    const float maxBody = std::max(160.0f, vp->WorkSize.y - theme::kTopBarH - theme::kStatusBarH - ImGui::GetFrameHeight() -
-                                               2 * theme::kS3 - ui::DialogFooterHeight() - theme::kS4);
+    // clips-audit: the work area as the layout draws its bars (Studio's 48 px top bar let the dialog reach
+    // under Clips' status line, 70 px of bars there).
+    const float maxBody = std::max(160.0f, ui::DialogMaxHeight() - ImGui::GetFrameHeight() - 2 * theme::kS3 - ui::DialogFooterHeight() - theme::kS4);
     ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, maxBody));
   }
   ImGui::BeginChild("##remotebody", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoBackground);
@@ -327,7 +330,8 @@ void drawRemoteDialog(App& a) {
   if (l.action != RemoteAction::None) {
     label("Action");
     RemoteAction act = l.action;
-    if (ui::BeginCombo("##act", remoteActionName(act), w)) {
+    const std::string actName = remoteActionTarget(act, l.index);  // K-100: a ring slot action names its place
+    if (ui::BeginCombo("##act", actName.c_str(), w)) {
       for (int i = 1; i < static_cast<int>(RemoteAction::Count); ++i)
         if (ImGui::Selectable(remoteActionName(static_cast<RemoteAction>(i)), static_cast<int>(act) == i)) l.action = static_cast<RemoteAction>(i);
       ImGui::EndCombo();
@@ -416,6 +420,7 @@ void drawRemoteDialog(App& a) {
         l.min = cur->min;
         l.max = cur->max;
         l.formula = cur->formula;
+        l.curveShape = cur->curveShape;
       }
     in.opened = l;
   }
@@ -500,7 +505,20 @@ void drawRemoteDialog(App& a) {
     ImGui::EndPopup();
   }
   label("Curve");
-  enumCombo("##curve", &l.curve, static_cast<int>(ModCurve::Count), modCurveName, w);
+  {
+    // 0.7.9: the curve as a picture with the control's last position on it; a click opens the curve
+    // popover (applied with the dialog's Apply, as the rest of the link).
+    curveui::Options co;
+    co.formula = true;
+    co.place = "remote";
+    const curveui::Commit commit = [&l](const char*, const curveui::Edit& fn, uint64_t) {
+      fn(l.curve, l.curveShape);
+      normalizeCurveShape(l.curveShape);
+    };
+    const double in = a.remote.lastInput(l);
+    curveui::chip(a, "##curve", 0x52454D4F54450000ull | (1ull << 63), l.curve, l.curveShape, in >= 0 ? (l.invert ? 1.0 - in : in) : -1.0,
+                  ImVec2(w, ImGui::GetFrameHeight()), commit, co);
+  }
   if (l.curve == ModCurve::Formula) {
     static char buf[256];
     static const ControllerLink* last = nullptr;
@@ -597,7 +615,7 @@ void drawRemoteDialog(App& a) {
     if (internalOk) {
       const ModLink* cur = findModLink(a.doc.song(), target.owner, target.index);
       const bool mappingChanged = l.curve != in.opened.curve || l.invert != in.opened.invert || l.min != in.opened.min ||
-                                  l.max != in.opened.max || l.formula != in.opened.formula;
+                                  l.max != in.opened.max || l.formula != in.opened.formula || l.curveShape != in.opened.curveShape;
       if (in.chosen) {
         if (in.none) {
           if (cur) a.doc.removeModLink(target);
@@ -605,12 +623,12 @@ void drawRemoteDialog(App& a) {
           ModLink m = cur ? *cur : ModLink{};
           m.sourceOwner = in.owner, m.sourceSlot = in.slot, m.sourceOutput = in.output;
           m.owner = target.owner, m.index = target.index;
-          m.curve = l.curve, m.invert = l.invert, m.min = l.min, m.max = l.max, m.formula = l.formula;
+          m.curve = l.curve, m.invert = l.invert, m.min = l.min, m.max = l.max, m.formula = l.formula, m.curveShape = l.curveShape;
           if (!a.doc.setModLink(m)) a.notify("Cannot link this parameter", true);
         }
       } else if (cur && mappingChanged && a.remoteEditIndex < 0) {
         ModLink m = *cur;
-        m.curve = l.curve, m.invert = l.invert, m.min = l.min, m.max = l.max, m.formula = l.formula;
+        m.curve = l.curve, m.invert = l.invert, m.min = l.min, m.max = l.max, m.formula = l.formula, m.curveShape = l.curveShape;
         if (!a.doc.setModLink(m)) a.notify("Cannot link this parameter", true);
       }
       const bool midiUnconfigured = a.remoteEditIndex < 0 && !linkctl::capture().hasCapture() && l.source == in.opened.source &&
@@ -650,11 +668,14 @@ void remoteLinkMenuItems(App& a, ParamId pid) {
   }
 }
 
-void actionLinkMenuItems(App& a, RemoteAction action) {
+void actionLinkMenuItems(App& a, RemoteAction action) { actionLinkMenuItems(a, action, 0); }
+
+void actionLinkMenuItems(App& a, RemoteAction action, uint32_t arg) {
+  const bool hasArg = remoteActionHasArg(action);
   bool linked = false;
-  for (const auto& l : a.doc.song().links) linked = linked || l.action == action;
-  std::string t = std::string(linked ? "Edit controller link (" : "Link to controller (") + remoteActionName(action) + ")…";
-  if (ImGui::MenuItem(t.c_str())) a.openRemoteDialog(action);
+  for (const auto& l : a.doc.song().links) linked = linked || (l.action == action && (!hasArg || l.index == arg));
+  std::string t = std::string(linked ? "Edit controller link (" : "Link to controller (") + remoteActionTarget(action, arg) + ")…";
+  if (ImGui::MenuItem(t.c_str())) a.openRemoteDialog(action, arg);
 }
 
 // K-123: one menu in quiet groups. K-325: the most used first (what records, punch and count-in,
@@ -1042,20 +1063,54 @@ void midiSettingsPage(App& a, float fieldW) {
                      i18n::tr("The sustain pedal, aftertouch and pitch bend always reach the instrument. With Sustain holds notes off, "
                               "each note ends when its key lifts and the instrument decides what the pedal does."));
   ImGui::PopTextWrapPos();
-  label("MPE", 168);  // K-144
-  if (ImGui::Checkbox(i18n::tr("MPE controller"), &r.mpe)) changed = true;
-  if (r.mpe) {
-    ImGui::SameLine(0, theme::kS3);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(i18n::tr("Note bend range"));
-    ImGui::SameLine(0, theme::kS2);
-    ImGui::SetNextItemWidth(110);
-    if (ImGui::SliderFloat("##mpebend", &r.mpeBendRange, 1, 96, "")) changed = true;
-    ImGui::SameLine(0, theme::kS2);
-    ImGui::Text(i18n::tr("%.0f semitones"), static_cast<double>(r.mpeBendRange));
+  label("MPE", 168);  // K-144 / K-99: zones, member bend range, hosted plugins
+  {
+    MpeZoneConfig mc = r.mpeConfig();
+    bool mpeChanged = false;
+    if (ImGui::Checkbox(i18n::tr("MPE controller"), &mc.enabled)) mpeChanged = true;
+    if (mc.enabled) {
+      label(i18n::tr("MPE zone"), 168);
+      int z = static_cast<int>(mc.mode);
+      const char* zNames[] = {i18n::tr("Lower"), i18n::tr("Upper"), i18n::tr("Both")};
+      if (ui::Segmented("##mpezone", zNames, 3, &z, 84.0f)) {
+        mc.setMode(static_cast<MpeZoneMode>(z), 7);
+        mpeChanged = true;
+      }
+      ui::Hint("Lower: channel 1 is the master channel, channels 2 to 16 play one note each. Upper: channel 16 is the master, "
+               "channels 15 down to 1 play the notes. Both: two zones split the channels. A controller that announces its "
+               "zones sets them itself.");
+      label(i18n::tr("Note bend range"), 168);
+      static const int kRanges[] = {12, 24, 48};
+      const char* rNames[] = {"12", "24", "48"};
+      const float curBr = mc.mode == MpeZoneMode::Upper ? mc.upperBendRange : mc.lowerBendRange;
+      int ri = std::fabs(curBr - 12.0f) < 0.5f ? 0 : std::fabs(curBr - 24.0f) < 0.5f ? 1 : std::fabs(curBr - 48.0f) < 0.5f ? 2 : -1;
+      if (ui::Segmented("##mpebr", rNames, 3, &ri, 56.0f)) {
+        mc.lowerBendRange = mc.upperBendRange = static_cast<float>(kRanges[ri]);
+        mpeChanged = true;
+      }
+      ImGui::SameLine(0, theme::kS3);
+      float br = curBr;
+      ImGui::SetNextItemWidth(110.0f);
+      if (ImGui::SliderFloat("##mpebend", &br, 1.0f, 96.0f, "")) {
+        mc.lowerBendRange = mc.upperBendRange = std::round(br);
+        mpeChanged = true;
+      }
+      ImGui::SameLine(0, theme::kS2);
+      ImGui::Text(i18n::tr("%.0f semitones"), static_cast<double>(mc.mode == MpeZoneMode::Upper ? mc.upperBendRange : mc.lowerBendRange));
+      label(i18n::tr("Hosted plugins"), 168);
+      if (ImGui::Checkbox(i18n::tr("Send MPE to plugins as it arrives"), &mc.rawPassthrough)) mpeChanged = true;
+      ui::Hint("On: plugins get each member channel's bend, pressure and CC 74 and do MPE themselves. Off: Gridline sends each "
+               "note's pressure and timbre as note expressions, for plugins without MPE.");
+    }
+    if (mpeChanged) {
+      r.setMpeConfig(mc);
+      changed = true;
+    }
   }
+  ImGui::PushTextWrapPos(0);
   ImGui::TextColored(theme::vec(P.textFaint), "%s",
-                     i18n::tr("With MPE, channel 1 acts on the whole instrument and channels 2 to 16 each move their own note: bend, pressure and slide (CC 74)."));
+                     i18n::tr("With MPE, the master channel acts on the whole instrument and each member channel moves its own note: bend, pressure and slide (CC 74)."));
+  ImGui::PopTextWrapPos();
   if (ImGui::TreeNodeEx("MIDI channel routing and pitch bend range", r.byChannel ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
     const Song& s = a.doc.song();
     if (ImGui::BeginTable("##chroute", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {

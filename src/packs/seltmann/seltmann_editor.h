@@ -22,7 +22,7 @@ namespace gl::packs::seltmann {
 // ------------------------------------------------------------------ heights
 enum HeightClass { HeightCompact = 0, HeightStandard, HeightFull, HeightCount };
 // Room (logical px) under which a host gets the smaller form when the choice is automatic.
-inline constexpr float kCompactBelow = 300, kStandardBelow = 440;
+inline constexpr float kCompactBelow = 300, kStandardBelow = 480;  // (0.8.0: the Library column form needs 476 px for Full)
 // "auto" (or anything else) = -1, "compact" / "standard" / "full" = the class.
 int heightChoice(const std::string& name);
 const char* heightChoiceName(int choice);  // -1 = "auto"

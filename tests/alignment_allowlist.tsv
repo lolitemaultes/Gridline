@@ -9,3 +9,6 @@ gl.matrixfm	overlap	free-form envelope editor: the RESET button floats inside th
 gl.octafilter	overlap	notes text field: its scrolling child area registers as a second item over the field
 gl.patcher	baseline	free-form module map: the port labels of separate modules sit at independent heights
 gl.patcherfx	baseline	free-form module map: the port labels of separate modules sit at independent heights
+gl.hexsynth	clip	at x2 the editor (910 px design height) is taller than the audit's 1700 px window: the bottom row runs past it there only; at x1 and x1.5 nothing is clipped
+gl.fingerbass	ctl-row	free-form tone stack response: the band points to drag sit on the curve, not on a control row
+gl.dcosynth	clip	at x2 the editor (888 px design height) is taller than the audit's 1700 px window: its bottom row runs past it there only; at x1 and x1.5 nothing is clipped

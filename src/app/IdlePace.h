@@ -96,5 +96,15 @@ inline bool editorInUse(bool foreign, bool shown, bool pointerOver, bool keyboar
 // polling across the kernel wait whenever nothing is shown or no joystick is connected (restored
 // before SDL_PumpEvents so hotplug and 4 Hz hidden controller polling still work).
 inline bool suppressJoystickWait(bool shown, int numJoysticks) { return !shown || numJoysticks <= 0; }
+// 0.7.9 E3: External / sandboxed window with a lock-free shared-memory in-use flag.
+// `shmState`: -1 = unknown (conservative true, e.g. Wayland / non-SHM external window),
+//              0 = sandbox child reports idle (neither focused nor pointer over its window),
+//              1 = sandbox child reports active (key/focused or pointer over its window).
+// Combining with the host's own pointer-over-frame / bar-focus check guarantees zero wake delay.
+inline bool editorInUseExternal(int shmState, bool shown, bool pointerOver, bool keyboard) {
+  if (shmState < 0) return true;
+  if (shmState > 0) return true;
+  return shown && (pointerOver || keyboard);
+}
 
 }  // namespace gl::idlepace

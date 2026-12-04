@@ -9,6 +9,8 @@
 // Every edit rewrites the instrument text through setPluginState (one undo step per gesture);
 // sample edits write the edited audio as a new file first (tracker_wave_dsp.cpp).
 #include <algorithm>
+#include <bitset>
+#include <functional>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -17,13 +19,21 @@
 #include "../../app/App.h"
 #include "../../app/AudioRecordUi.h"
 #include "../../app/BrowserUi.h"
+#include "../../app/CollabUi.h"
 #include "../../app/ContextMenus.h"
+#include "../../app/DuskGridUi.h"
 #include "../../app/ExternalDragUi.h"
 #include "../../app/KeyGlide.h"
 #include "../../app/KeyLight.h"
+#include "../../app/LayoutPresets.h"
+#include "../../app/Midi.h"
+#include "../../app/PluginUI.h"
 #include "../../app/Theme.h"
+#include "../../app/TrackerEditors.h"
+#include "../../app/TrackerSampleFiles.h"
 #include "../../app/UrlImportUi.h"
 #include "../../app/Widgets.h"
+#include "../../app/Windows.h"
 #include "../../core/BrowserIndex.h"
 #include "../../core/ExternalDrop.h"
 #include "../../core/I18n.h"
@@ -1378,7 +1388,9 @@ void keyMapPanel(App& a, const PluginTarget& t, Ed& ed, Edit& e, const Instrumen
 
 }  // namespace
 
-bool drawEditor(App& a, const PluginTarget& t, float width) {
+// The classic editor (K-76, K-120, K-129): the Tracker Sampler's plugin window in the Tracker layout,
+// kept as it was (K-467: the user's pick leaves the Tracker layout's Tracker Sampler unchanged).
+bool classicEditor(App& a, const PluginTarget& t, float width) {
   const PluginState* st = t.state(a.doc.song());
   if (!st || st->type != trk::kInstrumentType) return false;
   // cp17 (CPU): the parsed instrument from the session's snapshot (parsed again only when the
@@ -1471,6 +1483,28 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
   keyMapPanel(a, t, ed, e, *inst, w);
   return true;
 }
+
+// K-467: option B, the entry rail and two pages (Studio, Smooth, Clips).
+#include "tracker_rail.inc"
+
+bool drawEditor(App& a, const PluginTarget& t, float width) {
+  const PluginState* st = t.state(a.doc.song());
+  if (!st || st->type != trk::kInstrumentType) return false;
+  if (layoutui::active() == layout::Preset::Tracker) return classicEditor(a, t, width);
+  return rail::editor(a, t, width);
+}
+
+namespace {
+// B2: the rail editor's two pages as the plugin header's page tabs (the Tracker layout's classic editor has none).
+pui::HeaderParts railHeader(App&, const PluginTarget&) {
+  pui::HeaderParts p;
+  if (layoutui::active() == layout::Preset::Tracker) return p;
+  p.pages.assign(rail::kRailPages, rail::kRailPages + 2);
+  p.pageHints.assign(rail::kRailPageHints, rail::kRailPageHints + 2);
+  return p;
+}
+const pui::HeaderPartsReg kRailHeader(trk::kInstrumentType, railHeader);
+}  // namespace
 
 // ---- K-106: the Tracker layout's header tools ----
 

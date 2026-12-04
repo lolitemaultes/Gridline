@@ -91,7 +91,12 @@ int main() {
     normalizePluginState(old);
     expect(old.params.size() == SkCount && old.params[SkModel] == 0.f, "old state: first engine");
     expect(defaultPluginState("gl.sweepkick").params[SkModel] == 1.f, "new instance: new engine");
-    for (size_t p = 0; p < info->presets.size(); ++p) expect(presetState(*info, p).params[SkModel] == 0.f, "factory preset: first engine");
+    // The three original presets keep the first engine; the two voiced for the reference engine select it.
+    for (size_t p = 0; p < info->presets.size(); ++p) {
+      const std::string& n = info->presets[p].name;
+      const bool original = n == "Boom" || n == "Snap" || n == "Dirty";
+      expect(presetState(*info, p).params[SkModel] == (original ? 0.f : 1.f), original ? "factory preset: first engine" : "added preset: reference engine");
+    }
     PluginState shorter;
     shorter.type = "gl.sweepkick";
     shorter.params = {0.f, -600.f};

@@ -29,6 +29,25 @@ double pitchRangeOf(int range) {
   static const double k[RangeCount] = {0.04, 0.08, 0.16, 0.5};
   return k[std::clamp(range, 0, RangeCount - 1)];
 }
+double tempoRangeOf(int tempoRange, int oldRange) {
+  static const double k[TrCount] = {0.0, 0.06, 0.10, 0.16, 1.0};
+  const int r = std::clamp(tempoRange, 0, TrCount - 1);
+  return r == TrOld ? pitchRangeOf(oldRange) : k[r];
+}
+int nextTempoRange(int tempoRange, int oldRange) {
+  const int r = std::clamp(tempoRange, 0, TrCount - 1);
+  if (r != TrOld) return r == TrWide ? Tr6 : r + 1;
+  const double w = pitchRangeOf(oldRange);  // an old range: the next wider one of the set
+  for (int k = Tr6; k <= TrWide; ++k)
+    if (tempoRangeOf(k, 0) > w + 1e-9) return k;
+  return Tr6;
+}
+const char* tempoRangeLabel(int tempoRange, int oldRange) {
+  static const char* const kNew[TrCount] = {"", "\xC2\xB1" "6%", "\xC2\xB1" "10%", "\xC2\xB1" "16%", "WIDE"};
+  static const char* const kOld[RangeCount] = {"\xC2\xB1" "4%", "\xC2\xB1" "8%", "\xC2\xB1" "16%", "\xC2\xB1" "50%"};
+  const int r = std::clamp(tempoRange, 0, TrCount - 1);
+  return r == TrOld ? kOld[std::clamp(oldRange, 0, RangeCount - 1)] : kNew[r];
+}
 
 // EQ knob law: the upper half is 0..+6 dB, the lower half falls to -26 dB and the
 // last 2 % is the kill (the knob's bottom).
@@ -73,6 +92,10 @@ int deckOfParam(int p, int& d) {
   if (p == PJogA || p == PJogB) {
     d = DJog;
     return p == PJogA ? 0 : 1;
+  }
+  if (p == PTempoRangeA || p == PTempoRangeB) {
+    d = DTempoRange;
+    return p == PTempoRangeA ? 0 : 1;
   }
   if (perfParam(p)) {
     d = DPos + (p - PPosA) / 2;
@@ -180,7 +203,7 @@ const ControlInfo& controlInfo(int c) {
       {"jog", "Jog platter", TypeRelative, "Jog", -1, false},
       {"rim", "Jog side (nudge)", TypeRelative, "Jog", -1, false},
       {"search", "Jog search", TypeRelative, "Jog", -1, false},
-      {"pitch", "Pitch fader", TypeAbsolute, "Mixer", DPitch, false},
+      {"pitch", "Tempo fader", TypeAbsolute, "Mixer", DPitch, false},
       {"volume", "Channel fader", TypeAbsolute, "Mixer", DVolume, false},
       {"xfader", "Crossfader", TypeAbsolute, "Mixer", PXfader, true},
       {"eqhigh", "EQ high", TypeAbsolute, "Mixer", DEqHigh, false},
@@ -318,7 +341,7 @@ Mapping ddj200(int n) {
   bind(m, CtlJogPlatter, MkCC, n, 0x23, 0, EncRelOffset);
   bind(m, CtlJogSearch, MkCC, n, 0x29, 0, EncRelOffset);
   bind(m, CtlJogRim, MkCC, n, 0x21, 0, EncRelOffset);
-  bind(m, CtlPitch, MkCC14, n, 0x00, 0x20);
+  bind(m, CtlPitch, MkCC14, n, 0x00, 0x20);  // TEMPO slider: 0 at the top (-, slowest) .. 16383 at the bottom (+)
   bind(m, CtlEqHigh, MkCC14, n, 0x07, 0x27);
   bind(m, CtlEqMid, MkCC14, n, 0x0B, 0x2B);
   bind(m, CtlEqLow, MkCC14, n, 0x0F, 0x2F);

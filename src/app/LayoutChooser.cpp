@@ -585,6 +585,7 @@ struct Drawn {
   int frame = -1;
   std::string where;
   ImVec2 p0[layout::kPresetCount], p1[layout::kPresetCount];
+  bool beta[layout::kPresetCount] = {};  // the card showed the Beta tag
   int n = 0;
 };
 Drawn gDrawn, gDrawnPrev;
@@ -605,6 +606,10 @@ void noteDrawn(int i, ImVec2 p0, ImVec2 p1) {
 }
 
 constexpr float kCardPad = 8, kNameGap = 12, kNameH = 18, kLineH = 16, kCardBottom = 14;
+constexpr float kBadgeH = 16;  // the Beta tag beside a card's name
+void noteBeta(int i) {
+  if (i >= 0 && i < layout::kPresetCount && gDrawn.frame == ImGui::GetFrameCount()) gDrawn.beta[i] = true;
+}
 ImFont* gBlurbFont = nullptr;  // hunt-1119: the descriptions' font (set by cards), to size their room
 
 }  // namespace
@@ -717,11 +722,21 @@ bool card(App& a, int index, ImVec2 pos, const CardGrid& g, bool focused, bool k
   dl->PopClipRect();
   dl->AddRect(ImVec2(t0.x - 0.5f, t0.y - 0.5f), ImVec2(t1.x + 0.5f, t1.y + 0.5f), theme::withAlpha(L.line, 0.9f), theme::kRadius + 1);
   if (!on && t > 0) dl->AddRectFilled(t0, t1, theme::withAlpha(P.paper, (P.dark ? 0.035f : 0.0f) * t));
-  // Name, one line. (K-329: every layout is complete in 0.7.7, no Preview badge.)
+  // Name, one line; Clips and Smooth carry the Beta tag after it (still being finished, ready to try).
   const float cx = pos.x + kCardPad + 4, cw = g.cardW - 2 * (kCardPad + 4);
   const float ny = std::round(t1.y + kNameGap);
   const char* name = i18n::tr(layout::displayName(p));
-  theme::textEllipsis(dl, a.fontBold, theme::kFontBody, ImVec2(cx, ny), cw, P.text, name);
+  float tagW = 0;
+  if (layout::isBeta(p)) {
+    const float nameW = a.fontBold->CalcTextSizeA(theme::kFontBody, FLT_MAX, 0, name).x;
+    const float bw = ui::BetaBadgeWidth(kBadgeH);
+    if (nameW + 8 + bw <= cw) {
+      tagW = bw + 8;
+      ui::BetaBadge(dl, ImVec2(std::round(cx + nameW + 8), std::round(ny + (kNameH - kBadgeH) * 0.5f) - 1), kBadgeH);
+      noteBeta(index);
+    }
+  }
+  theme::textEllipsis(dl, a.fontBold, theme::kFontBody, ImVec2(cx, ny), cw - tagW, P.text, name);
   const char* line = i18n::tr(layout::blurb(p));
   const float ly = ny + kNameH + 4;
   dl->PushClipRect(ImVec2(cx, ly), ImVec2(cx + cw, ly + g.blurbH), true);
@@ -740,7 +755,8 @@ bool card(App& a, int index, ImVec2 pos, const CardGrid& g, bool focused, bool k
   }
   if (focused && keyNav) dl->AddRect(ImVec2(pos.x - 3, pos.y - 3), ImVec2(p1.x + 3, p1.y + 3), theme::withAlpha(P.accent, 0.7f), r + 3, 0, 2.0f);
   if (held) dl->AddRectFilled(pos, p1, theme::withAlpha(P.ink, P.dark ? 0.10f : 0.04f), r);
-  if (hov) ui::Hint(line);
+  if (hov && !layout::isBeta(p)) ui::Hint(line);
+  else if (hov) ui::Hint(std::string(line) + ". " + i18n::tr(layout::betaTag()) + ": " + i18n::tr(layout::betaHint()));
   return clicked;
 }
 
@@ -823,10 +839,11 @@ void linkedOptions(App& a, float width) {
 std::string devCards(const App& a) {
   const Drawn& d = gDrawn.frame >= ImGui::GetFrameCount() - 1 ? gDrawn : gDrawnPrev;
   std::string out;
-  char b[160];
+  char b[224];
   for (int i = 0; i < d.n; ++i) {
-    std::snprintf(b, sizeof b, "layoutcard %d %s x=%.0f y=%.0f w=%.0f h=%.0f in=%s\n", i, layout::id(static_cast<Preset>(i)), static_cast<double>(d.p0[i].x),
-                  static_cast<double>(d.p0[i].y), static_cast<double>(d.p1[i].x - d.p0[i].x), static_cast<double>(d.p1[i].y - d.p0[i].y), d.where.c_str());
+    std::snprintf(b, sizeof b, "layoutcard %d %s x=%.0f y=%.0f w=%.0f h=%.0f in=%s beta=%d\n", i, layout::id(static_cast<Preset>(i)), static_cast<double>(d.p0[i].x),
+                  static_cast<double>(d.p0[i].y), static_cast<double>(d.p1[i].x - d.p0[i].x), static_cast<double>(d.p1[i].y - d.p0[i].y), d.where.c_str(),
+                  d.beta[i] ? 1 : 0);
     out += b;
   }
   for (int i = 0; i < 2; ++i) {

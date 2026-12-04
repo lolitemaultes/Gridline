@@ -373,6 +373,63 @@ Zone zoneForFile(const std::string& path) {
   return z;
 }
 
+bool isUntouchedFactory(const PluginState& st) {
+  if (st.type != "gl.multisampler") return false;
+  if (st.data.find_first_not_of(" \t\r\n") != std::string::npos) return false;
+  const PluginInfo* info = findPlugin(st.type);
+  if (!info) return false;
+  // A parameter left out (an older, shorter state) is at its default; a saved value is compared
+  // with a little room for the text round trip of a project file.
+  for (size_t i = 0; i < st.params.size() && i < info->params.size(); ++i) {
+    const double def = info->params[i].def, v = st.params[i];
+    if (!(std::fabs(v - def) <= 1e-5 * std::max(1.0, std::fabs(def)))) return false;
+  }
+  return true;
+}
+
+ZoneMap zoneMapAfterAdd(const PluginState& cur, const std::vector<std::string>& files, bool replace, bool automap, int atKey, size_t* firstNew,
+                        std::vector<std::string>* failed, size_t* added) {
+  const bool fresh = !replace && isUntouchedFactory(cur);
+  ZoneMap m;
+  if (!replace && !fresh) {
+    const PluginInfo* info = findPlugin(cur.type);
+    const int set = cur.params.size() > static_cast<size_t>(MsFactorySet) ? static_cast<int>(cur.params[MsFactorySet] + 0.5f)
+                    : info && info->params.size() > static_cast<size_t>(MsFactorySet) ? static_cast<int>(info->params[MsFactorySet].def + 0.5)
+                                                                 : 0;
+    m = parseZoneMap(cur.data, set);
+  }
+  m.sf2Path.clear();
+  const size_t first = m.zones.size();
+  bool anyNamed = false;
+  for (const auto& f : files) {
+    if (!resolveSample(f)) {
+      if (failed) failed->push_back(f);
+      continue;
+    }
+    Zone z = zoneForFile(f);
+    if (noteFromName(f) >= 0) anyNamed = true;
+    if (atKey >= 0) {
+      z.lo = z.hi = atKey;
+      if (noteFromName(f) < 0) z.root = atKey;
+    }
+    m.zones.push_back(z);
+  }
+  const size_t n = m.zones.size() - first;
+  if (firstNew) *firstNew = first;
+  if (added) *added = n;
+  if (n == 0) return m;
+  if (automap && atKey < 0) {
+    if (anyNamed) {
+      autoMap(m.zones);
+    } else if (replace) {
+      mapAsDrumKit(m.zones, 36);
+    } else if (n == 1 && first == 0) {
+      m.zones[0].lo = 0, m.zones[0].hi = 127;
+    }
+  }
+  return m;
+}
+
 void autoMap(std::vector<Zone>& zones) {
   if (zones.empty()) return;
   std::vector<int> roots;

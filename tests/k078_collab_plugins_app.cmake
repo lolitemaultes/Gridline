@@ -13,6 +13,17 @@ file(MAKE_DIRECTORY "${OUT}")
 set(ENV{SDL_AUDIODRIVER} "dummy")
 set(ENV{GRIDLINE_NO_PLUGIN_SCAN} "1")
 set(SYNTH "clap:org.gridline.test.synth")
+# The CLAP test synth must be built (target gridline_clap_testplug): configure writes the bundle's
+# Info.plist, so an unbuilt bundle exists but has no binary; Alex's scan then finds no synth, the
+# channel never runs and its state stays empty, which reads like a collaboration bug.
+if(IS_DIRECTORY "${CLAP}")
+  file(GLOB clapBin "${CLAP}/Contents/MacOS/*")
+  if(NOT clapBin)
+    message(FATAL_ERROR "FAIL: the CLAP test synth is not built (${CLAP} has no binary): build the gridline_clap_testplug target")
+  endif()
+elseif(NOT EXISTS "${CLAP}")
+  message(FATAL_ERROR "FAIL: the CLAP test synth is not built (${CLAP}): build the gridline_clap_testplug target")
+endif()
 
 set(A "5 collab profile Alex
 6 plugwin scan clap ${CLAP}

@@ -97,7 +97,7 @@ bool textButton(const char* id, ImVec2 a, ImVec2 b, const char* label, ImFont* f
   ImDrawList* dl = ImGui::GetWindowDrawList();
   face(dl, a, b, hov, act, o);
   const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0, ui::labelText(label));
-  const ImU32 c = !o.enabled ? C(col::TextDim, 0.6f) : o.lit ? litCol(o) : hov ? C(col::Text) : C(col::Text, 0.88f);
+  const ImU32 c = !o.enabled ? C(col::TextDim, 0.6f) : o.lit ? skin::light::ink(litCol(o)) : hov ? C(col::Text) : o.text ? o.text : C(col::Text, 0.88f);  // K-457: lit text at 4.5:1 in Light
   ui::drawLabel(dl, font, fs, ImVec2(std::round((a.x + b.x - ts.x) * 0.5f), std::round((a.y + b.y - ts.y) * 0.5f)), c, label);
   if (!o.flat) litMark(dl, a, b, o);
   return clicked;

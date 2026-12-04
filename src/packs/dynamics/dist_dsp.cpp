@@ -726,11 +726,17 @@ class HitLoopFx final : public Effect {
     builtSr_ = sr;
   }
   void setSideIo(const SideIo& io) override { io_ = io; }
-  int latencyFor(const PluginState&, double sr) const override { return static_cast<int>(static_cast<int64_t>(static_cast<float>(sr) * 0.005f)); }
+  // Look-ahead (on by default, as every preset and older state): the detector sees 5 ms ahead and the output
+  // is that much late, which the host compensates; off, the effect plays without that delay.
+  int latencyFor(const PluginState& s, double sr) const override {
+    const bool la = static_cast<size_t>(HlLookahead) >= s.params.size() || s.params[static_cast<size_t>(HlLookahead)] >= 0.5f;
+    return la ? static_cast<int>(static_cast<int64_t>(static_cast<float>(sr) * 0.005f)) : 0;
+  }
   void process(const PluginState& s, const ProcessContext& ctx, float* L, float* R, int n) override {
     if (tpref::Engine* e = pending_.exchange(nullptr)) eng_.reset(e);
     if (!eng_ || eng_->srRaw != static_cast<float>(ctx.sampleRate)) eng_ = std::make_unique<tpref::Engine>(static_cast<float>(ctx.sampleRate));
     auto prm = [&](int k, float d) { return static_cast<size_t>(k) < s.params.size() ? s.params[static_cast<size_t>(k)] : d; };
+    eng_->lookahead = prm(HlLookahead, 1) >= 0.5f;
     int32_t raw[22];
     for (int k = 0; k < 22; ++k) raw[k] = static_cast<int32_t>(std::lround(prm(k, static_cast<float>(kHlRawDef[k]))));
     float v[22];

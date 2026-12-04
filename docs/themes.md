@@ -26,4 +26,8 @@ What does not change:
 - **The Gridline logo** in the About window and the splash screen.
 - **Your colours.** Channel, pattern, track and clip colours stay the colours you picked; waveforms and notes are drawn in a lighter (dark theme) or deeper (light theme) shade of them, and lighter still with white text.
 
-Window layouts never change the theme or its colours.
+Window layouts never change the theme or its colours. Each layout draws its own controls in the
+theme's colours: in Smooth, for example, the chosen radio button is filled with the layout's blue and
+a white dot, and progress bars fill with the same blue, in the light and the dark theme. After a
+theme change, or when another window takes the focus, the main window, its menus and the plugin
+windows keep the colours the theme sets.

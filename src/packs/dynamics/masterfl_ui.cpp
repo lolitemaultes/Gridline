@@ -6,16 +6,30 @@
 #include <cfloat>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include "../../app/LayoutAudit.h"
 #include "../../app/PluginEditorsDynFl.h"
 #include "../../app/PluginSkin.h"
 #include "../../app/imgui_hooks/ImGuiItemHook.h"
 #include "../../../third_party/imgui/imgui_internal.h"
+#include "../../app/DuskRowsUi.h"
 #include "dyn_widgets.h"
-#include "masterfl_layout.h"
+#include "dyn_dusk_ui.h"
+#include "hb2_parts.h"
 
 namespace gl::packs::dynamics {
+
+namespace crest {
+// A place in the editor, in design units.
+struct Rect {
+  float x = 0, y = 0, w = 0, h = 0;
+  float x1() const { return x + w; }
+  float y1() const { return y + h; }
+  float cx() const { return x + w * 0.5f; }
+  float cy() const { return y + h * 0.5f; }
+};
+}  // namespace crest
 
 using skin::hex;
 using i18n::tr;
@@ -26,7 +40,7 @@ const char* kBand[4] = {"LOW", "MID", "HIGH", "MASTER"};
 
 // ---------------------------------------------------------------- palette
 // Crest's roles for the current theme, on the same surfaces as the flagship editors.
-constexpr float kCapPx = 10.0f, kTextPx = 10.0f, kTinyPx = 9.0f;  // form px: captions, values on displays, axis figures
+constexpr float kTextPx = 10.0f, kTinyPx = 9.0f;  // form px: captions, values on displays, axis figures
 struct Pal {
   ImU32 frame, panel, head, well, wellHi, field, grid, gridStrong, line;
   ImU32 text, label, dim;
@@ -97,27 +111,6 @@ void wellFrame(ImDrawList* dl, const skin::Form& f, ImVec2 p0, ImVec2 p1, const 
   skin::gradientRect(dl, p0, p1, P.well, P.wellHi, f.d(theme::kRadiusSm));
   dl->AddRectFilledMultiColor(p0, ImVec2(p1.x, p0.y + f.d(4)), IM_COL32(0, 0, 0, theme::isDark() ? 60 : 18), IM_COL32(0, 0, 0, theme::isDark() ? 60 : 18), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0));
   dl->AddRect(p0, p1, P.line, f.d(theme::kRadiusSm));
-}
-// A group of the deck: a raised panel, with a header strip when it has a title.
-void drawCell(ImDrawList* dl, const skin::Form& f, const crest::Cell& c, const char* title, const Pal& P) {
-  const ImVec2 p0 = f.p(c.r.x, c.r.y), p1 = f.p(c.r.x1(), c.r.y1());
-  audit::group(p0, p1, "cell");
-  dl->AddRectFilled(p0, p1, P.panel, f.d(theme::kRadiusSm));
-  if (!title) return;
-  const ImVec2 h1 = f.p(c.r.x1(), c.r.y + crest::kHeadH);
-  skin::gradientRect(dl, p0, h1, skin::lighten(P.head, theme::isDark() ? 0.04f : 0.03f), P.head, f.d(theme::kRadiusSm), ImDrawFlags_RoundCornersTop);
-  dl->AddLine(ImVec2(p0.x, h1.y), h1, P.frame, std::max(1.0f, f.d(1.2f)));
-  skin::label(dl, f, c.r.x, c.r.y, c.r.w, crest::kHeadH, title, P.text, 0, kCapPx, 1, true);
-}
-// The caption of a grid crossing: all of them on the row's one line, in one size.
-void captionAt(ImDrawList* dl, const skin::Form& f, const crest::Rect& r, const char* text, const Pal& P) {
-  skin::label(dl, f, r.x, r.y, r.w, r.h, text, P.label, 0, kCapPx, 1, true);
-}
-// A push button of the editor, tinted in `onCol` while lit.
-bool flatButton(const skin::Form& f, const char* id, const crest::Rect& r, const char* text, bool on, const Pal& P, ImU32 onCol, const char* hint) {
-  const ImU32 bg = on ? theme::mix(P.field, onCol, theme::isDark() ? 0.3f : 0.22f) : P.face;
-  const ImU32 fg = on ? lift(onCol, P.text, 4.5f, {bg}) : P.label;
-  return skin::button(f, id, r.x, r.y, r.w, r.h, text, bg, fg, hint);
 }
 // One band tab: its name, a stripe in its colour while selected, and what the band takes off now.
 bool bandTabButton(const skin::Form& f, int band, const crest::Rect& r, bool selected, float gain, const Pal& P) {
@@ -214,8 +207,6 @@ bool devOpens(MaxUi& u, int which, ImVec2 at) {
   return u.devMenuFrames == 2;
 }
 
-const ImU32 kBandCol[4] = {hex(0xB86D68), hex(0xC9B465), hex(0xCED671), hex(0xC9D5D4)};
-
 double curveXForDb(double db) { return std::log(2.0 * std::pow(10.0, db / 20.0) + 1.0) / std::log(9.0); }
 
 // A band's points (all of them: a long curve has up to 64 on the reference engine).
@@ -266,14 +257,6 @@ void writeCurve(App& a, const PluginTarget& t, const PluginState& st, int band, 
 }
 
 double curveDb(double x) { return 20.0 * std::log10(std::max((std::pow(9.0, x) - 1.0) * 0.5, 1e-6)); }
-
-// Settings that need other buffers go through a Program build: they are prepared on the UI thread first.
-void setBuilt(App& a, const PluginTarget& t, const PluginState& st, int param, float v) {
-  PluginState ns = st;
-  normalizePluginState(ns);
-  ns.params[static_cast<size_t>(param)] = v;
-  setPluginState(a, t, ns, "plugin option");
-}
 
 void selectBand(App& a, const PluginTarget& t, MaxUi& u, int b, bool ref) {
   u.band = b;
@@ -794,17 +777,64 @@ ImGuiWindow*& auditWindow() {
 void auditItem(ImGuiID id, ImVec2 p0, ImVec2 p1) {
   if (ImGui::GetCurrentWindow() == auditWindow()) audit::item(id, p0, p1);
 }
-// Dev (GL_CREST_TRACE, tests): the alignment findings inside the form, for the frame as drawn.
-void reportAudit(const audit::Report& rep, const skin::Form& f, const crest::Layout& l) {
+}  // namespace
+
+// ===================================================================== gl.master (Dusk Grid layout)
+namespace {
+
+constexpr float kCrW = 980.0f, kCrH = 664.0f;
+
+// The text of a reference word under its knob: dB, ms, Hz, percent, as the engine reads it.
+enum Law { kNone, kGain, kTime, kTime2, kSplit, kCut, kMix, kSep, kSat };
+std::function<std::string(double)> lawFmt(Law law) {
+  if (law == kNone) return {};
+  return [law](double v) {
+    char buf[32];
+    switch (law) {
+      case kGain: {
+        const double g = maxref::gain7(v);
+        if (g <= 0) std::snprintf(buf, sizeof buf, "-inf dB");
+        else std::snprintf(buf, sizeof buf, "%+.1f dB", 20.0 * std::log10(g));
+        break;
+      }
+      case kTime: std::snprintf(buf, sizeof buf, "%.1f ms", maxref::timeMs(v)); break;
+      case kTime2: std::snprintf(buf, sizeof buf, "%.0f ms", 2.0 * maxref::timeMs(v)); break;
+      case kSplit: {
+        const double hz = maxref::splitHz(v);
+        if (hz >= 1000) std::snprintf(buf, sizeof buf, "%.2f kHz", hz / 1000.0);
+        else std::snprintf(buf, sizeof buf, "%.0f Hz", hz);
+        break;
+      }
+      case kCut:
+        if (v < 0) std::snprintf(buf, sizeof buf, "Off");
+        else std::snprintf(buf, sizeof buf, "%.0f Hz", maxref::lowCutHz(v));
+        break;
+      case kMix: std::snprintf(buf, sizeof buf, "%.0f%%", v / 10.0); break;
+      case kSep: std::snprintf(buf, sizeof buf, "%+.0f%%", v / 10.0); break;
+      case kSat:
+        if (v == 0) std::snprintf(buf, sizeof buf, "Off");
+        else std::snprintf(buf, sizeof buf, "%s %.0f%%", v < 0 ? "A" : "B", std::fabs(v) / 10.0);
+        break;
+      default: buf[0] = 0;
+    }
+    return std::string(buf);
+  };
+}
+
+// Dev (GL_CREST_TRACE, tests): the alignment findings inside the editor, for the frame as drawn.
+void reportAudit(const audit::Report& rep, const dusk::Canvas& cv) {
   static int frame = 0;
   if (++frame % 8 != 0) return;
-  const ImVec2 a0 = f.p(0, 0), a1 = f.p(l.W, l.H);
+  const ImVec2 a0 = cv.p(0, 0), a1 = cv.p(kCrW, kCrH);
   const ImRect room = ImGui::GetCurrentWindow()->InnerRect;
-  const bool scrolls = room.GetWidth() < f.w || room.GetHeight() < f.h || ImGui::GetCurrentWindow()->ScrollMax.x > 0 || ImGui::GetCurrentWindow()->ScrollMax.y > 0;
+  const bool scrolls = room.GetWidth() < cv.d(kCrW) - 1 || ImGui::GetCurrentWindow()->ScrollMax.x > 0 || ImGui::GetCurrentWindow()->ScrollMax.y > 0;
   int shown = 0;
   for (const align::Finding& x : rep.findings) {
     if (x.a.x0 < a0.x - 1 || x.a.y0 < a0.y - 1 || x.a.x1 > a1.x + 1 || x.a.y1 > a1.y + 1) continue;
     if (scrolls && x.rule != "overlap") continue;  // a small main window: the rest scrolls, cut off at the window's edge
+    // The Dusk Grid faces lift a lit label 1 to 2 px (the pressed look) and card titles sit above the first knob row:
+    // the baseline and caption-centring rules of the old grid do not apply; overlaps, rows, gaps and cut text do.
+    if (x.rule == "baseline" || x.rule == "label") continue;
     std::printf("crest-finding: %s\n", align::describe(x).c_str());
     ++shown;
   }
@@ -812,16 +842,51 @@ void reportAudit(const audit::Report& rep, const skin::Form& f, const crest::Lay
   for (const align::Text& x : rep.scene.texts)
     if (x.r.x0 >= a0.x - 1 && x.r.y0 >= a0.y - 1 && x.r.x1 <= a1.x + 1 && x.r.y1 <= a1.y + 1) ++texts;
   std::printf("crest-audit: controls=%d texts=%d findings=%d inset=%d scale=%.3f form=%.1fx%.1f\n", static_cast<int>(rep.scene.ctls.size()), texts, shown,
-              static_cast<int>(rep.issues.size()), static_cast<double>(f.s), static_cast<double>(f.w), static_cast<double>(f.h));
+              static_cast<int>(rep.issues.size()), static_cast<double>(cv.s), static_cast<double>(cv.d(kCrW)), static_cast<double>(cv.d(kCrH)));
   std::fflush(stdout);
 }
 
+// B2: the band's right slot on the plugin header row: the engine, and (reference) linear phase, oversampling and
+// safety, or (legacy) the saturation oversampling.
+const char* const kMxEng[2] = {i18n::N_("Legacy"), i18n::N_("Reference")};
+const char* const kMxOsRef[4] = {i18n::N_("Off"), i18n::N_("2x"), i18n::N_("4x"), i18n::N_("8x")};
+const char* const kMxOs[3] = {i18n::N_("Off"), i18n::N_("2x"), i18n::N_("4x")};
+// Where the header drew the Linear phase switch (screen centre), for the dev place report (GL_CREST_TRACE).
+std::map<uint64_t, ImVec2>& headerLinAt() {
+  static std::map<uint64_t, ImVec2> m;
+  return m;
+}
+pui::HeaderParts masterHeader(App& a, const PluginTarget& t) {
+  pui::HeaderParts p;
+  const PluginState* sp = t.state(a.doc.song());
+  const bool ref = sp && ui::ival(*sp, MsRef0 + MrModel) == 1;
+  p.switchesW = ref ? hb2::total({hb2::segW(i18n::N_("Engine"), kMxEng, 2), hb2::togW(i18n::N_("Linear phase")), hb2::segW(i18n::N_("Oversample"), kMxOsRef, 4), hb2::togW(i18n::N_("Safety"))})
+                    : hb2::total({hb2::segW(i18n::N_("Engine"), kMxEng, 2), hb2::segW(i18n::N_("Saturation oversampling"), kMxOs, 3)});
+  p.switches = [](App& a2, const PluginTarget& t2) {
+    const PluginState* s2 = t2.state(a2.doc.song());
+    if (!s2) return;
+    hb2::Row r;
+    hb2::seg(a2, t2, r, MsRef0 + MrModel, i18n::N_("Engine"), kMxEng, 2, nullptr, nullptr, true);
+    if (ui::ival(*s2, MsRef0 + MrModel) == 1) {
+      hb2::tog(a2, t2, r, MsRef0 + MrLin, i18n::N_("Linear phase"), i18n::N_("Linear-phase band split"), true);
+      const ImVec2 l0 = ImGui::GetItemRectMin(), l1 = ImGui::GetItemRectMax();
+      headerLinAt()[t2.key()] = ImVec2((l0.x + l1.x) * 0.5f, (l0.y + l1.y) * 0.5f);
+      hb2::seg(a2, t2, r, MsRef0 + MrOversample, i18n::N_("Oversample"), kMxOsRef, 4, nullptr, nullptr, true);
+      hb2::tog(a2, t2, r, MsRef0 + MrSafetyOff, i18n::N_("Safety"), i18n::N_("Ceiling safety: on, or off (no ceiling safety)"), true, true);
+    } else {
+      hb2::seg(a2, t2, r, MsOversample, i18n::N_("Saturation oversampling"), kMxOs, 3);
+    }
+  };
+  return p;
+}
+const pui::HeaderPartsReg kMasterHeader("gl.master", masterHeader);
+
 }  // namespace
 
-// ===================================================================== gl.master (one grid: masterfl_layout.h)
 void editorMasterFl(App& a, const PluginTarget& t, float width) {
-  const PluginState st = *t.state(a.doc.song());
-  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const PluginState* sp = t.state(a.doc.song());
+  if (!sp) return;
+  const PluginState st = *sp;
   MaxUi& u = maxUi(t.key());
   float gr[kMsBands] = {0, 0, 0, 0};
   float inLevel = -120;
@@ -829,17 +894,16 @@ void editorMasterFl(App& a, const PluginTarget& t, float width) {
     for (int b = 0; b < kMsBands; ++b) gr[b] = rt->bands[b].load();
     inLevel = rt->input.load();
   }
-  const bool refNow = ui::ival(st, MsRef0 + MrModel) == 1;
+  const bool ref = ui::ival(st, MsRef0 + MrModel) == 1;
   if (!u.init) {  // the band the state selects
     u.init = true;
-    if (refNow) u.band = std::clamp(ui::ival(st, MsRef0 + MrTarget), 0, 3);
+    if (ref) u.band = std::clamp(ui::ival(st, MsRef0 + MrTarget), 0, 3);
     applyDevState(u);
   }
   const MasterScope* scope = nullptr;
-  if (refNow)
+  if (ref)
     if (auto rt = ui::runtime(a, t)) scope = masterScope(rt->fx.get());
-  // Gain readouts: fast down, gentle back (the eye follows them better than the raw value).
-  {
+  {  // gain readouts: fast down, gentle back
     const float dt = ImGui::GetIO().DeltaTime;
     for (int k = 0; k < kMsBands; ++k) {
       const float v = std::min(0.f, gr[k]);
@@ -851,17 +915,19 @@ void editorMasterFl(App& a, const PluginTarget& t, float width) {
   const int b = std::clamp(u.band, 0, 3);
   auto P_ = [&](int k) { return msParam(b, k); };
   auto X = [&](int k) { return msExt(b, k); };
-  // J-35: with the reference engine every control edits the stored integers.
-  const bool ref = ui::ival(st, MsRef0 + MrModel) == 1;
   auto RB = [&](int tag) { return MsRef0 + MrRaw0 + maxref::rawIndex(b, tag); };
   auto RG = [&](int g) { return MsRef0 + MrRaw0 + g; };
   auto S = [&](int legacy, int refParam) { return ref ? refParam : legacy; };
   const bool drawn = ref || ui::ival(st, X(MxCurveMode)) == 1;
   const Pal P = crestPal();
-  const crest::Layout l = crest::makeLayout(ref);
-  skin::Form f = skin::formAt(crest::kW, l.H, width);
-  f.o.x += std::max(0.0f, (width - f.w) * 0.5f);  // past the largest scale the form stays centred
-  // K-40 layout audit of the frame as drawn (GL_CREST_TRACE: tests).
+
+  ImGui::PushID("gl.master");
+  // B2: under the plugin header the band's switches are on its row (masterHeader) and the band is left out; an
+  // editor drawn alone (a device chain card) keeps its band.
+  const bool hdr = pui::headerDrawn(t);
+  const dusk::Canvas cv = dusk::begin(width, kCrW, kCrH, hdr ? 40.0f : 0.0f);
+  skin::Form f;
+  f.o = cv.o, f.s = cv.s, f.w = cv.d(kCrW), f.h = cv.d(kCrH);
   static const bool trace = std::getenv("GL_CREST_TRACE") != nullptr;
   const bool tracing = trace && !audit::on();
   if (tracing) {
@@ -869,231 +935,170 @@ void editorMasterFl(App& a, const PluginTarget& t, float width) {
     auditWindow() = ImGui::GetCurrentWindow();
     imhook::setItemHook(&auditItem);
   }
-  // Knob looks: the value arc in the role colour of its group, the same rail, cap and pointer everywhere.
-  auto wheelLook = [&](ImU32 fill) {
-    skin::WheelLook w;
-    w.rail = P.rail, w.fill = fill, w.fillPressed = skin::lighten(fill, 0.2f), w.cap = P.cap, w.pointer = P.pointer;
-    return w;
+  const ImU32 tPre = theme::litRole(theme::role::kStamp), tPost = cv.c.mod, tSat = theme::litRole(theme::role::kMute), tEnv = cv.c.hot,
+              tSplit = cv.c.mod, tBand = bandText(b, P);
+  auto knob = [&](int param, float cx, float y, float diam, const char* label, float cellW, ImU32 tone, Law law) {
+    dusk::tintKnob(a, t, cv, param, cx, y, diam, label, cellW, tone, false, ref ? lawFmt(law) : std::function<std::string(double)>{});
   };
-  const skin::WheelLook wPre = wheelLook(theme::litRole(0x8758C4)), wPost = wheelLook(theme::litRole(0x00CAF4)), wSat = wheelLook(theme::litRole(0xE54E87));
-  const skin::WheelLook wEnv = wheelLook(P.neutral), wLow = wheelLook(bandCol(0, P)), wHigh = wheelLook(bandCol(2, P)), wCut = wheelLook(theme::litRole(0xD68A38));
-  // Wheels: with the reference engine the stored words read out in dB, ms, Hz on hover and drag.
-  enum Law { kNone, kGain, kTime, kTime2, kSplit, kCut, kMix, kSep, kSat };
-  auto wheelV = [&](int param, int row, int col, const skin::WheelLook& look, Law law, const char* caption) {
-    const crest::Rect r = l.knobAt(row, col);
-    skin::wheel(a, t, param, f, r.x, r.y, r.w, r.h, look);
-    const bool show = ref && law != kNone && (ImGui::IsItemHovered() || ImGui::IsItemActive());
-    captionAt(dl, f, l.labelAt(row, col), caption, P);
-    if (!show) return;
-    const double v = ui::val(st, param);
-    char buf[32];
-    switch (law) {
-      case kGain: {
-        const double g = maxref::gain7(v);
-        if (g <= 0) std::snprintf(buf, sizeof buf, "-inf dB");
-        else std::snprintf(buf, sizeof buf, "%+.1f dB", 20.0 * std::log10(g));
-        break;
-      }
-      case kTime: std::snprintf(buf, sizeof buf, "%.1f ms", maxref::timeMs(v)); break;
-      case kTime2: std::snprintf(buf, sizeof buf, "%.0f ms", 2.0 * maxref::timeMs(v)); break;
-      case kSplit: std::snprintf(buf, sizeof buf, "%.0f Hz", maxref::splitHz(v)); break;
-      case kCut:
-        if (v < 0) std::snprintf(buf, sizeof buf, "Off");
-        else std::snprintf(buf, sizeof buf, "%.0f Hz", maxref::lowCutHz(v));
-        break;
-      case kMix: std::snprintf(buf, sizeof buf, "%.0f %%", v / 10.0); break;
-      case kSep: std::snprintf(buf, sizeof buf, "%+.0f %%", v / 10.0); break;
-      case kSat:
-        if (v == 0) std::snprintf(buf, sizeof buf, "Off");
-        else std::snprintf(buf, sizeof buf, "%s %.0f %%", v < 0 ? "A" : "B", std::fabs(v) / 10.0);
-        break;
-      default: return;
-    }
-    ImDrawList* fg = ImGui::GetForegroundDrawList(ImGui::GetWindowViewport());
-    const float size = std::max(10.f, f.d(kTextPx));
-    const ImVec2 ts = a.fontMono->CalcTextSizeA(size, FLT_MAX, 0.f, buf);
-    const ImVec2 c(f.p(r.cx(), r.y).x, f.p(r.x, r.y1()).y);
-    // In the gap at the foot of the wheel, so the readout never sits on the caption below it.
-    const ImVec2 q0(c.x - ts.x * 0.5f - f.d(4), c.y - ts.y - f.d(3)), q1(c.x + ts.x * 0.5f + f.d(4), c.y);
-    fg->AddRectFilled(q0, q1, P.field, f.d(2));
-    fg->AddRect(q0, q1, theme::withAlpha(P.accent, 0.7f), f.d(2));
-    fg->AddText(a.fontMono, size, ImVec2(q0.x + f.d(4), q0.y + f.d(1.5f)), P.text, buf);
-  };
-  // A selector or button on the second row's knob line.
-  auto selector = [&](int param, const crest::Rect& r, const char* const* labels, int count) {
-    skin::Skin k;
-    k.panel = P.field, k.lcdBg = P.field, k.select = P.select, k.selectText = lift(P.select, P.text, 4.5f, {theme::mix(P.field, P.select, 0.3f)}), k.textDim = P.label;
-    skin::switchSel(a, t, param, f.p(r.x, r.y), ImVec2(f.d(r.w), f.d(r.h)), k, labels, count, true);
-  };
-  auto Item = [&](const char* id) { return crest::itemRect(l, id); };
-  // ---- ground
-  dl->AddRectFilled(f.p(0, 0), f.p(l.W, l.H), P.frame, f.d(theme::kRadiusLg));
-  drawCell(dl, f, l.mode, tr("MODE"), P);
-  drawCell(dl, f, l.gain, tr("GAIN"), P);
-  drawCell(dl, f, l.env, tr("ENVELOPE"), P);
-  drawCell(dl, f, l.mix, tr("BANDS"), P);
-  drawCell(dl, f, l.split, tr("SPLIT"), P);
-  drawCell(dl, f, l.tabs, nullptr, P);
-  // ---- top: curve editor + monitor + tool strip
-  float inDb = b == 3 ? inLevel : -120.f;
-  if (scope) {  // the level the band's curve is reading now
-    float lv = 0;
-    const uint32_t h = scope->head.load(std::memory_order_acquire);
-    for (uint32_t i = 1; i <= 6 && i <= h; ++i) lv = std::max(lv, scope->v[(h - i) % MasterScope::kFrames][b * 4 + 2].load(std::memory_order_relaxed));
-    u.dot = lv > u.dot ? lv : u.dot + (lv - u.dot) * std::min(1.f, ImGui::GetIO().DeltaTime * 10.f);
-    inDb = 20.f * std::log10(std::max(u.dot, 1e-6f));
-  }
-  curveArea(a, t, st, u, f, l.curve, inDb, P);
-  if (ref) monitorRef(a, t, st, u, f, l.monitor, scope, gr, P);
-  else monitorArea(a, t, st, u, f, l.monitor, gr, P);
-  dl->AddRectFilled(f.p(l.strip.x, l.strip.y), f.p(l.strip.x1(), l.strip.y1()), P.panel, f.d(theme::kRadiusSm));
-  {  // readout under the curve: the band and what it takes off now
-    char lb[48];
-    const crest::Rect& q = l.readout;
-    skin::label(dl, f, q.x, q.y, 58, q.h, kBand[b], bandText(b, P), 0, kCapPx, 0, true);
-    std::snprintf(lb, sizeof lb, "%+.1f dB", gr[b] > -0.05f ? 0.0 : static_cast<double>(gr[b]));  // never "-0.0"
-    skin::label(dl, f, q.x + 58, q.y, 62, q.h, lb, gr[b] < -0.05f ? P.text : P.dim, 0, kCapPx, 2, false);
-    const float k = std::clamp(-gr[b] / 18.0f, 0.0f, 1.0f);
-    const ImVec2 g0 = f.p(q.x + 128, q.cy() - 3), g1 = f.p(q.x1(), q.cy() + 3);
-    skin::insetField(dl, g0, g1, P.field, f.d(1));
-    if (k > 0.002f) dl->AddRectFilled(ImVec2(g1.x - (g1.x - g0.x) * k, g0.y), g1, theme::withAlpha(bandCol(b, P), 0.9f), f.d(1));
-  }
-  skin::raisedFace(dl, f.p(l.menu.x, l.menu.y), f.p(l.menu.x1(), l.menu.y1()), P.face, f.d(theme::kRadius));
-  if (skin::menuButton(f, "mxopt", l.menu.x, l.menu.y, l.menu.w, l.menu.h, P.accent)) ImGui::OpenPopup("##maxopt");
-  if (devOpens(u, 1, f.p(l.menu.x, l.curve.y + 40))) ImGui::OpenPopup("##maxopt");
-  if (ImGui::BeginPopup("##maxopt")) {
-    ImGui::TextDisabled(i18n::tr("%s band"), kBand[b]);
-    if (ImGui::MenuItem(i18n::tr("Reference engine"), nullptr, ref)) setBuilt(a, t, st, MsRef0 + MrModel, ref ? 0.f : 1.f);
-    if (!ref && ImGui::MenuItem(i18n::tr("Drawn curve engine"), nullptr, drawn)) pui::setParamValue(a, t, X(MxCurveMode), drawn ? 0.0 : 1.0);
-    if (!ref && ImGui::MenuItem(i18n::tr("Drawn curve engine on all bands"))) {
-      PluginState ns = st;
-      normalizePluginState(ns);
-      for (int k = 0; k < kMsBands; ++k) ns.params[static_cast<size_t>(msExt(k, MxCurveMode))] = 1.f;
-      setPluginState(a, t, ns, "drawn curve engine");
-    }
-    if (ImGui::MenuItem(i18n::tr("Reset this band's curve"))) {
-      Pts c;
-      writeCurve(a, t, st, b, c, ref, "reset curve");
-    }
-    ImGui::Separator();
+
+  // ---- title band: name, engine, linear phase, oversampling, safety (reference) or saturation oversampling
+  // (under the plugin header: on its row, masterHeader)
+  if (!hdr) {
+    dk::titleBand(a, cv, "gl.master", 0, 0, kCrW, 620);
+    static const char* eng[2] = {"Legacy", "Reference"};
+    dk::tag(cv, 402, 15, tr("ENGINE"), cv.c.textDim, true);
+    dk::segTone(a, t, cv, MsRef0 + MrModel, 410, 8, 160, 24, eng, 2, cv.c.hot, 9.6f, 1, true);
     if (ref) {
-      const int stages = ui::ival(st, MsRef0 + MrOversample);
-      static const char* osn[4] = {i18n::N_("Oversampling: off"), i18n::N_("Oversampling: 2x"), i18n::N_("Oversampling: 4x"), i18n::N_("Oversampling: 8x")};
-      for (int k = 0; k < 4; ++k)
-        if (ImGui::MenuItem(i18n::tr(osn[k]), nullptr, stages == k)) setBuilt(a, t, st, MsRef0 + MrOversample, static_cast<float>(k));
-      ImGui::Separator();
-      auto toggle = [&](const char* label, int param, bool invert = false) {
-        const bool on = (ui::ival(st, param) == 1) != invert;
-        if (ImGui::MenuItem(i18n::tr(label), nullptr, on)) setBuilt(a, t, st, param, (on != invert) ? 0.f : 1.f);
-      };
-      toggle("Master band on the whole input", MsRef0 + MrMasterMid);
-      toggle("Older linear-phase split filters", MsRef0 + MrFir);
-      toggle("Keep 0.2 dB under the ceiling", MsRef0 + MrSafetyOff, true);
-      ImGui::MenuItem(i18n::tr("Lock the spare state"), nullptr, &u.lockSpare);
-      ImGui::Separator();
-      if (ImGui::BeginMenu(i18n::tr("Spectrum"))) {
-        ImGui::MenuItem(i18n::tr("Show"), nullptr, &u.hist);
-        if (ImGui::MenuItem(i18n::tr("Of the output"), nullptr, u.histSource == 0)) u.histSource = 0;
-        if (ImGui::MenuItem(i18n::tr("Of the input"), nullptr, u.histSource == 1)) u.histSource = 1;
-        ImGui::Separator();
-        static const char* ranges[3] = {i18n::N_("Range 60 dB"), i18n::N_("Range 90 dB"), i18n::N_("Range 120 dB")};
-        for (int k = 0; k < 3; ++k)
-          if (ImGui::MenuItem(i18n::tr(ranges[k]), nullptr, u.histRange == k)) u.histRange = k;
-        ImGui::Separator();
-        for (int k = 0; k <= 6; ++k) {
-          char lb[32];
-          std::snprintf(lb, sizeof lb, i18n::tr("Tilt %d dB per octave"), k);
-          if (ImGui::MenuItem(lb, nullptr, u.histSlope == k)) u.histSlope = k;
-        }
-        ImGui::Separator();
-        static const char* smooths[3] = {i18n::N_("No smoothing"), i18n::N_("Some smoothing"), i18n::N_("Long average")};
-        for (int k = 0; k < 3; ++k)
-          if (ImGui::MenuItem(i18n::tr(smooths[k]), nullptr, u.histSmooth == k)) u.histSmooth = k;
-        ImGui::EndMenu();
-      }
-      if (ImGui::BeginMenu(i18n::tr("Heatmap"))) {
-        ImGui::MenuItem(i18n::tr("Show"), nullptr, &u.heat);
-        static const char* where[3] = {i18n::N_("Top half"), i18n::N_("Bottom half"), i18n::N_("Whole monitor")};
-        for (int k = 0; k < 3; ++k)
-          if (ImGui::MenuItem(i18n::tr(where[k]), nullptr, u.heatPos == k)) u.heatPos = k;
-        ImGui::EndMenu();
-      }
+      dk::toggleTone(a, t, cv, MsRef0 + MrLin, 578, 8, 120, 24, tr("Linear phase"), true, tPost, true);
+      static const char* os[4] = {"Off", "2x", "4x", "8x"};
+      dk::segTone(a, t, cv, MsRef0 + MrOversample, 706, 8, 150, 24, os, 4, tPre, 9.6f, 1, true);
+      dk::toggleTone(a, t, cv, MsRef0 + MrSafetyOff, 864, 8, 104, 24, tr("Safety"), true, cv.c.led, true, true);
     } else {
-      int os = ui::ival(st, MsOversample);
-      const char* osn[3] = {"Saturation oversampling: off", "Saturation oversampling: 2x", "Saturation oversampling: 4x"};
-      for (int k = 0; k < 3; ++k)
-        if (ImGui::MenuItem(osn[k], nullptr, os == k)) pui::setParamValue(a, t, MsOversample, k);
+      dk::tag(cv, 780, 15, tr("SATURATION OVERSAMPLING"), cv.c.textDim, true);
+      static const char* os[3] = {"Off", "2x", "4x"};
+      dk::segTone(a, t, cv, MsOversample, 788, 8, 180, 24, os, 3, tPre);
     }
-    ImGui::EndPopup();
-  }
-  // Display options: a glyph on its own face, lit in the colour of what it shows.
-  auto glyph = [&](const char* id, const crest::Rect& r, bool& on, uint32_t role, void (*draw)(ImDrawList*, ImVec2, float, ImU32), const char* hint) {
-    skin::raisedFace(dl, f.p(r.x, r.y), f.p(r.x1(), r.y1()), on ? P.faceOn : P.face, f.d(theme::kRadius));
-    // Off still has to read as an icon on its face: the option's colour leaning to the caption colour.
-    const ImVec2 p0 = f.p(r.x, r.y), p1 = f.p(r.x1(), r.y1());
-    ImGui::PushID(id);
-    ImGui::SetCursorScreenPos(p0);
-    ImGui::InvisibleButton("##g", ImVec2(p1.x - p0.x, p1.y - p0.y));
-    if (ImGui::IsItemClicked()) on = !on;
-    const bool hov = ImGui::IsItemHovered();
-    if (hint && hov) a.setHint(hint);
-    ImGui::PopID();
-    const ImU32 lit = theme::litRole(role), off = theme::mix(lit, P.label, 0.45f);
-    draw(dl, ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f), std::min(p1.x - p0.x, p1.y - p0.y), on ? lit : theme::withAlpha(off, hov ? 1.0f : 0.8f));
-  };
-  if (ref) {
-    glyph("mvm", l.glyph[0], u.vis[0], 0x609E98, glyphBars, i18n::tr("Main input peaks"));
-    glyph("mvi", l.glyph[1], u.vis[1], 0xC9B465, glyphBars, i18n::tr("Band input peaks"));
-    glyph("mvo", l.glyph[2], u.vis[2], 0xDDE67A, glyphBars, i18n::tr("Band output peaks"));
-    glyph("mva", l.glyph[3], u.vis[3], 0xFFBC40, glyphLine, i18n::tr("Level the curve reads"));
-    glyph("mvg", l.glyph[4], u.vis[4], 0xDD4AEB, glyphLine, i18n::tr("Gain of this band"));
-    glyph("mve", l.glyph[5], u.vis[5], 0xC9B465, glyphLine, i18n::tr("Gain of all the bands"));
-    glyph("mvk", l.glyph[6], u.vis[6], 0x9FB3BD, glyphDots, i18n::tr("Level markers"));
-    glyph("mvh", l.heat, u.heat, 0x38BCD8, glyphHeat, i18n::tr("Spectrum heatmap"));
-    static const char* views[2] = {"MONITOR", "BANDS"};
-    skin::TabLook vl{P.face, P.selFace, P.label, P.selText};
-    skin::tabsUi(f, "mxview", l.views.x, l.views.y, l.views.w, l.views.h, views, 2, u.view, vl, false);
-    if (flatButton(f, "mxpause", l.pause, "II", u.paused, P, P.accent, i18n::tr("Pause the monitor")))
-      u.paused = !u.paused;
-  } else {
-    glyph("mvi", l.glyph[0], u.vis[0], 0x609E98, glyphDots, "Show input level on the curve");
-    glyph("mvs", l.glyph[1], u.vis[2], 0x8BFC56, glyphLine, "Show the output spectrum");
-    glyph("mvg", l.glyph[2], u.vis[4], 0xDD4AEB, glyphBars, "Show band gain reduction");
-    glyph("mve", l.glyph[3], u.vis[5], 0xC9B465, glyphLine, i18n::tr("Show the bands' gain envelopes over time"));
-  }
-  skin::label(dl, f, l.speedLabel.x, l.speedLabel.y, l.speedLabel.w, l.speedLabel.h, tr("SPEED"), P.label, 0, kCapPx, 0, true);
-  skin::slider(f, "mxspeed", l.speed.x, l.speed.y, l.speed.w, l.speed.h, u.speed, P.field, P.handle, "Monitor speed");
-  // Store / flip the spare state (the plugin's own compare, apart from the header's).
-  if (flatButton(f, "mxstore", l.store, "S", false, P, P.accent, "Store in spare state") && !u.lockSpare) u.spare = st.params;
-  if (flatButton(f, "mxflip", l.flip, "A/B", false, P, P.accent, "Flip with spare state (A/B compare)") && !u.spare.empty()) {
-    PluginState ns = st;
-    std::vector<float> keep = st.params;
-    ns.params = u.spare;
-    if (!u.lockSpare) u.spare = keep;
-    normalizePluginState(ns);
-    setPluginState(a, t, ns, "flip with spare state");
   }
 
-  // ---- band tabs: the name and, under it, what that band takes off now
-  for (int k = 0; k < kMsBands; ++k)
-    if (bandTabButton(f, k, l.bandTab[k], k == b, gr[k], P) && k != u.band) selectBand(a, t, u, k, ref);
-  // ---- mode + solo + stereo
+  // ---- transfer curve
   {
-    static const char* modes4[4] = {"COMP", "NO COMP", "MUTE", "OFF"};
-    static const char* modes3[3] = {"ON", "OFF", "MUTE"};
-    const int mv = ui::ival(st, P_(MbMode));  // legacy: 0 bypass, 1 active, 2 mute, 3 no compression, 4 merged
-    const int cur = ref ? std::clamp(ui::ival(st, RB(maxref::TMode)), 0, 3) : (mv == 1 ? 0 : mv == 2 ? 2 : 1);
-    for (int k = 0; k < l.modes; ++k) {
-      char id[16];
-      std::snprintf(id, sizeof id, "maxmode%d", k);
-      if (flatButton(f, id, l.modeCell[k], ref ? modes4[k] : modes3[k], cur == k, P, P.accent, nullptr) && cur != k) {
-        if (ref) pui::setParamValue(a, t, RB(maxref::TMode), k);
-        else pui::setParamValue(a, t, P_(MbMode), k == 0 ? 1 : k == 1 ? 3 : 2);  // OFF = compression off (gains and saturation stay)
-      }
+    char cap[48];
+    std::snprintf(cap, sizeof cap, "%s  %s", kBand[b], drawn ? tr("DRAWN") : tr("PARAMETRIC"));
+    dk::cardHead(cv, 12, 44, 340, 318, tr("Transfer curve"), bandCol(b, P), cap, tBand);
+    const float tw = (320.0f - 9.0f) / 4.0f;
+    for (int k = 0; k < kMsBands; ++k)
+      if (bandTabButton(f, k, crest::Rect{22 + static_cast<float>(k) * (tw + 3), 72, tw, 34}, k == b, gr[k], P) && k != u.band) selectBand(a, t, u, k, ref);
+    float inDb = b == 3 ? inLevel : -120.f;
+    if (scope) {  // the level the band's curve is reading now
+      float lv = 0;
+      const uint32_t h = scope->head.load(std::memory_order_acquire);
+      for (uint32_t i = 1; i <= 6 && i <= h; ++i) lv = std::max(lv, scope->v[(h - i) % MasterScope::kFrames][b * 4 + 2].load(std::memory_order_relaxed));
+      u.dot = lv > u.dot ? lv : u.dot + (lv - u.dot) * std::min(1.f, ImGui::GetIO().DeltaTime * 10.f);
+      inDb = 20.f * std::log10(std::max(u.dot, 1e-6f));
     }
-    wheelV(S(P_(MbStereo), RB(maxref::TSep)), 1, 0, wEnv, kSep, tr("STEREO"));
-    const bool solo = ref ? (b < 3 && ui::ival(st, MsRef0 + MrSolo) == 1 && ui::ival(st, MsRef0 + MrTarget) == b) : (b < 3 && ui::ival(st, MsSolo) == b + 1);
-    if (flatButton(f, "maxsolo", Item("solo"), "SOLO", solo, P, theme::litRole(theme::role::kStamp), "Solo the edited band") && b < 3) {
+    curveArea(a, t, st, u, f, crest::Rect{22, 112, 320, 202}, inDb, P);
+    // What the band takes off now.
+    char lb[48];
+    std::snprintf(lb, sizeof lb, "%+.1f dB", gr[b] > -0.05f ? 0.0 : static_cast<double>(gr[b]));
+    dk::tag(cv, 22, 324, tr("GAIN TAKEN OFF"), cv.c.textDim);
+    dk::tag(cv, 342, 324, lb, gr[b] < -0.05f ? cv.c.text : cv.c.textDim, true);
+    const float k = std::clamp(-gr[b] / 18.0f, 0.0f, 1.0f);
+    const ImVec2 g0 = cv.p(22, 342), g1 = cv.p(342, 348);
+    cv.dl->AddRectFilled(g0, g1, cv.c.fieldBg, cv.d(2));
+    if (k > 0.002f) cv.dl->AddRectFilled(ImVec2(g1.x - (g1.x - g0.x) * k, g0.y), g1, bandCol(b, P), cv.d(2));
+  }
+
+  // ---- monitor
+  {
+    dk::cardHead(cv, 360, 44, 608, 318, ref ? tr("Band monitor") : tr("Monitor"), tPost, ref ? (u.view == 0 ? tr("LEVELS AND GAIN") : tr("BANDS")) : nullptr);
+    if (ref) monitorRef(a, t, st, u, f, crest::Rect{370, 72, 588, 236}, scope, gr, P);
+    else monitorArea(a, t, st, u, f, crest::Rect{370, 72, 588, 236}, gr, P);
+    if (dk::button(a, cv, "##mxopt", 370, 316, 28, 28, "...", true, false, 0, "Monitor options: spectrum, heatmap, spare state")) ImGui::OpenPopup("##maxopt");
+    if (devOpens(u, 1, cv.p(370, 140))) ImGui::OpenPopup("##maxopt");
+    if (ImGui::BeginPopup("##maxopt")) {
+      ImGui::MenuItem(i18n::tr("Lock the spare state"), nullptr, &u.lockSpare);
+      if (ref) {
+        if (ImGui::BeginMenu(i18n::tr("Spectrum"))) {
+          ImGui::MenuItem(i18n::tr("Show"), nullptr, &u.hist);
+          if (ImGui::MenuItem(i18n::tr("Of the output"), nullptr, u.histSource == 0)) u.histSource = 0;
+          if (ImGui::MenuItem(i18n::tr("Of the input"), nullptr, u.histSource == 1)) u.histSource = 1;
+          ImGui::Separator();
+          static const char* ranges[3] = {i18n::N_("Range 60 dB"), i18n::N_("Range 90 dB"), i18n::N_("Range 120 dB")};
+          for (int q = 0; q < 3; ++q)
+            if (ImGui::MenuItem(i18n::tr(ranges[q]), nullptr, u.histRange == q)) u.histRange = q;
+          ImGui::Separator();
+          for (int q = 0; q <= 6; ++q) {
+            char lt[32];
+            std::snprintf(lt, sizeof lt, i18n::tr("Tilt %d dB per octave"), q);
+            if (ImGui::MenuItem(lt, nullptr, u.histSlope == q)) u.histSlope = q;
+          }
+          ImGui::Separator();
+          static const char* smooths[3] = {i18n::N_("No smoothing"), i18n::N_("Some smoothing"), i18n::N_("Long average")};
+          for (int q = 0; q < 3; ++q)
+            if (ImGui::MenuItem(i18n::tr(smooths[q]), nullptr, u.histSmooth == q)) u.histSmooth = q;
+          ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu(i18n::tr("Heatmap"))) {
+          ImGui::MenuItem(i18n::tr("Show"), nullptr, &u.heat);
+          static const char* where[3] = {i18n::N_("Top half"), i18n::N_("Bottom half"), i18n::N_("Whole monitor")};
+          for (int q = 0; q < 3; ++q)
+            if (ImGui::MenuItem(i18n::tr(where[q]), nullptr, u.heatPos == q)) u.heatPos = q;
+          ImGui::EndMenu();
+        }
+      }
+      ImGui::EndPopup();
+    }
+    // Layers: a glyph on its own face, lit in the colour of what it shows.
+    auto glyph = [&](const char* id, float x, bool& on, uint32_t role, void (*draw)(ImDrawList*, ImVec2, float, ImU32), const char* hint) {
+      const ImVec2 p0 = cv.p(x, 316), p1 = cv.p(x + 26, 344);
+      ImGui::PushID(id);
+      ImGui::SetCursorScreenPos(p0);
+      ImGui::InvisibleButton("##g", ImVec2(p1.x - p0.x, p1.y - p0.y));
+      if (ImGui::IsItemClicked()) on = !on;
+      const bool hov = ImGui::IsItemHovered();
+      if (hint && hov) a.setHint(hint);
+      ImGui::PopID();
+      const ImU32 lit = theme::litRole(role);
+      if (on) dk::litFace(cv, p0, p1, lit);
+      else dk::plainFace(cv, p0, p1, hov);
+      draw(cv.dl, ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f - (on ? cv.d(1) : 0)), std::min(p1.x - p0.x, p1.y - p0.y),
+           on ? lit : theme::mix(lit, cv.c.textDim, 0.55f));
+    };
+    float gx = 402;
+    if (ref) {
+      glyph("mvm", gx, u.vis[0], 0x609E98, glyphBars, i18n::tr("Main input peaks")), gx += 29;
+      glyph("mvi", gx, u.vis[1], 0xC9B465, glyphBars, i18n::tr("Band input peaks")), gx += 29;
+      glyph("mvo", gx, u.vis[2], 0xDDE67A, glyphBars, i18n::tr("Band output peaks")), gx += 29;
+      glyph("mva", gx, u.vis[3], 0xFFBC40, glyphLine, i18n::tr("Level the curve reads")), gx += 29;
+      glyph("mvg", gx, u.vis[4], 0xDD4AEB, glyphLine, i18n::tr("Gain of this band")), gx += 29;
+      glyph("mve", gx, u.vis[5], 0xC9B465, glyphLine, i18n::tr("Gain of all the bands")), gx += 29;
+      glyph("mvk", gx, u.vis[6], 0x9FB3BD, glyphDots, i18n::tr("Level markers")), gx += 29;
+      glyph("mvh", gx, u.heat, 0x38BCD8, glyphHeat, i18n::tr("Spectrum heatmap"));
+    } else {
+      glyph("mvi", gx, u.vis[0], 0x609E98, glyphDots, "Show input level on the curve"), gx += 29;
+      glyph("mvs", gx, u.vis[2], 0x8BFC56, glyphLine, "Show the output spectrum"), gx += 29;
+      glyph("mvg", gx, u.vis[4], 0xDD4AEB, glyphBars, "Show band gain reduction"), gx += 29;
+      glyph("mve", gx, u.vis[5], 0xC9B465, glyphLine, i18n::tr("Show the bands' gain envelopes over time"));
+    }
+    dk::tag(cv, 639, 324, tr("SPEED"), cv.c.textDim);
+    skin::slider(f, "mxspeed", 674, 322, 66, 16, u.speed, cv.c.fieldBg, cv.c.textDim, "Monitor speed");
+    if (ref) {
+      if (dk::button(a, cv, "##mxmon", 748, 316, 56, 28, tr("Monitor"), true, u.view == 0, tPost)) u.view = 0;
+      if (dk::button(a, cv, "##mxbands", 806, 316, 56, 28, tr("Bands"), true, u.view == 1, tPost)) u.view = 1;
+      if (dk::button(a, cv, "##mxpause", 866, 316, 26, 28, "II", true, u.paused, cv.c.hot, "Pause the monitor")) u.paused = !u.paused;
+    }
+    if (dk::button(a, cv, "##mxstore", 896, 316, 24, 28, "S", true, false, 0, "Store in spare state") && !u.lockSpare) u.spare = st.params;
+    if (dk::button(a, cv, "##mxflip", 924, 316, 34, 28, "A/B", !u.spare.empty(), false, 0, "Flip with spare state (A/B compare)") && !u.spare.empty()) {
+      PluginState ns = st;
+      std::vector<float> keep = st.params;
+      ns.params = u.spare;
+      if (!u.lockSpare) u.spare = keep;
+      normalizePluginState(ns);
+      setPluginState(a, t, ns, "flip with spare state");
+    }
+  }
+
+  // ---- mode and stereo
+  const float y2 = 370, h2 = 232;
+  const bool solo = ref ? (b < 3 && ui::ival(st, MsRef0 + MrSolo) == 1 && ui::ival(st, MsRef0 + MrTarget) == b) : (b < 3 && ui::ival(st, MsSolo) == b + 1);
+  {
+    dk::cardHead(cv, 12, y2, 210, h2, tr("Mode and stereo"), bandCol(b, P), kBand[b], tBand);
+    if (ref) {
+      static const char* modes[4] = {"Comp", "No comp", "Mute", "Off"};
+      dk::segTone(a, t, cv, RB(maxref::TMode), 22, y2 + 32, 190, 58, modes, 4, tBand, 9.6f, 2);
+    } else {
+      // Stored: 0 bypass, 1 active, 2 mute, 3 no compression, 4 merged (low and high bands only).
+      static const char* modes[5] = {"Comp", "No comp", "Mute", "Off", "Merged"};
+      static const int value[5] = {1, 3, 2, 0, 4};
+      const int mv = std::clamp(ui::ival(st, P_(MbMode)), 0, 4);
+      int cur = 0;
+      for (int q = 0; q < 5; ++q)
+        if (value[q] == mv) cur = q;
+      const int n = (b == 0 || b == 2) ? 5 : 4;
+      dk::segCells(a, t, cv, P_(MbMode), 22, y2 + 32, 190, 58, modes, n, cur, [](int i) { return static_cast<double>(value[i]); }, tBand, 9.6f, 2);
+    }
+    if (dk::button(a, cv, "##maxsolo", 22, y2 + 194, 190, 26, b < 3 ? tr("Solo this band") : tr("Solo: pick a split band"), b < 3, solo, tPre, "Solo the edited band") &&
+        b < 3) {
       if (ref) {
         PluginState ns = st;
         normalizePluginState(ns);
@@ -1104,160 +1109,219 @@ void editorMasterFl(App& a, const PluginTarget& t, float width) {
         pui::setParamValue(a, t, MsSolo, solo ? 0 : b + 1);
       }
     }
+    knob(S(P_(MbStereo), RB(maxref::TSep)), 117, y2 + 112, 36, tr("Stereo"), 120, tPost, kSep);
   }
-  // ---- gain + saturation
-  wheelV(S(P_(MbPre), RB(maxref::TPre)), 0, 2, wPre, kGain, tr("PRE"));
-  wheelV(S(P_(MbPost), RB(maxref::TPost)), 0, 3, wPost, kGain, tr("POST"));
-  wheelV(S(P_(MbSatThresh), RB(maxref::TSatThr)), 1, 2, wSat, kSat, tr("SAT THRES"));
-  wheelV(S(P_(MbSatCeil), RB(maxref::TSatCeil)), 1, 3, wSat, kGain, tr("SAT CEIL"));
-  // ---- envelope
-  wheelV(S(P_(MbAttack), RB(maxref::TAtt)), 0, 4, wEnv, kTime, tr("ATTACK"));
-  wheelV(S(P_(MbRelease), RB(maxref::TRel)), 0, 5, wEnv, kTime2, tr("RELEASE"));
-  wheelV(S(X(MxRelease2), RB(maxref::TRel2)), 0, 6, wEnv, kTime2, tr("RELEASE 2"));
-  wheelV(S(P_(MbWindow), RB(maxref::TWindow)), 0, 7, wEnv, kTime, tr("SUSTAIN"));
-  const skin::DigiLook digi{P.field, P.text};
+  // ---- gain and saturation
   {
-    const crest::Rect r = Item("atkCurve");
-    skin::digi(a, t, S(X(MxAtkCurve), RB(maxref::TAttCurve)), f, r.x, r.y, r.w, r.h, digi);
-    captionAt(dl, f, Item("atkCurve.label"), tr("ATT CURVE"), P);
-  }
-  {
-    const crest::Rect r = Item("relCurve");
-    skin::digi(a, t, S(X(MxRelCurve), RB(maxref::TRelCurve)), f, r.x, r.y, r.w, r.h, digi);
-    captionAt(dl, f, Item("relCurve.label"), tr("REL CURVE"), P);
-  }
-  static const char* envModes[2] = {"PEAK", "RMS"};
-  selector(S(X(MxEnvMode), RB(maxref::TSusMode)), Item("detector"), envModes, 2);
-  captionAt(dl, f, Item("detector.label"), tr("DETECTOR"), P);
-  // ---- bands
-  wheelV(S(MsLookahead, RG(4)), 0, 8, wEnv, kTime, tr("DELAY"));
-  wheelV(S(MsBandMix, RG(5)), 1, 8, wEnv, kMix, tr("MIX"));
-  // ---- split
-  wheelV(S(MsLowFreq, RG(0)), 0, 9, wLow, kSplit, tr("LOW"));
-  wheelV(S(MsHighFreq, RG(2)), 0, 10, wHigh, kSplit, tr("HIGH"));
-  wheelV(S(MsLowCut, RG(6)), 0, 11, wCut, kCut, tr("LOW CUT"));
-  static const char* slopes3[3] = {"6", "12", "24"};
-  static const char* slopes2[2] = {"12", "24"};
-  selector(S(MsLowSlope, RG(1)), Item("lowSlope"), ref ? slopes2 : slopes3, ref ? 2 : 3);
-  captionAt(dl, f, Item("lowSlope.label"), tr("SLOPE"), P);
-  selector(S(MsHighSlope, RG(3)), Item("highSlope"), ref ? slopes2 : slopes3, ref ? 2 : 3);
-  captionAt(dl, f, Item("highSlope.label"), tr("SLOPE"), P);
-  const crest::Rect opt = Item("option");
-  if (ref) {  // linear-phase split: right-click for its quality and change speed
-    const bool on = ui::ival(st, MsRef0 + MrLin) == 1;
-    if (flatButton(f, "mxlin", opt, "LIN", on, P, P.accent, i18n::tr("Linear-phase split · right-click for quality and change speed")))
-      setBuilt(a, t, st, MsRef0 + MrLin, on ? 0.f : 1.f);
-    if (devOpens(u, 3, f.p(opt.x - 120, l.curve.y + 120))) ImGui::OpenPopup("##mxlinmenu");
-    if (ImGui::BeginPopupContextItem("##mxlinmenu")) {
-      static const char* qn[6] = {i18n::N_("Lowest quality"), i18n::N_("Low quality"), i18n::N_("Normal quality"), i18n::N_("High quality"), i18n::N_("Higher quality"), i18n::N_("Highest quality")};
-      static const char* sn[4] = {i18n::N_("Normal change speed"), i18n::N_("Fast change speed"), i18n::N_("Faster change speed"), i18n::N_("Ultra change speed")};
-      for (int k = 0; k < 6; ++k)
-        if (ImGui::MenuItem(i18n::tr(qn[k]), nullptr, ui::ival(st, MsRef0 + MrLinQuality) == k)) setBuilt(a, t, st, MsRef0 + MrLinQuality, static_cast<float>(k));
-      ImGui::Separator();
-      for (int k = 0; k < 4; ++k)
-        if (ImGui::MenuItem(i18n::tr(sn[k]), nullptr, ui::ival(st, MsRef0 + MrLinSpeed) == k)) pui::setParamValue(a, t, MsRef0 + MrLinSpeed, k);
-      ImGui::EndPopup();
+    dk::cardHead(cv, 230, y2, 220, h2, tr("Gain and saturation"), tSat, kBand[b], tBand);
+    knob(S(P_(MbPre), RB(maxref::TPre)), 285, y2 + 32, 36, tr("Pre gain"), 100, tPre, kGain);
+    knob(S(P_(MbPost), RB(maxref::TPost)), 395, y2 + 32, 36, tr("Post gain"), 100, tPost, kGain);
+    const bool satMode = !ref && drawn;
+    const float sy = y2 + 112;
+    knob(S(P_(MbSatThresh), RB(maxref::TSatThr)), 285, sy, 36, ref ? tr("Saturation") : tr("Sat threshold"), 100, tSat, kSat);
+    knob(S(P_(MbSatCeil), RB(maxref::TSatCeil)), 395, sy, 36, tr("Sat ceiling"), 100, tSat, kGain);
+    dk::tag(cv, 240, y2 + 180, tr("SATURATION SHAPE"), cv.c.textDim);
+    static const char* sm[3] = {"Off", "Shape A", "Shape B"};
+    if (satMode) {
+      dk::segTone(a, t, cv, X(MxSatMode), 240, y2 + 194, 200, 26, sm, 3, tSat);
+    } else if (ref) {  // the saturation word's sign picks the shape: shown here, set with the knob above
+      const double v = ui::val(st, RB(maxref::TSatThr));
+      const int cur = v == 0 ? 0 : v < 0 ? 1 : 2;
+      for (int q = 0; q < 3; ++q) dk::badge(cv, 240 + static_cast<float>(q) * 68.0f, y2 + 194, 64, 26, sm[q], tSat, q == cur);
+    } else {
+      dk::note(cv, 240, y2 + 194, 200, 26, tr("Shape A or B: drawn curves only"));
     }
-    captionAt(dl, f, Item("option.label"), tr("PHASE"), P);
-  } else {  // the older engine's saturation shape takes this place
-    static const char* satModes[3] = {"-", "A", "B"};
-    selector(X(MxSatMode), opt, satModes, 3);
-    captionAt(dl, f, Item("option.label"), tr("SAT MODE"), P);
+  }
+  // ---- envelope
+  int detParam = -1;
+  {
+    dk::cardHead(cv, 458, y2, 290, h2, tr("Envelope"), tEnv, drawn ? (ref ? tr("STAGED CURVES") : tr("DRAWN ENGINE")) : tr("PARAMETRIC ENGINE"), tEnv);
+    if (drawn) {
+      const float cw = 270.0f / 4.0f;
+      knob(S(P_(MbAttack), RB(maxref::TAtt)), 468 + cw * 0.5f, y2 + 32, 36, tr("Attack"), cw - 2, tEnv, kTime);
+      knob(S(P_(MbRelease), RB(maxref::TRel)), 468 + cw * 1.5f, y2 + 32, 36, tr("Release"), cw - 2, tEnv, kTime2);
+      knob(S(X(MxRelease2), RB(maxref::TRel2)), 468 + cw * 2.5f, y2 + 32, 36, tr("Release 2"), cw - 2, tEnv, kTime2);
+      knob(S(P_(MbWindow), RB(maxref::TWindow)), 468 + cw * 3.5f, y2 + 32, 36, tr("Window"), cw - 2, tEnv, kTime);
+      static const char* nums[8] = {"1", "2", "3", "4", "5", "6", "7", "8"};
+      dk::tag(cv, 468, y2 + 112, tr("ATTACK CURVE"), cv.c.textDim);
+      dk::tag(cv, 612, y2 + 112, tr("RELEASE CURVE"), cv.c.textDim);
+      if (ref) {
+        const int ac = std::clamp(ui::ival(st, RB(maxref::TAttCurve)), 1, 8) - 1, rc = std::clamp(ui::ival(st, RB(maxref::TRelCurve)), 1, 8) - 1;
+        dk::segCells(a, t, cv, RB(maxref::TAttCurve), 468, y2 + 126, 136, 24, nums, 8, ac, [](int i) { return i + 1.0; }, tEnv, 9.2f);
+        dk::segCells(a, t, cv, RB(maxref::TRelCurve), 612, y2 + 126, 126, 24, nums, 8, rc, [](int i) { return i + 1.0; }, tEnv, 9.2f);
+      } else {
+        dk::segTone(a, t, cv, X(MxAtkCurve), 468, y2 + 126, 136, 24, nums, 8, tEnv, 9.2f);
+        dk::segTone(a, t, cv, X(MxRelCurve), 612, y2 + 126, 126, 24, nums, 8, tEnv, 9.2f);
+      }
+      dk::tag(cv, 468, y2 + 180, tr("DETECTOR"), cv.c.textDim);
+      static const char* det[2] = {"Peak", "RMS"};
+      detParam = S(X(MxEnvMode), RB(maxref::TSusMode));
+      dk::segTone(a, t, cv, detParam, 468, y2 + 194, 136, 26, det, 2, tPost);
+    } else {
+      // Parametric engine: attack, release and the RMS window, the compression above the threshold, the
+      // expansion below the low threshold and the gate.
+      const float cw = 270.0f / 5.0f;
+      knob(P_(MbAttack), 468 + cw * 0.5f, y2 + 32, 36, tr("Attack"), cw - 2, tEnv, kNone);
+      knob(P_(MbRelease), 468 + cw * 1.5f, y2 + 32, 36, tr("Release"), cw - 2, tEnv, kNone);
+      knob(P_(MbWindow), 468 + cw * 2.5f, y2 + 32, 36, tr("Window"), cw - 2, tEnv, kNone);
+      knob(P_(MbThreshHi), 468 + cw * 3.5f, y2 + 32, 36, tr("Threshold"), cw - 2, tSat, kNone);
+      knob(P_(MbRatioHi), 468 + cw * 4.5f, y2 + 32, 36, tr("Ratio"), cw - 2, tSat, kNone);
+      knob(P_(MbKnee), 468 + cw * 0.5f, y2 + 112, 36, tr("Knee"), cw - 2, tSat, kNone);
+      knob(P_(MbThreshLo), 468 + cw * 1.5f, y2 + 112, 36, tr("Low thres"), cw - 2, tPost, kNone);
+      knob(P_(MbRatioLo), 468 + cw * 2.5f, y2 + 112, 36, tr("Low ratio"), cw - 2, tPost, kNone);
+      knob(P_(MbGate), 468 + cw * 3.5f, y2 + 112, 36, tr("Gate"), cw - 2, tPost, kNone);
+      dk::note(cv, 468, y2 + 194, 270, 26, tr("Release 2, curves and the detector: drawn curves"));
+    }
+  }
+  // ---- crossover and bands
+  {
+    dk::cardHead(cv, 756, y2, 212, h2, tr("Crossover and bands"), tSplit, ref && ui::ival(st, MsRef0 + MrLin) == 1 ? tr("LINEAR PHASE") : nullptr, tSplit);
+    const float cw = 192.0f / 3.0f;
+    knob(S(MsLowFreq, RG(0)), 766 + cw * 0.5f, y2 + 32, 36, tr("Low split"), cw - 2, bandText(0, P), kSplit);
+    knob(S(MsHighFreq, RG(2)), 766 + cw * 1.5f, y2 + 32, 36, tr("High split"), cw - 2, bandText(2, P), kSplit);
+    knob(S(MsLowCut, RG(6)), 766 + cw * 2.5f, y2 + 32, 36, tr("Low cut"), cw - 2, tSat, kCut);
+    knob(S(MsLookahead, RG(4)), 766 + cw * 0.5f, y2 + 112, 36, tr("Delay"), cw - 2, tEnv, kTime);
+    knob(S(MsBandMix, RG(5)), 766 + cw * 1.5f, y2 + 112, 36, tr("Band mix"), cw - 2, tPost, kMix);
+    static const char* s3[3] = {"6", "12", "24"};
+    static const char* s2[2] = {"12", "24"};
+    dk::tag(cv, 896, y2 + 112, tr("LO SLOPE"), cv.c.textDim);
+    dk::segTone(a, t, cv, S(MsLowSlope, RG(1)), 896, y2 + 126, 62, 24, ref ? s2 : s3, ref ? 2 : 3, tSplit, 9.2f);
+    dk::tag(cv, 896, y2 + 180, tr("HI SLOPE"), cv.c.textDim);
+    dk::segTone(a, t, cv, S(MsHighSlope, RG(3)), 896, y2 + 194, 62, 26, ref ? s2 : s3, ref ? 2 : 3, tSplit, 9.2f);
+  }
+  // ---- options strip
+  {
+    dusk::card(cv, 12, 610, 956, 44);
+    if (ref) {
+      dk::toggleTone(a, t, cv, MsRef0 + MrMasterMid, 22, 619, 172, 26, tr("Master on whole input"), true, tPost, true);
+      dk::toggleTone(a, t, cv, MsRef0 + MrFir, 198, 619, 172, 26, tr("Older linear phase"), true, tPost, true);
+      static const char* qn[6] = {"Lowest", "Low", "Normal", "High", "Higher", "Highest"};
+      dk::listField(a, t, cv, MsRef0 + MrLinQuality, 374, 619, 170, 26, qn, 6, tPost, tr("Quality"), 0, true);
+      static const char* sn[4] = {"Normal", "Fast", "Faster", "Ultra"};
+      dk::listField(a, t, cv, MsRef0 + MrLinSpeed, 548, 619, 160, 26, sn, 4, tPost, tr("Change"));
+      static const char* laws[2] = {"Older laws", "Current"};
+      dk::segTone(a, t, cv, MsRef0 + MrRevision, 712, 619, 156, 26, laws, 2, cv.c.hot, 9.6f, 1, true);
+    } else {
+      static const char* cm[2] = {"Parametric", "Drawn"};
+      char lb[32];
+      std::snprintf(lb, sizeof lb, "%s %s", kBand[b], tr("ENGINE"));
+      dk::tag(cv, 22, 627, lb, cv.c.textDim);
+      dk::segTone(a, t, cv, X(MxCurveMode), 130, 619, 180, 26, cm, 2, tBand);
+      if (dk::button(a, cv, "##alldrawn", 318, 619, 170, 26, tr("Drawn on all bands"))) {
+        PluginState ns = st;
+        normalizePluginState(ns);
+        for (int q = 0; q < kMsBands; ++q) ns.params[static_cast<size_t>(msExt(q, MxCurveMode))] = 1.f;
+        setPluginState(a, t, ns, "drawn curve engine");
+      }
+    }
+    if (dk::button(a, cv, "##resetcurve", 872, 619, 86, 26, tr("Reset curve"), drawn, false, 0, "Reset this band's curve")) {
+      Pts c;
+      writeCurve(a, t, st, b, c, ref, "reset curve");
+    }
   }
   if (tracing) {
     imhook::setItemHook(nullptr);
     audit::collectText(ImGui::GetCurrentWindow());
     const audit::Report rep = audit::end();
-    reportAudit(rep, f, l);
-    // What the clicks of the test reach, and where.
-    auto at = [&](const crest::Rect& r) {
-      const ImVec2 c = f.p(r.cx(), r.cy());
+    reportAudit(rep, cv);
+    auto at = [&](float x, float y) {
+      const ImVec2 c = cv.p(x, y);
       return std::to_string(std::lround(c.x)) + "," + std::to_string(std::lround(c.y));
     };
+    std::string linAt = at(640, 20);  // the Linear phase switch: in the band, or on the header row
+    if (const auto it = headerLinAt().find(t.key()); hdr && it != headerLinAt().end())
+      linAt = std::to_string(std::lround(it->second.x)) + "," + std::to_string(std::lround(it->second.y));
+    const float tw = (320.0f - 9.0f) / 4.0f;
     static int uiFrame = 0;
     if (++uiFrame % 8 == 0)
-      std::printf("crest-ui: band=%d view=%d paused=%d mode=%d solo=%d lin=%d detector=%d low=%d tab1=%s mode2=%s solo=%s lin=%s det1=%s slope0=%s bandsview=%s pause=%s\n", b, u.view, u.paused ? 1 : 0,
-                  ref ? ui::ival(st, RB(maxref::TMode)) : ui::ival(st, P_(MbMode)), ref ? ui::ival(st, MsRef0 + MrSolo) : ui::ival(st, MsSolo), ui::ival(st, MsRef0 + MrLin),
-                  ui::ival(st, S(X(MxEnvMode), RB(maxref::TSusMode))), ui::ival(st, S(MsLowSlope, RG(1))), at(l.bandTab[1]).c_str(), at(l.modeCell[2]).c_str(), at(Item("solo")).c_str(), at(opt).c_str(),
-                  at(crest::Rect{Item("detector").cx() + 4, Item("detector").y, 8, Item("detector").h}).c_str(), at(crest::Rect{Item("lowSlope").x + 2, Item("lowSlope").y, 8, Item("lowSlope").h}).c_str(),
-                  at(crest::Rect{l.views.cx() + 4, l.views.y, 8, l.views.h}).c_str(), at(l.pause).c_str());
+      std::printf("crest-ui: band=%d view=%d paused=%d mode=%d solo=%d lin=%d detector=%d low=%d tab1=%s mode2=%s solo=%s lin=%s det1=%s slope0=%s bandsview=%s pause=%s\n", b,
+                  u.view, u.paused ? 1 : 0, ref ? ui::ival(st, RB(maxref::TMode)) : ui::ival(st, P_(MbMode)), ref ? ui::ival(st, MsRef0 + MrSolo) : ui::ival(st, MsSolo),
+                  ui::ival(st, MsRef0 + MrLin), detParam >= 0 ? ui::ival(st, detParam) : -1, ui::ival(st, S(MsLowSlope, RG(1))),
+                  at(22 + tw * 1.5f + 3, 89).c_str(), at(22 + 190 * 0.25f, y2 + 32 + 45).c_str(), at(117, y2 + 207).c_str(), linAt.c_str(),
+                  at(468 + 136 * 0.75f, y2 + 207).c_str(), at(896 + 31.0f * 0.5f, y2 + 138).c_str(), at(834, 330).c_str(), at(879, 330).c_str());
   }
-  skin::reserve(f);
+  hb2::trace(t, "gl.master", cv.p(0, hdr ? 40.0f : 0.0f).y, cv.p(0, kCrH).y);
+  dusk::end(cv);
+  ImGui::PopID();
 }
 
-// ===================================================================== gl.enhance (reference layout, 210 x 294)
-// A big amount wheel over the A-D selector (the reference's simple view).
+// ===================================================================== gl.enhance (560 x 460 design)
+// The title band; one big knob (the Amount, or the Emphasis in the peak emphasis program) over the voicing
+// A-D and the program; under them what the program shows: the gain reduction of the four bands (built-in
+// voicings and the imported program), the reference program's reduction, or the peak emphasis program's
+// input, output and switches. A control only appears where the program uses it (the voicing only with the
+// built-in voicings, the peak emphasis controls only in that program); the 295 imported-program parameters
+// stay import-only, as before.
 void editorEnhanceFl(App& a, const PluginTarget& t, float width) {
   const PluginState st = *t.state(a.doc.song());
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  if (ui::ival(st, EnCustom) == 2) {  // J-26 peak emphasis panel (210 x 294)
-    const ImVec2 start = ImGui::GetCursorScreenPos();
-    skin::Form f = skin::formAt(210, 294, std::min(width, 340.0f));
-    f.o.x += std::max(0.0f, (width - f.w) * 0.5f);
-    dl->AddRectFilled(f.p(0, 0), f.p(210, 294), hex(0x2E3438), f.d(6));
-    skin::gradient(dl, f, 0, 0, 210, 294, hex(0x384046), hex(0x23282B));
-    skin::WheelLook w{hex(0x3F484D), hex(0xE8C267), hex(0xF6D27A), hex(0x4A535A)};
-    w.railWidth = 0.09f;
-    w.dents = 8;
-    skin::wheel(a, t, EnPeakEmph, f, 45, 26, 120, 120, w);
-    char buf[48];
-    std::snprintf(buf, sizeof buf, "EMPHASIS %d%%", static_cast<int>(std::lround(ui::val(st, EnPeakEmph) * 100)));
-    skin::label(dl, f, 25, 150, 160, 16, buf, hex(0xE8E2D2), 0, 10.0f);
-    skin::wheel(a, t, EnPeakIn, f, 22, 176, 54, 54, w);
-    skin::wheel(a, t, EnPeakOut, f, 134, 176, 54, 54, w);
-    std::snprintf(buf, sizeof buf, "IN %.1f dB", ui::val(st, EnPeakIn));
-    skin::label(dl, f, 10, 232, 78, 12, buf, hex(0xA9B3B6), 0, 7.5f);
-    const double og = ui::val(st, EnPeakOut);
-    if (og <= 0) std::snprintf(buf, sizeof buf, "OUT -inf");
-    else std::snprintf(buf, sizeof buf, "OUT %.1f dB", 20 * std::log10(og));
-    skin::label(dl, f, 122, 232, 78, 12, buf, hex(0xA9B3B6), 0, 7.5f);
-    auto tog = [&](const char* id, int param, float x, const char* txt) {
-      const bool on = ui::val(st, param) >= 0.5f;
-      if (skin::button(f, id, x, 252, 60, 16, txt, on ? hex(0xE8C267) : hex(0x3A4247), on ? hex(0x1D2023) : hex(0xA9B3B6), nullptr))
-        pui::setParamValue(a, t, param, on ? 0 : 1);
-    };
-    tog("emsoft", EnPeakSoft, 8, ui::val(st, EnPeakSoft) >= 0.5f ? "SOFT CLIP" : "HARD CLIP");
-    tog("emmatch", EnPeakMatch, 75, "LEVEL MATCH");
-    tog("embyp", EnPeakBypass, 142, "BYPASS");
-    if (skin::button(f, "enbuilt", 75, 274, 60, 14, "VOICINGS", hex(0x3A4247), hex(0xA9B3B6), "Use Gridline's built-in voicings"))
-      pui::setParamValue(a, t, EnCustom, 0);
-    ImGui::SetCursorScreenPos(start);
-    ImGui::Dummy(ImVec2(width, f.h));
-    return;
+  constexpr float kW = 560, kH = 460;
+  constexpr const char* kType = "gl.enhance";
+  ImGui::PushID(kType);
+  const bool hdr = pui::headerDrawn(t);  // B2: the band carries only the name
+  const dusk::Canvas cv = dusk::begin(width, kW, kH, hdr ? 40.0f : -1.0f);
+  const auto& C = cv.c;
+  const ImU32 col = duskr::familyColour(kType);
+  const int prog = std::clamp(ui::ival(st, EnCustom), 0, 3);
+  const bool peak = prog == 2;
+
+  duskr::titleBand(a, cv, kType, 0, 0, kW);
+
+  // ---- the knob, the voicing and the program (y 44..316)
+  duskr::section(cv, 12, 44, 536, 272, "", col);
+  if (peak) dusk::tintKnob(a, t, cv, EnPeakEmph, 280, 58, 110, "Emphasis", 220, col);
+  else dusk::tintKnob(a, t, cv, EnAmount, 280, 58, 110, prog == 0 ? "Amount" : "Amount (band mix)", 220, col);
+  dusk::caption(cv, 22, 206, 516, "VOICING");
+  if (prog == 0) {
+    static const char* modes[4] = {"A", "B", "C", "D"};
+    dusk::segSwitch(a, t, cv, EnMode, 22, 222, 516, 26, modes, 4, 10.5f);
+  } else {
+    duskr::noteField(cv, 22, 222, 516, 26, "", peak ? "the peak emphasis program has no voicing" : "set by the imported program");
   }
-  float gr[kMsBands] = {0, 0, 0, 0};
-  if (auto rt = ui::runtime(a, t))
-    for (int b = 0; b < kMsBands; ++b) gr[b] = rt->bands[b].load();
-  const ImVec2 start = ImGui::GetCursorScreenPos();
-  skin::Form f = skin::formAt(210, 294, std::min(width, 340.0f));
-  f.o.x += std::max(0.0f, (width - f.w) * 0.5f);  // centre the panel in a wider window
-  dl->AddRectFilled(f.p(0, 0), f.p(210, 294), hex(0x2E3438), f.d(6));
-  skin::gradient(dl, f, 0, 0, 210, 294, hex(0x384046), hex(0x23282B));
-  skin::WheelLook w{hex(0x3F484D), hex(0xE8C267), hex(0xF6D27A), hex(0x4A535A)};
-  w.railWidth = 0.09f;
-  w.dents = 8;
-  skin::wheel(a, t, EnAmount, f, 23, 30, 164, 164, w);
-  char buf[32];
-  std::snprintf(buf, sizeof buf, "%d%%", static_cast<int>(std::lround(ui::val(st, EnAmount) * 100)));
-  skin::label(dl, f, 70, 196, 70, 18, buf, hex(0xE8E2D2), 0, 12.0f);
-  static const char* modes[4] = {"A", "B", "C", "D"};
-  skin::TabLook tl{hex(0x3A4247), hex(0xE8C267), hex(0xA9B3B6), hex(0x1D2023)};
-  skin::tabs(a, t, EnMode, f, 25, 226, 160, 30, modes, 4, tl);
-  const bool custom = ui::ival(st, EnCustom) == 1;
-  skin::label(dl, f, 25, 260, 160, 12, custom ? "IMPORTED PROGRAM" : "BUILT-IN VOICING", hex(0x8E989D), 0, 7.5f);
-  // Small activity strip (band reductions).
-  for (int b = 0; b < 4; ++b) {
-    ImVec2 g0 = f.p(40 + b * 34, 276), g1 = f.p(64 + b * 34, 282);
-    dl->AddRectFilled(g0, g1, hex(0x1D2023), f.d(1));
-    float k = std::clamp(-gr[b] / 18.0f, 0.0f, 1.0f);
-    if (k > 0) dl->AddRectFilled(g0, ImVec2(g0.x + (g1.x - g0.x) * k, g1.y), kBandCol[b], f.d(1));
+  dusk::caption(cv, 22, 258, 516, "PROGRAM");
+  dusk::comboField(a, t, cv, EnCustom, 22, 274, 516, 26);
+
+  // ---- what the program shows (y 324..448)
+  const auto rt = ui::runtime(a, t);
+  const duskr::Grid g{22, 516, 8, peak ? 3 : 4};
+  char buf[48];
+  if (peak) {
+    duskr::section(cv, 12, 324, 536, 124, "PEAK EMPHASIS", col);
+    dusk::tintKnob(a, t, cv, EnPeakIn, g.centre(0), 342, 34, "Input", g.colW(), col);
+    const float gr = rt ? rt->meter.load() : 0.0f;
+    std::snprintf(buf, sizeof buf, "%.1f dB", std::min(0.0f, gr));
+    dusk::readout(cv, g.left(1), 350, g.colW(), 26, "Reduction", buf, std::clamp(-gr / 18.0f, 0.0f, 1.0f), C.hot);
+    dusk::tintKnob(a, t, cv, EnPeakOut, g.centre(2), 342, 34, "Output", g.colW(), col, false, [](double v) {
+      char b[24];
+      if (v <= 1e-6) std::snprintf(b, sizeof b, "-inf dB");
+      else std::snprintf(b, sizeof b, "%.1f dB", 20.0 * std::log10(v));
+      return std::string(b);
+    });
+    dusk::togglePill(a, t, cv, EnPeakSoft, g.left(0), 412, g.colW(), 24, "Soft clipping", true, col);
+    dusk::togglePill(a, t, cv, EnPeakMatch, g.left(1), 412, g.colW(), 24, "Level matching", true, col);
+    dusk::togglePill(a, t, cv, EnPeakBypass, g.left(2), 412, g.colW(), 24, "Bypass", true, col);
+  } else if (prog == 3) {
+    duskr::section(cv, 12, 324, 536, 124, "GAIN REDUCTION", col, "reference program");
+    const float gr = rt ? rt->meter.load() : 0.0f;
+    std::snprintf(buf, sizeof buf, "%.1f dB", std::min(0.0f, gr));
+    dusk::readout(cv, 22, 350, 516, 26, "Master band", buf, std::clamp(-gr / 18.0f, 0.0f, 1.0f), C.hot);
+    duskr::noteField(cv, 22, 388, 516, 26, "Bands", "the reference program meters its master band only");
+  } else {
+    duskr::section(cv, 12, 324, 536, 124, "GAIN REDUCTION", col, "per band");
+    static const char* names[4] = {"Low", "Mid", "High", "Master"};
+    for (int b = 0; b < 4; ++b) {
+      const float gr = rt ? rt->bands[b].load() : 0.0f;
+      const float cx = g.centre(b);
+      dusk::meterBar(cv, cx - 10.0f, 346, 20, 64, std::min(0.0f, gr), true, 18.0f);
+      std::snprintf(buf, sizeof buf, "%s  %.1f dB", names[b], std::min(0.0f, gr));
+      ImGui::PushFont(app().fontMono, cv.font(9.6f));
+      const ImVec2 ts = gl::ui::TextSizeExact(buf);
+      cv.dl->AddText(ImVec2(cv.p(cx, 0).x - ts.x * 0.5f, cv.p(0, 418).y), C.textDim, buf);
+      ImGui::PopFont();
+    }
   }
-  if (custom) {
-    if (skin::button(f, "enbuilt", 150, 6, 54, 14, "BUILT-IN", hex(0x3A4247), hex(0xA9B3B6), "Use Gridline's built-in voicings instead of the imported program"))
-      pui::setParamValue(a, t, EnCustom, 0);
-  }
-  ImGui::SetCursorScreenPos(start);
-  ImGui::Dummy(ImVec2(width, f.h));
+  hb2::trace(t, kType, cv.p(0, hdr ? 40.0f : 0.0f).y, cv.p(0, kH).y);
+  dusk::end(cv);
+  ImGui::PopID();
 }
 
 }  // namespace gl::packs::dynamics

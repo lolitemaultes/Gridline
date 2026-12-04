@@ -74,7 +74,12 @@ double remoteCurve(const ControllerLink& l, double u, const Expr* formula) {
     double v = formula->eval(&u);
     return std::isfinite(v) ? clamp01(v) : 0.0;
   }
-  return applyModCurve(l.curve, u);
+  return applyModCurve(l.curve, u, l.curveShape);  // (not the audio thread: a drawn curve reads its points)
+}
+
+double RemoteMapper::lastInput(const ControllerLink& l) const {
+  auto it = st_.find(key(l));
+  return it == st_.end() ? -1.0 : it->second.lastU;
 }
 
 bool remoteInverted(const ControllerLink& l) {
@@ -152,9 +157,20 @@ const char* remoteButtonName(RemoteButton b) {
 const char* remoteActionName(RemoteAction a) {
   static const char* n[] = {"(parameter)", "Play / pause", "Stop", "Record", "Pattern / song mode", "Metronome",
                             "Count-in", "Step record", "Loop record", "Next pattern", "Previous pattern", "Undo",
-                            "Redo", "Tap tempo"};
+                            "Redo", "Tap tempo", "Launch pad", "Launch scene", "Stop track", "Stop all clips",
+                            "Pads ring up", "Pads ring down", "Pads ring left", "Pads ring right", "Next scene",
+                            "Previous scene", "Record loop layer", "Undo loop layer", "Back to arrangement"};
+  static_assert(sizeof n / sizeof n[0] == static_cast<size_t>(RemoteAction::Count), "a name per action");
   int i = static_cast<int>(a);
   return i >= 0 && i < static_cast<int>(RemoteAction::Count) ? n[i] : "?";
+}
+
+std::string remoteActionTarget(RemoteAction a, uint32_t arg) {
+  std::string n = remoteActionName(a);
+  if (a == RemoteAction::LaunchRingSlot) n += " (ring column " + std::to_string(arg % 8 + 1) + ", row " + std::to_string(arg / 8 % 8 + 1) + ")";
+  else if (a == RemoteAction::LaunchRingScene) n += " (ring row " + std::to_string(arg % 8 + 1) + ")";
+  else if (a == RemoteAction::StopRingTrack) n += " (ring column " + std::to_string(arg % 8 + 1) + ")";
+  return n;
 }
 
 std::string midiNoteName(int note) {
@@ -254,6 +270,11 @@ uint64_t RemoteMapper::configHashOf(const ControllerLink& l) {
   mix(static_cast<uint64_t>(l.encoder));
   mix(static_cast<uint64_t>(l.button));
   for (char c : l.formula) mix(static_cast<unsigned char>(c));
+  if (!l.curveShape.isDefault()) {  // 0.7.9 (a link with the default settings keeps its old hash)
+    mix(static_cast<uint64_t>(l.curveShape.steps));
+    mix(bits(l.curveShape.bend));
+    for (const auto& p : l.curveShape.points) mix((static_cast<uint64_t>(bits(p.x)) << 32) ^ bits(p.y) ^ (static_cast<uint64_t>(bits(p.curve)) << 7) ^ p.kind);
+  }
   return h;
 }
 
@@ -295,7 +316,7 @@ bool RemoteMapper::process(const ControllerLink& l, const MidiMessage& m, double
     switch (l.button) {
       case RemoteButton::Value:
         if (!down) return false;  // note-offs leave the value
-        return write(remoteRange(l, remoteCurve(l, remoteInput(l, m), f)));
+        return write(remoteRange(l, remoteCurve(l, s.lastU = remoteInput(l, m), f)));
       case RemoteButton::Momentary:
         if (down && !rising) return false;
         return write(remoteRange(l, remoteCurve(l, down ? 1.0 : 0.0, f)));
@@ -321,7 +342,7 @@ bool RemoteMapper::process(const ControllerLink& l, const MidiMessage& m, double
   }
 
   // Absolute controls.
-  return absolute(l, s, remoteRange(l, remoteCurve(l, remoteInput(l, m), f)), cur, out);
+  return absolute(l, s, remoteRange(l, remoteCurve(l, s.lastU = remoteInput(l, m), f)), cur, out);
 }
 
 bool RemoteMapper::absolute(const ControllerLink& l, State& s, double n, double cur, double* out) {
@@ -439,6 +460,7 @@ bool RemoteMapper::processOsc(const ControllerLink& l, double value, bool impuls
         return write(remoteRange(l, remoteCurve(l, 1.0, f)));
     }
   }
+  s.lastU = std::clamp(value, 0.0, 1.0);
   return absolute(l, s, remoteRange(l, remoteCurve(l, value, f)), cur, out);
 }
 

@@ -6,6 +6,7 @@
 #include "../core/I18n.h"
 #include "J31Ui.h"
 #include "LiveLook.h"
+#include "PadsView.h"
 #include "DialogLayout.h"
 #include "LiveTakes.h"
 #include "AudioRecordUi.h"
@@ -43,6 +44,8 @@
 #include "UrlImportUi.h"
 #include "Widgets.h"
 #include "RecordMoreUi.h"
+#include "AraUi.h"
+#include "../packs/scribe/scribe_ui.h"
 #include "../engine/Loopback.h"
 
 namespace fs = std::filesystem;
@@ -247,7 +250,7 @@ void App::processAudioRecording() {
 
   // K-112c (checkpoint 48, N47-01): Clips' Session record of an armed audio track records in the clip
   // launch mode, into a grid slot (livelook::audioTakesCommitted moves the take there).
-  const bool sessAudio = livelook::sessionRecordAudio(*this);
+  const bool sessAudio = livelook::sessionRecordAudio(*this) || padsview::audioLayerRecording(*this);  // K-100: an audio loop layer too
   const bool rolling = engine.playing() && (engine.mode() != PlayMode::Live || sessAudio);
   // K-123 (0.7.7) quick punch: once recording, the session stays open while the transport plays, so
   // Record punches out and in again inside one take (one undo step).
@@ -282,7 +285,10 @@ void App::processAudioRecording() {
   // Punch in / out at the time selection (song mode), for everything that records: set as
   // recording starts (J-175: deck passes too, not only audio sessions).
   auto setPunch = [&] {
-    if (recPunch && punchRange && song)
+    double layerA = 0, layerB = 0;
+    if (padsview::audioLayerPunch(*this, layerA, layerB))  // K-100: an audio loop layer starts at the clip's next pass
+      engine.setPunch(layerA, layerB);
+    else if (recPunch && punchRange && song)
       engine.setPunch(static_cast<double>(punchA), static_cast<double>(punchB));
     else
       engine.setPunch(0, 0);
@@ -341,12 +347,14 @@ void App::processAudioRecording() {
       o.lanes = settings.getBool("record.takeLanes");
       o.punchFade = recmore::punchFadeSeconds(*this);  // (only takes still marked as punches crossfade)
       TakeCommitResult r;
-      const bool clipsTake = livelook::audioTakePending(*this);  // checkpoint 49: the take and its move into the slot are one undo step
+      // checkpoint 49: the take and its move into the slot are one undo step (K-100: and into a clip's loop layers)
+      const bool clipsTake = livelook::audioTakePending(*this) || padsview::audioLayerTakePending(*this);
       if (clipsTake) doc.beginGroup("Record audio");
       doc.editSong("Record audio", [&](Song& x) { r = commitTakes(x, takes, o); });
       livetake::handoff(takes, r);  // J-217: the clips draw from the live summaries
       if (!r.error.empty()) notify("Recording: " + r.error, true);
       if (livelook::audioTakesCommitted(*this, r.clips)) r.clips.clear();  // Clips: into the grid slot (it said so)
+      else if (padsview::audioTakesCommitted(*this, r.clips)) r.clips.clear();  // K-100: into the clip's loop layers
       if (clipsTake) doc.endGroup();
       char b[128];
       std::snprintf(b, sizeof b, "Recorded %zu audio clip%s into the playlist (%s)", r.clips.size(), r.clips.size() == 1 ? "" : "s",
@@ -722,6 +730,8 @@ void audioClipMenu(App& a, ObjectId id, bool withEdit) {
   }
   cliptoolsui::clipMenu(a, id);  // Loupe's tools on the clip (each clip a new file, one undo step)
   ImGui::Separator();
+  if (araui::clipMenuItems(a, id)) return;  // K-91: Edit in <ARA plug-in>, its window, its state
+  ImGui::Separator();
   std::set<ObjectId> sel = a.playlist.selected;
   if (!sel.count(id)) sel = {id};
   if (cliprenderui::menuItems(a, id)) return;  // K-250 / K-251: to audio in place, to a file (each clip its own)
@@ -795,6 +805,10 @@ void clipsAudioClipMenu(App& a, ObjectId id) {
     return;
   }
   if (cliprenderui::sendToLoupeItem(a, id)) return;  // K-252
+  if (packs::scribe::clipMenuItems(a, id)) return;  // K-84: Edit notes, Note edits
+  if (araui::clipMenuItems(a, id)) return;  // K-91: Edit in <ARA plug-in>, its window, its state
+  c = a.doc.song().clip(id);
+  if (!c) return;
   ImGui::Separator();  // N49-13: no freeze or hibernate rows: those are the track's (its menu has Freeze track)
   if (ImGui::MenuItem(i18n::tr("Consolidate"), keys::label("playlist.merge"))) {  // the clips rendered to one new audio clip
     const std::string dir = renderedDir(a);

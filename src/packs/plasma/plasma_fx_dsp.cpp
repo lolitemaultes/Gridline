@@ -53,6 +53,9 @@ constexpr double kHyperPh0[2][7] = {{0.051, 0.697, 0.114, 0.356, 0.063, 0.531, 0
                                     {0.293, 0.528, 0.235, 0.494, 0.580, 0.315, 0.189}};
 constexpr double kHyperRate[2][7] = {{0.94, 1.006, 0.862, 0.695, 1.24, 1.47, 0.58},
                                      {0.976, 0.874, 1.066, 0.737, 1.40, 1.59, 0.61}};
+// K-398: imported Hyper rate multiples measured across Unison 2..7 on white noise (voice gain keeps J-203h's 0.97).
+constexpr double kHyperRateImp[2][7] = {{0.980, 1.080, 0.877, 1.290, 0.722, 1.470, 0.570},
+                                        {1.030, 0.928, 1.080, 0.773, 1.440, 0.619, 1.700}};
 
 struct Line {  // fractional delay line inside the unit's pool
   float* b = nullptr;
@@ -257,6 +260,14 @@ struct Hilbert {  // two chains of allpasses in z^-2 whose outputs stay 90 degre
 class FxUnit {
  public:
   double sr = 48000;
+  // imported reverb / delay mode 2: samples of silence in and out so far; asleep after 32 ms of it
+  int quietRun = 0;
+  bool quietAsleep = false, quietPass = false;
+  // imported distortion output / compressor dry share: two-stage fade-in from the first input (r21)
+  bool fadePass = false, fadeWait = true;
+  double fade1 = 0, fade2 = 0;
+  int quietPre = 0;       // the reverb's pre-delay in samples (sound in it keeps the unit awake)
+  float quietTap[256]{};  // |mode-2 L tap| per sample of the chunk being checked (it counts as sound too)
   std::vector<float> pool;
   int type = -1;
   float meter = 0;
@@ -306,8 +317,11 @@ class FxUnit {
   double dDrv = -1, dHold[2]{}, dsvLp[2]{}, dsvBp[2]{}, dsvHp[2]{}, odEnv[16]{};
   int dHoldN = 0;
   Bq2 odHp[16][2];
-  // compressor, imported law: over-threshold envelope (dB), makeup glide, output DC blocker, limiter peak hold
+  // compressor, imported law: over-threshold envelope (dB), makeup glide, output DC blocker, limiter peak hold;
+  // the makeup waits (cWait) until cDel samples after the first input, then glides in from 0 (r21)
   double cOver = 0, cMk = -1, cDc[2]{}, cHold = 0, cV = 0;
+  bool cWait = false;
+  int cDel = -1;
   int cHoldN = 0, cLimMode = -1;
   // reverb
   Line rv[8], pre[2];
@@ -318,12 +332,17 @@ class FxUnit {
   double rvMod = 0;
   float rvSh[2]{};
   // eq / utility
-  Bq2 eq1, eq2, uhp, uhp2, ulp;
+  Bq2 eq1, eqMid, eq2, uhp, uhp2, ulp;
   Lr4 ulf;
+  // K-427: Vital FX state (multi-voice chorus lines, 3-band OTT RMS/env, bitcrush/downsample, chorus wet filter)
+  Line chLines[16];
+  Bq2 vChBp[2];
+  double vCompEnv[3]{}, vCompP[3]{};
+  double vDistHold[2]{}, vDistPh = 0;
   // hyper / dimension
   double hyPh[16]{};
   Bq2 hyHp;
-  bool hyInit = false;
+  bool hyInit = false, hyActive = false;
   Bq2 rvBw[4];  // vintage reverb: the wet band ends at 16 kHz
   // bode
   Hilbert hb[2];
@@ -371,9 +390,14 @@ class FxUnit {
     for (auto& l : rx) l.w = 0;
     rvs = RvState{};
     chLp[0] = chLp[1] = chBp[0] = chBp[1] = 0;
-    dbp.clear(), dfl.clear(), eq1.clear(), eq2.clear(), uhp.clear(), uhp2.clear(), ulp.clear(), hyHp.clear();
+    dbp.clear(), dfl.clear(), eq1.clear(), eqMid.clear(), eq2.clear(), uhp.clear(), uhp2.clear(), ulp.clear(), hyHp.clear();
+    for (auto& l : chLines) l.w = 0;
+    vChBp[0].clear(), vChBp[1].clear();
+    for (int b = 0; b < 3; ++b) vCompEnv[b] = vCompP[b] = 0;
+    vDistHold[0] = vDistHold[1] = 0;
+    vDistPh = 0;
     for (auto& b : rvBw) b.clear();
-    hyInit = false;
+    hyInit = false, hyActive = false;
     for (auto& e : env) e[0] = e[1] = 0;
     for (auto& c : dHb)
       for (auto& st : c)
@@ -386,7 +410,7 @@ class FxUnit {
     for (int c = 0; c < 2; ++c) dHold[c] = dsvLp[c] = dsvBp[c] = dsvHp[c] = 0;
     for (auto& e : odEnv) e = 0;
     for (auto& st : odHp) st[0].clear(), st[1].clear();
-    cOver = 0, cMk = -1, cDc[0] = cDc[1] = 0, cHold = 0, cV = 0, cHoldN = 0, cLimMode = -1;
+    fadeWait = true, fade1 = fade2 = 0, cDel = -1, cOver = 0, cMk = -1, cDc[0] = cDc[1] = 0, cHold = 0, cV = 0, cHoldN = 0, cLimMode = -1;
     for (auto& e : mbEnv) e[0] = e[1] = e[2] = 0;
     xo1 = Lr4{}, xo2 = Lr4{}, ulf = Lr4{};
     for (auto& f : rvLs) f.z = 0;
@@ -448,12 +472,15 @@ class FxUnit {
     // the imported reverb's models (reverb slots only): 8 lines of 1.05 s or more, 24 of 32768 samples
     if (t == FxReverb)
       for (int k = 0; k < 32; ++k) rx[k].bind(p, rxLen(sr, k));
+    if (t == FxChorus)
+      for (int k = 0; k < 16; ++k) chLines[k].bind(p, s * 60 / 1000 + 8);
   }
   static int rxLen(double sr, int k) { return k < 8 ? std::max(32776, static_cast<int>(sr * 1.05) + 64) : 32776; }
   static size_t poolSize(double sr, int t) {
     const size_t s = static_cast<size_t>(sr);
     return 4 * (s * static_cast<size_t>(modMs(t)) / 1000 + 8) + 2 * (s * static_cast<size_t>(delaySecs(t)) + 8) + 2 * (s / 100 + 8) + 8 * (s * 35 / 100 + 8) + 2 * (s * static_cast<size_t>(preTenths(t)) / 10 + 8) +
-           8 * (s / 40 + 8) + 2 * (s * 2 + 8) + 4 * (s * 3 / 100 + 8) + 16 * (s / 50 + 8) + 2 * (s + 8) + 64 + (t == FxReverb ? rxPool(sr) : 0);
+           8 * (s / 40 + 8) + 2 * (s * 2 + 8) + 4 * (s * 3 / 100 + 8) + 16 * (s / 50 + 8) + 2 * (s + 8) + 64 + (t == FxReverb ? rxPool(sr) : 0) +
+           (t == FxChorus ? 16 * (s * 60 / 1000 + 8) : 0);
   }
   static size_t rxPool(double sr) {
     size_t z = 0;
@@ -495,7 +522,9 @@ void buildConv(FxUnit& u, const Aux* aux, int slot, const PluginState& s) {
   const double stretch = law ? std::pow(5.0, 2.0 * norm("kParamSize") - 1.0) : std::clamp(size, 0.1, 10.0);
   const double ratio = rate / u.sr / stretch;
   const size_t maxLen = static_cast<size_t>(u.sr * 6);
-  const size_t n = std::min(maxLen, static_cast<size_t>(static_cast<double>(L.size()) / ratio));
+  // K-398 probe matrix: never shrink an impulse below one sample (a one-sample slot at SIZE 10 fell to
+  // zero samples and muted the slot; the reference passes the input untouched)
+  const size_t n = std::max<size_t>(1, std::min(maxLen, static_cast<size_t>(static_cast<double>(L.size()) / ratio)));
   std::vector<float> rl(n), rr(n);
   for (size_t i = 0; i < n; ++i) {
     const double x = static_cast<double>(i) * ratio;
@@ -749,6 +778,7 @@ void chorusImported(FxUnit& u, const float* p, float* L, float* R, int n, const 
 }
 
 #include "plasma_fx_reverb_law_run.inc"
+inline double compStart(FxUnit& u, float l, float r);
 #include "plasma_fx_mod_law.inc"
 
 void delayImported(FxUnit& u, const float* p, float* L, float* R, int n, const FxContext& c, bool sync, bool link, int mode, float out) {
@@ -813,6 +843,7 @@ void delayImported(FxUnit& u, const float* p, float* L, float* R, int n, const F
       const float eR = static_cast<float>(bp(1, b));
       u.dl[0].push(L[i] + R[i]);
       u.dl[1].push(a + static_cast<float>(fb) * u.dfb[1]);
+      if (i < 256) u.quietTap[i] = std::fabs(a);
       u.dfb[1] = eR;
       wl = wr = eR;
     } else {
@@ -836,6 +867,18 @@ namespace {
 // - from 53:1 up a look-ahead limiter: ceiling at the threshold, hold and rise over 0.99 + ATTACK / 200 ms
 // - makeup glides to its target 1 + 31 M^2 (limiter 1 + 63 M^2; the stored makeup is 1 + 30 M^2); the compressed signal clips at 0 dBFS,
 //   then the linear MIX, a 12 Hz DC blocker and LEVEL
+// K-398 r21: the imported compressor's start (single and multiband). Returns this sample's dry-share gain: from the
+// unit's first input it waits 5 samples, then the makeup glides in; the dry share follows two 6-sample one-pole stages.
+inline double compStart(FxUnit& u, float l, float r) {
+  if (u.cWait && u.cDel < 0 && (l != 0.f || r != 0.f)) u.cDel = 5;
+  if (u.cWait && u.cDel >= 0 && u.cDel-- == 0) u.cWait = false;
+  if (!u.cWait && u.fade2 >= 1.0) return 1.0;
+  const double tgt = u.cWait ? 0.0 : 1.0;
+  u.fade1 += (tgt - u.fade1) / 6.0, u.fade2 += (u.fade1 - u.fade2) / 6.0;
+  if (u.fade2 > 1.0 - 1e-9) u.fade1 = u.fade2 = 1.0;
+  return u.fade2;
+}
+
 void compImported(FxUnit& u, const float* p, float* L, float* R, int n) {
   const int type = FxComp;
   const double sr = u.sr;
@@ -855,7 +898,9 @@ void compImported(FxUnit& u, const float* p, float* L, float* R, int n) {
   const double atkMs = std::max(0.0, P("kParamAttack")), relMs = std::max(0.1, P("kParamRelease"));
   const double mk2 = std::max(0.0, P("kParamMakeup") - 1.0) / 30.0;  // M^2 of the makeup knob (stored 1 + 30 M^2)
   const double mkT = lim ? 1.0 + 63.0 * mk2 : 1.0 + 31.0 * mk2;
-  if (u.cMk < 0) u.cMk = mkT;
+  // K-398 r21 (measured): the makeup starts at 0 and glides in (0.01 per sample) from 5 samples after the unit's first
+  // input; until then the unit is silent, and its dry share comes in through two 6-sample one-pole stages (compStart)
+  if (u.cMk < 0) u.cMk = 0.0, u.cWait = true;
   const int limMode = lim ? 1 : 0;
   if (limMode != u.cLimMode) u.cHold = 0, u.cV = 0, u.cHoldN = 0, u.cLimMode = limMode;
   const float w = static_cast<float>(N("kParamWet"));
@@ -890,11 +935,12 @@ void compImported(FxUnit& u, const float* p, float* L, float* R, int n) {
       u.cV += (u.cHold - u.cV) * (u.cHold > u.cV ? kUp : kDn);
       g = std::min(1.0, ceil / std::max(1e-12, u.cV));
     }
-    u.cMk = std::fabs(mkT - u.cMk) < 1e-5 ? mkT : u.cMk + (mkT - u.cMk) * 0.01;
+    const double dg = compStart(u, L[i], R[i]);
+    if (!u.cWait) u.cMk = std::fabs(mkT - u.cMk) < 1e-5 ? mkT : u.cMk + (mkT - u.cMk) * 0.01;
     const float gm = static_cast<float>(g * u.cMk);
     constexpr float kClip = static_cast<float>(kSrcUnit);  // the source's 0 dBFS
     const float yl = std::clamp(sl * gm, -kClip, kClip), yr = std::clamp(sr2 * gm, -kClip, kClip);
-    double ol = yl * w + sl * (1 - w), orr = yr * w + sr2 * (1 - w);
+    double ol = yl * w + sl * (1 - w) * dg, orr = yr * w + sr2 * (1 - w) * dg;
     ol -= u.cDc[0], u.cDc[0] += ol * dcC;
     orr -= u.cDc[1], u.cDc[1] += orr * dcC;
     L[i] = static_cast<float>(ol) * out, R[i] = static_cast<float>(orr) * out;
@@ -1070,7 +1116,8 @@ void distImported(FxUnit& u, const float* p, float* L, float* R, int n, const Au
         // 0.7 / 1.3 / 1.1 / 0.8 dB with the larger channel alone)
         const double pk = std::sqrt(h[0] * h[0] + h[1] * h[1]);
         u.odEnv[k] += (pk - u.odEnv[k]) * (pk > u.odEnv[k] ? odUp : odDn);
-        const double c = u.odEnv[k] < thr ? 1.0 : std::pow(u.odEnv[k] / thr, -0.9);
+        // K-398: 5:1 per-stage overdrive leveling slope (-0.8) preserves multi-stage saturation progression across stages 1..8.
+        const double c = u.odEnv[k] < thr ? 1.0 : std::pow(u.odEnv[k] / thr, -0.8);
         for (int ch = 0; ch < 2; ++ch) {
           double y = c * G * h[ch];
           if (std::fabs(y) >= 0.9) y = (y < 0 ? -1 : 1) * (0.9 + 0.1 * std::tanh(10 * std::fabs(y) - 9));
@@ -1170,6 +1217,91 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
   if (type != u.type) {
     u.clear();
     u.type = type;
+    u.quietRun = 0, u.quietAsleep = false;
+  }
+  // K-398 r19 (measured on the reference): an imported Plate reverb, and an imported delay in mode 2, stop once their
+  // input, output and (mode 2) L tap have all been silent for 32 ms (1536 samples at 48 kHz) plus the reverb's
+  // pre-delay, and stay silent until the input sounds again, starting over empty. So a click that ends more than 32 ms
+  // before the Plate's first output (40 ms after its pre-delay), or a note that ends more than 32 ms before the mode-2
+  // L tap, leaves no tail at all. The other reverb types answer within a millisecond on the reference (they never go
+  // quiet before their tail); delay modes 0 and 1 keep going.
+  if (!u.quietPass) {
+    const int modeI = fxParamIndex(type, "kParamMode"), lawI = fxParamIndex(type, "glLaw");
+    const bool law = lawI >= 0 && p[lawI] >= 0.5f;
+    const int typeI = fxParamIndex(type, "kParamType");
+    const bool plate = type == FxReverb && typeI >= 0 && std::lround(fxPlain(type, typeI, p[typeI])) == 0;
+    const bool sleepy = law && ((plate && u.rx[0].b) ||
+                                (type == FxDelay && modeI >= 0 && std::lround(fxPlain(type, modeI, p[modeI])) == 2));
+    if (sleepy) {
+      // silence: the input (and the mode-2 tap, which replays it) under -120 dBFS, where a voice's tail ends on the
+      // reference (its click tails stop there; ours ring on below it through the decimator); the effect's own output
+      // under -200 dBFS (the reference's mode-2 echoes ring on below -150 dBFS)
+      constexpr float kQ = 1e-6f, kQOut = 1e-10f;
+      const int hold = std::max(1, static_cast<int>(std::lround(0.032 * u.sr))) + (type == FxReverb ? u.quietPre : 0);
+      u.quietPass = true;
+      float inL[256], inR[256];
+      int i0 = 0;
+      while (i0 < n) {
+        if (u.quietAsleep) {
+          int j = i0;
+          while (j < n && std::fabs(L[j]) <= kQ && std::fabs(R[j]) <= kQ) L[j] = R[j] = 0.f, ++j;
+          if (j == n) break;
+          u.clear();  // wakes empty
+          u.quietAsleep = false, u.quietRun = 0;
+          i0 = j;
+        }
+        const int m = std::min(256, n - i0);
+        std::copy(L + i0, L + i0 + m, inL);
+        std::copy(R + i0, R + i0 + m, inR);
+        std::fill(u.quietTap, u.quietTap + m, 0.f);
+        fxProcess(u, type, p, L + i0, R + i0, m, c, aux, slot);
+        int k = 0;
+        for (; k < m; ++k) {
+          const bool q = std::fabs(inL[k]) <= kQ && std::fabs(inR[k]) <= kQ && std::fabs(L[i0 + k]) <= kQOut && std::fabs(R[i0 + k]) <= kQOut &&
+                         u.quietTap[k] <= kQ;
+          u.quietRun = q ? u.quietRun + 1 : 0;
+          if (u.quietRun >= hold) break;
+        }
+        if (k < m) {  // asleep from sample k on: the rest of the chunk goes back to its input (silent until it sounds)
+          u.quietAsleep = true;
+          L[i0 + k] = R[i0 + k] = 0.f;
+          std::copy(inL + k + 1, inL + m, L + i0 + k + 1);
+          std::copy(inR + k + 1, inR + m, R + i0 + k + 1);
+          i0 += k + 1;
+        } else {
+          i0 += m;
+        }
+      }
+      u.quietPass = false;
+      return;
+    }
+  }
+  // K-398 r21 (measured): an imported distortion's output comes in from its first input through two 12-sample one-pole
+  // stages (the reference's answer to a click starts ~12 samples late and rises smoothly)
+  if (!u.fadePass && type == FxDistortion && (u.fadeWait || u.fade2 < 1.0)) {
+    const int lawI = fxParamIndex(type, "glLaw");
+    if (lawI >= 0 && p[lawI] >= 0.5f) {
+      float inL[512], inR[512];
+      int i0 = 0;
+      u.fadePass = true;
+      while (i0 < n) {
+        const int m = std::min(512, n - i0);
+        std::copy(L + i0, L + i0 + m, inL);
+        std::copy(R + i0, R + i0 + m, inR);
+        fxProcess(u, type, p, L + i0, R + i0, m, c, aux, slot);
+        constexpr double k = 1.0 / 12.0;
+        for (int j = 0; j < m; ++j) {
+          if (u.fadeWait && (inL[j] != 0.f || inR[j] != 0.f)) u.fadeWait = false;
+          const double tgt = u.fadeWait ? 0.0 : 1.0;
+          u.fade1 += (tgt - u.fade1) * k, u.fade2 += (u.fade1 - u.fade2) * k;
+          if (u.fade2 > 1.0 - 1e-7) u.fade1 = u.fade2 = 1.0;
+          L[i0 + j] = static_cast<float>(L[i0 + j] * u.fade2), R[i0 + j] = static_cast<float>(R[i0 + j] * u.fade2);
+        }
+        i0 += m;
+      }
+      u.fadePass = false;
+      return;
+    }
   }
   const double sr = u.sr;
   auto P = [&](const char* key) {
@@ -1188,8 +1320,72 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
     return i < 0 ? 1.0 : fxPlain(type, i, norm);
   };
   float peak = 0;
+  const VitalState* vs = (aux && aux->model.vital.active) ? &aux->model.vital : nullptr;
   switch (type) {
     case FxDistortion: {
+      if (vs && vs->dist.active) {
+        // K-427: Vital 6-mode distortion (-30..+30 dB drive, Soft/Hard/LinFold/SinFold/BitCrush/DownSample + pre/post SVF)
+        const auto& vd = vs->dist;
+        const double driveDb = std::clamp(P("kParamDrive") * 0.6 - 30.0, -30.0, 30.0);
+        const double gain = std::pow(10.0, driveDb / 20.0);
+        const double fhz = std::clamp(cutoffHz(N("kParamFreq")), 10.0, sr * 0.46);
+        const double q = 0.707 + 8.0 * std::clamp(static_cast<double>(vd.filtReso), 0.0, 1.0);
+        const double b = std::clamp(static_cast<double>(vd.filtBlend), 0.0, 2.0);
+        const double wl = b <= 1.0 ? 1.0 - b : 0.0;
+        const double wb = b <= 1.0 ? b : 2.0 - b;
+        const double wh = b <= 1.0 ? 0.0 : b - 1.0;
+        const double g = std::tan(3.14159265358979 * fhz / sr), k = 1.0 / q;
+        const double a1 = 1.0 / (1.0 + g * (g + k)), a2 = g * a1, a3 = g * a2;
+        auto svf = [&](int ch, double x) {
+          double& s1 = u.dsv[ch][0];
+          double& s2 = u.dsv[ch][1];
+          const double v3 = x - s2, v1 = a1 * s1 + a2 * v3, v2 = s2 + a2 * s1 + a3 * v3;
+          s1 = 2 * v1 - s1, s2 = 2 * v2 - s2;
+          return wl * v2 + wb * v1 + wh * (x - k * v1 - v2);
+        };
+        const double driveNorm = std::clamp((driveDb + 30.0) / 60.0, 0.0, 1.0);
+        const double bits = std::clamp(16.0 - driveNorm * 14.5, 1.5, 16.0);
+        const double levels = std::exp2(bits - 1.0);
+        const double dsStep = 1.0 / std::max(1.0, (1.0 + 72.0 * driveNorm * driveNorm) * sr / 48000.0);
+        for (int i = 0; i < n; ++i) {
+          double io[2] = {L[i], R[i]}, x[2] = {L[i], R[i]};
+          if (vd.filtOrder == 1) x[0] = svf(0, x[0]), x[1] = svf(1, x[1]);
+          if (vd.type == 5) {  // Down Sample
+            u.vDistPh += dsStep;
+            if (u.vDistPh >= 1.0 || dsStep >= 1.0) {
+              u.vDistPh -= std::floor(u.vDistPh);
+              u.vDistHold[0] = x[0];
+              u.vDistHold[1] = x[1];
+            }
+            x[0] = u.vDistHold[0], x[1] = u.vDistHold[1];
+          } else {
+            for (int ch = 0; ch < 2; ++ch) {
+              const double v = x[ch] * gain;
+              switch (vd.type) {
+                case 0: x[ch] = std::tanh(v); break;
+                case 1: x[ch] = std::clamp(v, -1.0, 1.0); break;
+                case 2: {  // Linear Fold
+                  double t = std::fmod(v + 1.0, 4.0);
+                  if (t < 0.0) t += 4.0;
+                  x[ch] = std::fabs(t - 2.0) - 1.0;
+                  break;
+                }
+                case 3: x[ch] = std::sin(v * 1.5707963267948966); break;
+                case 4: {  // Bit Crush
+                  const double vc = std::clamp(x[ch], -1.0, 1.0);
+                  x[ch] = std::round(vc * levels) / levels;
+                  break;
+                }
+                default: x[ch] = std::tanh(v); break;
+              }
+            }
+          }
+          if (vd.filtOrder == 2) x[0] = svf(0, x[0]), x[1] = svf(1, x[1]);
+          L[i] = static_cast<float>(io[0] * (1.0 - wet) + x[0] * wet) * out;
+          R[i] = static_cast<float>(io[1] * (1.0 - wet) + x[1] * wet) * out;
+        }
+        break;
+      }
       if (N("glLaw") >= 0.5) {
         distImported(u, p, L, R, n, aux, slot, out);
         break;
@@ -1296,6 +1492,47 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
       const double mv = type == FxChorus ? wet : wet * 0.5, mx = mv * mv * (3 - 2 * mv);
       const float gDry = static_cast<float>(1 - mx * mx), gWet = static_cast<float>(mx);
       if (type == FxChorus) {
+        if (vs && vs->chorus.active && u.chLines[0].b) {
+          // K-427: Vital multi-voice Chorus (4/8/12/16 voices, bipolar feedback, wet bandpass)
+          const auto& vc = vs->chorus;
+          const int voices = std::clamp(vc.voices, 4, 16);
+          const float vfb = std::clamp(vc.feedback, -0.95f, 0.95f);
+          const double d1 = std::max(0.5, P("kParamDelay")) * sr / 1000.0;
+          const double d2 = std::max(0.5, P("kParamDelay2")) * sr / 1000.0;
+          const double dep = std::max(0.0, static_cast<double>(depth)) * sr / 1000.0;
+          const double q = 0.5 + 1.5 / std::max(0.15, static_cast<double>(vc.spread));
+          u.vChBp[0].set(5, sr, std::clamp(static_cast<double>(vc.cutoffHz), 40.0, sr * 0.45), q, 0.0);
+          u.vChBp[1].set(5, sr, std::clamp(static_cast<double>(vc.cutoffHz), 40.0, sr * 0.45), q, 0.0);
+          const float vNorm = 1.0f / std::sqrt(std::max(1.0f, static_cast<float>(voices) * 0.5f));
+          const float vWetG = std::sin(1.57079633f * std::clamp(wet, 0.f, 1.f)), vDryG = std::cos(1.57079633f * std::clamp(wet, 0.f, 1.f));
+          const float maxD = static_cast<float>(u.chLines[0].n - 5);
+          for (int i = 0; i < n; ++i) {
+            u.lfoPh += inc;
+            if (u.lfoPh >= 1.0) u.lfoPh -= 1.0;
+            const float inL = L[i], inR = R[i];
+            float wL = 0.f, wR = 0.f;
+            for (int v = 0; v < voices; ++v) {
+              const double ph = u.lfoPh + static_cast<double>(v) / static_cast<double>(voices);
+              const double m = 0.5 + 0.5 * std::sin(kPi2 * ph);
+              const double baseD = (v & 2) ? d2 : d1;
+              const float tap = u.chLines[v].tapCubic(std::clamp(static_cast<float>(baseD + m * dep), 2.f, maxD));
+              const float src = (v & 1) ? inR : inL;
+              u.chLines[v].push(std::clamp(src + tap * vfb, -4.f, 4.f));
+              if (v & 1) wR += tap;
+              else wL += tap;
+            }
+            wL *= vNorm;
+            wR *= vNorm;
+            if (vc.spread < 1.95f) {
+              wL = u.vChBp[0].run(0, wL) * 1.4f;
+              wR = u.vChBp[1].run(1, wR) * 1.4f;
+            }
+            // Vital mixes its time effects equal-power: dry cos, wet sin of (pi / 2) x mix
+            L[i] = (inL * vDryG + wL * vWetG) * out;
+            R[i] = (inR * vDryG + wR * vWetG) * out;
+          }
+          break;
+        }
         // taps sit 0.122 ms past their delay settings (5.122 ms and 0.122 ms at the unset 5 and 0)
         const double d1 = (P("kParamDelay") + 0.122) * sr / 1000.0, d2 = (P("kParamDelay2") + 0.122) * sr / 1000.0, dep = depth * sr / 1000.0;
         const double fc = P("kParamFilt");
@@ -1318,6 +1555,27 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
           L[i] = io[0] * out, R[i] = io[1] * out;
         }
       } else if (type == FxFlanger) {
+        if (vs && vs->flanger.active) {
+          // K-427: Vital Flanger (pitched centerHz delay + bipolar feedback -1..+1)
+          const double ctrD = std::clamp(sr / std::clamp(static_cast<double>(vs->flanger.centerHz), 20.0, sr * 0.25), 2.0, static_cast<double>(u.ml[0].n - 8));
+          const double dep = ctrD * 0.48 * std::clamp(static_cast<double>(depth), 0.0, 1.0);
+          const float vfb = std::clamp(vs->flanger.feedback, -0.98f, 0.98f);
+          // equal-power mix (Vital's flanger mix runs 0..0.5)
+          const float fWetG = std::sin(1.57079633f * std::clamp(wet, 0.f, 1.f)), fDryG = std::cos(1.57079633f * std::clamp(wet, 0.f, 1.f));
+          for (int i = 0; i < n; ++i) {
+            u.lfoPh += inc;
+            if (u.lfoPh >= 1.0) u.lfoPh -= 1.0;
+            float io[2] = {L[i], R[i]};
+            for (int ch = 0; ch < 2; ++ch) {
+              const double m = std::sin(kPi2 * (u.lfoPh + ch * phOff));
+              const float d = u.ml[ch].tapCubic(static_cast<float>(std::clamp(ctrD + m * dep, 2.0, static_cast<double>(u.ml[ch].n - 5))));
+              u.ml[ch].push(std::clamp(io[ch] + d * vfb, -4.f, 4.f));
+              io[ch] = io[ch] * fDryG + d * fWetG;
+            }
+            L[i] = io[0] * out, R[i] = io[1] * out;
+          }
+          break;
+        }
         // shortest delay 0.136 ms (first notch 3.7 kHz at depth 0); feedback is positive, 0.98 * the setting
         // (feedback 50: +4.8 dB at the comb peaks' low end, -8 dB notches). J-203k, delay tracked over a held note
         // (feedback 0): the sweep spans 3.5 ms at full depth, left and right in opposite phase
@@ -1405,6 +1663,43 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
       const float gDry = kDry[wi] + (kDry[wi + 1] - kDry[wi]) * wf, gWet = kWet[wi] + (kWet[wi + 1] - kWet[wi]) * wf;
       const float dL = static_cast<float>(std::min(tl * sr, static_cast<double>(u.dl[0].n - 8)));
       const float dR = static_cast<float>(std::min(tr * sr, static_cast<double>(u.dl[1].n - 8)));
+      if (vs && vs->delay.active) {
+        // K-427: Vital Delay (Mono / Stereo / Ping-Pong / Mid Ping-Pong, bipolar feedback -1..+1, bandpass filter)
+        const auto& vd = vs->delay;
+        const float vfb = std::clamp(vd.feedback, -0.98f, 0.98f);
+        const double fc = std::clamp(static_cast<double>(vd.cutoffHz), 20.0, sr * 0.45);
+        const double bwV = std::max(0.25, static_cast<double>(vd.spread) * 3.0);
+        u.dbp.set(4, sr, std::min(sr * 0.48, fc * std::exp2(0.5 * bwV)), 0.7071, 0);
+        for (auto& h : u.dhp) h.lp(sr, std::max(10.0, fc * std::exp2(-0.5 * bwV)));
+        for (int i = 0; i < n; ++i) {
+          const float a = u.dl[0].tapCubic(dL);
+          const float b = u.dl[1].tapCubic(dR);
+          const float fa = u.dbp.run(0, a - u.dhp[0].run(a));
+          const float fbv = u.dbp.run(1, b - u.dhp[1].run(b));
+          float wL = fa, wR = fbv;
+          if (vd.style == 0) {  // Mono
+            const float monoIn = (L[i] + R[i]) * 0.5f;
+            u.dl[0].push(std::clamp(monoIn + fa * vfb, -8.f, 8.f));
+            u.dl[1].push(0.f);
+            wL = wR = fa;
+          } else if (vd.style == 2) {  // Ping-Pong
+            u.dl[0].push(std::clamp((L[i] + R[i]) * 0.5f + fbv * vfb, -8.f, 8.f));
+            u.dl[1].push(fa);
+          } else if (vd.style == 3) {  // Mid Ping-Pong: center first tap at half-delay, then L/R ping-pong
+            const float midTap = u.dl[0].tapCubic(std::max(2.f, dL * 0.5f));
+            u.dl[0].push(std::clamp((L[i] + R[i]) * 0.5f + fbv * vfb, -8.f, 8.f));
+            u.dl[1].push(fa);
+            wL = 0.5f * midTap + 0.75f * fa;
+            wR = 0.5f * midTap + 0.75f * fbv;
+          } else {  // Stereo
+            u.dl[0].push(std::clamp(L[i] + fa * vfb, -8.f, 8.f));
+            u.dl[1].push(std::clamp(R[i] + fbv * vfb, -8.f, 8.f));
+          }
+          L[i] = (L[i] * std::cos(1.57079633f * std::clamp(wet, 0.f, 1.f)) + wL * std::sin(1.57079633f * std::clamp(wet, 0.f, 1.f))) * out;  // equal-power (Vital)
+          R[i] = (R[i] * std::cos(1.57079633f * std::clamp(wet, 0.f, 1.f)) + wR * std::sin(1.57079633f * std::clamp(wet, 0.f, 1.f))) * out;
+        }
+        break;
+      }
       for (int i = 0; i < n; ++i) {
         const float a = hq ? u.dl[0].tapCubic(dL) : u.dl[0].tap(dL);
         const float b = hq ? u.dl[1].tapCubic(dR) : u.dl[1].tap(dR);
@@ -1425,6 +1720,74 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
       break;
     }
     case FxComp: {
+      if (vs && vs->comp.active) {
+        // K-427: Vital 3-Band OTT Multiband Compressor (independent upper/lower thresholds & ratios per band)
+        const auto& vc = vs->comp;
+        const double atkS = 0.0005 * std::exp2(8.0 * std::clamp(static_cast<double>(vc.attack), 0.0, 1.0));
+        const double relS = 0.005 * std::exp2(8.0 * std::clamp(static_cast<double>(vc.release), 0.0, 1.0));
+        const double aAtk = 1.0 - std::exp(-1.0 / std::max(1.0, atkS * sr));
+        const double aRel = 1.0 - std::exp(-1.0 / std::max(1.0, relS * sr));
+        const double aRms = 1.0 - std::exp(-1.0 / std::max(1.0, 0.005 * sr));
+        const float bg[3] = {
+            static_cast<float>(dbToGainF(P("kParamGain0"))),
+            static_cast<float>(dbToGainF(P("kParamGain1"))),
+            static_cast<float>(dbToGainF(P("kParamGain2"))),
+        };
+        auto evalBand = [&](int b, double pwr) -> float {
+          u.vCompP[b] += (pwr - u.vCompP[b]) * aRms;
+          const double db = 10.0 * std::log10(std::max(1e-12, u.vCompP[b]));
+          double grDb = 0.0;
+          const double uThr = static_cast<double>(vc.upperThresh[b]);
+          const double lThr = static_cast<double>(vc.lowerThresh[b]);
+          const double uRat = std::clamp(static_cast<double>(vc.upperRatio[b]), 0.0, 1.0);
+          const double lRat = std::clamp(static_cast<double>(vc.lowerRatio[b]), -1.0, 1.0);  // below 0 expands
+          if (db > uThr && uRat > 0.0) grDb = (uThr - db) * uRat;
+          else if (db < lThr && db > -90.0 && lRat != 0.0) grDb = (lThr - db) * lRat;
+          grDb = std::clamp(grDb, -48.0, 36.0);
+          const double coeff = grDb < u.vCompEnv[b] ? aAtk : aRel;
+          u.vCompEnv[b] += (grDb - u.vCompEnv[b]) * coeff;
+          return static_cast<float>(std::pow(10.0, u.vCompEnv[b] / 20.0));
+        };
+        if (vc.enabledBands == 3) {  // Single-band mode
+          for (int i = 0; i < n; ++i) {
+            const double pwr = 0.5 * (static_cast<double>(L[i]) * L[i] + static_cast<double>(R[i]) * R[i]);
+            const float g = evalBand(1, pwr) * bg[1];
+            u.gr[0] = g;
+            const float yl = std::clamp(L[i] * g, -4.f, 4.f);
+            const float yr = std::clamp(R[i] * g, -4.f, 4.f);
+            L[i] = (L[i] + (yl - L[i]) * wet) * out;
+            R[i] = (R[i] + (yr - R[i]) * wet) * out;
+          }
+        } else {
+          u.xo1.set(sr, 120.0);
+          u.xo2.set(sr, 2500.0);
+          const bool en[3] = {vc.enabledBands == 0 || vc.enabledBands == 1, vc.enabledBands == 0, vc.enabledBands == 0 || vc.enabledBands == 2};
+          for (int i = 0; i < n; ++i) {
+            float band[3][2];
+            for (int ch = 0; ch < 2; ++ch) {
+              double lo, rest, mid, hi;
+              u.xo1.split(ch, ch ? R[i] : L[i], lo, rest);
+              u.xo2.split(ch, rest, mid, hi);
+              band[0][ch] = static_cast<float>(lo);
+              band[1][ch] = static_cast<float>(mid);
+              band[2][ch] = static_cast<float>(hi);
+            }
+            float yl = 0.f, yr = 0.f, dl = 0.f, dr = 0.f;
+            for (int b = 0; b < 3; ++b) {
+              const double pwr = 0.5 * (static_cast<double>(band[b][0]) * band[b][0] + static_cast<double>(band[b][1]) * band[b][1]);
+              const float g = en[b] ? (evalBand(b, pwr) * bg[b]) : 1.f;
+              u.gr[b] = g;
+              yl += band[b][0] * g;
+              yr += band[b][1] * g;
+              dl += band[b][0];
+              dr += band[b][1];
+            }
+            L[i] = (dl + (std::clamp(yl, -4.f, 4.f) - dl) * wet) * out;
+            R[i] = (dr + (std::clamp(yr, -4.f, 4.f) - dr) * wet) * out;
+          }
+        }
+        break;
+      }
       const bool multi = N("kParamMultiband") >= 0.5;
       if (N("glLaw") >= 0.5) {
         if (multi) mbImported(u, p, L, R, n, compLawFlags(N("glLaw")));
@@ -1777,6 +2140,22 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
       break;
     }
     case FxEq: {
+      if (vs && vs->eq.active) {
+        // K-427: Vital 3-Band EQ (Low Shelf/HP + Band Bell/Notch + High Shelf/LP)
+        const auto& ve = vs->eq;
+        auto vq = [](double r) { return 0.35 + 8.0 * std::clamp(r, 0.0, 1.0) * std::clamp(r, 0.0, 1.0); };
+        const int kLow = ve.lowMode == 1 ? 3 : 0;
+        const int kHigh = ve.highMode == 1 ? 4 : 2;
+        u.eq1.set(kLow, sr, P("kParamFreq1"), vq(ve.lowReso), P("kParamGain1"));
+        u.eqMid.set(1, sr, std::clamp(static_cast<double>(ve.bandHz), 16.0, sr * 0.45), vq(ve.bandReso),
+                    ve.bandMode == 1 ? -24.0 : static_cast<double>(ve.bandGainDb));
+        u.eq2.set(kHigh, sr, P("kParamFreq2"), vq(ve.highReso), P("kParamGain2"));
+        for (int i = 0; i < n; ++i) {
+          L[i] = u.eq2.run(0, u.eqMid.run(0, u.eq1.run(0, L[i]))) * out;
+          R[i] = u.eq2.run(1, u.eqMid.run(1, u.eq1.run(1, R[i]))) * out;
+        }
+        break;
+      }
       static const int k1[3] = {0, 1, 3}, k2[3] = {2, 1, 4};
       const int t1 = std::clamp(static_cast<int>(P("kParamType1")), 0, 2), t2 = std::clamp(static_cast<int>(P("kParamType2")), 0, 2);
       // J-203c: Q = 0.1 + 18.9 * (reso / 100)^4 (measured on the reference: the low-pass gain at the
@@ -1795,9 +2174,30 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
       break;
     }
     case FxFilter: {
+      if (vs && vs->filtFx.active) {
+        const auto& vf = vs->filtFx;
+        const double hz = std::clamp(cutoffHz(std::clamp(N("kParamFreq"), 0.0, 1.0)), 8.0, sr * 0.48);
+        const double res = std::clamp(P("kParamReso") / 100.0, 0.0, 1.0);
+        const double drvDb = std::clamp(P("kParamDrive") * 0.2, 0.0, 20.0);
+        const double blend = std::clamp(P("kParamVar") / 50.0, 0.0, 2.0);
+        const double spread = (P("kParamStereo") / 100.0 - 0.5) * 48.0;
+        const int sub = 32;
+        for (int i0 = 0; i0 < n; i0 += sub) {
+          const int m = std::min(sub, n - i0);
+          u.filt->setVital(vf.model, vf.style, sr, hz, res, drvDb, blend, vf.blendTranspose,
+                           vf.formantX, vf.formantY, vf.formantTranspose, vf.formantRes, vf.formantSpread, spread);
+          for (int i = i0; i < i0 + m; ++i) {
+            float l = L[i], r = R[i];
+            u.filt->process(l, r);
+            L[i] = (L[i] * (1.f - wet) + l * wet) * out;
+            R[i] = (R[i] * (1.f - wet) + r * wet) * out;
+          }
+        }
+        break;
+      }
       const int ft = static_cast<int>(P("kParamType"));
-      double hz = cutoffHz(std::clamp(N("kParamFreq") + (N("kParamX") - 0.0) * 0.25, 0.0, 1.0));
-      const double res = std::clamp(P("kParamReso") / 100.0 + N("kParamY") * 0.25, 0.0, 1.0);
+      double hz = cutoffHz(std::clamp(N("kParamFreq") + (c.driveBoost ? 0.0 : N("kParamX") * 0.25), 0.0, 1.0));
+      const double res = std::clamp(P("kParamReso") / 100.0 + (c.driveBoost ? 0.0 : N("kParamY") * 0.25), 0.0, 1.0);
       const bool clean = N("kParamPad") >= 0.5;
       const double spread = (P("kParamStereo") / 100.0 - 0.5) * 48.0;
       // J-203f, measured (low-pass at 88 Hz, noise in): MIX follows the distortion's law, dry 1 - wet^2 with
@@ -1807,8 +2207,9 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
       for (int i0 = 0; i0 < n; i0 += sub) {
         const int m = std::min(sub, n - i0);
         // imports (boost): PAD keeps the drive's gain and lifts its clip; Plasma's own CLEAN drops the drive
+        const PzBank* pz = aux ? &aux->model.fxExtra[static_cast<size_t>(slot)].pz : nullptr;
         u.filt->set(ft, sr, hz, res, clean && !c.driveBoost ? 0.0 : P("kParamDrive") / 100.0, P("kParamVar") / 100.0, spread,
-                    c.driveBoost, clean);
+                    c.driveBoost, clean, pz, N("kParamX"), N("kParamY"));
         for (int i = i0; i < i0 + m; ++i) {
           float l = L[i], r = R[i];
           u.filt->process(l, r);
@@ -1830,31 +2231,41 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
       //   side (kHyperPh0 / kHyperRate), so the sides differ even at detune 0
       // - MIX m: wet x = 3m^2 - 2m^3 (the chorus law), dry 1 - 5/9 x (0.444 at 100 %); unison 1 passes the
       //   input untouched at any mix
-      const int nSide = kHyperSide[std::clamp(static_cast<int>(std::lround(P("kParamUnison"))), 0, 7)];
+      const bool law = N("glLaw") >= 0.5;
+      // K-398: read unrounded normalized kParamUnison when glLaw is active so encoded 4.5 (4 voices/side) isn't rounded by fxPlain.
+      const double up = law ? N("kParamUnison") * 7.0 : P("kParamUnison");
+      const int nSide = (law && std::fabs(up - 4.5) < 0.25) ? 4
+                        : (law && std::lround(up) == 6)     ? 6
+                                                            : kHyperSide[std::clamp(static_cast<int>(std::lround(up)), 0, 7)];
       const double det = std::clamp(P("kParamDetune"), 0.0, 100.0), rt = std::clamp(P("kParamRate"), 0.0, 100.0);
       const double dLo = 1.0, dHi = 1.0 + 0.5 * (0.0004 + 0.0004 * det) * sr;
       const double fHz = 1e-4 * rt * rt;
       const double mv = std::clamp(static_cast<double>(wet), 0.0, 1.0), mx = mv * mv * (3 - 2 * mv);
       const float gW = nSide > 0 ? static_cast<float>(mx) * kHyperVoice : 0.f, gD = nSide > 0 ? static_cast<float>(1 - mx * 5.0 / 9.0) : 1.f;
-      if (!u.hyInit) {
+      const bool retrig = N("kParamRetrig") >= 0.5;
+      const bool hasSavedPh = law && aux && slot >= 0 && slot < kFxSlots && aux->model.fxExtra[static_cast<size_t>(slot)].hasHyperPh;
+      if (!u.hyInit || (retrig && c.noteRetrig)) {
         for (int ch = 0; ch < 2; ++ch)
-          for (int v = 0; v < 7; ++v) u.hyPh[ch * 8 + v] = kHyperPh0[ch][v];
+          for (int v = 0; v < 7; ++v)
+            u.hyPh[ch * 8 + v] = retrig ? 0.0
+                                        : (hasSavedPh ? static_cast<double>(aux->model.fxExtra[static_cast<size_t>(slot)].hyperPh[static_cast<size_t>(ch)][static_cast<size_t>(v)])
+                                                      : kHyperPh0[ch][v]);
         u.hyInit = true;
       }
       u.hyHp.set(3, sr, kHyperHpHz, kHyperHpQ, 0);
       const float dimWet = static_cast<float>(P("kParamDimEWet") / 100.0);
       const double dimSize = P("kParamDimESize") / 100.0;
       const float dimOut = static_cast<float>(busGain(N("kParamDimELevelOut")));
-      const bool law = N("glLaw") >= 0.5;
       for (int i = 0; i < n; ++i) {
+        if (!u.hyActive && (std::fabs(L[i]) > 1e-12f || std::fabs(R[i]) > 1e-12f)) u.hyActive = true;
         u.ml[0].push(L[i]), u.ml[1].push(R[i]);
         float l = L[i], r = R[i];
-        if (nSide > 0) {
+        if (nSide > 0 && (!law || u.hyActive)) {
           float hs[2] = {0, 0};
           for (int ch = 0; ch < 2; ++ch)
             for (int v = 0; v < nSide; ++v) {
               double& ph = u.hyPh[ch * 8 + v];
-              ph += fHz * kHyperRate[ch][v] / sr;
+              ph += fHz * (law ? kHyperRateImp[ch][v] : kHyperRate[ch][v]) / sr;
               if (ph >= 1) ph -= 1;
               const double tri = 2 * std::fabs(ph - 0.5);  // 1 at phase 0: the longest delay
               hs[ch] += u.ml[ch].tap(static_cast<float>(dLo + (dHi - dLo) * tri));
@@ -2047,19 +2458,28 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
       const float pl = N("kParamPolarityL") >= 0.5 ? -1.f : 1.f, pr = N("kParamPolarityR") >= 0.5 ? -1.f : 1.f;
       const float gl = bal > 0 ? 1 - bal : 1, gr = bal < 0 ? 1 + bal : 1;
       for (int i = 0; i < n; ++i) {
-        float l = L[i] * pl, r = R[i] * pr;
+        // K-398: Balance runs ahead of Width so Width = 0 % produces a true mono sum regardless of Balance.
+        float l = L[i] * pl * gl, r = R[i] * pr * gr;
         const float m = (l + r) * 0.5f, s = (l - r) * 0.5f * width;
         l = m + s, r = m - s;
         if (mono) {
-          double lo0, hi0, lo1, hi1;
-          u.ulf.split(0, l, lo0, hi0);
-          u.ulf.split(1, r, lo1, hi1);
-          const float lm = static_cast<float>((lo0 + lo1) * 0.5);
-          l = lm + static_cast<float>(hi0), r = lm + static_cast<float>(hi1);
+          if (c.driveBoost) {
+            // K-398: high-pass only the Side channel so Mid keeps zero phase shift under partial wet/dry Mix.
+            double loS, hiS;
+            const float um = (l + r) * 0.5f, us = (l - r) * 0.5f;
+            u.ulf.split(0, us, loS, hiS);
+            const float hs = static_cast<float>(hiS);
+            l = um + hs, r = um - hs;
+          } else {
+            double lo0, hi0, lo1, hi1;
+            u.ulf.split(0, l, lo0, hi0);
+            u.ulf.split(1, r, lo1, hi1);
+            const float lm = static_cast<float>((lo0 + lo1) * 0.5);
+            l = lm + static_cast<float>(hi0), r = lm + static_cast<float>(hi1);
+          }
         }
         if (hpf > 1.5) l = u.uhp2.run(0, u.uhp.run(0, l)), r = u.uhp2.run(1, u.uhp.run(1, r));
         if (lpf < 19900) l = u.ulp.run(0, l), r = u.ulp.run(1, r);
-        l *= gl, r *= gr;
         L[i] = (L[i] * uDry + l * uWet) * out;
         R[i] = (R[i] * uDry + r * uWet) * out;
       }

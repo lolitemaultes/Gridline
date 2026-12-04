@@ -1,12 +1,21 @@
-// Gridline — dynamics editor dispatch: the FL-form editors in
-// PluginEditorsDynFl.cpp, plus the 0.5 Maximizer editor (rack-panel kit).
+// Gridline — dynamics editor dispatch: the FL-form / Dusk Grid editors in
+// PluginEditorsDynFl.cpp, plus the K-401 Batch 7 Option A Dusk Grid Maximizer
+// editor (Ceiling History, 3-Band Crossover & Dual-Release Lab, 40 real params).
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
 #include <functional>
+#include <map>
+#include <string>
+#include "../engine/Dsp.h"
+#include "DuskGridUi.h"
+#include "PluginEditorsB2.h"
 #include "PluginEditorsCommon.h"
 #include "PluginEditorsDynFl.h"
 
 namespace gl {
 
-using theme::pal;
 using namespace pp;
 
 const char* const* names3();
@@ -15,222 +24,799 @@ namespace {
 
 using namespace ed;
 
-struct Meters {
-  float gr = 0, in = -120, b[4] = {0, 0, 0, 0};
-};
-Meters meters(App& a, const PluginTarget& t) {
-  Meters m;
-  if (t.isChannel()) return m;
-  if (auto rt = a.builder.effectRuntime(t.owner, t.slot)) {
-    m.gr = rt->meter.load();
-    m.in = rt->input.load();
-    for (int k = 0; k < 4; ++k) m.b[k] = rt->bands[k].load();
-  }
-  return m;
+// 2nd-order Butterworth / Linkwitz-Riley magnitude response matching MaximizerFx (Effects3.cpp).
+double bqMag(bool isHp, double f, double fc, double q) {
+  const double r = f / std::max(1.0, fc);
+  const double num = isHp ? r * r : 1.0;
+  const double d1 = 1.0 - r * r;
+  const double d2 = r / std::max(0.05, q);
+  return num / std::sqrt(d1 * d1 + d2 * d2);
 }
 
-double compCurveDb(double db, double th, double ratio, double knee) {
-  double over = db - th;
-  if (knee > 0 && 2 * std::fabs(over) <= knee) return (1.0 / ratio - 1.0) * (over + knee / 2) * (over + knee / 2) / (2 * knee);
-  if (2 * over < -knee) return 0;
-  return (1.0 / ratio - 1.0) * over;
+void lrBandMagnitudes(double f, double f1, double f2, bool lr4, double (&out)[3]) {
+  const double q = lr4 ? 0.7071067811865475 : 0.5;
+  const double lp1 = bqMag(false, f, f1, q), hp1 = bqMag(true, f, f1, q);
+  const double lp2 = bqMag(false, f, f2, q), hp2 = bqMag(true, f, f2, q);
+  out[0] = lr4 ? lp1 * lp1 : lp1;
+  const double rest = lr4 ? hp1 * hp1 : hp1;
+  out[1] = rest * (lr4 ? lp2 * lp2 : lp2);
+  out[2] = rest * (lr4 ? hp2 * hp2 : hp2);
 }
 
-// Square in/out transfer plot (dB), with an optional live input dot.
-void transferPlot(ImDrawList* dl, ImVec2 p, float size, double lo, double hi, const std::function<double(double)>& f, float liveIn,
-                  const char* caption = nullptr) {
-  const auto& P = pal();
-  pui::displayFrame(dl, p, ImVec2(p.x + size, p.y + size));
-  const float pad = 8;
-  auto X = [&](double db) { return p.x + pad + static_cast<float>((db - lo) / (hi - lo)) * (size - pad * 2); };
-  auto Y = [&](double db) { return p.y + size - pad - static_cast<float>((std::clamp(db, lo, hi) - lo) / (hi - lo)) * (size - pad * 2); };
-  for (double db = std::ceil(lo / 12) * 12; db <= hi; db += 12) {
-    const ImU32 gc = std::fabs(db) < 0.01 ? P.gridBar : P.gridStep;
-    dl->AddLine(ImVec2(X(db), p.y + pad), ImVec2(X(db), p.y + size - pad), gc);
-    dl->AddLine(ImVec2(p.x + pad, Y(db)), ImVec2(p.x + size - pad, Y(db)), gc);
-    const bool clearOfIn = X(db) + 3 + 6.0f * (db < 0 ? 3 : 1) < p.x + size - 26;  // J-128: not under the IN caption
-    if (db > lo + 1 && db < hi - 1 && clearOfIn) {                                   // J-93: axis values
-      char b[8];
-      std::snprintf(b, sizeof b, "%.0f", db);
-      monoText(dl, ImVec2(X(db) + 3, p.y + size - pad - 12), theme::withAlpha(P.textFaint, 0.8f), b, 9.0f);
+// Compact vertical peak/GR bar with custom coral rose GR styling (theme-derived).
+void mxMeterBar(const dusk::Canvas& cv, float x, float y, float w, float h, float db, bool reduction, ImU32 roseCol, float rangeDb = 24.0f) {
+  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
+  cv.dl->AddRectFilled(p0, p1, cv.c.fieldBg, cv.d(2.0f));
+  cv.dl->AddRect(p0, p1, cv.c.fieldBorder, cv.d(2.0f), 0, 1.0f);
+  const float pad = cv.d(1.2f);
+  const float ix0 = p0.x + pad, ix1 = p1.x - pad, iy0 = p0.y + pad, iy1 = p1.y - pad;
+  const float ih = std::max(1.0f, iy1 - iy0);
+  if (reduction) {
+    const float frac = std::clamp(-db / rangeDb, 0.0f, 1.0f);
+    if (frac > 0.004f) {
+      const float fh = std::max(cv.d(2.0f), ih * frac);
+      cv.dl->AddRectFilledMultiColor(ImVec2(ix0, iy0), ImVec2(ix1, iy0 + fh), cv.c.danger, cv.c.danger, roseCol, roseCol);
+    }
+  } else {
+    const float frac = std::clamp((db + 24.0f) / 31.5f, 0.0f, 1.0f);
+    if (frac > 0.004f) {
+      const float fh = std::max(cv.d(2.0f), ih * frac);
+      const float fy0 = iy1 - fh;
+      const ImU32 topCol = db > 0.0f ? cv.c.danger : db > -6.0f ? cv.c.hot : cv.c.led;
+      cv.dl->AddRectFilledMultiColor(ImVec2(ix0, fy0), ImVec2(ix1, iy1), topCol, topCol, cv.c.meterLow, cv.c.meterLow);
     }
   }
-  dl->AddLine(ImVec2(X(lo), Y(lo)), ImVec2(X(hi), Y(hi)), theme::withAlpha(P.lineStrong, 0.6f));
-  ImVec2 pts[161];
-  for (int i = 0; i <= 160; ++i) {
-    double in = lo + (hi - lo) * i / 160.0;
-    pts[i] = ImVec2(X(in), Y(f(in)));
-  }
-  dl->AddPolyline(pts, 161, theme::withAlpha(P.accent, 0.25f), 0, 5.0f);  // soft glow under the curve
-  dl->AddPolyline(pts, 161, P.paper, 0, 2.0f);
-  if (liveIn > lo) {
-    double in = std::min(static_cast<double>(liveIn), hi);
-    dl->AddCircleFilled(ImVec2(X(in), Y(f(in))), 5, P.accent);
-  }
-  monoText(dl, ImVec2(p.x + 10, p.y + 8), P.textFaint, caption ? caption : "OUT");
-  monoText(dl, ImVec2(p.x + size - 24, p.y + size - 20), P.textFaint, "IN");
 }
 
-// Vertical meter with a caption under it.
-void meterCol(ImDrawList* dl, ImVec2 p, float h, float db, bool reduction, const char* cap, float range = 24) {
-  pui::levelMeter(dl, p, ImVec2(p.x + 12, p.y + h), db, reduction, range);
-  if (cap) monoText(dl, ImVec2(p.x - 2, p.y + h + 3), pal().textFaint, cap, 9.5f);
+struct MxPreview {
+  static constexpr int kN = 140;
+  float inDb[kN] = {};
+  float outDb[kN] = {};
+  float grDb[kN] = {};
+  float env2Db[kN] = {};
+  float maxGr = 0.0f;
+  float maxInDb = -24.0f;
+  float maxOutDb = -24.0f;
+};
+
+// Deterministic DSP preview of MaximizerFx look-ahead peak limiter + dual release + tanh soft ceiling
+// when transport is idle (reacts live to Drive, Ceiling, M.Attack, Release, Release 2, Rel Curve, Amount).
+MxPreview computeMxPreview(double driveDb, double ceilDb, double mAtkS, double relS, double rel2S, int relCurve, double amount) {
+  MxPreview r;
+  constexpr double kDt = 0.012;  // 1.68 s total window
+  const double ceilG = dsp::dbToGain(ceilDb);
+  const double driveG = dsp::dbToGain(driveDb);
+  const double attC = std::exp(-kDt / std::max(0.0001, mAtkS));
+  const double relC = std::exp(-kDt / std::max(0.01, relS));
+  const double relR = 60.0 * kDt / std::max(0.01, relS);
+  const double rel2C = std::exp(-kDt / std::max(0.001, rel2S));
+  struct Burst {
+    double t, w, a;
+  };
+  static constexpr Burst kBursts[6] = {{0.10, 0.045, 0.68}, {0.26, 0.032, 0.50}, {0.42, 0.058, 0.84},
+                                       {0.58, 0.036, 0.58}, {0.74, 0.052, 0.78}, {0.88, 0.040, 0.64}};
+  double env = 0.0, env2 = 0.0;
+  for (int i = 0; i < MxPreview::kN; ++i) {
+    const double u = static_cast<double>(i) / static_cast<double>(MxPreview::kN - 1);
+    double raw = 0.24 + 0.07 * std::sin(u * 29.0) + 0.04 * std::cos(u * 61.0);
+    for (const Burst& b : kBursts) {
+      if (u >= b.t) {
+        const double d = u - b.t;
+        raw += b.a * std::exp(-d / b.w) * (1.0 - std::exp(-d / 0.008));
+      }
+    }
+    const double driven = raw * driveG;
+    const double want = driven > ceilG ? dsp::gainToDb(ceilG / driven) : 0.0;
+    if (want < env)
+      env = want + (env - want) * attC;
+    else
+      env = dsp::curveStep(env, want, relC, relR, relCurve);
+    double effEnv = env;
+    if (rel2S > 0.0005) {
+      env2 = want < env2 ? want : want + (env2 - want) * rel2C;
+      effEnv = std::min(env, env2 * 0.5 + env * 0.5);
+    } else {
+      env2 = env;
+    }
+    const double limOut = driven * dsp::dbToGain(effEnv);
+    const double softOut = ceilG * std::tanh(limOut / std::max(1e-6, ceilG));
+    const double outLin = raw * (1.0 - amount) + softOut * amount;
+    r.inDb[i] = static_cast<float>(dsp::gainToDb(driven));
+    r.outDb[i] = static_cast<float>(dsp::gainToDb(outLin));
+    r.grDb[i] = static_cast<float>(effEnv);
+    r.env2Db[i] = static_cast<float>(env2);
+    r.maxGr = std::min(r.maxGr, r.grDb[i]);
+    r.maxInDb = std::max(r.maxInDb, r.inDb[i]);
+    r.maxOutDb = std::max(r.maxOutDb, r.outDb[i]);
+  }
+  return r;
 }
 
-// ======================================================================= Maximizer
+// ======================================================================= Maximizer (K-401 Batch 7 Option A)
+// 980 x 602 Dusk Grid Ceiling History, 3-Band Crossover & Dual-Release Lab preserving all 40 real
+// parameters simultaneously visible:
+//   Top bar: Edit Stage (Low/Mid/High/Master), Solo (Off/L/M/H), Slope (12/24 dB), Look-Ahead badge, L/R meters
+//   Row 1:   Ceiling History (Input/Output + coral Master GR + Rel 2) + vertical IN/GR/OUT meters,
+//            interactive 3-Band LR2/LR4 Crossover & Low-Cut Spectrum with live FFT & band GR curtains,
+//            and Dual-Stage Release Curve (1-8 + Rel 2) with Soft Peak Out telemetry bar
+//   Row 2:   3 simultaneous colour-coded Band Cards (Low amber, Mid lime, High cyan — Mode, Gain, Thresh,
+//            Ratio, Width, Attack, Release, Saturate, vertical Band GR bar & Limiter Feed readout)
+//   Row 3:   Master Limiter & Soft-Ceiling Stage (Drive, Ceiling, M.Attack, Release, Release 2, M.Width,
+//            Amount, 1..8 Release Curve grid) + Crossover & Look-Ahead bay (Low Cut, Low/Mid, Mid/High,
+//            Look-Ahead, Band Mix).
 void editorMaximizer(App& a, const PluginTarget& t, float width) {
   const PluginState st = *t.state(a.doc.song());
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  Meters m = meters(a, t);
-  int stage = std::clamp(ival(st, MxStage, 3), 0, 3);
-  const float topH = 180;
-  ImVec2 o = ImGui::GetCursorScreenPos();
-  // Top-left: transfer curve of the edited stage.
-  if (stage < 3) {
-    double th = val(st, MxLowThresh + stage), ratio = val(st, MxLowRatio + stage, 3), g = val(st, MxLowGain + stage);
-    int mode = ival(st, MxLowMode + stage);
-    transferPlot(dl, o, topH, -48, 6, [&](double in) { return mode == 2 ? -120.0 : in + g + (mode == 0 ? compCurveDb(in + g, th, ratio, 6) : 0.0); }, -120,
-                 names3()[stage]);
+  constexpr float kW = 980.0f, kH = 602.0f;
+  const dusk::Canvas cv = b2ed::begin(t, width, kW, kH, 36);
+  const auto& C = cv.c;
+  const auto& P = theme::pal();
+  const ImU32 colRose = theme::mix(C.danger, theme::litRole(theme::role::kMute), 0.30f);
+  const ImU32 colViolet = theme::litRole(theme::role::kLfo[0]);
+  const ImU32 bandCol[3] = {C.hot, C.led, C.mod};
+
+  const dynfl::LiveMeters m = dynfl::liveMeters(a, t);
+  const double sr = a.engine.sampleRate() > 0 ? a.engine.sampleRate() : 48000.0;
+  const int stage = std::clamp(ival(st, MxStage, 3), 0, 3);
+  const int solo = std::clamp(ival(st, MxSolo, 0), 0, 3);
+  const bool lr4 = ival(st, MxSlope, 1) == 1;
+  const double lowCut = std::clamp(static_cast<double>(val(st, MxLowCut, 20.0f)), 10.0, 200.0);
+  const double f1 = std::clamp(static_cast<double>(val(st, MxLowFreq, 140.0f)), 40.0, 1000.0);
+  const double f2 = std::max(f1 * 1.5, std::clamp(static_cast<double>(val(st, MxHighFreq, 4000.0f)), 1000.0, 16000.0));
+  const double lookaheadMs = std::clamp(static_cast<double>(val(st, MxLookahead, 0.0f)), 0.0, 10.0);
+  const double driveDb = val(st, MxDrive, 4.0f);
+  const double ceilDb = val(st, MxCeiling, -0.3f);
+  const double mAtkS = std::clamp(static_cast<double>(val(st, MxAttack, 0.001f)), 0.0001, 0.05);
+  const double relS = std::clamp(static_cast<double>(val(st, MxRelease, 0.12f)), 0.01, 1.0);
+  const double rel2S = std::clamp(static_cast<double>(val(st, MxRelease2, 0.0f)), 0.0, 3.0);
+  const int relCurve = std::clamp(ival(st, MxRelCurve, 0), 0, 7);
+  const double amount = std::clamp(static_cast<double>(val(st, MxAmount, 1.0f)), 0.0, 1.0);
+
+  static constexpr int kBandMode[3] = {MxLowMode, MxMidMode, MxHighMode};
+  static constexpr int kBandGain[3] = {MxLowGain, MxMidGain, MxHighGain};
+  static constexpr int kBandThresh[3] = {MxLowThresh, MxMidThresh, MxHighThresh};
+  static constexpr int kBandRatio[3] = {MxLowRatio, MxMidRatio, MxHighRatio};
+  static constexpr int kBandWidth[3] = {MxLowWidth, MxMidWidth, MxHighWidth};
+  static constexpr int kBandAttack[3] = {MxLowAttack, MxMidAttack, MxHighAttack};
+  static constexpr int kBandRel[3] = {MxLowRel, MxMidRel, MxHighRel};
+  static constexpr int kBandSat[3] = {MxLowSat, MxMidSat, MxHighSat};
+
+  auto fmtHz = [](double hz) {
+    char b[24];
+    if (hz >= 9995.0) std::snprintf(b, sizeof b, "%.1f kHz", hz / 1000.0);
+    else if (hz >= 1000.0) std::snprintf(b, sizeof b, "%.1f kHz", hz / 1000.0);
+    else std::snprintf(b, sizeof b, "%.0f Hz", hz);
+    return std::string(b);
+  };
+  auto fmtSignedDb = [](double d) {
+    char b[24];
+    if (std::fabs(d) < 0.05) std::snprintf(b, sizeof b, "0.0 dB");
+    else std::snprintf(b, sizeof b, "%+.1f dB", d);
+    return std::string(b);
+  };
+  auto fmtDb = [](double d) {
+    char b[24];
+    std::snprintf(b, sizeof b, "%.1f dB", d);
+    return std::string(b);
+  };
+  auto fmtRatio = [](double r) {
+    char b[20];
+    std::snprintf(b, sizeof b, "%.1f:1", r);
+    return std::string(b);
+  };
+  auto fmtPct = [](double v) {
+    char b[16];
+    std::snprintf(b, sizeof b, "%d%%", static_cast<int>(std::lround(v * 100.0)));
+    return std::string(b);
+  };
+  auto fmtTimeS = [](double sec) {
+    char b[24];
+    if (sec >= 0.9995) std::snprintf(b, sizeof b, "%.2f s", sec);
+    else if (sec >= 0.0995) std::snprintf(b, sizeof b, "%.0f ms", sec * 1000.0);
+    else std::snprintf(b, sizeof b, "%.1f ms", sec * 1000.0);
+    return std::string(b);
+  };
+  auto fmtRel2S = [](double sec) {
+    char b[20];
+    std::snprintf(b, sizeof b, "%.2f s", sec);
+    return std::string(b);
+  };
+  auto fmtLaMs = [](double ms) {
+    char b[20];
+    std::snprintf(b, sizeof b, "%.1f ms", ms);
+    return std::string(b);
+  };
+
+  // Live audio telemetry (read ScopeTaps directly so idle/uninitialized rt->input never fakes live signal)
+  const float inPeakDb = dusk::tapPeakDb(t.inputTap(a));
+  const float outPeakDb = dusk::tapPeakDb(t.tap(a));
+  const float drivenPeakDb = inPeakDb > -110.0f ? static_cast<float>(inPeakDb + driveDb) : -120.0f;
+  const float masterGr = std::min(0.0f, m.gr);
+
+  // Rolling ceiling history (UI thread only; zero audio-thread allocations)
+  dynfl::ScrollHistory& hist = dynfl::history(t.key() ^ 0x4D58434800000000ull);
+  static std::map<uint64_t, float> uiEnv2Map;
+  float& uiEnv2 = uiEnv2Map[t.key()];
+  if (b2ed::inStrip()) {
+    // (the header row's strip pass: the history and envelope move once a frame, in the editor's own pass)
+  } else if (rel2S > 0.0005) {
+    const float c2 = static_cast<float>(std::exp(-(1.0 / 60.0) / std::max(0.001, rel2S)));
+    uiEnv2 = masterGr < uiEnv2 ? masterGr : masterGr + (uiEnv2 - masterGr) * c2;
   } else {
-    double ceil = val(st, MxCeiling, -0.3f), drive = val(st, MxDrive, 4);
-    transferPlot(dl, o, topH, -48, 6, [&](double in) { return std::min(in + drive, ceil); }, -120, "MASTER");
+    uiEnv2 = masterGr;
   }
-  // Top-right: spectrum with the band split (drag the split lines).
-  ImVec2 sp(o.x + topH + 8, o.y);
-  ImVec2 ssz(width - topH - 8, topH);
-  ImGui::SetCursorScreenPos(sp);
-  ImGui::InvisibleButton("##mxspec", ssz);
-  pui::displayFrame(dl, sp, ImVec2(sp.x + ssz.x, sp.y + ssz.y));
+  const float lanes[4] = {drivenPeakDb, outPeakDb, masterGr, uiEnv2};
+  if (!b2ed::inStrip()) hist.push(0.50f, lanes, 4);
+
+  // ---- Top Control Strip (y=8, h=30)
+  // B2: under the plugin header its items are on the header row (b2ed strip pass) and the bar is left out.
+  if (b2ed::frame(t)) dusk::card(cv, 12, 8, 956, 30);
+  static const char* const kStages[4] = {"Low", "Mid", "High", "Master"};
+  static const char* const kSolos[4] = {"Off", "L", "M", "H"};
+  static const char* const kSlopes[2] = {"12 dB", "24 dB"};
+  const ImU32 stageCol = stage < 3 ? bandCol[stage] : C.hot;
+  if (b2ed::items(t)) {
+  dusk::tintSeg(a, t, cv, MxStage, 270, 12, 232, 22, kStages, 4, stageCol, 9.0f, dusk::TintOpts().salt(100));
   {
-    const int N = 160;
-    float db[N];
-    pui::spectrum(t.tap(a), t.key(), N, db, a.engine.sampleRate());
-    ImVec2 pts[N];
-    for (int k = 0; k < N; ++k) pts[k] = ImVec2(sp.x + ssz.x * (k + 0.5f) / N, sp.y + ssz.y - std::clamp((db[k] + 90.0f) / 96.0f, 0.0f, 1.0f) * ssz.y);
-    for (int k = 0; k + 1 < N; ++k) {
-      ImVec2 q[4] = {pts[k], pts[k + 1], ImVec2(pts[k + 1].x, sp.y + ssz.y), ImVec2(pts[k].x, sp.y + ssz.y)};
-      dl->AddConvexPolyFilled(q, 4, theme::withAlpha(P.text, 0.08f));
+    ImGui::PushFont(app().fontMonoBold, cv.font(8.4f));
+    const float sy = theme::textTop(ImGui::GetFont(), cv.font(8.4f), cv.p(0, 12).y, cv.d(22.0f));
+    cv.dl->AddText(ImVec2(cv.p(514, 0).x, sy), C.textFaint, "SOLO");
+    ImGui::PopFont();
+  }
+  dusk::tintSeg(a, t, cv, MxSolo, 548, 12, 126, 22, kSolos, 4, colRose, 9.0f, dusk::TintOpts().salt(200));
+  dusk::tintSeg(a, t, cv, MxSlope, 686, 12, 120, 22, kSlopes, 2, C.mod, 9.0f, dusk::TintOpts().salt(300));
+  const dusk::Canvas& cvBar = cv;
+  const dusk::Canvas cv = b2ed::pulled(cvBar, 0);
+  {
+    char laBuf[40];
+    const int laSmp = static_cast<int>(std::lround(lookaheadMs * 0.001 * sr));
+    if (laSmp > 0) std::snprintf(laBuf, sizeof laBuf, "%.1f ms LA \xC2\xB7 %d smp", lookaheadMs, laSmp);
+    else std::snprintf(laBuf, sizeof laBuf, "%.1f ms LA", lookaheadMs);
+    ImGui::PushFont(app().fontMono, cv.font(9.0f));
+    const ImVec2 ts = ui::TextSizeExact(laBuf);
+    const float ty = theme::textTop(ImGui::GetFont(), cv.font(9.0f), cv.p(0, 12).y, cv.d(22.0f));
+    cv.dl->AddText(ImVec2(cv.p(936, 0).x - ts.x, ty), laSmp > 0 ? colViolet : C.textDim, laBuf);
+    ImGui::PopFont();
+  }
+  dusk::meterBar(cv, 944, 13, 6, 20, inPeakDb, false, 48.0f);
+  dusk::meterBar(cv, 953, 13, 6, 20, outPeakDb, false, 48.0f);
+  }
+  if (b2ed::inStrip()) return;
+
+  // ---- Row 1: Upper 3-Scope Mastering Stage (y=44, h=184 -> 44..228)
+  const MxPreview prev = computeMxPreview(driveDb, ceilDb, mAtkS, relS, rel2S, relCurve, amount);
+
+  // Card 1: Ceiling History + Vertical IN / GR / OUT Meters (x=12, w=424)
+  dusk::card(cv, 12, 44, 424, 184);
+  bool histLive = false;
+  float dispPeakOutDb = -120.0f;  // the audio passing through only (silence at rest)
+  {
+    const auto cw = dusk::well(cv, 20, 52, 344, 168);
+    const ImVec2 vp0 = cw.first, vp1 = cw.second;
+    const float vw = vp1.x - vp0.x, vh = vp1.y - vp0.y;
+    const float padL = cv.d(28.0f), padR = cv.d(9.0f), padT = cv.d(20.0f), padB = cv.d(15.0f);
+    const float pw = vw - padL - padR, ph = vh - padT - padB;
+    constexpr float kDbMin = -24.0f, kDbMax = 7.5f;
+    auto dbToY = [&](float db) {
+      return vp0.y + padT + (1.0f - (std::clamp(db, kDbMin, kDbMax) - kDbMin) / (kDbMax - kDbMin)) * ph;
+    };
+    const float yCeil = dbToY(static_cast<float>(ceilDb));
+
+    cv.dl->PushClipRect(ImVec2(vp0.x + 1.0f, vp0.y + 1.0f), ImVec2(vp1.x - 1.0f, vp1.y - 1.0f), true);
+    ImGui::PushFont(app().fontMono, cv.font(6.6f));
+    static const float kTimeU[5] = {0.0f, 0.25f, 0.50f, 0.75f, 1.0f};
+    static const char* const kTimeLbl[5] = {"-1.6 s", "-1.2 s", "-0.8 s", "-0.4 s", "NOW"};
+    for (int k = 0; k < 5; ++k) {
+      const float gx = vp0.x + padL + kTimeU[k] * pw;
+      cv.dl->AddLine(ImVec2(gx, vp0.y + padT), ImVec2(gx, vp0.y + padT + ph), C.gridSub, 1.0f);
+      const ImVec2 ts = ui::TextSizeExact(kTimeLbl[k]);
+      const float tx = k == 0 ? gx : (k == 4 ? gx - ts.x : gx - ts.x * 0.5f);
+      cv.dl->AddText(ImVec2(tx, vp1.y - cv.d(11.5f)), C.textFaint, kTimeLbl[k]);
     }
-    dl->AddPolyline(pts, N, theme::withAlpha(P.text, 0.35f), 0, 1.0f);
+    for (int db : {6, 0, -6, -12, -18}) {
+      const float gy = dbToY(static_cast<float>(db));
+      dusk::dashedLine(cv.dl, ImVec2(vp0.x + padL, gy), ImVec2(vp0.x + padL + pw, gy), db == 0 ? C.gridLine : C.gridSub, cv.d(2.0f), cv.d(3.0f));
+      char b[8];
+      std::snprintf(b, sizeof b, db > 0 ? "+%d" : "%d", db);
+      const ImVec2 ts = ui::TextSizeExact(b);
+      cv.dl->AddText(ImVec2(vp0.x + padL - cv.d(4.0f) - ts.x, gy - ts.y * 0.5f), db == 0 ? C.textDim : C.textFaint, b);
+    }
+    ImGui::PopFont();
+
+    constexpr int kPts = MxPreview::kN;
+    ImVec2 inPts[kPts], outPts[kPts], grPts[kPts], r2Pts[kPts];
+    float histMaxGr = 0.0f, histMaxOut = -60.0f;
+    for (int i = 0; i < kPts; ++i) {
+      const int age = (kPts - 1 - i) * 2;
+      const float vIn = hist.at(0, age);
+      const float vOut = hist.at(1, age);
+      const float vGr = hist.at(2, age);
+      if (vIn > -90.0f || vOut > -90.0f || (vGr > -150.0f && vGr < -0.05f)) histLive = true;
+    }
+    for (int i = 0; i < kPts; ++i) {
+      const float px = vp0.x + padL + (static_cast<float>(i) / static_cast<float>(kPts - 1)) * pw;
+      float inV, outV, grV, r2V;
+      if (histLive) {
+        const int age = (kPts - 1 - i) * 2;
+        inV = hist.at(0, age) > -150.0f ? hist.at(0, age) : kDbMin;
+        outV = hist.at(1, age) > -150.0f ? hist.at(1, age) : kDbMin;
+        grV = hist.at(2, age) > -150.0f ? std::min(0.0f, hist.at(2, age)) : 0.0f;
+        r2V = hist.at(3, age) > -150.0f ? std::min(0.0f, hist.at(3, age)) : 0.0f;
+        histMaxGr = std::min(histMaxGr, grV);
+        histMaxOut = std::max(histMaxOut, outV);
+      } else {
+        inV = prev.inDb[i];
+        outV = prev.outDb[i];
+        grV = prev.grDb[i];
+        r2V = prev.env2Db[i];
+      }
+      inPts[i] = ImVec2(px, dbToY(inV));
+      outPts[i] = ImVec2(px, dbToY(outV));
+      grPts[i] = ImVec2(px, dbToY(static_cast<float>(ceilDb) + grV));
+      r2Pts[i] = ImVec2(px, dbToY(static_cast<float>(ceilDb) + r2V));
+    }
+    if (histLive) dispPeakOutDb = histMaxOut;
+
+    // Rose GR curtain hanging down from Ceiling line
+    dusk::fillUnder(cv.dl, grPts, kPts, yCeil, colRose, 0.30f, 0.05f, vp0.y + padT + ph);
+    // Faint driven input trace
+    cv.dl->AddPolyline(inPts, kPts, theme::withAlpha(C.textDim, 0.48f), 0, cv.d(1.0f));
+    // Glowing lime output envelope + fill
+    dusk::fillUnder(cv.dl, outPts, kPts, vp0.y + padT + ph, C.led, C.dark ? 0.24f : 0.16f, 0.01f, vp0.y + padT);
+    dusk::glowPoly(cv.dl, outPts, kPts, C.led, cv.d(1.55f), C.dark);
+    // Dual-stage Release 2 plateau (dashed violet)
+    if (rel2S > 0.0005) {
+      for (int i = 0; i + 1 < kPts; i += 2)
+        cv.dl->AddLine(r2Pts[i], r2Pts[i + 1], theme::withAlpha(colViolet, 0.72f), cv.d(1.1f));
+    }
+    // Master GR trace (coral rose)
+    dusk::glowPoly(cv.dl, grPts, kPts, colRose, cv.d(1.55f), C.dark);
+    // Dashed amber Ceiling line
+    dusk::dashedLine(cv.dl, ImVec2(vp0.x + padL, yCeil), ImVec2(vp0.x + padL + pw, yCeil), theme::withAlpha(C.hot, 0.88f), cv.d(3.0f), cv.d(2.5f),
+                     cv.d(1.15f));
+
+    // Scope header
+    ImGui::PushFont(app().fontMonoBold, cv.font(7.0f));
+    cv.dl->AddText(ImVec2(vp0.x + padL + cv.d(2.0f), vp0.y + cv.d(4.5f)), C.textFaint,
+                   hist.frozen ? "CEILING HISTORY \xC2\xB7 FROZEN"
+                               : (histLive ? "CEILING HISTORY \xC2\xB7 OUT \xC2\xB7 GR" : "PREVIEW \xC2\xB7 TEST SIGNAL \xC2\xB7 OUT \xC2\xB7 GR"));
+    char hdrR[48];
+    const float shownGr = histLive ? std::min(masterGr, histMaxGr) : prev.maxGr;
+    std::snprintf(hdrR, sizeof hdrR, "CEIL %.1f \xC2\xB7 GR %.1f dB", ceilDb, shownGr);
+    const ImVec2 hts = ui::TextSizeExact(hdrR);
+    cv.dl->AddText(ImVec2(vp1.x - padR - hts.x, vp0.y + cv.d(4.5f)), colRose, hdrR);
+    ImGui::PopFont();
+    cv.dl->PopClipRect();
+
+    ImGui::SetCursorScreenPos(vp0);
+    ImGui::InvisibleButton("##mx_ceilhist", ImVec2(vw, vh));
+    if (ImGui::IsItemClicked()) hist.frozen = !hist.frozen;
+    if (ImGui::IsItemHovered()) a.setHint("Ceiling history: input, soft-limited output (lime), Master GR (rose) & Rel 2 (violet) \xC2\xB7 click to freeze");
   }
-  pui::drawFreqGrid(dl, sp, ImVec2(sp.x + ssz.x, sp.y + ssz.y), 24, true);
-  float x1 = pui::freqToX(val(st, MxLowFreq, 140), sp.x, ssz.x), x2 = pui::freqToX(val(st, MxHighFreq, 4000), sp.x, ssz.x);
-  float xs[4] = {sp.x, x1, x2, sp.x + ssz.x};
+
+  // Vertical IN / GR / OUT True-Peak Meters (x=374, 394, 414; y=54..218)
+  {
+    const float mIn = histLive ? drivenPeakDb : -120.0f;
+    const float mGr = histLive ? masterGr : 0.0f;
+    const float mOut = histLive ? outPeakDb : -120.0f;
+    mxMeterBar(cv, 374, 66, 9, 136, mIn, false, colRose);
+    mxMeterBar(cv, 394, 66, 9, 136, mGr, true, colRose, 18.0f);
+    mxMeterBar(cv, 414, 66, 9, 136, mOut, false, colRose);
+
+    ImGui::PushFont(app().fontMonoBold, cv.font(7.2f));
+    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(7.2f), cv.p(368, 53), cv.p(389, 64), C.textFaint, "IN");
+    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(7.2f), cv.p(388, 53), cv.p(409, 64), colRose, "GR");
+    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(7.2f), cv.p(408, 53), cv.p(429, 64), C.led, "OUT");
+    ImGui::PopFont();
+
+    char sIn[16], sGr[16], sOut[16];
+    if (histLive && mIn > -90.0f) std::snprintf(sIn, sizeof sIn, "%+.1f", mIn);
+    else std::snprintf(sIn, sizeof sIn, "--");
+    std::snprintf(sGr, sizeof sGr, "%.1f", mGr);
+    if (histLive && mOut > -90.0f) std::snprintf(sOut, sizeof sOut, "%.1f", mOut);
+    else std::snprintf(sOut, sizeof sOut, "--");
+
+    ImGui::PushFont(app().fontMono, cv.font(6.8f));
+    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(6.8f), cv.p(366, 205), cv.p(390, 218), histLive ? C.hot : C.textFaint, sIn);
+    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(6.8f), cv.p(387, 205), cv.p(410, 218), colRose, sGr);
+    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(6.8f), cv.p(407, 205), cv.p(431, 218), histLive ? C.led : C.textFaint, sOut);
+    ImGui::PopFont();
+  }
+
+  // Card 2: 3-Band LR2/LR4 Crossover & Low-Cut Spectrum (x=444, w=326)
+  dusk::card(cv, 444, 44, 326, 184);
+  {
+    const auto sw = dusk::well(cv, 452, 52, 310, 168);
+    const ImVec2 vp0 = sw.first, vp1 = sw.second;
+    const float vw = vp1.x - vp0.x, vh = vp1.y - vp0.y;
+    const float padL = cv.d(26.0f), padR = cv.d(10.0f), padT = cv.d(19.0f), padB = cv.d(15.0f);
+    const float pw = vw - padL - padR, ph = vh - padT - padB;
+    constexpr double kFmin = 20.0, kFmax = 20000.0;
+    const double logSpan = std::log10(kFmax / kFmin);
+    auto fToX = [&](double hz) {
+      return vp0.x + padL + static_cast<float>(std::clamp(std::log10(std::max(hz, kFmin) / kFmin) / logSpan, 0.0, 1.0)) * pw;
+    };
+    auto xToF = [&](float x) {
+      const double u = std::clamp(static_cast<double>(x - (vp0.x + padL)) / std::max(1.0, static_cast<double>(pw)), 0.0, 1.0);
+      return kFmin * std::pow(kFmax / kFmin, u);
+    };
+    const float y0db = vp0.y + padT + ph * 0.34f;
+    auto dbToY = [&](double db) {
+      return std::clamp(y0db - static_cast<float>(db) * (ph * 0.62f / 24.0f), vp0.y + padT + 1.0f, vp0.y + padT + ph - 1.0f);
+    };
+    const float x1 = fToX(f1), x2 = fToX(f2);
+    const float spans[3][2] = {{vp0.x + padL, x1}, {x1, x2}, {x2, vp0.x + padL + pw}};
+
+    cv.dl->PushClipRect(ImVec2(vp0.x + 1.0f, vp0.y + 1.0f), ImVec2(vp1.x - 1.0f, vp1.y - 1.0f), true);
+
+    // Band zone fills + live per-band GR curtains
+    for (int b = 0; b < 3; ++b) {
+      const bool selBand = (stage == b);
+      const float zA = selBand ? (C.dark ? 0.09f : 0.11f) : (C.dark ? 0.045f : 0.06f);
+      cv.dl->AddRectFilled(ImVec2(spans[b][0], vp0.y + padT), ImVec2(spans[b][1], vp0.y + padT + ph), theme::withAlpha(bandCol[b], zA));
+      const float bGr = std::min(0.0f, m.b[b]);
+      if (bGr < -0.1f) {
+        const float yGr = dbToY(bGr);
+        cv.dl->AddRectFilled(ImVec2(spans[b][0] + cv.d(2.0f), y0db), ImVec2(spans[b][1] - cv.d(2.0f), std::max(y0db + cv.d(2.0f), yGr)),
+                             theme::withAlpha(bandCol[b], 0.16f));
+      }
+    }
+
+    // Live FFT spectrum softly underneath crossover curves
+    {
+      constexpr int kSpecN = 72;
+      float spec[kSpecN];
+      pui::spectrum(t.tap(a), t.key(), kSpecN, spec, sr);
+      ImVec2 sPts[kSpecN];
+      bool hasSpec = false;
+      for (int k = 0; k < kSpecN; ++k) {
+        const float sx = vp0.x + padL + (static_cast<float>(k) / static_cast<float>(kSpecN - 1)) * pw;
+        const float norm = std::clamp((spec[k] + 84.0f) / 90.0f, 0.0f, 1.0f);
+        if (norm > 0.02f) hasSpec = true;
+        sPts[k] = ImVec2(sx, vp0.y + padT + ph * (1.0f - norm));
+      }
+      if (hasSpec) {
+        dusk::fillUnder(cv.dl, sPts, kSpecN, vp0.y + padT + ph, C.textDim, 0.12f, 0.01f, vp0.y + padT);
+        cv.dl->AddPolyline(sPts, kSpecN, theme::withAlpha(C.textDim, 0.30f), 0, 1.0f);
+      }
+    }
+
+    // Frequency & dB grid
+    ImGui::PushFont(app().fontMono, cv.font(6.3f));
+    const double gFreqs[6] = {50.0, f1, 500.0, 1000.0, f2, 12000.0};
+    for (int k = 0; k < 6; ++k) {
+      const bool isXo = (k == 1 || k == 4);
+      const float gx = fToX(gFreqs[k]);
+      dusk::dashedLine(cv.dl, ImVec2(gx, vp0.y + padT), ImVec2(gx, vp0.y + padT + ph), isXo ? C.gridLine : C.gridSub, cv.d(2.0f), cv.d(3.0f));
+      char lb[16];
+      if (gFreqs[k] >= 1000.0) {
+        if (isXo) std::snprintf(lb, sizeof lb, "%.1fk", gFreqs[k] / 1000.0);
+        else std::snprintf(lb, sizeof lb, "%.0fk", gFreqs[k] / 1000.0);
+      } else {
+        std::snprintf(lb, sizeof lb, "%.0f", gFreqs[k]);
+      }
+      const ImVec2 ts = ui::TextSizeExact(lb);
+      // Avoid tick overlap when crossover sits near a fixed frequency tick
+      bool clash = false;
+      if (!isXo) {
+        if (std::fabs(gx - x1) < cv.d(22.0f) || std::fabs(gx - x2) < cv.d(22.0f)) clash = true;
+      }
+      if (!clash) cv.dl->AddText(ImVec2(gx - ts.x * 0.5f, vp1.y - cv.d(11.5f)), isXo ? C.textHi : C.textFaint, lb);
+    }
+    for (int db : {6, 0, -12, -24}) {
+      const float gy = dbToY(static_cast<double>(db));
+      dusk::dashedLine(cv.dl, ImVec2(vp0.x + padL, gy), ImVec2(vp0.x + padL + pw, gy), db == 0 ? C.gridLine : C.gridSub, cv.d(2.0f), cv.d(3.0f));
+      char b[8];
+      std::snprintf(b, sizeof b, db > 0 ? "+%d" : "%d", db);
+      const ImVec2 ts = ui::TextSizeExact(b);
+      cv.dl->AddText(ImVec2(vp0.x + padL - cv.d(4.0f) - ts.x, gy - ts.y * 0.5f), C.textFaint, b);
+    }
+    ImGui::PopFont();
+
+    // Exact Butterworth 12 dB/oct Low-Cut + LR2/LR4 3-band magnitude responses
+    constexpr int kRespN = 88;
+    ImVec2 bPts[3][kRespN + 1];
+    double bGain[3] = {val(st, MxLowGain), val(st, MxMidGain), val(st, MxHighGain)};
+    int bMode[3] = {ival(st, MxLowMode), ival(st, MxMidMode), ival(st, MxHighMode)};
+    for (int i = 0; i <= kRespN; ++i) {
+      const double f = kFmin * std::pow(kFmax / kFmin, static_cast<double>(i) / static_cast<double>(kRespN));
+      const float x = fToX(f);
+      const double hpCut = bqMag(true, f, lowCut, 0.7071067811865475);
+      double resp[3];
+      lrBandMagnitudes(f, f1, f2, lr4, resp);
+      for (int b = 0; b < 3; ++b) {
+        const double db = dsp::gainToDb(std::max(1e-6, resp[b] * hpCut)) + bGain[b];
+        bPts[b][i] = ImVec2(x, dbToY(db));
+      }
+    }
+    for (int b = 0; b < 3; ++b) {
+      const bool muted = (bMode[b] == 2) || (solo > 0 && solo - 1 != b);
+      if (muted) {
+        for (int i = 0; i < kRespN; i += 2)
+          cv.dl->AddLine(bPts[b][i], bPts[b][i + 1], theme::withAlpha(bandCol[b], 0.30f), cv.d(1.1f));
+      } else {
+        dusk::fillUnder(cv.dl, bPts[b], kRespN + 1, vp0.y + padT + ph, bandCol[b], C.dark ? 0.20f : 0.14f, 0.01f, vp0.y + padT);
+        dusk::glowPoly(cv.dl, bPts[b], kRespN + 1, bandCol[b], cv.d(1.45f), C.dark);
+      }
+    }
+    // Crossover nodes
+    const float xoDb = lr4 ? -6.0f : -3.0f;
+    dusk::glowDot(cv.dl, ImVec2(x1, dbToY(xoDb)), cv.d(2.6f), C.textHi, C.dark);
+    dusk::glowDot(cv.dl, ImVec2(x2, dbToY(xoDb)), cv.d(2.6f), C.textHi, C.dark);
+
+    // Band GR readouts cleanly positioned above 0 dB line
+    ImGui::PushFont(app().fontMonoBold, cv.font(6.5f));
+    const char* bTag[3] = {"L", "MID", "HI"};
+    for (int b = 0; b < 3; ++b) {
+      char gb[24];
+      const float g = std::min(0.0f, m.b[b]);
+      if (b == 1) std::snprintf(gb, sizeof gb, "%s %.1f dB", bTag[b], g);
+      else std::snprintf(gb, sizeof gb, "%s %.1f", bTag[b], g);
+      const ImVec2 ts = ui::TextSizeExact(gb);
+      const float cx = (spans[b][0] + spans[b][1]) * 0.5f;
+      if (spans[b][1] - spans[b][0] >= ts.x + cv.d(4.0f))
+        cv.dl->AddText(ImVec2(cx - ts.x * 0.5f, vp0.y + padT + cv.d(3.0f)), bandCol[b], gb);
+    }
+    ImGui::PopFont();
+
+    // Header
+    ImGui::PushFont(app().fontMonoBold, cv.font(6.8f));
+    char xoL[48], xoR[40];
+    std::snprintf(xoL, sizeof xoL, "%s CROSSOVER \xC2\xB7 HPF %.0f Hz", lr4 ? "LR4 24 dB" : "LR2 12 dB", lowCut);
+    std::snprintf(xoR, sizeof xoR, "%s \xC2\xB7 %s", fmtHz(f1).c_str(), fmtHz(f2).c_str());
+    cv.dl->AddText(ImVec2(vp0.x + padL, vp0.y + cv.d(4.5f)), C.textFaint, xoL);
+    const ImVec2 xrTs = ui::TextSizeExact(xoR);
+    cv.dl->AddText(ImVec2(vp1.x - padR - xrTs.x, vp0.y + cv.d(4.5f)), C.textDim, xoR);
+    ImGui::PopFont();
+    cv.dl->PopClipRect();
+
+    // Interactive crossover drag + click-to-select edit stage
+    ImGui::SetCursorScreenPos(vp0);
+    ImGui::InvisibleButton("##mx_xover", ImVec2(vw, vh));
+    static int dragXo = -1;
+    const ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::IsItemActivated()) {
+      dragXo = std::fabs(io.MousePos.x - x1) < cv.d(9.0f) ? 0 : std::fabs(io.MousePos.x - x2) < cv.d(9.0f) ? 1 : -1;
+      if (dragXo < 0) a.doc.setParam(t.pid(MxStage), io.MousePos.x < x1 ? 0.0 : io.MousePos.x < x2 ? 1.0 : 2.0, false);
+    }
+    if (ImGui::IsItemActive() && dragXo >= 0 && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.5f)) {
+      const double hz = xToF(io.MousePos.x);
+      a.doc.setParam(t.pid(dragXo == 0 ? MxLowFreq : MxHighFreq), hz, true);
+    }
+    if (ImGui::IsItemDeactivated()) {
+      if (dragXo >= 0) a.doc.endGesture();
+      dragXo = -1;
+    }
+    if (ImGui::IsItemHovered()) a.setHint("3-band crossover & low-cut spectrum \xC2\xB7 drag split lines to move crossovers, click a band to focus");
+  }
+
+  // Card 3: Dual-Stage Release Curve (1-8 + Rel 2) & Soft Peak Out (x=778, w=190)
+  dusk::card(cv, 778, 44, 190, 184);
+  {
+    const auto rw = dusk::well(cv, 786, 52, 174, 132);
+    const ImVec2 vp0 = rw.first, vp1 = rw.second;
+    const float vw = vp1.x - vp0.x, vh = vp1.y - vp0.y;
+    const float padL = cv.d(23.0f), padR = cv.d(8.0f), padT = cv.d(18.0f), padB = cv.d(15.0f);
+    const float pw = vw - padL - padR, ph = vh - padT - padB;
+    constexpr double kDur = 0.55;
+    auto tToX = [&](double tSec) { return vp0.x + padL + static_cast<float>(tSec / kDur) * pw; };
+    auto dbToY = [&](double db) {
+      return vp0.y + padT + (1.0f - static_cast<float>((std::clamp(db, -12.0, 0.5) + 12.0) / 12.5)) * ph;
+    };
+
+    cv.dl->PushClipRect(ImVec2(vp0.x + 1.0f, vp0.y + 1.0f), ImVec2(vp1.x - 1.0f, vp1.y - 1.0f), true);
+    ImGui::PushFont(app().fontMono, cv.font(6.2f));
+    for (int db : {0, -6, -12}) {
+      const float gy = dbToY(static_cast<double>(db));
+      dusk::dashedLine(cv.dl, ImVec2(vp0.x + padL, gy), ImVec2(vp0.x + padL + pw, gy), db == 0 ? C.gridLine : C.gridSub, cv.d(2.0f), cv.d(3.0f));
+      char b[8];
+      std::snprintf(b, sizeof b, "%d", db);
+      const ImVec2 ts = ui::TextSizeExact(b);
+      cv.dl->AddText(ImVec2(vp0.x + padL - cv.d(3.5f) - ts.x, gy - ts.y * 0.5f), C.textFaint, b);
+    }
+    for (int ms : {0, 200, 400}) {
+      char b[12];
+      std::snprintf(b, sizeof b, "%d ms", ms);
+      const float gx = tToX(ms * 0.001);
+      const ImVec2 ts = ui::TextSizeExact(b);
+      cv.dl->AddText(ImVec2(ms == 0 ? gx : gx - ts.x * 0.5f, vp1.y - cv.d(11.0f)), C.textFaint, b);
+    }
+    ImGui::PopFont();
+
+    // Simulate Curve 1 (exp), Curve 8 (lin), active Curve, and Dual Rel 1 + Rel 2 plateau
+    constexpr int kSteps = 72;
+    const double dt = kDur / static_cast<double>(kSteps);
+    const double relC = std::exp(-dt / std::max(0.01, relS));
+    const double relR = 60.0 * dt / std::max(0.01, relS);
+    const double rel2C = std::exp(-dt / std::max(0.001, rel2S));
+    double e1 = -12.0, e8 = -12.0, eAct = -12.0, e2 = -12.0;
+    ImVec2 p1[kSteps + 1], p8[kSteps + 1], pAct[kSteps + 1], pDual[kSteps + 1];
+    for (int i = 0; i <= kSteps; ++i) {
+      const float gx = tToX(i * dt);
+      p1[i] = ImVec2(gx, dbToY(e1));
+      p8[i] = ImVec2(gx, dbToY(e8));
+      pAct[i] = ImVec2(gx, dbToY(eAct));
+      const double dual = rel2S > 0.0005 ? std::min(eAct, e2 * 0.5 + eAct * 0.5) : eAct;
+      pDual[i] = ImVec2(gx, dbToY(dual));
+      e1 = dsp::curveStep(e1, 0.0, relC, relR, 0);
+      e8 = dsp::curveStep(e8, 0.0, relC, relR, 7);
+      eAct = dsp::curveStep(eAct, 0.0, relC, relR, relCurve);
+      e2 = e2 * rel2C;
+    }
+    for (int i = 0; i < kSteps; i += 2) {
+      cv.dl->AddLine(p1[i], p1[i + 1], theme::withAlpha(C.textDim, 0.42f), cv.d(0.9f));
+      cv.dl->AddLine(p8[i], p8[i + 1], theme::withAlpha(C.textDim, 0.42f), cv.d(0.9f));
+    }
+    dusk::glowPoly(cv.dl, pAct, kSteps + 1, C.hot, cv.d(1.5f), C.dark);
+    if (rel2S > 0.0005) dusk::glowPoly(cv.dl, pDual, kSteps + 1, colViolet, cv.d(1.65f), C.dark);
+
+    ImGui::PushFont(app().fontMonoBold, cv.font(6.7f));
+    cv.dl->AddText(ImVec2(vp0.x + padL, vp0.y + cv.d(4.0f)), C.textFaint, "REL CURVE (1-8)");
+    char rcR[24];
+    if (rel2S > 0.0005) std::snprintf(rcR, sizeof rcR, "C%d \xC2\xB7 R2 %.2fs", relCurve + 1, rel2S);
+    else std::snprintf(rcR, sizeof rcR, "C%d \xC2\xB7 SINGLE", relCurve + 1);
+    const ImVec2 rts = ui::TextSizeExact(rcR);
+    cv.dl->AddText(ImVec2(vp1.x - padR - rts.x, vp0.y + cv.d(4.0f)), rel2S > 0.0005 ? colViolet : C.hot, rcR);
+    ImGui::PopFont();
+    cv.dl->PopClipRect();
+
+    // Soft Peak Out readout bar under Release Curve well
+    char pkBuf[24];
+    if (dispPeakOutDb <= -100.0f) std::snprintf(pkBuf, sizeof pkBuf, "-inf");
+    else std::snprintf(pkBuf, sizeof pkBuf, "%.1f dBFS", static_cast<double>(dispPeakOutDb));
+    const float pkFrac = std::clamp((dispPeakOutDb + 24.0f) / 24.0f, 0.0f, 1.0f);
+    dusk::infoBar(cv, 786, 192, 174, 28, "Peak Out", pkBuf, pkFrac, C.led, C.led, 8.9f);
+  }
+
+  // ---- Row 2: 3 Simultaneous Colour-Coded Band Cards (y=236, h=218 -> 236..454, 24 params = 3 x 8)
+  static const char* const kBandTitles[3] = {"LOW BAND", "MID BAND", "HIGH BAND"};
+  static const char* const kBandShort[3] = {"LOW", "MID", "HIGH"};
+  static const char* const kModes[3] = {"Comp", "Off", "Mute"};
   for (int b = 0; b < 3; ++b) {
-    if (b == stage) dl->AddRectFilled(ImVec2(xs[b], sp.y + 1), ImVec2(xs[b + 1], sp.y + ssz.y - 1), theme::withAlpha(P.accent, 0.08f));
-    float hh = std::min(1.0f, -m.b[b] / 24.0f) * (ssz.y - 30);
-    if (hh > 1) dl->AddRectFilled(ImVec2(xs[b] + 6, sp.y + 6), ImVec2(xs[b + 1] - 6, sp.y + 6 + hh), theme::withAlpha(P.danger, 0.35f), 2);
-    monoText(dl, ImVec2(xs[b] + 8, sp.y + ssz.y - 30), b == stage ? P.accent : P.textFaint, names3()[b]);
+    const float x = 12.0f + static_cast<float>(b) * 322.0f;
+    const float w = 314.0f;
+    const bool isSel = (stage == b);
+    const int mode = std::clamp(ival(st, kBandMode[b], 0), 0, 2);
+    const bool isMuted = (mode == 2) || (solo > 0 && solo - 1 != b);
+    const double bGain = val(st, kBandGain[b], 0.0f);
+    const float bGr = std::min(0.0f, m.b[b]);
+
+    dusk::card(cv, x, 236, w, 218, isSel);
+    dusk::cardStripe(cv, x, 236, w, isMuted ? C.textFaint : bandCol[b]);
+
+    // Band title + live frequency span
+    ImGui::PushFont(app().fontMonoBold, cv.font(9.2f));
+    cv.dl->AddText(cv.p(x + 12.0f, 246.0f), isSel ? bandCol[b] : C.textFaint, kBandTitles[b]);
+    ImGui::PopFont();
+    {
+      char sp[32];
+      if (b == 0) std::snprintf(sp, sizeof sp, "%.0f - %s", lowCut, fmtHz(f1).c_str());
+      else if (b == 1) std::snprintf(sp, sizeof sp, "%s - %s", fmtHz(f1).c_str(), fmtHz(f2).c_str());
+      else std::snprintf(sp, sizeof sp, "%s - 20 kHz", fmtHz(f2).c_str());
+      ImGui::PushFont(app().fontMono, cv.font(8.1f));
+      cv.dl->AddText(cv.p(x + 74.0f, 246.5f), C.textDim, sp);
+      ImGui::PopFont();
+    }
+    dusk::tintSeg(a, t, cv, kBandMode[b], x + 170.0f, 242.0f, 132.0f, 19.0f, kModes, 3, bandCol[b], 8.6f, dusk::TintOpts().salt(400 + b * 20).lastCol(colRose));
+
+    // Row 1 knobs: Gain, Thresh, Ratio, Width (4 x 30 px)
+    const ImU32 activeBandCol = isMuted ? C.textFaint : bandCol[b];
+    dusk::knob(a, t, cv, kBandGain[b], x + 44.0f, 271.0f, 30.0f, "Gain", 64.0f, activeBandCol, false, fmtSignedDb);
+    dusk::knob(a, t, cv, kBandThresh[b], x + 112.0f, 271.0f, 30.0f, "Thresh", 64.0f, activeBandCol, false, fmtDb);
+    dusk::knob(a, t, cv, kBandRatio[b], x + 180.0f, 271.0f, 30.0f, "Ratio", 64.0f, activeBandCol, false, fmtRatio);
+    dusk::knob(a, t, cv, kBandWidth[b], x + 248.0f, 271.0f, 30.0f, "Width", 64.0f, isMuted ? C.textFaint : C.mod, false, fmtPct);
+
+    // Row 2 knobs: Attack, Release, Saturate (3 x 30 px)
+    dusk::knob(a, t, cv, kBandAttack[b], x + 44.0f, 344.0f, 30.0f, "Attack", 64.0f, C.textDim, false, fmtTimeS);
+    dusk::knob(a, t, cv, kBandRel[b], x + 112.0f, 344.0f, 30.0f, "Release", 64.0f, C.textDim, false, fmtTimeS);
+    dusk::knob(a, t, cv, kBandSat[b], x + 180.0f, 344.0f, 30.0f, "Saturate", 64.0f, isMuted ? C.textFaint : colRose, false, fmtPct);
+
+    // Vertical Band GR bar + right-aligned readout
+    mxMeterBar(cv, x + 288.0f, 272.0f, 12.0f, 132.0f, bGr, true, colRose, 18.0f);
+    {
+      ImGui::PushFont(app().fontMonoBold, cv.font(7.8f));
+      const ImVec2 lts = ui::TextSizeExact("BAND GR");
+      cv.dl->AddText(ImVec2(cv.p(x + 282.0f, 0).x - lts.x, cv.p(0, 356.0f).y), C.textFaint, "BAND GR");
+      ImGui::PopFont();
+      char grBuf[20];
+      std::snprintf(grBuf, sizeof grBuf, "%.1f dB", bGr);
+      ImGui::PushFont(app().fontMonoBold, cv.font(9.8f));
+      const ImVec2 gts = ui::TextSizeExact(grBuf);
+      cv.dl->AddText(ImVec2(cv.p(x + 282.0f, 0).x - gts.x, cv.p(0, 371.0f).y), colRose, grBuf);
+      ImGui::PopFont();
+    }
+
+    // Bottom Limiter Feed readout bar
+    char feedL[28], feedR[28];
+    std::snprintf(feedL, sizeof feedL, "%s Limiter Feed", kBandShort[b]);
+    if (mode == 2) std::snprintf(feedR, sizeof feedR, "MUTED");
+    else if (solo > 0 && solo - 1 != b) std::snprintf(feedR, sizeof feedR, "SOLO MUTED");
+    else std::snprintf(feedR, sizeof feedR, "Drive %+.1f dB", bGain + driveDb);
+    const float feedFrac = isMuted ? 0.0f : std::clamp(static_cast<float>((bGain + driveDb + 12.0) / 36.0), 0.05f, 1.0f);
+    dusk::infoBar(cv, x + 12.0f, 420.0f, w - 24.0f, 22.0f, feedL, feedR, feedFrac, activeBandCol, isMuted ? C.textFaint : bandCol[b], 8.8f);
   }
-  ImGuiIO& io = ImGui::GetIO();
-  static int dragX = -1;
-  if (ImGui::IsItemActivated()) {
-    dragX = std::fabs(io.MousePos.x - x1) < 8 ? 0 : std::fabs(io.MousePos.x - x2) < 8 ? 1 : -1;
-    if (dragX < 0) a.doc.setParam(t.pid(MxStage), io.MousePos.x < x1 ? 0 : io.MousePos.x < x2 ? 1 : 2, false);
+
+  // ---- Row 3: Master Limiter & Soft-Ceiling Stage + Crossover & Look-Ahead (y=462, h=130 -> 462..592)
+  // Left Card: Master Limiter & Soft-Ceiling Stage (8 params)
+  dusk::card(cv, 12, 462, 638, 130, stage == 3);
+  dusk::cardStripe(cv, 12, 462, 638, colRose);
+  dusk::caption(cv, 24, 473, 614, "MASTER LIMITER & SOFT-CEILING STAGE",
+                stage == 3 ? "EDITING \xC2\xB7 SOFT CEILING" : "SOFT CEILING", C.hot);
+
+  dusk::knob(a, t, cv, MxDrive, 60, 498, 40, "Drive", 74, C.hot, stage == 3, fmtSignedDb);
+  dusk::knob(a, t, cv, MxCeiling, 142, 498, 40, "Ceiling", 74, colRose, false, fmtDb);
+  cv.dl->AddLine(cv.p(190, 494), cv.p(190, 578), C.gridLine, 1.0f);
+
+  dusk::knob(a, t, cv, MxAttack, 232, 502, 32, "M.Attack", 68, C.hot, false, fmtTimeS);
+  dusk::knob(a, t, cv, MxRelease, 306, 502, 32, "Release", 68, C.hot, false, fmtTimeS);
+  dusk::knob(a, t, cv, MxRelease2, 380, 502, 32, "Release 2", 68, colViolet, false, fmtRel2S);
+  dusk::knob(a, t, cv, MxWidth, 454, 502, 32, "M.Width", 68, C.mod, false, fmtPct);
+  dusk::knob(a, t, cv, MxAmount, 528, 502, 32, "Amount", 68, C.led, false, fmtPct);
+
+  // Release Curve 1..8 compact 2x4 grid (MxRelCurve)
+  {
+    ImGui::PushFont(app().fontMonoBold, cv.font(8.0f));
+    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(8.0f), cv.p(568, 492), cv.p(640, 504), C.textFaint, "REL CURVE");
+    ImGui::PopFont();
+    const ParamId rpid = t.pid(MxRelCurve);
+    ImGui::PushID(MxRelCurve + 900);
+    const float bw = 70.0f / 4.0f;
+    const float r = cv.d(2.5f);
+    for (int k = 0; k < 8; ++k) {
+      const int row = k / 4, col = k % 4;
+      const float bx = 569.0f + static_cast<float>(col) * bw;
+      const float by = 507.0f + static_cast<float>(row) * 25.0f;
+      const ImVec2 p0 = cv.p(bx, by), p1 = cv.p(bx + bw - (col < 3 ? 1.5f : 0.0f), by + 22.0f);
+      ImGui::PushID(k);
+      ImGui::SetCursorScreenPos(p0);
+      if (ImGui::InvisibleButton("##mxrc", ImVec2(p1.x - p0.x, p1.y - p0.y)) && k != relCurve) {
+        a.doc.setParam(rpid, static_cast<double>(k), false);
+      }
+      if (k == 0) pui::devItemHere(rpid);
+      pui::paramMenuItem(a, rpid);
+      const bool hov = ImGui::IsItemHovered(), on = (k == relCurve);
+      if (on) {
+        dusk::vgradRect(cv.dl, p0, p1, theme::mix(P.surface800, colViolet, C.dark ? 0.28f : 0.18f),
+                        theme::mix(P.surface900, colViolet, C.dark ? 0.16f : 0.10f), r);
+        cv.dl->AddRect(p0, p1, theme::withAlpha(colViolet, C.dark ? 0.72f : 0.85f), r, 0, 1.0f);
+        cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(2.5f), p1.y - cv.d(2.4f)), ImVec2(p1.x - cv.d(2.5f), p1.y - cv.d(0.8f)), colViolet, 1.0f);
+      } else {
+        dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(C.raisedTop, C.text, 0.08f) : C.raisedTop, C.raisedBot, r);
+        cv.dl->AddRect(p0, p1, C.raisedBorder, r, 0, 1.0f);
+      }
+      char num[4];
+      std::snprintf(num, sizeof num, "%d", k + 1);
+      ImGui::PushFont(on ? app().fontBold : nullptr, cv.font(8.8f));
+      theme::centreText(cv.dl, ImGui::GetFont(), cv.font(8.8f), p0, ImVec2(p1.x, p1.y - (on ? cv.d(1.0f) : 0.0f)),
+                        on ? colViolet : hov ? C.text : C.textDim, num);
+      ImGui::PopFont();
+      if (hov) a.setHint(std::string("Release curve ") + num + "/8 (1 exponential -> 8 linear dB/s)");
+      ImGui::PopID();
+    }
+    ImGui::PopID();
+
+    char cBuf[16];
+    std::snprintf(cBuf, sizeof cBuf, "Curve %d/8", relCurve + 1);
+    ImGui::PushFont(app().fontMono, cv.font(8.3f));
+    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(8.3f), cv.p(568, 560), cv.p(640, 574), colViolet, cBuf);
+    ImGui::PopFont();
   }
-  // J-93: crossover lines as slim guides with a grip at the top (lit while hovered / dragged).
-  for (int k = 0; k < 2; ++k) {
-    const float xx = std::round(k ? x2 : x1) + 0.5f;
-    const bool hotK = (ImGui::IsItemActive() && dragX == k) || (ImGui::IsItemHovered() && !ImGui::IsItemActive() && std::fabs(io.MousePos.x - xx) < 8);
-    const ImU32 lc = hotK ? P.accent : theme::withAlpha(P.text, 0.45f);
-    dl->AddLine(ImVec2(xx, sp.y + 1), ImVec2(xx, sp.y + ssz.y - 1), lc, hotK ? 1.5f : 1.0f);
-    dl->AddRectFilled(ImVec2(xx - 3, sp.y + 4), ImVec2(xx + 3, sp.y + 18), lc, 2);
-    char fb[16];
-    const double hz = val(st, k ? MxHighFreq : MxLowFreq, k ? 4000.f : 140.f);
-    if (hz >= 1000) std::snprintf(fb, sizeof fb, "%.2fk", hz / 1000.0);
-    else std::snprintf(fb, sizeof fb, "%.0f", hz);
-    monoText(dl, ImVec2(xx + 6, sp.y + 5), hotK ? P.accent : P.textDim, fb, 10.0f);
-  }
-  if (ImGui::IsItemHovered() && dragX < 0) {  // frequency readout under the mouse
-    char fb[24];
-    const double hz = pui::xToFreq(io.MousePos.x, sp.x, ssz.x);
-    if (hz >= 1000) std::snprintf(fb, sizeof fb, "%.2f kHz", hz / 1000.0);
-    else std::snprintf(fb, sizeof fb, "%.0f Hz", hz);
-    dl->AddLine(ImVec2(std::round(io.MousePos.x) + 0.5f, sp.y + 1), ImVec2(std::round(io.MousePos.x) + 0.5f, sp.y + ssz.y - 1),
-                theme::withAlpha(P.text, 0.18f));
-    monoText(dl, ImVec2(std::min(io.MousePos.x + 6, sp.x + ssz.x - 70), sp.y + ssz.y - 46), P.text, fb, 10.5f);
-  }
-  if (ImGui::IsItemActive() && dragX >= 0 && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 1))
-    a.doc.setParam(t.pid(dragX ? MxHighFreq : MxLowFreq), pui::xToFreq(io.MousePos.x, sp.x, ssz.x), true);
-  if (ImGui::IsItemDeactivated()) a.doc.endGesture();
-  if (ImGui::IsItemHovered()) a.setHint("Click a band to edit it · drag the split lines to move the crossovers");
-  meterCol(dl, ImVec2(sp.x + ssz.x - 22, sp.y + 22), ssz.y - 60, m.gr, true, "GR");
-  ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + topH + 8));
-  // Bottom: stage list | stage controls | envelope | global.
-  pui::beginPanel("STAGE", 110, 184);
-  static const char* stages[4] = {"Low", "Mid", "High", "Master"};
-  pui::segmented(a, t, MxStage, 88, stages, 1);
-  ImGui::Dummy(ImVec2(0, 2));
-  static const char* solo[4] = {"-", "L", "M", "H"};
-  pui::caption("SOLO");
-  pui::segmented(a, t, MxSolo, 88, solo);
-  pui::endPanel();
-  ImGui::SameLine(0, 8);
-  float rest = width - 110 - 24;
-  float w1 = rest * 0.36f, w2 = rest * 0.28f, w3 = rest - w1 - w2;
-  pui::beginPanel(stage < 3 ? "BAND" : "MASTER", w1, 184);
-  float c = (w1 - 20) / 3;
-  if (stage < 3) {
-    static const char* modes[3] = {"Compress", "Off", "Mute"};
-    pui::segmented(a, t, MxLowMode + stage, w1 - 22, modes);
-    pui::knob(a, t, MxLowGain + stage, "Gain", pui::KnobMedium, c);
-    ImGui::SameLine(0, 0);
-    pui::knob(a, t, MxLowThresh + stage, "Threshold", pui::KnobMedium, c);
-    ImGui::SameLine(0, 0);
-    pui::knob(a, t, MxLowRatio + stage, "Ratio", pui::KnobMedium, c);
-    pui::knob(a, t, MxLowWidth + stage, "Width", pui::KnobSmall, c);
-    ImGui::SameLine(0, 0);
-    pui::knob(a, t, MxLowSat + stage, "Saturate", pui::KnobSmall, c);
-  } else {
-    pui::knob(a, t, MxDrive, "Drive", pui::KnobLarge, c);
-    ImGui::SameLine(0, 0);
-    pui::knob(a, t, MxCeiling, "Ceiling", pui::KnobLarge, c);
-    ImGui::SameLine(0, 0);
-    pui::knob(a, t, MxWidth, "Width", pui::KnobMedium, c);
-    pui::knob(a, t, MxAmount, "Amount", pui::KnobSmall, c);
-  }
-  pui::endPanel();
-  ImGui::SameLine(0, 8);
-  pui::beginPanel("ENVELOPE", w2, 184);
-  c = (w2 - 20) / 2;
-  if (stage < 3) {
-    pui::knob(a, t, MxLowAttack + stage, "Attack", pui::KnobMedium, c);
-    ImGui::SameLine(0, 0);
-    pui::knob(a, t, MxLowRel + stage, "Release", pui::KnobMedium, c);
-  } else {
-    pui::knob(a, t, MxAttack, "Attack", pui::KnobMedium, c);
-    ImGui::SameLine(0, 0);
-    pui::knob(a, t, MxRelease, "Release", pui::KnobMedium, c);
-    pui::knob(a, t, MxRelease2, "Release 2", pui::KnobSmall, c);
-    ImGui::SameLine(0, 0);
-    ImGui::BeginGroup();
-    ImGui::Dummy(ImVec2(0, 10));
-    pui::stepper(a, t, MxRelCurve, c - 8, nullptr);
-    pui::caption("CURVE");
-    ImGui::EndGroup();
-  }
-  pui::endPanel();
-  ImGui::SameLine(0, 8);
-  pui::beginPanel("BANDS", w3, 184);
-  c = (w3 - 20) / 3;
-  pui::knob(a, t, MxLowFreq, "Low/Mid", pui::KnobSmall, c);
-  ImGui::SameLine(0, 0);
-  pui::knob(a, t, MxHighFreq, "Mid/High", pui::KnobSmall, c);
-  ImGui::SameLine(0, 0);
-  pui::knob(a, t, MxLowCut, "Low cut", pui::KnobSmall, c);
-  pui::knob(a, t, MxLookahead, "Look-ahead", pui::KnobSmall, c);
-  ImGui::SameLine(0, 0);
-  pui::knob(a, t, MxBandMix, "Band mix", pui::KnobSmall, c);
-  ImGui::SameLine(0, 0);
-  ImGui::BeginGroup();
-  ImGui::Dummy(ImVec2(0, 8));
-  static const char* slope[2] = {"12", "24"};
-  pui::segmented(a, t, MxSlope, c - 6, slope);
-  pui::caption("dB/OCT");
-  ImGui::EndGroup();
-  pui::endPanel();
+
+  // Right Card: Crossover & Look-Ahead (5 params)
+  dusk::card(cv, 658, 462, 310, 130);
+  dusk::cardStripe(cv, 658, 462, 310, C.mod);
+  dusk::caption(cv, 670, 473, 286, "CROSSOVER & LOOK-AHEAD", lr4 ? "24 dB/OCT LR4" : "12 dB/OCT LR2", C.mod);
+
+  dusk::knob(a, t, cv, MxLowCut, 694, 504, 30, "Low Cut", 56, colRose, false, fmtHz);
+  dusk::knob(a, t, cv, MxLowFreq, 753, 504, 30, "Low / Mid", 56, C.hot, false, fmtHz);
+  dusk::knob(a, t, cv, MxHighFreq, 812, 504, 30, "Mid / High", 56, C.mod, false, fmtHz);
+  dusk::knob(a, t, cv, MxLookahead, 871, 504, 30, "Look-Ahd", 56, colViolet, false, fmtLaMs);
+  dusk::knob(a, t, cv, MxBandMix, 930, 504, 30, "Band Mix", 56, C.led, false, fmtPct);
+
+  dusk::end(cv);
 }
+
+// B2: the top strip (stage, solo, slope, look-ahead, meters) on the plugin header row (b2ed strip pass).
+const pui::HeaderPartsReg kHdrMaximizer("gl.maximizer", b2ed::stripParts<editorMaximizer, 270, 960, 23>);
 
 }  // namespace
 

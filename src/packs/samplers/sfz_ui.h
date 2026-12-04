@@ -109,10 +109,10 @@ void sfzRegionMap(App& a, const PluginTarget& t, const gl::sfz::Instrument& ins,
   const int keys = hi - lo + 1;
   const float keyH = 34;
   const ImVec2 p0 = k.at(x, y), p1 = k.at(x + w, y + h - keyH);
-  dl->AddRectFilled(p0, p1, iskin::rgb(0x1E2023), k.px(2));
+  dl->AddRectFilled(p0, p1, theme::pal().well, k.px(2));
   const float kw = (p1.x - p0.x) / static_cast<float>(keys);
   for (int n = lo; n <= hi; ++n)  // octave lines
-    if (n % 12 == 0) dl->AddLine(ImVec2(p0.x + (n - lo) * kw, p0.y), ImVec2(p0.x + (n - lo) * kw, p1.y), iskin::rgb(0x34383D));
+    if (n % 12 == 0) dl->AddLine(ImVec2(p0.x + (n - lo) * kw, p0.y), ImVec2(p0.x + (n - lo) * kw, p1.y), theme::pal().line);
   auto vy = [&](int v) { return p1.y - (p1.y - p0.y) * static_cast<float>(v) / 128.f; };
   // regions sounding now (the Multisampler publishes them while it plays an SFZ instrument)
   std::vector<uint8_t> lit(ins.regions.size(), 0);
@@ -134,7 +134,7 @@ void sfzRegionMap(App& a, const PluginTarget& t, const gl::sfz::Instrument& ins,
     const bool other = view >= 0 && r.swLast >= 0 && r.swLast != view;  // another articulation's region
     if (other && !on) continue;
     const ImU32 col = groupColour(ins, r.group, rel ? 0.10f : 0.32f);
-    dl->AddRectFilled(ImVec2(rx0 + 1, ry0 + 1), ImVec2(rx1 - 1, ry1 - 1), on ? iskin::rgb(0xFE8025) : col);
+    dl->AddRectFilled(ImVec2(rx0 + 1, ry0 + 1), ImVec2(rx1 - 1, ry1 - 1), on ? theme::pal().hot : col);
     dl->AddRect(ImVec2(rx0 + 1, ry0 + 1), ImVec2(rx1 - 1, ry1 - 1), groupColour(ins, r.group, rel ? 0.35f : 0.9f), 0, 0, 1.0f);
     if (inMap && mouse.x >= rx0 && mouse.x < rx1 && mouse.y >= ry0 && mouse.y < ry1) hover = &r;
   }
@@ -157,10 +157,10 @@ void sfzRegionMap(App& a, const PluginTarget& t, const gl::sfz::Instrument& ins,
     const float kx0 = p0.x + (n - lo) * kw, kx1 = kx0 + kw;
     const bool black = isBlack(n);
     const bool sw = n >= ins.swLokey && n <= ins.swHikey;
-    ImU32 c = black ? iskin::rgb(0x2F3031) : iskin::rgb(0xCFD3DA);
-    if (sw) c = black ? iskin::rgb(0x8A3A2E) : iskin::rgb(0xE88A6E);
+    ImU32 c = black ? theme::pal().keyBlack : theme::pal().keyWhite;
+    if (sw) c = theme::mix(black ? theme::pal().keyBlack : theme::pal().keyWhite, theme::pal().hot, 0.55f);
     dl->AddRectFilled(ImVec2(kx0 + 0.5f, ky0), ImVec2(kx1 - 0.5f, black ? ky0 + (ky1 - ky0) * 0.62f : ky1), c);
-    if (n == ins.swDefault) dl->AddCircleFilled(ImVec2((kx0 + kx1) * 0.5f, ky1 - k.px(5)), std::max(1.5f, kw * 0.22f), iskin::rgb(0x7FF0AA));
+    if (n == ins.swDefault) dl->AddCircleFilled(ImVec2((kx0 + kx1) * 0.5f, ky1 - k.px(5)), std::max(1.5f, kw * 0.22f), theme::lit(theme::pal().led));
   }
   ImGui::SetCursorScreenPos(ImVec2(p0.x, ky0));
   ImGui::InvisibleButton("##sfzkeys", ImVec2(std::max(1.f, p1.x - p0.x), std::max(1.f, ky1 - ky0)));
@@ -184,7 +184,7 @@ void sfzPanels(App& a, const PluginTarget& t, const iskin::Skin& k, ZoneMap& m) 
   const Instrument& ins = *insp;
   const Report& rep = ins.report;
   // ---- header strip and map
-  iskin::bevel(k, 7, 40, 722, 352, iskin::rgb(0x282B2E), k.c.panelLine, 3);
+  iskin::bevel(k, 7, 40, 722, 352, theme::pal().surface800, k.c.panelLine, 3);
   iskin::text(k, 14, 42, 300, 16, i18n::tr("SFZ INSTRUMENT"), 10, k.c.label, 0, false, true);
   char counts[160];
   std::snprintf(counts, sizeof counts, i18n::tr("%d regions \xC2\xB7 %d groups \xC2\xB7 %d samples"), static_cast<int>(ins.regions.size()), rep.groups, rep.samples);
@@ -193,7 +193,7 @@ void sfzPanels(App& a, const PluginTarget& t, const iskin::Skin& k, ZoneMap& m) 
   if (missing > 0) {
     char miss[80];
     std::snprintf(miss, sizeof miss, i18n::tr("%d files missing"), missing);
-    iskin::text(k, 455, 42, 130, 16, miss, 10, iskin::rgb(0xF07A5A), 0, false, true);
+    iskin::text(k, 455, 42, 130, 16, miss, 10, theme::lit(theme::pal().danger), 0, false, true);
   }
   PluginTarget tt = t;
   if (iskin::button(k, "##sfzconv", 590, 41, 134, 17, i18n::tr("CONVERT TO ZONES"), false, 8.5f)) {
@@ -211,7 +211,7 @@ void sfzPanels(App& a, const PluginTarget& t, const iskin::Skin& k, ZoneMap& m) 
   if (vit == gSfzView.end()) vit = gSfzView.emplace(t.key(), ins.swDefault).first;
   sfzRegionMap(a, t, ins, k, 14, 60, 708, 326, vit->second);
   // ---- lower page: controllers, keyswitches, notes from the reader
-  iskin::bevel(k, 7, 396, 683, 225, iskin::rgb(0x282B2E), k.c.panelLine, 0);
+  iskin::bevel(k, 7, 396, 683, 225, theme::pal().surface800, k.c.panelLine, 0);
   iskin::text(k, 14, 400, 200, 14, i18n::tr("CONTROLS"), 10, k.c.label, 0, false, true);
   int i = 0;
   for (const auto& [cc, label] : ins.ccLabels) {
@@ -248,8 +248,8 @@ void sfzPanels(App& a, const PluginTarget& t, const iskin::Skin& k, ZoneMap& m) 
     ImGui::PushID(key);
     if (ImGui::InvisibleButton("##sw", ImVec2(k.px(230), k.px(14)))) vit->second = cur ? -1 : key;
     ImGui::PopID();
-    if (cur) iskin::bevel(k, 450, ky, 234, 14, iskin::rgb(0x3A4A40), iskin::rgb(0x7FF0AA), 2);
-    iskin::text(k, 454, ky, 230, 14, (noteName(key) + "  " + label + (key == ins.swDefault ? "  *" : "")).c_str(), 9.5f, cur ? iskin::rgb(0x7FF0AA) : k.c.text, 0);
+    if (cur) iskin::bevel(k, 450, ky, 234, 14, theme::withAlpha(theme::pal().led, 0.2f), theme::lit(theme::pal().led), 2);
+    iskin::text(k, 454, ky, 230, 14, (noteName(key) + "  " + label + (key == ins.swDefault ? "  *" : "")).c_str(), 9.5f, cur ? theme::lit(theme::pal().led) : k.c.text, 0);
     ky += 15;
   }
   // what the reader reported

@@ -17,17 +17,19 @@ The project keeps a reference to the SF2 file itself, never a copy.
   a new Patch Player channel playing it, or drop it on a Patch Player channel to change its patch.
   While a Patch Player window is open, a double-click plays the patch there.
   Dragging the file itself makes a channel playing its first patch.
-- **Add > Patch Player** (under Samplers) makes an empty one; **Choose an SF2 file...** in its
-  window opens a file.
+- **Add > Patch Player** (under Samplers) makes an empty one; click **Choose an SF2 file...** in its
+  window and pick **Open an SF2 file...** (the same list offers the SF2 files you used lately).
 - In the Smooth layout the Library lists the patches of the SF2 files you used lately, each under
   its kind of sound (Keys, Bass, Leads, Drum kit and so on), and the inspector shows the patch
   a track plays. In the Clips layout the device band shows the patch, level, sends and filter.
 
 ## The window
 
-The header always shows the file (with its size and how many patches and banks it has) and the
-patch. The arrows beside the patch step through the file's patches; a click on the patch name
-lists them all with a search field. Two tabs sit beside them.
+The patch strip at the top always shows the file, the patch (with its bank and program number)
+and a summary of the file (its size and how many patches and banks it has). The arrows beside the
+patch step through the file's patches; a click on the patch name lists them all with a search
+field, and the star adds the patch to **Starred**. The window has two pages, **Patches** and
+**Sound**, as tabs in the strip under the plugin header.
 
 ### Patches
 
@@ -103,8 +105,9 @@ tune, **X** and **Y** modulation and **R** release velocity. A note with more th
 first of them in this order (a **+** marks the others), so a program change is always the one shown. The key help (Effect letters) lists
 them with an example of each.
 
-Modules (`.xm`) have no program change command, so none comes in from a module, and Gridline does
-not write modules.
+Modules (`.xm`) have no program change command, so none comes in from a module, and when a song is
+exported as a module (**File > Export > Tracker module (.xm)...**) the Patch Player's program
+changes are left out.
 
 ## MIDI files
 

@@ -174,7 +174,10 @@ Kind kindOf(const std::string& path) {
   if (e == ".gridline" || e == ".gridlinez") return Kind::Project;  // K-121: a Gridline project / zipped project
   if (e == ".xm" || e == ".mod") return Kind::Project;  // K-76: tracker modules open as projects
   if (e == ".fst") return Kind::Fst;
-  if (e == ".serumpreset" || e == ".fxp") return Kind::Preset;  // Serum presets: opened by Plasma
+  // Serum / Vital / Plasma presets open in Plasma; the plugin preset formats in their hosted plugin
+  if (e == ".serumpreset" || e == ".plasmapreset" || e == ".fxp" || e == ".fxb" || e == ".vstpreset" || e == ".aupreset" || e == ".clap-preset" ||
+      e == ".clappreset" || e == ".vital" || e == ".vitalbank")
+    return Kind::Preset;
   if (e == ".fsc") return Kind::Score;
   if (e == ".sfz" || e == ".sf2" || e == ".sf3") return Kind::Instrument;  // K-144: multisample maps; K-333: SF2 files the Patch Player plays
   if (e == ".gllayer") return Kind::Layer;  // K-169: layer presets
@@ -831,7 +834,9 @@ DropAction dropAction(const DropItem& item, DropTarget target, const std::string
       switch (target) {
         case DropTarget::Rack:
           if (targetType.empty()) return DropAction::NewSamplerChannel;
-          return targetUsesSample ? DropAction::ReplaceSample : DropAction::ReplaceInstrument;
+          // A row of an instrument that plays no sample (a synth, a pitch editor, a hosted plugin) keeps
+          // it: the audio becomes a new Sampler channel right below that row.
+          return targetUsesSample ? DropAction::ReplaceSample : DropAction::NewSamplerChannel;
         case DropTarget::Workspace: return DropAction::NewSamplerChannel;
         case DropTarget::Playlist: return DropAction::AudioClip;
         case DropTarget::Browser: return DropAction::None;

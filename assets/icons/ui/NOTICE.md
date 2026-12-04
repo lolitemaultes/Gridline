@@ -15,6 +15,10 @@ keyboard, layout-grid, list-music, lock, menu, minus, move-horizontal, paintbrus
 redo-2, repeat, save, scissors, search, settings, sliders-vertical, square-dashed-mouse-pointer,
 stamp, step-forward, trash-2, undo-2, volume-x, x, zoom-in.
 
+Lucide v0.460.0 (`lucide-static`), ISC licence, unmodified geometry, for the Notes editor's toolbar (c080):
+at-sign, bold, clock, code, heading-1, heading-2, highlighter, italic, link, list, list-checks, list-ordered,
+strikethrough.
+
 Customised for Gridline (transport glyphs, filled and optically matched):
 
 - `play-filled`: Lucide "play", filled.
@@ -172,6 +176,10 @@ mirror the Lucide chevrons; the ImGui arrow, check, close and step glyphs draw t
 - `circle-caret-right`: ringed right caret (Clips folded group toggle).
 - `circle-caret-down`: ringed down caret (Clips unfolded group toggle).
 - `follow-action`: vertical bar and filled right triangle (Clips follow-action indicator).
+- `clip-tiles`: two columns of three rounded clip tiles (Clips: the Grid view switch).
+- `arrangement-lanes`: three timeline lanes holding clips of different lengths (Clips: the Arrangement view switch).
+- `view-pitch-graph`: a sung wave over the straight line it is tuned to (Autox: the Graph view switch).
+- `view-tuner-needle`: a dial arc with its pointer and hub (Autox: the Needle view switch).
 
 The stroke is drawn at least 1.5 logical pixels wide (2 units at 18 px and up) and every icon is
 grid fitted when rasterised: the glyph, then each of its paths, may shift by under half a pixel so

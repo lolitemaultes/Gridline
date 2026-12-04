@@ -15,6 +15,7 @@
 #include "../core/PluginInfo.h"
 #include "App.h"
 #include "Theme.h"
+#include "DialogLayout.h"
 #include "Widgets.h"
 
 namespace gl::edzoomui {
@@ -36,7 +37,17 @@ struct Slot {
   bool rowsValid = false;
   ImRect rows;
   ImVec2 design{0, 0};  // the content's size at 100 % (logical px), last frame
+  // cleanup-079: of that height, what a stretching surface took beyond its smallest size (roomBelow / stretched):
+  // the zoom is fitted to the editor at its smallest, so the stretch fills the room instead of shrinking the zoom
+  float stretch = 0, stretchNow = 0;
+  int stretchFrame = -10;
+  // cleanup-079: the room the window is sized in this frame (ui::EditorArea(), or in Clips the whole work area
+  // when the room above the band would make the editor smaller than it can be: it then floats over the band)
+  ImVec2 area{0, 0};
+  bool overBand = false;
   float z = 1;          // this frame's zoom
+  float lastWant = 0;   // cleanup-079: the size asked for last frame, and the frame the fitted zoom last fell
+  int fellFrame = -100;  // (it settles instead of flipping, below)
   float autoZ = 0;      // the automatic zoom picked when the window appeared (0 = not yet)
   int lastFrame = -10;  // last frame the window was drawn
   int shownFrames = 0;  // frames since it appeared
@@ -238,6 +249,9 @@ static void placeReopened(Slot& s) {
   ImGui::SetNextWindowPos(p, ImGuiCond_Always);
 }
 
+static float autoFitMaxH(const ImGuiWindow* w);
+constexpr float kStretchReadable = 0.85f;  // cleanup-079: a stretching editor's smallest fitted size (it scrolls below)
+
 float prepare(App& a, const char* key, const std::string& type, float contentW, bool zoomable, float chromeW) {
   Slot& s = slots()[key];
   const int frame = ImGui::GetFrameCount();
@@ -266,29 +280,61 @@ float prepare(App& a, const char* key, const std::string& type, float contentW, 
   }
   if (s.lastFrame != frame) ++s.shownFrames;
   s.lastFrame = frame;
+  // cleanup-079: an editor with a surface that stretches to the room (Scribe) reported it a frame or two ago
+  const bool stretches = s.type == type && s.stretchFrame >= frame - 2;
   s.type = type;
   s.zoomable = zoomable;
   s.contentW = contentW;
   s.chromeW = chromeW;
   if (!zoomable) {
+    s.area = ImVec2(0, 0), s.overBand = false;
     if (s.reopened && s.shownFrames <= kReopenFrames) placeReopened(s);
     return s.z = 1.0f;
   }
-  const ImVec2 area = ui::EditorArea();
+  ImVec2 area = ui::EditorArea();
+  // cleanup-079: a floating window is never taller than ImGui's auto-fit allows (the display's work area, which
+  // on a display smaller than the window's room is less than that room): a stretching editor, which fills the
+  // room it is given, has its zoom fitted to what the window can get
+  if (stretches && !(s.host && s.host->DockIsActive)) area.y = std::min(area.y, autoFitMaxH(s.host));
   ImVec2 ch = chrome();
   ch.y += s.extraH;  // K-210b: the window's own rows keep their size: the editor gets the rest
-  const float winW = contentW + ch.x, winH = s.design.y > 0 ? s.design.y + ch.y : 0.0f;
+  const float fitH = std::max(0.0f, s.design.y - s.stretch);  // cleanup-079: the editor at its smallest
+  const float winW = contentW + ch.x, winH = fitH > 0 ? fitH + ch.y : 0.0f;
   float want = s.dragging ? s.liveZ : rememberedZoom(a, type);
   if (!(want > 0)) {  // K-136: the global size (or the automatic one, when that is on and larger)
     const bool fit = a.settings.getBool("ui.pluginWindowFit");
-    if (fit && s.autoZ <= 0 && winH > 0) s.autoZ = edzoom::autoZoom(winW, winH, area.x, area.y);
+    // (c080: the automatic size is measured from the editor and the window's frame only, never the
+    // window's own rows (extraH): those are known a frame later or not, depending on the zoom the
+    // window first opened at, so the pick changed with the global size)
+    if (fit && s.autoZ <= 0 && winH > 0) s.autoZ = edzoom::autoZoom(winW, fitH + chrome().y, area.x, area.y);
     want = std::max(globalZoom(a), fit && s.autoZ > 0 ? s.autoZ : 0.0f);
     if (fullSize(type)) want = std::max(want, 1.0f);  // K-223: full size, reduced below only to fit the screen
   }
   // K-147: the editor (not its chrome) is what scales: it gets the room the chrome leaves.
   // (a few px to spare: a window exactly as tall as the room would show a scrollbar for a rounding px)
   // (when the window's own rows leave no room at all, the editor takes its smallest size and the window scrolls)
-  float z = edzoom::fitZoom(want, contentW, s.design.y, area.x - ch.x - 4.0f, std::max(1.0f, area.y - ch.y - 4.0f));
+  float z = edzoom::fitZoom(want, contentW, fitH, area.x - ch.x - 4.0f, std::max(1.0f, area.y - ch.y - 4.0f));
+  // cleanup-079: Clips keeps its clip and device band visible under floating editors (clips-audit P6), but the
+  // room above it (about 450 px at 1440 x 900) reduced every taller editor to its smallest size, scrolling, its
+  // lower rows cut short. When the band's room would reduce the editor, the window takes the whole work area
+  // (in front of the band, from the top) and opens as large as the screen allows.
+  s.overBand = false;
+  if (ImVec2 r0, r1; ui::EditorRoom(r0, r1)) {
+    ImVec2 w0, w1;
+    ui::WorkArea(w0, w1);
+    ImVec2 full(area.x, std::max(200.0f, w1.y - w0.y - 2 * theme::kS2));
+    if (stretches) full.y = std::min(full.y, autoFitMaxH(s.host));
+    const float zFull = edzoom::fitZoom(want, contentW, fitH, full.x - ch.x - 4.0f, std::max(1.0f, full.y - ch.y - 4.0f));
+    if (zFull > z + 0.005f) z = zFull, area = full, s.overBand = true;
+  }
+  // cleanup-079 round 2: a stretching editor (a note canvas) is never shrunk below a readable size to fit the
+  // height: when its width allows it keeps 85 % at least (or the size asked for, if smaller) and its window
+  // scrolls instead (at 200 % on 1440 x 900 the height alone took Scribe down to 60 %).
+  if (stretches && contentW > 0) {
+    const float zWide = std::floor((area.x - ch.x - 4.0f) / contentW * 100.0f + 1e-3f) / 100.0f;
+    z = std::max(z, std::min({edzoom::clampZoom(want), zWide, kStretchReadable}));
+  }
+  s.area = area;
   // Tests that pin the size (GRIDLINE_PLUGIN_WINDOW_SIZE, see globalZoom) click at design
   // positions: there a large editor keeps its size and scrolls, as before K-147.
   static const bool pinned = [] {
@@ -296,6 +342,14 @@ float prepare(App& a, const char* key, const std::string& type, float contentW, 
     return env && *env;
   }();
   if (pinned) z = std::max(z, std::min(edzoom::clampZoom(want), 1.0f));
+  // cleanup-079: a stretching editor's fitted zoom can flip between sizes frame after frame (the window's own rows
+  // wrap at the narrower width and take the room the wider one had, and the editor takes what is left). With the
+  // same size asked for, a rise within a few frames of a fall is that flip: the window keeps the smaller zoom and
+  // settles. A new size asked for is taken at once; other editors are not held.
+  if (std::fabs(want - s.lastWant) > 1e-4f || s.dragging) s.fellFrame = -100;
+  s.lastWant = want;
+  if (z < s.z - 0.001f) s.fellFrame = frame;
+  else if (stretches && z > s.z + 0.001f && frame - s.fellFrame < 8) z = s.z;
   const float prev = s.z;
   s.z = std::fabs(z - 1.0f) > 0.001f ? z : 1.0f;
   if (std::fabs(prev - s.z) > 0.001f) s.rowW = 0;  // another size: the rows are measured again at the editor's width
@@ -304,6 +358,7 @@ float prepare(App& a, const char* key, const std::string& type, float contentW, 
     placeReopened(s);  // its top-left stays put while its size settles
   } else if (s.shownFrames <= 4 && (s.z != 1.0f || std::fabs(prev - s.z) > 0.001f)) {  // opened at another size: centred on its final size
     s.centre = ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.45f);
+    if (ImVec2 r0, r1; !s.overBand && ui::EditorRoom(r0, r1)) s.centre = ImVec2((r0.x + r1.x) * 0.5f, (r0.y + r1.y) * 0.5f);  // clips-audit (P6): above the band
     s.recentre = 4;
   } else if (std::fabs(prev - s.z) > 0.001f && !s.dragging && s.host && s.shownFrames > 1) {
     // Another size picked: the window grows or shrinks about its centre (a drag keeps its corner).
@@ -319,6 +374,11 @@ float prepare(App& a, const char* key, const std::string& type, float contentW, 
     ImVec2 p = p0;
     p.x = std::max(vp->WorkPos.x, std::min(p.x, vp->WorkPos.x + vp->WorkSize.x - sz.x));
     p.y = std::max(vp->WorkPos.y, std::min(p.y, vp->WorkPos.y + vp->WorkSize.y - sz.y));
+    if (ImVec2 r0, r1; ui::EditorRoom(r0, r1)) {  // clips-audit (P6): never over the band (cleanup-079: unless it needs the height)
+      ImVec2 w0, w1;
+      ui::WorkArea(w0, w1);
+      p.y = std::max(r0.y, std::min(p.y, (s.overBand ? w1.y - theme::kS2 : r1.y) - sz.y));
+    }
     if (sz.x > 0 && (p.x != p0.x || p.y != p0.y)) {
       ImGui::SetNextWindowPos(ImVec2(std::round(p.x), std::round(p.y)), ImGuiCond_Always);
     } else {
@@ -402,6 +462,42 @@ void markRows(const char* key) {
 }
 
 float currentZoom() { return current(); }
+float zoomOf(const char* key) {
+  const auto it = slots().find(key);
+  return it != slots().end() && it->second.lastFrame >= ImGui::GetFrameCount() - 1 ? it->second.z : 1.0f;
+}
+// The tallest ImGui's auto-fit makes window `w`: the main work area, or its monitor's, less the safe padding.
+static float autoFitMaxH(const ImGuiWindow* w) {
+  float h = ImGui::GetMainViewport()->WorkSize.y;
+  const ImGuiWindow* root = w && w->RootWindow ? w->RootWindow : w;
+  const ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
+  if (root && root->ViewportAllowPlatformMonitorExtend >= 0 && root->ViewportAllowPlatformMonitorExtend < pio.Monitors.Size)
+    h = pio.Monitors[root->ViewportAllowPlatformMonitorExtend].WorkSize.y;
+  return h - 2.0f * ImGui::GetStyle().DisplaySafeAreaPadding.y;
+}
+static Slot* drawingSlot() {
+  ImGuiWindow* cur = ImGui::GetCurrentWindow();
+  const int f = ImGui::GetFrameCount();
+  for (auto& [k, s] : slots())
+    if (s.regionFrame == f && s.zoomable && s.host && (s.host == cur || s.child == cur)) return &s;
+  return nullptr;
+}
+void stretched(float h) {
+  if (Slot* s = drawingSlot()) s->stretchNow = std::max(0.0f, h), s->stretchFrame = ImGui::GetFrameCount();
+}
+bool inEditorWindow() { return drawingSlot() != nullptr; }
+float roomBelow() {
+  if (Slot* sp = drawingSlot()) {
+    Slot& s = *sp;
+    // docked: the dock's height; floating: the room the window may take (nextWindowSize's cap)
+    // (ImGui's auto-fit never makes a floating window taller than autoFitMaxH)
+    const float room = s.host->DockIsActive ? s.host->InnerRect.GetHeight() + chrome().y : std::min(s.area.y, autoFitMaxH(s.host));
+    if (!(room > 0)) return 0;
+    const float full = (room - chrome().y - s.extraH - 6.0f) / std::max(0.1f, s.z);
+    return std::max(0.0f, full - (ImGui::GetCursorScreenPos().y - s.origin.y));
+  }
+  return 0;
+}
 ImVec2 toScreenHere(ImVec2 p) { return current() == 1.0f ? p : mapOut(currentOrigin(), current(), p); }
 
 void markBodyEnd() {
@@ -434,9 +530,11 @@ void end(App& a, const char* key) {
     if (s.zoomable) ImGui::PopClipRect();
     ImGui::EndGroup();
     s.design = ImVec2(std::max(s.contentW, ImGui::GetItemRectSize().x), ImGui::GetItemRectSize().y);
+    s.stretch = s.stretchFrame == ImGui::GetFrameCount() ? s.stretchNow : 0.0f;
     s.overflow = s.zoomable ? std::max(0.0f, ImGui::GetItemRectMax().x - (s.origin.x + s.contentW)) : 0.0f;
   } else {
     s.design = s.child ? s.child->Size : ImVec2(s.contentW, 0);
+    s.stretch = s.stretchFrame == ImGui::GetFrameCount() ? s.stretchNow : 0.0f;
     s.overflow = s.child ? std::max(0.0f, s.child->DC.CursorMaxPos.x - (s.child->Pos.x + s.contentW)) : 0.0f;
     ImGui::EndChild();
     if (s.z < 1.0f) {  // the window holds only the reduced picture (not the design size laid out above)
@@ -449,6 +547,9 @@ void end(App& a, const char* key) {
     vp->Pos = s.savedVpPos, vp->Size = s.savedVpSize;
     g.DrawListSharedData.InitialFringeScale = 1.0f;
     ImGui::SetFontRasterizerDensity(s.savedFb.x);
+    if (g.IO.Fonts)
+      for (ImFont* f : g.IO.Fonts->Fonts)
+        if (f) f->CurrentRasterizerDensity = s.savedFb.x;
     if (s.fg) scaleVertices(s.fg, s.fgStart, s.origin, s.z);  // overlays the editor drew on the foreground
     s.fg = nullptr;
     // The window holds the magnified picture (K-147: whole pixels up, never a clipped row).
@@ -466,7 +567,7 @@ void end(App& a, const char* key) {
 
 int nextWindowSize(const char* key) {
   const Slot& s = slots()[key];
-  const ImVec2 area = ui::EditorArea(), ch = chrome();
+  const ImVec2 area = s.area.y > 0 ? s.area : ui::EditorArea(), ch = chrome();
   const ImGuiStyle& st = ImGui::GetStyle();
   float w = std::max({std::floor(s.contentW * s.z + 0.01f), s.chromeW, std::ceil(s.rowW - 0.01f)}) + ch.x;
   // Under the fit floor the editor is taller than the room: the window scrolls, with room for the bar.
@@ -792,6 +893,9 @@ void endInline(const std::string& key) {
     vp->Size = s.savedVpSize;
     g.DrawListSharedData.InitialFringeScale = 1.0f;
     ImGui::SetFontRasterizerDensity(s.savedFb.x);
+    if (g.IO.Fonts)
+      for (ImFont* f : g.IO.Fonts->Fonts)
+        if (f) f->CurrentRasterizerDensity = s.savedFb.x;
     if (s.fg) scaleVertices(s.fg, s.fgStart, s.origin, s.z);
     s.fg = nullptr;
     ImGui::SetCursorScreenPos(s.origin);
@@ -852,10 +956,13 @@ void devDump(const char* key) {
     const ImGuiWindow* hw = GImGui->HoveredWindow;  // K-136: is the pointer over this editor (its window or a child)?
     // K-223: scroll 1 when the window shows a scrollbar or has anything to scroll to
     const int scroll = h && (h->ScrollbarX || h->ScrollbarY || h->ScrollMax.x > 0.5f || h->ScrollMax.y > 0.5f) ? 1 : 0;
-    std::printf("edzoom %s: type %s zoom %.2f design %.0fx%.0f origin %.1f,%.1f window %.1f,%.1f %.1fx%.1f hovered %d scroll %d\n", key, s.type.c_str(),
-                static_cast<double>(s.z), static_cast<double>(s.design.x), static_cast<double>(s.design.y), static_cast<double>(s.origin.x),
+    // cleanup-079: the room it was sized in, and whether it floats over Clips' band for it
+    std::printf("edzoom %s: type %s zoom %.2f design %.0fx%.0f origin %.1f,%.1f window %.1f,%.1f %.1fx%.1f hovered %d scroll %d area %.0fx%.0f overband %d scrollmax %.1f,%.1f fitcap %.0f\n", key,
+                s.type.c_str(), static_cast<double>(s.z), static_cast<double>(s.design.x), static_cast<double>(s.design.y), static_cast<double>(s.origin.x),
                 static_cast<double>(s.origin.y), h ? static_cast<double>(h->Pos.x) : 0.0, h ? static_cast<double>(h->Pos.y) : 0.0,
-                h ? static_cast<double>(h->Size.x) : 0.0, h ? static_cast<double>(h->Size.y) : 0.0, hw && h && hw->RootWindow == h->RootWindow ? 1 : 0, scroll);
+                h ? static_cast<double>(h->Size.x) : 0.0, h ? static_cast<double>(h->Size.y) : 0.0, hw && h && hw->RootWindow == h->RootWindow ? 1 : 0, scroll,
+                static_cast<double>(s.area.x), static_cast<double>(s.area.y), s.overBand ? 1 : 0, h ? static_cast<double>(h->ScrollMax.x) : 0.0,
+                h ? static_cast<double>(h->ScrollMax.y) : 0.0, static_cast<double>(autoFitMaxH(h)));
     // K-147: what the editor drew against its window: clipped (past the window's clip, left
     // top right bottom) and spare room (inside the padding: left, right, bottom), in screen px.
     if (s.inkValid) {

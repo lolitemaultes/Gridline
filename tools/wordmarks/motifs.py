@@ -107,6 +107,8 @@ m('pitch', S('M8 15.5m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0 M10.5 15.5V6L17
 # ---- voice / spectral
 m('cipher', S('M5 12H19 M7 9V15 M10 6.5V17.5 M13 9.8V14.2 M16 7.5V16.5 M19 10.5V13.5'))
 m('plumb', S('M12 4.5V9.5 M12 9.5L15.6 14.2L12 19.5L8.4 14.2Z M8.5 4.5H15.5'))
+# Autox (live pitch corrector): a wavering sung line pulled onto its note line (the next note line above), the snap point marked.
+m('retune', S('M5 17.5C6.4 10.4 8.2 10.4 9.4 14.2C10.4 17.2 11.6 14.4 12.8 12H19 M14.6 6.5H19'), C(12.8, 12, 1.5))
 m('turntable', S('M10.5 12.5m-5.5 0a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0 M17.5 5V13L15 16'), C(10.5, 12.5, 1.3))
 m('splitter', S('M5 12H9 M9 12L14 7H19 M9 12H19 M9 12L14 17H19'))
 # ---- structure: patching, measuring, control, notes, routing

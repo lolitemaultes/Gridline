@@ -50,6 +50,27 @@ bool hidden(const std::string& type, const std::string& name = "");
 // The hosted class is registered (scanned) and not hidden.
 bool installed(const std::string& type);
 
+// K-399: Reference-synth fallback resolution (Serum / Serum 2 -> Plasma).
+// Rule:
+//   1. Exact saved type installed -> use it.
+//   2. Same family installed in another format (VST3/AU/CLAP/VST2) -> use it (preferred format order).
+//   3. Serum 1 referenced and missing, Serum 2 installed (any format) -> prefer installed Serum 2 over Plasma.
+//   4. Otherwise (no suitable installed counterpart) -> fall back to Plasma ("gl.plasma"), keeping
+//      the original plugin reference and saved state untouched.
+struct SerumResolution {
+  std::string type;
+  bool exact = false;
+  bool crossFormat = false;
+  bool upgradedToSerum2 = false;
+  bool usedPlasma = false;
+  std::string notice;
+};
+SerumResolution resolveSerumReference(Family want, const std::string& savedType, const std::string& savedName = "",
+                                      const std::string& savedVendor = "");
+// Resolves a .SerumPreset or Serum .fxp preset file using the K-399 rule: loads into an installed
+// Serum / Serum 2 when available, falling back to Plasma only when no suitable installed counterpart exists.
+bool resolveSerumPreset(const std::string& path, PluginState& outState, std::string* notice = nullptr);
+
 // What a stand-in keeps of the plugin it replaces.
 struct Original {
   std::string type, name, vendor;

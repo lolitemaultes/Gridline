@@ -67,7 +67,7 @@ bool progressBody(const std::string& status, double progress, bool escapeCancels
 // MIDI.
 void importMidiFile(App& a, const std::string& path);        // options dialog, then a new pattern + channels
 void importMidiAtCursor(App& a, const std::string& path);    // into the piano roll's channel at the view start
-void exportMidiDialog(App& a, int scope);                    // 0 song, 1 pattern, 2 time selection
+void exportMidiDialog(App& a, int scope);                    // 0 song, 1 pattern, 2 time selection, 3 chord track (K-102)
 
 // Project interop.
 void exportDataFilesDialog(App& a);

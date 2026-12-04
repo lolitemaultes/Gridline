@@ -28,8 +28,21 @@ bool resolve(Song& s, ParamId id, Target& t) {
       case SongParam::Swing: t.f = &s.swing; t.desc = lin("Swing", "%", 0, 1, 0); return true;
       case SongParam::MasterPitch: t.f = &s.masterPitch; t.desc = lin("Master pitch", "st", -12, 12, 0); return true;
       case SongParam::GrooveAccent: t.f = &s.groove.accent; t.desc = lin("Groove accents", "%", 0, 1, 1); return true;  // K-152
-      default: return false;
+      default: break;
     }
+    if (id.index == 70) {  // K-100: the Pads view's crossfader (perform::kXfadeIndex)
+      t.f = &s.perform.xfade;
+      t.desc = lin("Crossfader", "", 0, 1, 0.5);
+      return true;
+    }
+    if (id.index >= kLayerMacroBase && id.index < kLayerMacroBase + static_cast<uint32_t>(kPerfMacros)) {  // K-100: performance macros
+      LayerMacro& m = s.perform.macros[id.index - kLayerMacroBase];
+      t.f = &m.value;
+      t.desc = lin("", "%", 0, 1, 0);
+      t.desc.name = m.name.empty() ? "Macro " + std::to_string(id.index - kLayerMacroBase + 1) : m.name;
+      return true;
+    }
+    return false;
   }
   if (Channel* c = s.channel(id.owner)) {
     if (id.index >= kNoteFxBase) {
@@ -204,6 +217,7 @@ bool setParam(Song& song, ParamId id, double value) {
 std::string paramDisplayName(const Song& song, ParamId id) {
   auto d = describeParam(song, id);
   if (!d) return "?";
+  if (id.owner == kSongId && id.index >= kLayerMacroBase) return "Pads › " + d->name;  // K-100: the crossfader, a performance macro
   if (id.owner == kSongId) return d->name;
   if (const Channel* c = song.channel(id.owner)) {
     if (id.index >= kNoteFxBase) {
@@ -248,6 +262,17 @@ bool macroAssigned(const Song& song, ObjectId owner, int k) {
 std::vector<ParamId> listParams(const Song& song) {
   std::vector<ParamId> out;
   for (uint32_t i = 0; i < static_cast<uint32_t>(SongParam::Count); ++i) out.push_back({kSongId, i});
+  // K-100: the Pads view's crossfader (once there is a clip grid or a side set) and the performance
+  // macros in use (driving something, named or moved).
+  bool sides = false;
+  for (const auto& t : song.tracks) sides = sides || t.xfade != 0;
+  if (song.live.areaEnd > 0 || sides || song.perform.xfade != 0.5f) out.push_back({kSongId, 70});
+  for (int k = 0; k < kPerfMacros; ++k) {
+    const LayerMacro& m = song.perform.macros[static_cast<size_t>(k)];
+    bool used = !m.name.empty() || m.value != 0;
+    for (const auto& l : song.modLinks) used = used || (l.sourceOwner == kSongId && l.sourceSlot == kLayerMacroSlot && l.sourceOutput == k);
+    if (used) out.push_back(layerMacroParam(kSongId, k));
+  }
   for (const auto& c : song.channels) {
     for (uint32_t i = 0; i < static_cast<uint32_t>(ChannelParam::Count); ++i) out.push_back({c.id, i});
     for (int k = 0; k < kLayerMacros; ++k)  // K-169: a layer's macros; K-245: another channel's assigned ones
@@ -326,7 +351,8 @@ std::string controllerOutputName(const Song& song, ObjectId owner, int slot, int
     if (output < 0 || output >= kLayerMacros) return "?";
     const LayerMacro* m = nullptr;
     std::string owner_;
-    if (const Channel* c = song.channel(owner)) m = &c->macros[static_cast<size_t>(output)], owner_ = c->name;
+    if (owner == kSongId) m = &song.perform.macros[static_cast<size_t>(output)], owner_ = "Pads";  // K-100: a performance macro
+    else if (const Channel* c = song.channel(owner)) m = &c->macros[static_cast<size_t>(output)], owner_ = c->name;
     else if (int mi = song.mixerIndex(owner); mi >= 0)
       m = &song.mixer[static_cast<size_t>(mi)].macros[static_cast<size_t>(output)], owner_ = mixerTrackName(song, static_cast<size_t>(mi));
     if (!m) return "?";

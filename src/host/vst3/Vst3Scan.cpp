@@ -2,6 +2,7 @@
 #include <algorithm>
 #include "../Smoke.h"
 #include "Vst3Plugin.h"
+#include "../ara/AraSdk.h"
 
 namespace gl::vst3 {
 
@@ -47,9 +48,18 @@ ScanResult scanBundleInProcess(const std::string& bundle) {
     c.sdkVersion = ci.sdkVersion;
     c.instrument = ci.isInstrument();
     std::string perr;
-    if (auto p = Plugin::create(m, ci.uid, &perr)) {
+    std::unique_ptr<Plugin> made = Plugin::create(m, ci.uid, &perr);
+    if (!made) {  // GitHub #92: some plugins set themselves up on their first instance and fail it: a second one
+      host::scanStep((ci.name.empty() ? ci.uid : ci.name) + ": " + perr + "; trying a second instance");
+      made = Plugin::create(m, ci.uid, &perr);
+    }
+    if (auto p = std::move(made)) {
       c.eventInput = p->hasEventInput();
       c.eventOutput = p->hasEventOutput();
+      // K-91: an ARA 2 plug-in answers for its plug-in entry point on the component, and its module lists
+      // the ARA main factory class.
+      c.ara = static_cast<bool>(Ptr<ARA::IPlugInEntryPoint2>::query<ARA::IPlugInEntryPoint2>(p->componentUnknown())) ||
+              std::any_of(m->classes().begin(), m->classes().end(), [](const ClassInfo& k) { return k.category == kARAMainFactoryClass; });
       if (p->prepare(48000.0, 512)) {
         c.inputChannels = p->mainInputChannels();
         c.outputChannels = p->mainOutputChannels();

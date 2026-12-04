@@ -325,7 +325,7 @@ double linkValue(const LinkShape& k, float v) {
   double u = k.unipolar ? v : (static_cast<double>(v) + 1.0) * 0.5;
   if (k.invert) u = 1.0 - u;
   u = std::clamp(u, 0.0, 1.0);
-  if (k.curve != ModCurve::Linear && k.curve != ModCurve::Formula) u = applyModCurve(k.curve, u);
+  if (k.curve != ModCurve::Linear && k.curve != ModCurve::Formula) u = applyModCurve(k.curve, u, k.steps, k.bend, nullptr, 0, k.table);
   if (k.mode == kModAbsolute) return k.min + u * (k.max - k.min);
   double s;
   switch (k.direction) {

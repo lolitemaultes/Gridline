@@ -12,6 +12,7 @@
 // batch, parameter paths, find, duplicate, notes, automation, mixer tracks and sends, Stage rooms,
 // arrangements, transport and selection, the app's commands (with a stand-in app), settings, help.
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -20,6 +21,8 @@
 #include <string>
 #include "Check.h"
 #include "core/Document.h"
+#include "core/HeldFeatures.h"
+#include "core/Harmony.h"
 #include "core/Keymap.h"
 #include "core/Mcp.h"
 #include "core/PluginInfo.h"
@@ -266,6 +269,328 @@ void fieldCoverage() {
   expect(list.empty() && songs.size() >= 2, "coverage: every project field is described for inspect / patch");
 }
 
+// K-483: fields written only when they differ from their default never show in the test songs above,
+// so the project writer itself is read: every key a writer puts into an object (Project.cpp: the
+// song, channel, pattern, mixer track, playlist track, clip, automation clip, marker, Stage room,
+// controller and modulation link, LFO, scene and plugin state writers) must be described for help /
+// inspect / patch. A new field in any of them fails here until it is described.
+std::string readText(const std::string& path) {
+  FILE* f = std::fopen(path.c_str(), "rb");
+  if (!f) return {};
+  std::string s;
+  char buf[65536];
+  for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) s.append(buf, n);
+  std::fclose(f);
+  return s;
+}
+
+void writerCoverage() {
+  Fixture f;
+  Json objects = Fixture::data(f.callJ("help", "{\"topic\": \"objects\"}"));
+  std::map<std::string, std::set<std::string>> documented;
+  for (const auto& o : objects.find("objects")->array)
+    for (const auto& [k, v] : o.find("fields")->object) documented[o.text("kind")].insert(k);
+  const std::string src = readText("src/core/Project.cpp");
+  expect(src.size() > 100000, "writer scan: the project writer source is readable");
+  // A function body from its signature to the first closing brace at the line start, or a stretch
+  // between two anchors.
+  auto body = [&](const std::string& sig) -> std::string {
+    const size_t a = src.find(sig);
+    if (a == std::string::npos) return {};
+    const size_t b = src.find("\n}\n", a);
+    return b == std::string::npos ? std::string() : src.substr(a, b - a);
+  };
+  auto stretch = [&](const std::string& from, const std::string& to) -> std::string {
+    const size_t a = src.find(from);
+    if (a == std::string::npos) return {};
+    const size_t b = src.find(to, a);
+    return b == std::string::npos ? std::string() : src.substr(a, b - a);
+  };
+  auto keysOf = [](const std::string& text, const std::string& var) {
+    std::set<std::string> out;
+    const std::string pat = var + ".object[\"";
+    for (size_t at = text.find(pat); at != std::string::npos; at = text.find(pat, at + 1)) {
+      if (at > 0 && (std::isalnum(static_cast<unsigned char>(text[at - 1])) || text[at - 1] == '_')) continue;
+      const size_t k0 = at + pat.size(), k1 = text.find('"', k0);
+      if (k1 != std::string::npos) out.insert(text.substr(k0, k1 - k0));
+    }
+    return out;
+  };
+  struct Part {
+    std::string text, var;
+  };
+  const std::string curve = body("void curveShapeToJson(");
+  const std::vector<std::pair<std::string, std::vector<Part>>> table = {
+      {"song", {{body("Json songToJson("), "j"}, {body("void songExtrasToJson("), "j"}, {body("void arrangementToJson("), "j"}}},
+      {"channel", {{body("Json channelToJson("), "jc"}, {body("void channelExtrasToJson("), "jc"}}},
+      {"pattern", {{stretch("for (const auto& p : s.patterns) {", "j.object[\"patterns\"]"), "jp"}, {body("void patternExtrasToJson("), "jp"}, {body("void stepPropsToJson("), "jp"}}},
+      {"mixer", {{body("Json mixerTrackToJson("), "jm"}}},
+      {"track", {{stretch("for (size_t ti = 0; ti < trackCount", "j.object[\"tracks\"]"), "jt"}, {body("void trackExtrasToJson("), "jt"}}},
+      {"clip", {{body("Json clipToJson("), "jc"}, {body("void clipArrangementToJson("), "jc"}}},
+      {"automation", {{body("void arrangementToJson("), "ja"}}},
+      {"marker", {{body("void arrangementToJson("), "jm"}}},
+      {"room", {{body("Json stageToJson("), "st"}}},
+      {"link", {{stretch("for (const auto& l : s.links) {", "j.object[\"links\"]"), "jl"}, {curve, "o"}}},
+      {"modlink", {{stretch("for (const auto& l : s.modLinks) {", "j.object[\"modLinks\"]"), "jl"}, {curve, "o"}}},
+      {"lfo", {{body("Json lfoToJson("), "jl"}}},
+      {"scene", {{body("Json scenesToJson("), "e"}}},
+      {"plugin", {{body("Json pluginToJson("), "j"}}},
+  };
+  // Kept by Gridline itself (ids, the file's own bookkeeping) or a collection with paths of its own.
+  static const std::set<std::string> managed = {"id", "format", "version", "nextId", "clipLoops", "currentArrangement", "flOrigin", "channels", "patterns",
+                                                "playlist", "tracks", "mixer", "automations", "markers", "links", "modLinks", "stageRooms", "arrangements"};
+  std::string missing;
+  for (const auto& [kind, parts] : table) {
+    std::set<std::string> keys;
+    for (const Part& p : parts) {
+      if (p.text.empty()) std::printf("# writer scan: a writer of %s was not found in Project.cpp (renamed? update this table)\n", kind.c_str());
+      expect(!p.text.empty(), ("writer scan: the " + kind + " writer is found").c_str());
+      for (const auto& k : keysOf(p.text, p.var)) keys.insert(k);
+    }
+    expect(keys.size() >= 3, ("writer scan: the " + kind + " writer writes fields").c_str());
+    for (const auto& k : keys)
+      if (!documented[kind].count(k) && !managed.count(k)) missing += " " + kind + "." + k;
+  }
+  if (!missing.empty()) std::printf("# fields the project file writes that help / inspect do not describe:%s\n", missing.c_str());
+  expect(missing.empty(), "coverage: every field any project writer can write is described for inspect / patch");
+}
+
+// K-483: every song field help describes either changes through patch (a song using all of them,
+// copied field by field onto a plain one, reads back the same) or is refused as read only with a reason.
+// patch used to drop the Pads crossfader and macros, the rack's song lanes and the kept sends silently.
+void songFieldCoverage() {
+  Song rich = makeTestSong();
+  {
+    Document d(rich);
+    d.editSong("", [](Song& s) {
+      s.perform.xfade = 0.25f, s.perform.xfadeCurve = 1, s.perform.macros[0].name = "Rise", s.perform.macros[0].value = 0.75f;
+      s.cycleStart = s.ppq * 4, s.cycleEnd = s.ppq * 12, s.cycleOn = true;
+      s.projectEnd = s.ppq * 64;
+      SongLfo l;
+      l.id = s.allocateId(), l.name = "Wobble", l.shape = LfoShape::Square, l.rateNote = 3, l.depth = 0.5f;
+      s.lfos.push_back(l);
+      s.smooth.controls.push_back(SmartControlMap{s.mixer[1].id, 0, s.channels[0].id, 0});
+      s.tempo = 133, s.timeSigNum = 3, s.timeSigDen = 8, s.swing = 0.4f, s.swingNotes = false, s.masterPitch = 2;
+      s.slidesAnyColour = true, s.slidesVelocity = false;
+      s.info.title = "Rich";
+      s.channelGroups = {"Drums", "Keys"};
+      s.patternGroups.push_back(PatternGroup{"Verse", {s.patterns[0].id}});
+      s.strictXm = true, s.xmChannels = 12;
+      s.live.areaEnd = s.ppq * 32, s.live.sceneLen = s.ppq * 8;
+      SceneInfo sc;
+      sc.name = "Intro", sc.color = 0x406080, sc.tempo = 110;
+      s.live.scenes.push_back(sc);
+      s.keptSends.push_back(KeptSend{s.mixer[1].id, s.mixer[2].id, 0.5f, true, 0});
+      s.rackAutoLanes.push_back(SongAutoLane{s.masterId(), 0, "Master", 0x7A8696});
+      s.groove.preset = "Shuffle";
+      s.trackReceipt = "{\"note\":\"x\"}";
+      s.flExportGridline = "render";
+      s.panLaw = PanLaw::Stage;
+      s.autoCrossfades = false;
+    });
+    d.editHarmony("", [](Harmony& h, Song& ids) {
+      harmony::setKey(h, ids, 0, 9, 2);
+      harmony::typeChords(h, ids, 0, 4 * kDefaultPpq, "Am F C G");
+    });
+    rich = d.song();
+  }
+  const Json rj = songToJson(rich, false);
+  Fixture probe;
+  Json objects = Fixture::data(probe.callJ("help", "{\"topic\": \"song\"}"));
+  std::set<std::string> documented;
+  for (const auto& o : objects.find("objects")->array)
+    for (const auto& [k, v] : o.find("fields")->object) documented.insert(k);
+  static const std::set<std::string> readOnly = {"ara", "historyCheckpoints", "pluginWindows", "workspaces", "portLinks", "collabChat"};
+  static const std::set<std::string> elsewhere = {"stage", "ppq"};  // room/1; ppq rescales the song (its own test)
+  size_t tried = 0;
+  for (const auto& k : documented) {
+    if (elsewhere.count(k)) continue;
+    Fixture f;
+    if (readOnly.count(k)) {
+      const std::string why = f.refused("patch", "{\"path\": \"song\", \"set\": {\"" + k + "\": []}}", "song field " + k + ": read only");
+      expect(contains(why, "read only"), ("song field " + k + ": the refusal says it is read only").c_str());
+      continue;
+    }
+    const Json* v = rj.find(k);
+    if (!v) {
+      std::printf("# song field %s: the rich song does not write it (give it a value in songFieldCoverage)\n", k.c_str());
+      expect(false, ("song field " + k + ": exercised").c_str());
+      continue;
+    }
+    ++tried;
+    Json args = jobj({{"path", jstr("song")}, {"set", jobj({{k, *v}})}});
+    const size_t before = f.doc.history().position();
+    Json r = f.call("patch", args);
+    const bool ok = !Fixture::isError(r) && !contains(dump(Fixture::data(r)), "ignored");
+    if (!ok) std::printf("# patch song %s: %s\n", k.c_str(), Fixture::isError(r) ? Fixture::text(r).c_str() : dump(Fixture::data(r)).c_str());
+    expect(ok && f.doc.history().position() == before + 1, ("song field " + k + ": patch changes it in one step").c_str());
+    const Json back = songToJson(f.doc.song(), false);
+    const bool same = back.find(k) && dump(*back.find(k)) == dump(*v);
+    if (!same) std::printf("# song field %s: wrote %s, reads %s\n", k.c_str(), dump(*v).c_str(), back.find(k) ? dump(*back.find(k)).c_str() : "(absent)");
+    expect(same, ("song field " + k + ": reads back as written").c_str());
+  }
+  expect(tried >= 20, "song fields: the rich song exercises them");
+}
+
+// K-483: Scribe is held for 0.8.0 (core/HeldFeatures.h): no tool, no catalogue entry, nothing found.
+void scribeHidden() {
+  if (held::scribe()) {
+    std::printf("# Scribe is offered in this run (GRIDLINE_DEV_SCRIBE): hiding not checked\n");
+    return;
+  }
+  Fixture f;
+  expect(!findTool("scribe_notes") && !contains(dump(f.rpc("tools/list")), "scribe_notes"), "held: no Scribe tool while Scribe is held");
+  expect(!contains(dump(Fixture::data(f.callJ("list_plugin_catalog", "{}"))), "gl.scribe"), "held: Scribe is not in the plugin catalogue");
+  expect(!contains(dump(Fixture::data(f.callJ("find", "{\"query\": \"scribe\"}"))), "gl.scribe"), "held: find does not offer Scribe");
+  expect(Fixture::isError(f.callJ("help", "{\"topic\": \"scribe_notes\"}")), "held: no help topic for the Scribe tool");
+}
+
+// K-483 (decision 2026-11-15): run_command refuses what closes, replaces or reopens the project in every
+// layout's menus (ids from each layout's palette, 0.7.9), and still runs the harmless neighbours.
+void refusalCoverage() {
+  static const char* refused[] = {
+      "cmd:file.new", "cmd:file.open", "cmd:file.quit", "menu:File/New from template/Empty project", "menu:File/New from template/Demo song",
+      "menu:File/New from loop starter...", "menu:File/Open...", "menu:File/Open recent/Song.gridline", "menu:File/Welcome screen",
+      "menu:File/Revert to last backup", "menu:File/New collaborative project...", "menu:File/Open collaborative project...",
+      "menu:File/Join collaborative project...", "menu:Help/Load demo song", "menu:File/Import/DAWproject file...",
+      "menu:File/Other imports and exports/DAWproject file...", "menu:File/Close project", "menu:Gridline/Welcome screen", "menu:Gridline/Quit Gridline",
+      "menu:File/Quit"};
+  for (const char* id : refused) expect(refusedCommand(id), (std::string("refused in every layout: ") + id).c_str());
+  static const char* allowed[] = {"cmd:file.save", "cmd:file.saveNewVersion", "menu:File/Save as template...", "menu:File/Export/DAWproject (.dawproject)...",
+                                  "menu:View/Workspaces/New workspace", "menu:Options/Arrangements/New arrangement", "menu:Track/New track",
+                                  "menu:View/Open plugin window", "menu:Tools/Loop starter...", "menu:Patterns/Render and replace...",
+                                  "menu:Options/Recording options/Recover what I just played", "cmd:pattern.new", "menu:Gridline/Options/Arrangements/New arrangement"};
+  for (const char* id : allowed) expect(!refusedCommand(id), (std::string("not refused: ") + id).c_str());
+}
+
+// K-483: the chord lane, notes, layouts, LFO and scene paths, a Sampler from a file.
+void writeWav(const std::filesystem::path& p) {
+  FILE* f = std::fopen(p.string().c_str(), "wb");
+  if (!f) return;
+  const uint32_t rate = 44100, frames = 4410, bytes = frames * 2;
+  auto u32 = [&](uint32_t v) { std::fwrite(&v, 4, 1, f); };
+  auto u16 = [&](uint16_t v) { std::fwrite(&v, 2, 1, f); };
+  std::fwrite("RIFF", 1, 4, f), u32(36 + bytes), std::fwrite("WAVEfmt ", 1, 8, f), u32(16), u16(1), u16(1), u32(rate), u32(rate * 2), u16(2), u16(16);
+  std::fwrite("data", 1, 4, f), u32(bytes);
+  for (uint32_t i = 0; i < frames; ++i) u16(static_cast<uint16_t>(static_cast<int16_t>(8000.0 * std::sin(i * 0.06))));
+  std::fclose(f);
+}
+
+void songToolTests() {
+  Fixture f;
+  const Song& s = f.doc.song();
+  // chord lane
+  f.edit("chord_lane", "{\"action\": \"set_key\", \"key\": \"A minor\"}", "chord_lane: set the key");
+  expect(s.harmony.keys.size() == 1 && s.harmony.keys[0].root == 9 && s.harmony.keys[0].scale == 2, "chord_lane: A minor");
+  f.edit("chord_lane", "{\"action\": \"type\", \"text\": \"Am F C G\", \"start\": 0, \"each\": 4}", "chord_lane: type chords");
+  expect(s.harmony.chords.size() == 4 && s.harmony.chords[1].start == 4 * s.ppq, "chord_lane: four chords a bar apart");
+  Json r = Fixture::data(f.callJ("chord_lane", "{}"));
+  expect(contains(dump(r), "\"symbol\":\"F\"") && contains(dump(r), "\"numeral\""), "chord_lane: list shows symbols and numerals");
+  f.edit("chord_lane", "{\"action\": \"edit\", \"chord\": 2, \"symbol\": \"Dm7\", \"length\": 2}", "chord_lane: edit a chord");
+  expect(s.harmony.chords[1].symbol() == "Dm7" && s.harmony.chords[1].length == 2 * s.ppq, "chord_lane: the chord changed");
+  f.edit("chord_lane", "{\"action\": \"remove\", \"chords\": [4]}", "chord_lane: remove a chord");
+  expect(s.harmony.chords.size() == 3, "chord_lane: three chords left");
+  f.edit("chord_lane", "{\"action\": \"to_pattern\", \"pattern\": 1, \"channel\": 6, \"octave\": 4, \"to\": 12}", "chord_lane: write chords into a pattern");
+  const ObjectId c6 = s.channels[5].id;
+  const auto& written = s.patterns[0].notes.at(c6);
+  expect(written.size() >= 9, "chord_lane: the pattern holds the chord notes");
+  f.edit("chord_lane", "{\"action\": \"from_pattern\", \"pattern\": 1, \"channel\": 6, \"start\": 64}", "chord_lane: read chords from a pattern");
+  bool readBack = false;
+  for (const auto& c : s.harmony.chords) readBack = readBack || (c.start == 64 * s.ppq && c.symbol() == "Am");
+  expect(readBack, "chord_lane: the written Am reads back as Am");
+  f.edit("chord_lane", "{\"action\": \"generate\", \"count\": 4, \"start\": 128, \"seed\": 7}", "chord_lane: generate");
+  f.refused("chord_lane", "{\"action\": \"add\", \"symbol\": \"Q#\", \"start\": 0}", "chord_lane: a bad symbol");
+  f.refused("chord_lane", "{\"action\": \"set_key\", \"key\": \"H lydian sharp\"}", "chord_lane: a bad key");
+  f.refused("chord_lane", "{\"action\": \"edit\", \"chord\": 99, \"symbol\": \"C\"}", "chord_lane: no such chord");
+  r = Fixture::data(f.callJ("find", "{\"query\": \"Dm7\"}"));
+  expect(contains(dump(r), "chord/2"), "find: a chord of the lane");
+  r = Fixture::data(f.callJ("get_song", "{}"));
+  expect(contains(dump(r), "\"chordLane\"") && contains(dump(r), "A minor"), "get_song: the chord lane and key");
+  f.edit("chord_lane", "{\"action\": \"clear\", \"keys\": true}", "chord_lane: clear");
+  expect(s.harmony.chords.empty() && s.harmony.keys.empty(), "chord_lane: cleared");
+  f.doc.undo();
+  expect(!s.harmony.chords.empty() && s.harmony.keys.size() == 1, "chord_lane: undo brings the lane back");
+
+  // notes
+  f.edit("notes", "{\"action\": \"write\", \"text\": \"# Plan\\n[ ] bass\\n[x] drums\"}", "notes: write the project notes");
+  expect(s.info.comments == "# Plan\n[ ] bass\n[x] drums", "notes: project notes written");
+  f.edit("notes", "{\"action\": \"append\", \"target\": \"channel/2\", \"text\": \"[ ] tighten\"}", "notes: append to track notes");
+  expect(s.channels[1].notes == "[ ] tighten", "notes: track notes written");
+  r = Fixture::data(f.callJ("notes", "{\"action\": \"todos\"}"));
+  expect(static_cast<int>(r.num("open")) == 2 && r.find("todos")->array.size() == 3, "notes: todos of every note");
+  f.edit("notes", "{\"action\": \"check\", \"line\": 2}", "notes: tick a to-do");
+  expect(contains(s.info.comments, "[x] bass"), "notes: the to-do is ticked");
+  f.refused("notes", "{\"action\": \"check\", \"line\": 1}", "notes: a heading is not a to-do");
+  r = Fixture::data(f.callJ("notes", "{\"action\": \"reference\", \"path\": \"channel/2\"}"));
+  expect(contains(r.text("markup"), "](gl:ch/" + std::to_string(s.channels[1].id) + ")"), "notes: a channel reference");
+  const size_t pos = f.doc.history().position();
+  r = Fixture::data(f.callJ("notes", "{\"action\": \"reference\", \"path\": \"track/1\"}"));
+  expect(contains(r.text("markup"), "gl:track/") && s.tracks[0].id != kNoId && f.doc.history().position() <= pos + 1, "notes: a track reference gives it an id");
+  f.edit("notes", "{\"action\": \"append\", \"text\": \"" + r.text("markup") + "\"}", "notes: put a reference in");
+  r = Fixture::data(f.callJ("notes", "{\"action\": \"read\"}"));
+  expect(r.find("references") && r.find("references")->array.size() == 1, "notes: read lists the reference");
+  f.edit("add_plugin", "{\"mixer\": 1, \"plugin\": \"gl.notes\"}", "notes: a Notes plugin");
+  f.edit("notes", "{\"action\": \"write\", \"target\": \"mixer/1/slot/1\", \"page\": 2, \"text\": \"verse idea\"}", "notes: write a Notes page");
+  r = Fixture::data(f.callJ("notes", "{\"action\": \"read\", \"target\": \"mixer/1/slot/1\", \"page\": 2}"));
+  expect(r.text("text") == "verse idea" && static_cast<int>(r.num("pages")) == 2, "notes: the page reads back");
+  f.refused("notes", "{\"action\": \"write\", \"target\": \"mixer/2/slot/1\", \"text\": \"x\"}", "notes: no Notes plugin there");
+
+  // LFO board, clip grid scenes, Pads crossfader
+  f.edit("patch", "{\"path\": \"song\", \"set\": {\"lfos\": [{\"name\": \"Wobble\", \"shape\": 3}]}}", "patch: add an LFO");
+  expect(s.lfos.size() == 1 && s.lfos[0].id != kNoId && s.lfos[0].name == "Wobble", "patch: the LFO has an id");
+  f.edit("patch", "{\"path\": \"lfo/1\", \"set\": {\"depth\": 0.25}}", "patch: an LFO field");
+  expect(std::fabs(s.lfos[0].depth - 0.25f) < 1e-6f, "patch: the LFO depth");
+  f.edit("patch", "{\"path\": \"song\", \"set\": {\"perform\": {\"xfade\": 0.2}}}", "patch: the Pads crossfader");
+  expect(std::fabs(s.perform.xfade - 0.2f) < 1e-6f, "patch: the crossfader moved");
+  f.edit("patch", "{\"path\": \"song\", \"set\": {\"live\": {\"areaEnd\": " + std::to_string(8 * 4 * s.ppq) + ", \"sceneLen\": " + std::to_string(4 * 4 * s.ppq) + "}}}",
+         "patch: a live area of two scenes");
+  expect(s.live.areaEnd == 32 * s.ppq, "patch: the live area is as given");
+  f.edit("patch", "{\"path\": \"scene/2\", \"set\": {\"name\": \"Drop\", \"tempo\": 128}}", "patch: a scene");
+  expect(s.live.scenes.size() >= 2 && s.live.scenes[1].name == "Drop", "patch: the scene is named");
+  r = Fixture::data(f.callJ("find", "{\"query\": \"Drop\"}"));
+  expect(contains(dump(r), "scene/2"), "find: a scene");
+  r = Fixture::data(f.callJ("find", "{\"query\": \"Wobble\"}"));
+  expect(contains(dump(r), "lfo/1"), "find: an LFO");
+  f.refused("patch", "{\"path\": \"scene/9\", \"set\": {\"name\": \"x\"}}", "patch: no such scene");
+  f.refused("patch", "{\"path\": \"song\", \"set\": {\"collabChat\": []}}", "patch: chat is read only");
+
+  // a Sampler from an audio file, inside the allowed folders only
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / "gl_k483_mcp", proj = dir / "proj", out = dir / "elsewhere";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  fs::create_directories(proj / "Samples"), fs::create_directories(out);
+  writeWav(proj / "Samples" / "Big Kick.wav"), writeWav(out / "far.wav");
+  { FILE* t = std::fopen((proj / "notes.txt").string().c_str(), "wb"); if (t) std::fputs("x", t), std::fclose(t); }
+  f.env.projectPath = (proj / "song.gridline").string();
+  const size_t nch = s.channels.size();
+  f.edit("add_channel", "{\"sample\": \"Samples/Big Kick.wav\"}", "add_channel: a Sampler from a file");
+  expect(s.channels.size() == nch + 1 && s.channels.back().plugin.type == "gl.sampler" && s.channels.back().name == "Big Kick" &&
+             fs::path(s.channels.back().plugin.data).filename() == "Big Kick.wav",
+         "add_channel: the Sampler plays the file and is named after it");
+  f.refused("add_channel", "{\"sample\": \"" + (out / "far.wav").string() + "\"}", "add_channel: a file outside the allowed folders");
+  f.refused("add_channel", "{\"sample\": \"../elsewhere/far.wav\"}", "add_channel: no way out with ..");
+  f.refused("add_channel", "{\"sample\": \"notes.txt\"}", "add_channel: not audio");
+  f.refused("add_channel", "{\"sample\": \"Samples/Big Kick.wav\", \"plugin\": \"gl.kick\"}", "add_channel: Kick plays no sample");
+  fs::remove_all(dir, ec);
+
+  // layouts: headless lists them; the app switches
+  r = Fixture::data(f.callJ("layout", "{}"));
+  expect(r.find("layouts") && r.find("layouts")->array.size() == 4 && contains(dump(r), "\"beta\":true"), "layout: four layouts with Beta marks");
+  f.refused("layout", "{\"switch\": \"tracker\"}", "layout: headless cannot switch");
+  std::string active = "studio";
+  f.env.app.layout = [&] { return active; };
+  f.env.app.setLayout = [&](const std::string& id, std::string&) { active = id; return true; };
+  r = Fixture::data(f.callJ("layout", "{\"switch\": \"Clips\"}"));
+  expect(active == "live" && r.text("active") == "live", "layout: switch by display name");
+  f.refused("layout", "{\"switch\": \"cubist\"}", "layout: no such layout");
+  f.env.allowEdits = false;
+  f.refused("layout", "{\"switch\": \"studio\"}", "layout: no switching while changes are off");
+  f.env.allowEdits = true;
+  f.env.app.layout = nullptr, f.env.app.setLayout = nullptr;
+  expect(Fixture::isError(f.callJ("browse", "{\"query\": \"kick\"}")), "browse: headless says it needs the app");
+}
+
 void toolCoverage() {
   Fixture f;
   Json list = f.rpc("tools/list");
@@ -464,6 +789,11 @@ int main() {
   pluginCoverage();
   settingsCoverage();
   fieldCoverage();
+  writerCoverage();
+  songFieldCoverage();
+  scribeHidden();
+  refusalCoverage();
+  songToolTests();
   toolCoverage();
   inspectPatchTests();
   batchTests();

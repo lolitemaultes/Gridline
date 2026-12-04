@@ -64,6 +64,8 @@ const char* remoteTakeoverName(RemoteTakeover t);
 const char* remoteEncoderName(RemoteEncoder e);
 const char* remoteButtonName(RemoteButton b);
 const char* remoteActionName(RemoteAction a);
+// K-100: the action with its argument, "Launch pad (ring column 2, row 1)".
+std::string remoteActionTarget(RemoteAction a, uint32_t arg);
 // "CC 74 · ch 1", "Note C5 · any ch", "Pitch bend", …
 std::string remoteSourceLabel(const ControllerLink& l);
 // FL-style note name (60 = C5).
@@ -87,6 +89,9 @@ class RemoteMapper {
   bool triggerOsc(const ControllerLink& l, double value, bool impulse);
   // Pickup mode: true while the link waits for the control to reach the value.
   bool waiting(const ControllerLink& l) const;
+  // 0.7.9: where the link's control was last (its input 0..1 before the curve; -1: not moved yet), for
+  // the curve preview's dot.
+  double lastInput(const ControllerLink& l) const;
   void forget(const ControllerLink& l);
   void reset() { st_.clear(); }
 
@@ -101,6 +106,7 @@ class RemoteMapper {
     bool picked = false;
     bool toggled = false;
     bool down = false;
+    double lastU = -1;        // 0.7.9: the control's last position (0..1, before the curve)
   };
   static uint64_t configHashOf(const ControllerLink& l);
   const Expr* formula(const std::string& text);

@@ -42,14 +42,15 @@ ONLY = sys.argv[4] if len(sys.argv) > 4 else ""
 failures = []
 
 # At 1440 x 900 (logical px), Smooth's new project: the Library's rows, the tracks area's tool menu and
-# grid (bar 1 at x 763, 0.17 px per tick, track 1's row from y 178, 36 px), the lower pane's piano roll.
-LIB_ACID_LINE = (60, 297)
-TOOL_MENU, TOOL_POINTER, TOOL_PENCIL = (818, 105), (846, 133), (846, 151)
-PIANO_TOOL_MENU, PIANO_DRAW = (925, 539), (958, 567)
-NEW_TRACKS, NEW_TRACKS_EDITOR, NEW_TRACKS_COUNT, NEW_TRACKS_OK = (449, 141), (426, 603), (770, 664), (1081, 664)
-APP_MENU, APP_SETTINGS, SETTINGS_INTERFACE = (41, 12), (80, 98), (575, 270)
-X0, PPT, BAR = 763.0, 0.17, 384
-TRACK1_Y, TRACK2_Y = 196, 232
+# grid (bar 1 at x 772, 0.17 px per tick, track 1's row from y 166, 44 px; Studio's look since the layout's restyle), the lower pane's piano roll
+# (c080: the window's full width, its tools from x 493).
+LIB_ACID_LINE = (60, 256)
+TOOL_MENU, TOOL_POINTER, TOOL_PENCIL = (840, 93), (868, 120), (868, 138)  # (c080-pads-polish: no main-area switch at the bar's right end)
+PIANO_TOOL_MENU, PIANO_DRAW = (493, 553), (523, 580)
+NEW_TRACKS, NEW_TRACKS_EDITOR, NEW_TRACKS_COUNT, NEW_TRACKS_OK = (458, 129), (426, 585), (770, 651), (1081, 651)
+APP_MENU, APP_SETTINGS, SETTINGS_INTERFACE = (19, 12), (80, 98), (539, 244)  # (the mark opens the app menu; Studio's tab row in Settings)
+X0, PPT, BAR = 772.0, 0.17, 384
+TRACK1_Y, TRACK2_Y = 188, 232
 
 
 def bar_x(bar):
@@ -402,7 +403,7 @@ def check_fold():
     sc = Script()
     sc.wait(10)
     sc.at("plrows", 2)
-    sc.drag(1000, 448, 1000, 268, frames=40)
+    sc.drag(1000, 496, 1000, 276, frames=40)
     sc.at("dump", 2)
     sc.at("plrows", 2)
     out = run("fold", sc, song=DEMO)

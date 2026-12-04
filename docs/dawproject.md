@@ -46,3 +46,5 @@ the song had:
 - the live area, other arrangements, meter and key markers (plain markers);
 - on import: scenes, other programs' device settings, notes' MIDI channels, and effects past the
   tenth on a track.
+
+The chord lane and audio clips' pan are not written either.

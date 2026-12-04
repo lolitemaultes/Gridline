@@ -25,6 +25,7 @@
 #include "Windows.h"
 #include "UndoUi.h"
 #include "CollabUi.h"
+#include "AraUi.h"
 #include "../core/SlowCallGate.h"
 
 namespace gl {
@@ -439,6 +440,21 @@ void captureHostedStates(App& a) {
       if (hi->captureState(data)) storeState(a, t, data);
     }
   gCaptureDue.clear();
+  araui::captureArchives(a);  // K-91: ARA plug-ins' edits of audio clips
+}
+
+void hostedHeaderName(const PluginState& st, std::string& name, std::string& format) {
+  std::string fmt, uid;
+  host::splitType(st.type, fmt, uid);
+  format = fmt == "vst3" ? "VST3" : fmt == "clap" ? "CLAP" : fmt == "vst2" ? "VST2" : fmt == "au" ? "AU" : fmt == "lv2" ? "LV2" : "";
+  if (format.empty())
+    if (const host::Format* f = host::findFormat(fmt)) format = f->label;
+  if (const PluginInfo* info = findPlugin(st.type)) {
+    name = info->name;
+    return;
+  }
+  const host::ident::Identity id = host::xformat::savedIdentity(st);
+  name = !id.name.empty() ? id.name : uid.empty() ? st.type : uid;
 }
 
 bool selectHostedProgram(App& a, const PluginTarget& t, int index) {
@@ -482,8 +498,9 @@ void setHostedSandbox(App& a, const std::string& typeRef, bool on) {
   for (const PluginTarget& t : hostedTargets(a.doc.song())) {
     const PluginState* st = t.state(a.doc.song());
     if (st && st->type == type && hostedEditorOpen(t)) {
+      const bool wasChain = hostedui::isChainEmbedded(t);
       closeHostedEditor(a, t);
-      hostedui::reopenLater(t);  // the new instance shows its interface again
+      if (!wasChain) hostedui::reopenLater(t);  // standalone window reopens; chain-only embed settles into compact card or re-embeds inline
     }
   }
   host::setRunInSandbox(type, on);
@@ -810,6 +827,15 @@ struct WrapLook {
   ImU32 warn = skin::hex(0xE5484D);
 };
 
+// cleanup-079: a header button. In Light the skin lays a dark face out as the light face (K-457); its caption
+// then takes the theme's ink for that colour (a light caption on the light face was barely legible), and a face
+// that keeps its colour (the lit selection blue) keeps the caption it was given.
+static bool wrapButton(const skin::Form& F, const char* id, float x, float y, float w, float h, const char* txt, ImU32 bg, ImU32 ink,
+                       const char* hint) {
+  if (skin::lightFaces() && skin::light::surface(bg) != bg) ink = skin::light::ink(ink);
+  return skin::button(F, id, x, y, w, h, txt, bg, ink, hint);
+}
+
 // Processing options changed: structural changes need a new instance (the
 // current state is captured first, editors of that type close).
 void applyOptions(App& a, const std::string& type, const host::HostOptions& o) {
@@ -820,8 +846,9 @@ void applyOptions(App& a, const std::string& type, const host::HostOptions& o) {
     for (const PluginTarget& t : hostedTargets(a.doc.song())) {
       const PluginState* st = t.state(a.doc.song());
       if (st && st->type == type && hostedEditorOpen(t)) {
+        const bool wasChain = hostedui::isChainEmbedded(t);
         closeHostedEditor(a, t);
-        if (!o.genericEditor) hostedui::reopenLater(t);
+        if (!o.genericEditor && !wasChain) hostedui::reopenLater(t);
       }
     }
   }
@@ -861,7 +888,7 @@ void header(App& a, const PluginTarget& t, host::HostedInstance* hi, const Plugi
   // panel only shows for plugins without one, when the generic editor is
   // chosen, or when asked for from the plugin window's settings.
   const bool hasUi = hi->backend()->editorAvailable();
-  if (skin::button(F, "##gen", 10, 44, 82, 20, "GENERIC", opts.genericEditor || !hasUi ? L.btnOn : L.btn, hasUi ? L.btnText : L.dim,
+  if (wrapButton(F, "##gen", 10, 44, 82, 20, "GENERIC", opts.genericEditor || !hasUi ? L.btnOn : L.btn, L.btnText,
                    hasUi ? (opts.genericEditor ? "Switch back to the plugin's own interface"
                                                : "Use Gridline's parameter list as this plugin's editor instead of its own interface")
                          : "This plugin has no interface of its own: Gridline shows its parameters")) {
@@ -871,28 +898,27 @@ void header(App& a, const PluginTarget& t, host::HostedInstance* hi, const Plugi
       return;
     }
   }
-  if (skin::button(F, "##sb", 96, 44, 76, 20, "SANDBOX", hi->sandboxed() ? L.btnOn : L.btn, L.btnText,
+  if (wrapButton(F, "##sb", 96, 44, 76, 20, "SANDBOX", hi->sandboxed() ? L.btnOn : L.btn, L.btnText,
                    "Runs this plugin in its own process: if it crashes, Gridline keeps running and the plugin is silenced")) {
     setHostedSandbox(a, cls.type, !hi->sandboxed());
     return;  // the instance is being replaced
   }
   if (hasUi && !opts.genericEditor && !hostedEditorOpen(t) &&
-      skin::button(F, "##show", 176, 44, 96, 20, "INTERFACE", L.btn, L.btnText, "Shows the plugin's own interface")) {
+      wrapButton(F, "##show", 176, 44, 96, 20, "INTERFACE", L.btn, L.btnText, "Shows the plugin's own interface")) {
     openHostedEditor(a, t);
   }
 
   // Presets: previous / next / browser.
   const int np = presetCount(hi);
-  if (skin::button(F, "##pp", 280, 44, 18, 20, GL_ICON_LABEL("chevron-left", "<"), L.btn, L.btnText, "Previous preset") && np > 0) {
+  if (wrapButton(F, "##pp", 280, 44, 18, 20, GL_ICON_LABEL("chevron-left", "<"), L.btn, L.btnText, "Previous preset") && np > 0) {
     w.preset = w.preset <= 0 ? np - 1 : w.preset - 1;
     selectPreset(a, t, hi, w.preset);
   }
-  std::string pname = w.preset >= 0 && w.preset < np ? presetName(hi, w.preset) : (np > 0 ? "Plugin presets" : "No plugin presets");
-  if (skin::button(F, "##pn", 300, 44, 196, 20, theme::fitText(pname.c_str(), F.u(186)), L.lcd, L.lcdText,
-                   "The plugin's own programs and preset library") &&
-      np > 0)
+  std::string pname = w.preset >= 0 && w.preset < np ? presetName(hi, w.preset) : (np > 0 ? "Plugin presets" : "Presets");
+  if (wrapButton(F, "##pn", 300, 44, 196, 20, theme::fitText(pname.c_str(), F.u(186)), L.lcd, L.lcdText,
+                   "The plugin's own programs, preset library, and preset files"))
     ImGui::OpenPopup("##wrapperPresets");
-  if (skin::button(F, "##pnx", 498, 44, 18, 20, GL_ICON_LABEL("chevron-right", ">"), L.btn, L.btnText, "Next preset") && np > 0) {
+  if (wrapButton(F, "##pnx", 498, 44, 18, 20, GL_ICON_LABEL("chevron-right", ">"), L.btn, L.btnText, "Next preset") && np > 0) {
     w.preset = (w.preset + 1) % np;
     selectPreset(a, t, hi, w.preset);
   }
@@ -910,6 +936,9 @@ void header(App& a, const PluginTarget& t, host::HostedInstance* hi, const Plugi
       const int idx = hi->programCount() + static_cast<int>(k);
       if (ImGui::Selectable((lib[k].name + "##l" + std::to_string(k)).c_str(), idx == w.preset) && selectPreset(a, t, hi, idx)) w.preset = idx;
     }
+    if (np > 0) ImGui::Separator();
+    if (ImGui::MenuItem(i18n::tr("Load preset from file..."))) loadPresetDialog(a, t.owner, t.slot);
+    if (ImGui::MenuItem(i18n::tr("Save preset to file..."))) savePresetDialog(a, t.owner, t.slot);
     ImGui::EndPopup();
   }
 
@@ -951,23 +980,27 @@ void processingPage(App& a, host::HostedInstance* hi, float width) {
   auto row = [&](const char* label, bool& v, const char* hint) {
     if (ui::TextButton(label, v, 230, hint)) v = !v;
   };
-  row("Use fixed size buffers", o.fixedBuffers,
-      "The plugin always processes the same number of samples (adds that many samples of latency, compensated). For plugins that misbehave with "
-      "varying buffer sizes.");
+  row(i18n::N_("Use fixed size buffers"), o.fixedBuffers, i18n::N_("The plugin always processes the same number of samples (adds that many samples of latency, compensated). For plugins that misbehave with "
+      "varying buffer sizes."));
   if (o.fixedBuffers) {
     ImGui::SameLine(0, 8);
     char sz[32];
-    std::snprintf(sz, sizeof sz, "%d samples", o.fixedSize);
+    std::snprintf(sz, sizeof sz, i18n::tr("%d samples"), o.fixedSize);
     if (ui::BeginCombo("##fixed", sz, 130)) {
-      for (int n : {64, 128, 256, 512, 1024})
-        if (ImGui::Selectable((std::to_string(n) + " samples").c_str(), n == o.fixedSize)) o.fixedSize = n;
+      for (int n : {64, 128, 256, 512, 1024}) {
+        char nm[32];
+        std::snprintf(nm, sizeof nm, i18n::tr("%d samples"), n);
+        if (ImGui::Selectable(nm, n == o.fixedSize)) o.fixedSize = n;
+      }
       ImGui::EndCombo();
     }
   }
-  row("Process maximum size buffers", o.maxBuffers,
-      "One process call per audio block with every note placed inside it at its exact sample. Off: the block is cut at each note (smaller, "
-      "varying buffers).");
-  row("Notify about rendering mode", o.notifyRender, "Tells the plugin when a song is exported (offline), so it can use its highest quality mode.");
+  row(i18n::N_("Process maximum size buffers"), o.maxBuffers, i18n::N_("One process call per audio block with every note placed inside it at its exact sample. Off: the block is cut at each note (smaller, "
+      "varying buffers)."));
+  row(i18n::N_("Notify about rendering mode"), o.notifyRender, i18n::N_("Tells the plugin when a song is exported (offline), so it can use its highest quality mode."));
+  // GitHub #92: recorders, analysers and meters need every block, silence included.
+  row(i18n::N_("Keep processing in silence"), o.keepRunning, i18n::N_("The plugin is called for every block, even while nothing comes in and the transport is stopped (recorders, analysers). Off: it rests "
+      "after a few seconds of silence to save processor time."));
   {  // K-144: how slide notes, porta and bend lines reach the plugin
     static const char* const kPitch[] = {i18n::N_("Automatic"), i18n::N_("MPE (a channel per note)"), i18n::N_("Channel pitch bend"), i18n::N_("Off")};
     const char* const kPitchHint[] = {
@@ -1000,9 +1033,8 @@ void processingPage(App& a, host::HostedInstance* hi, float width) {
     }
   }
   if (cls.format == "clap")
-    row("Links modulate parameters", o.modulation,
-        "Controller links and automation move modulatable parameters as modulation: the plugin keeps the song's value and shows the movement "
-        "on top.");
+    row(i18n::N_("Links modulate parameters"), o.modulation, i18n::N_("Controller links and automation move modulatable parameters as modulation: the plugin keeps the song's value and shows the movement "
+        "on top."));
   bool sandbox = hi->sandboxed();
   const bool netLocked = sandbox && host::blocksNetwork(cls.type);  // K-437: blocking needs the sandbox
   ImGui::BeginDisabled(netLocked);
@@ -1045,7 +1077,7 @@ void settingsPage(App& a, const PluginTarget& t, host::HostedInstance* hi, Wrapp
   // MIDI ports and detection.
   pui::beginSection("MIDI", width);
   const bool midiIn = hi->backend()->hasEventInput(), midiOut = hi->hasMidiOutput();
-  ImGui::TextColored(theme::vec(P.textDim), i18n::tr("Input: %s  \xC2\xB7  Output: %s"), midiIn ? "notes / MIDI" : "none", midiOut ? "notes / MIDI" : "none");
+  ImGui::TextColored(theme::vec(P.textDim), i18n::tr("Input: %s  \xC2\xB7  Output: %s"), midiIn ? i18n::tr("notes / MIDI") : i18n::tr("none"), midiOut ? i18n::tr("notes / MIDI") : i18n::tr("none"));
   ImGui::SameLine(0, 12);
   if (ui::TextButton("Detect", a.now < w.detectUntil, 0, "Watches the plugin's MIDI output for a few seconds (play some notes)")) {
     w.midiAtDetect = hi->midiOutCount();
@@ -1469,7 +1501,7 @@ void setGenericEditor(App& a, std::string type, bool on) {
     const PluginState* st = t.state(a.doc.song());
     if (!st || st->type != type) continue;
     const bool panel = !t.node && (t.isChannel() ? a.settingsChannel == t.owner : a.fxEditor == std::make_pair(t.owner, t.slot));
-    if (hostedEditorOpen(t) || panel) shown.push_back(t);
+    if ((hostedEditorOpen(t) && !hostedui::isChainEmbedded(t)) || panel) shown.push_back(t);
     closeHostedEditor(a, t);
     if (panel) {
       if (t.isChannel())

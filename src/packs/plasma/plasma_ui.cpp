@@ -99,6 +99,14 @@ Pal makePal(const theme::Palette& T) {
   p.modSoft = theme::withAlpha(p.mod, 0.18f);
   p.hot = T.hot;
   p.knob = T.knobFill;
+  p.chrome = T.chrome;
+  p.cardTop = mix(T.surface800, T.surface700, d ? 0.30f : 0.42f);
+  p.cardBot = T.surface800;
+  p.btnTop = mix(T.surface700, T.surface600, d ? 0.28f : 0.35f);
+  p.btnBot = mix(T.surface800, T.surface700, d ? 0.55f : 0.35f);
+  p.onBg = mix(T.field, T.hot, d ? 0.16f : 0.16f);
+  p.paper = T.paper;
+  p.title = d ? mix(T.text, T.paper, 0.42f) : T.ink;
   {
     const uint32_t fr[FamCount] = {theme::role::kDraw, theme::role::kStamp, theme::role::kSnap, theme::role::kWarp, theme::role::kSlice};
     for (int i = 0; i < FamCount; ++i) p.fam[i] = d ? rgb(fr[i]) : theme::lit(rgb(fr[i]));
@@ -106,8 +114,8 @@ Pal makePal(const theme::Palette& T) {
   p.warn = d ? rgb(0xFFB84D) : rgb(0xC77A12);
   p.good = T.led;
   p.danger = T.danger;
-  p.capTop = d ? T.surface600 : T.surface800;
-  p.capBot = d ? T.surface700 : T.surface700;
+  p.capTop = d ? T.surface600 : T.paper;
+  p.capBot = d ? T.surface800 : T.chrome;
   p.rail = d ? T.field : T.surface600;
   p.pointer = d ? mix(T.text, T.paper, 0.5f) : T.text;
   p.keyWhite = T.keyWhite;
@@ -119,14 +127,15 @@ Pal makePal(const theme::Palette& T) {
   // Lit controls (headOn) carry text or accent text only. Each role moves toward the text colour.
   const Pal raw = p;  // the roles before the pass (for the table)
   {
-    const ImU32 body[] = {p.frame, p.panel, p.panelHi, p.panelLo, p.head, p.well, p.field};
-    const ImU32 lit[] = {p.panel, p.panelHi, p.head, p.headOn, p.field};
+    const ImU32 body[] = {p.frame, p.panel, p.panelHi, p.panelLo, p.head, p.well, p.field, p.chrome, p.onBg};
+    const ImU32 lit[] = {p.panel, p.panelHi, p.head, p.headOn, p.field, p.onBg};
     const int nb = static_cast<int>(sizeof body / sizeof body[0]), nl = static_cast<int>(sizeof lit / sizeof lit[0]);
     const ImU32 dim0 = p.textDim;
     p.textDim = lift(p.textDim, p.text, 4.5f, body, nb);
     p.label = lift(p.label, p.text, 4.5f, body, nb);
     p.textFaint = lift(p.textFaint, dim0, 3.0f, body, nb);
     p.accentText = lift(p.accent, p.text, 4.5f, lit, nl);
+    p.hotText = lift(p.hot, d ? p.paper : p.title, 4.5f, lit, nl);
     p.modText = lift(p.mod, p.text, 4.5f, body, nb);
     p.warn = lift(p.warn, p.text, 4.5f, body, nb);  // warnings are text too ("sustain loop")
     for (int i = 0; i < FamCount; ++i) p.famText[i] = lift(p.fam[i], p.text, 4.5f, body, nb);
@@ -166,7 +175,7 @@ skin::Skin makeSkin(const Pal& p) {
 }
 // The palette of the current theme (rebuilt when the theme or its tweaks change).
 struct PalCache {
-  uint32_t key[11] = {};
+  uint32_t key[14] = {};
   Pal pal;
   skin::Skin skin;
   bool init = false;
@@ -175,8 +184,8 @@ PalCache& palCache() {
   static PalCache c;
   const theme::Palette& T = theme::pal();
   // every theme input (mode, brightness, contrast, accent, white text) shows in one of these roles
-  const uint32_t k[11] = {T.surface900, T.surface800, T.surface700, T.field, T.text, T.textDim, T.well, T.led, T.accent, static_cast<uint32_t>(T.dark),
-                           static_cast<uint32_t>(T.whiteGlyphs)};  // K-177: the white text option
+  const uint32_t k[14] = {T.surface900, T.surface800, T.surface700, T.field, T.text, T.textDim, T.well, T.led, T.accent, T.chrome, T.hot, T.knobFill,
+                          static_cast<uint32_t>(T.dark), static_cast<uint32_t>(T.whiteGlyphs)};  // K-177: the white text option
   // J-202: only the app's own palette drives it. Inside Plasma's skin scope theme::pal() is the
   // palette derived from Plasma's skin, which would rebuild the cache twice per frame (and
   // derive the roles from themselves); there the cached palette stays.
@@ -338,6 +347,18 @@ void layoutReport(const Ctx& c) {
   }
   gClipped.clear();
   gScrollRects.clear();
+  // dev (tests): GL_PLASMA_LAYOUT_DUMP=1 prints every laid-out item once per view, in form units from the
+  // form's top ("form") and from the editor's top ("editor", which a title band moves)
+  if (std::getenv("GL_PLASMA_LAYOUT_DUMP")) {
+    static std::set<std::string> dumped;
+    if (dumped.insert(tag).second) {
+      const float top = c.F.o.y - kBandH * c.F.s;
+      for (const auto& t : gLayout)
+        std::fprintf(stderr, "PLASMA_RECT %s|%d|%s form %.1f,%.1f,%.1f,%.1f editor-y %.1f\n", tag.c_str(), t.layer, t.s.c_str(),
+                     (t.a.x - c.F.o.x) / c.F.s, (t.a.y - c.F.o.y) / c.F.s, (t.b.x - c.F.o.x) / c.F.s, (t.b.y - c.F.o.y) / c.F.s,
+                     (t.a.y - top) / c.F.s);
+    }
+  }
   for (size_t i = 0; i < gLayout.size(); ++i)
     for (size_t j = i + 1; j < gLayout.size(); ++j) {
       const LayoutItem &p = gLayout[i], &q = gLayout[j];
@@ -466,6 +487,102 @@ void layoutBox(const Ctx& c, float x, float y, float w, float h, const char* wha
   if (gLayout.size() > n) gLayout.back().box = true;
 }
 
+// ---- Stage Dusk Grid primitives (mockup 11)
+namespace {
+std::string sgFitStr(const Ctx& c, const std::string& s, float maxW, float px, bool bold, bool mono) {
+  if (maxW <= 4.f) return "";
+  auto wOf = [&](const std::string& t) {
+    if (mono) {
+      MonoText m;
+      return textW(c, t.c_str(), px, bold);
+    }
+    return textW(c, t.c_str(), px, bold);
+  };
+  if (wOf(s) <= maxW) return s;
+  std::string t = s;
+  while (t.size() > 1) {
+    t.pop_back();
+    while (!t.empty() && (static_cast<unsigned char>(t.back()) & 0xC0) == 0x80) t.pop_back();
+    while (!t.empty() && t.back() == ' ') t.pop_back();
+    const std::string sh = t + ".";
+    if (!t.empty() && wOf(sh) <= maxW) return sh;
+  }
+  return "";
+}
+}  // namespace
+
+void sgCard(const Ctx& c, float x, float y, float w, float h, bool selected) {
+  const ImVec2 a = c.p(x, y), b = c.p(x + w, y + h);
+  const float r = c.s(5.0f);
+  gl::audit::group(a, b, "cell");
+  c.dl->AddRectFilled(ImVec2(a.x, a.y + c.s(1.5f)), ImVec2(b.x, b.y + c.s(2.5f)), IM_COL32(0, 0, 0, c.P.dark ? 48 : 22), r);
+  skin::gradientRect(c.dl, a, b, c.P.cardTop, c.P.cardBot, r);
+  c.dl->AddLine(ImVec2(a.x + r, a.y + 1.0f), ImVec2(b.x - r, a.y + 1.0f), theme::withAlpha(c.P.paper, c.P.dark ? 0.06f : 0.35f), 1.0f);
+  if (selected) {
+    const float o = std::max(1.0f, c.s(1.5f));
+    c.dl->AddRect(ImVec2(a.x - o * 0.5f, a.y - o * 0.5f), ImVec2(b.x + o * 0.5f, b.y + o * 0.5f), theme::withAlpha(c.P.hot, c.P.dark ? 0.38f : 0.32f), r + o * 0.5f, 0, o);
+    c.dl->AddRect(a, b, theme::mix(c.P.line, c.P.hot, 0.58f), r, 0, 1.0f);
+  } else {
+    c.dl->AddRect(a, b, c.P.line, r, 0, 1.0f);
+  }
+}
+
+void sgWell(const Ctx& c, float x, float y, float w, float h, float rad) {
+  const ImVec2 a = c.p(x, y), b = c.p(x + w, y + h);
+  const float r = c.s(rad);
+  gl::audit::group(a, b, "inset");
+  c.dl->AddRectFilled(a, b, c.P.well, r);
+  c.dl->AddRectFilledMultiColor(ImVec2(a.x + 1, a.y + 1), ImVec2(b.x - 1, std::min(b.y - 1, a.y + c.s(3.0f))),
+                                IM_COL32(0, 0, 0, c.P.dark ? 54 : 24), IM_COL32(0, 0, 0, c.P.dark ? 54 : 24), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0));
+  c.dl->AddRect(a, b, c.P.line, r, 0, 1.0f);
+}
+
+void sgFieldBox(const Ctx& c, float x, float y, float w, float h, bool hov, float rad) {
+  const ImVec2 a = c.p(x, y), b = c.p(x + w, y + h);
+  const float r = c.s(rad);
+  // mockup 11: Dark, a sunk field with a visible edge; Light, a white face with a 1 px border
+  const ImU32 face = c.P.dark ? c.P.field : theme::mix(c.P.paper, c.P.field, 0.12f);
+  c.dl->AddRectFilled(a, b, hov ? theme::mix(face, c.P.panelHi, 0.35f) : face, r);
+  if (c.P.dark)
+    c.dl->AddRectFilledMultiColor(ImVec2(a.x + 1, a.y + 1), ImVec2(b.x - 1, std::min(b.y - 1, a.y + c.s(2.5f))), IM_COL32(0, 0, 0, 44),
+                                  IM_COL32(0, 0, 0, 44), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0));
+  const ImU32 edge = c.P.dark ? theme::mix(c.P.line, c.P.lineHi, 0.45f) : theme::mix(c.P.line, c.P.textFaint, 0.25f);
+  c.dl->AddRect(a, b, hov ? c.P.lineHi : edge, r, 0, 1.0f);
+}
+
+void sgRaised(const Ctx& c, float x, float y, float w, float h, bool hov, bool act, float rad) {
+  const ImVec2 a = c.p(x, y), b = c.p(x + w, y + h);
+  const float r = c.s(rad);
+  if (!act) c.dl->AddRectFilled(ImVec2(a.x, a.y + c.s(1.0f)), ImVec2(b.x, b.y + c.s(1.6f)), IM_COL32(0, 0, 0, c.P.dark ? 44 : 18), r);
+  // mockup 11: Dark, a raised face lit along its top edge; Light, a white face with a 1 px border
+  const ImU32 t0 = c.P.dark ? skin::lighten(c.P.btnTop, 0.04f) : c.P.paper, b0 = c.P.dark ? c.P.btnBot : theme::mix(c.P.paper, c.P.btnBot, 0.3f);
+  const ImU32 top = act ? c.P.panelLo : (hov ? skin::lighten(t0, 0.05f) : t0);
+  const ImU32 bot = act ? c.P.panelLo : (hov ? skin::lighten(b0, 0.05f) : b0);
+  skin::gradientRect(c.dl, a, b, top, bot, r);
+  if (!act) c.dl->AddLine(ImVec2(a.x + r, a.y + 1.0f), ImVec2(b.x - r, a.y + 1.0f), theme::withAlpha(c.P.paper, c.P.dark ? 0.14f : 0.42f), 1.0f);
+  const ImU32 edge = c.P.dark ? theme::mix(c.P.line, c.P.lineHi, 0.45f) : theme::mix(c.P.line, c.P.textFaint, 0.25f);
+  c.dl->AddRect(a, b, hov ? c.P.lineHi : edge, r, 0, 1.0f);
+}
+
+void sgOnBox(const Ctx& c, float x, float y, float w, float h, float rad) {
+  const ImVec2 a = c.p(x, y), b = c.p(x + w, y + h);
+  const float r = c.s(rad);
+  c.dl->AddRectFilled(a, b, c.P.onBg, r);
+  c.dl->AddRect(a, b, theme::mix(c.P.line, c.P.hot, 0.55f), r, 0, 1.0f);
+  const float barH = std::max(1.5f, c.s(1.8f));
+  c.dl->AddRectFilled(ImVec2(a.x + c.s(4.0f), b.y - barH - c.s(1.5f)), ImVec2(b.x - c.s(4.0f), b.y - c.s(1.5f)), c.P.hot, c.s(1.0f));
+}
+
+void sgGrooveH(const Ctx& c, float x, float y, float w) {
+  hline(c, x, x + w, y, c.P.line);
+  hline(c, x, x + w, y + 1.0f, theme::withAlpha(c.P.paper, c.P.dark ? 0.05f : 0.35f));
+}
+
+void sgGrooveV(const Ctx& c, float x, float y, float h) {
+  vline(c, x, y, y + h, c.P.line);
+  vline(c, x + 1.0f, y, y + h, theme::withAlpha(c.P.paper, c.P.dark ? 0.05f : 0.35f));
+}
+
 void frameBox(const Ctx& c, float x, float y, float w, float h, ImU32 fill) {
   const float g = kGutter;
   const ImVec2 a = c.p(x + g, y + g), b = c.p(x + w - g, y + h - g);
@@ -537,14 +654,17 @@ void cellLabel(const Ctx& c, float cx, float y, const char* s, float maxW) { fit
 // ================================================================== icons
 // Icons: SVG icons (assets/icons/ui) fitted to the old vector glyphs' ink.
 void iconArrow(ImDrawList* dl, ImVec2 c, float s, int dir, ImU32 col) {
-  // An open chevron, h / 2 deep and s long, of two flat-ended strokes (half width e):
-  // their corners reach 0.45 e along the length; across the depth they ink only
-  // slivers of pixel, so the depth is taken without them.
-  const float h = s * 0.5f, e = std::max(1.2f, s * 0.14f) * 0.5f;
-  static const ::gl::ui::Icon kDir[4] = {::gl::ui::Icon::ChevronLeft, ::gl::ui::Icon::Chevron, ::gl::ui::Icon::ChevronUp, ::gl::ui::Icon::ChevronDown};
-  const bool horiz = dir == 0 || dir == 1;
-  const ImVec2 half = horiz ? ImVec2(h * 0.5f, h + e * 0.45f) : ImVec2(h + e * 0.45f, h * 0.5f);
-  ::gl::ui::drawIconFit(dl, kDir[std::clamp(dir, 0, 3)], ImVec2(c.x - half.x, c.y - half.y), ImVec2(c.x + half.x, c.y + half.y), col);
+  // An open chevron of two strokes, 1.2 s across and 0.6 s deep (mockup 11's field arrow). Drawn as a
+  // line, not a fitted icon: at field sizes a fitted icon filled in to a blob.
+  const float a = s * 0.6f, d = s * 0.3f, t = std::max(1.3f, s * 0.16f);
+  ImVec2 p[3];
+  switch (std::clamp(dir, 0, 3)) {
+    case 0: p[0] = ImVec2(c.x + d, c.y - a), p[1] = ImVec2(c.x - d, c.y), p[2] = ImVec2(c.x + d, c.y + a); break;  // left
+    case 1: p[0] = ImVec2(c.x - d, c.y - a), p[1] = ImVec2(c.x + d, c.y), p[2] = ImVec2(c.x - d, c.y + a); break;  // right
+    case 2: p[0] = ImVec2(c.x - a, c.y + d), p[1] = ImVec2(c.x, c.y - d), p[2] = ImVec2(c.x + a, c.y + d); break;  // up
+    default: p[0] = ImVec2(c.x - a, c.y - d), p[1] = ImVec2(c.x, c.y + d), p[2] = ImVec2(c.x + a, c.y - d); break;  // down
+  }
+  dl->AddPolyline(p, 3, col, ImDrawFlags_None, t);
 }
 void iconGear(ImDrawList* dl, ImVec2 c, float r, ImU32 col) {
   const float e = r;  // flat-ended teeth out to r
@@ -821,32 +941,34 @@ bool knob(Ctx& c, int k, float cx, float cy, float r, const char* label, int fla
   }
   if (openStd) ImGui::OpenPopup("##pmenu");
   if (openType) ImGui::OpenPopup("##type");
-  // K-164 look: a track, the value arc in the block's colour (a low glow), a light cap with a
-  // dark pointer
+  // Studio slate knob (Stage Dusk Grid): track, value arc, shaded cap with subtle top sheen & clean pointer
   const double n = d->toNormalized(v);
   const bool bip = (flags & KnobBipolar) || (d->min < 0 && d->max > 0);
   const float an = kA0 + static_cast<float>(n) * (kA1 - kA0), from = bip ? (kA0 + kA1) * 0.5f : kA0;
-  const float th = std::max(1.5f, c.s(M(3)) * std::min(1.f, r / M(17)));
-  const ImU32 vc = gKnobCol ? gKnobCol : c.P.accent;
-  c.dl->PathArcTo(C, R, kA0, kA1, 40);
-  c.dl->PathStroke(c.P.dark ? theme::mix(c.P.well, c.P.panel, 0.4f) : theme::mix(c.P.line, c.P.panel, 0.5f), 0, th);
+  const float th = std::max(1.5f, c.s(r >= 16.f ? 2.8f : r >= 13.f ? 2.4f : 2.0f));
+  const float rr = R - th * 0.5f;
+  const ImU32 vc = (hov || act) ? c.P.hot : (gKnobCol ? gKnobCol : c.P.knob);
+  c.dl->PathArcTo(ImVec2(C.x, C.y + c.s(0.8f)), rr, kA0, kA1, 36);
+  c.dl->PathStroke(theme::withAlpha(c.P.paper, c.P.dark ? 0.06f : 0.20f), 0, th);
+  c.dl->PathArcTo(C, rr, kA0, kA1, 36);
+  c.dl->PathStroke(c.P.rail, 0, th);
   if (std::fabs(an - from) > 0.005f) {
-    const float g = glowK(c);
-    if (g > 0.01f) {
-      c.dl->PathArcTo(C, R, std::min(from, an), std::max(from, an), 40);
-      c.dl->PathStroke(theme::withAlpha(vc, 0.18f * g), 0, th + c.s(3) * g);
-    }
-    c.dl->PathArcTo(C, R, std::min(from, an), std::max(from, an), 40);
-    c.dl->PathStroke(vc, 0, th);
+    c.dl->PathArcTo(C, rr, std::min(from, an), std::max(from, an), 36);
+    c.dl->PathStroke(vc, 0, std::max(1.2f, th - c.s(0.4f)));
+  } else if (bip) {
+    c.dl->AddCircleFilled(ImVec2(C.x + std::cos(an) * rr, C.y + std::sin(an) * rr), th * 0.48f, vc, 10);
   }
   {
-    const float dr = R - c.s(M(5.5f)) * std::min(1.f, r / M(17));
-    const ImU32 cap = hov || act ? skin::lighten(c.P.knob, 0.06f) : c.P.knob;
-    c.dl->AddCircleFilled(C, dr, cap, 40);
-    c.dl->AddCircle(C, dr, IM_COL32(0, 0, 0, c.P.dark ? 90 : 64), 40, 1.0f);
-    const ImU32 ptr = c.P.dark ? theme::mix(c.P.well, c.P.frame, 0.3f) : c.P.panel;
-    c.dl->AddLine(ImVec2(C.x + std::cos(an) * dr * 0.25f, C.y + std::sin(an) * dr * 0.25f),
-                  ImVec2(C.x + std::cos(an) * (dr - c.s(2)), C.y + std::sin(an) * (dr - c.s(2))), ptr, std::max(1.4f, c.s(M(2.2f))));
+    const float dr = R * 0.72f;
+    c.dl->AddCircleFilled(ImVec2(C.x, C.y + c.s(1.2f)), dr + c.s(0.4f), IM_COL32(0, 0, 0, c.P.dark ? 84 : 42), 32);
+    const ImU32 cap = hov || act ? skin::lighten(c.P.capTop, 0.06f) : theme::mix(c.P.capTop, c.P.capBot, 0.42f);
+    c.dl->AddCircleFilled(C, dr, cap, 32);
+    c.dl->PathArcTo(C, std::max(1.f, dr - c.s(0.7f)), 3.45f, 5.97f, 18);
+    c.dl->PathStroke(theme::withAlpha(c.P.paper, c.P.dark ? 0.16f : 0.55f), 0, std::max(0.8f, c.s(0.9f)));
+    c.dl->AddCircle(C, dr, hov || act ? c.P.lineHi : c.P.line, 32, 1.0f);
+    const ImU32 ptr = (hov || act) ? c.P.title : c.P.text;
+    c.dl->AddLine(ImVec2(C.x + std::cos(an) * dr * 0.28f, C.y + std::sin(an) * dr * 0.28f),
+                  ImVec2(C.x + std::cos(an) * (dr * 0.86f), C.y + std::sin(an) * (dr * 0.86f)), ptr, std::max(1.4f, c.s(r >= 16.f ? 2.0f : 1.7f)));
   }
   layoutAdd(c, ImVec2(C.x - R, C.y - R), ImVec2(C.x + R, C.y + R), true, label);
   if (drawerReport()) {  // dev: a dial whose centre lies under the open drawer (the click-through test)
@@ -993,7 +1115,7 @@ bool bar(Ctx& c, int k, float x, float y, float w, float h, const char* label, i
   const bool plain = (flags & BarField) != 0;
   if (!plain && std::fabs(vx - fx) > 0.5f)
     c.dl->AddRectFilled(ImVec2(std::min(fx, vx), a.y + c.s(1)), ImVec2(std::max(fx, vx), b.y - c.s(1)),
-                        theme::withAlpha(act ? c.P.accent : c.P.knob, dim ? 0.10f : (c.P.dark ? 0.20f : 0.30f)), c.s(2));
+                        theme::withAlpha(act ? c.P.accent : c.P.knob, dim ? 0.10f : (c.P.dark ? 0.20f : 0.12f)), c.s(2));  // Light: a tint, not a grey slab (mockup 11)
   if (!plain) {  // the value mark: two ticks (top and bottom) that leave the text clear
     const ImU32 mc = act ? c.P.accent : (dim ? c.P.textFaint : c.P.knob);
     const float tk = std::max(c.s(3.0f), (b.y - a.y) * 0.16f);  // short, so a label under the mark stays readable
@@ -1053,6 +1175,376 @@ bool bar(Ctx& c, int k, float x, float y, float w, float h, const char* label, i
     labelBeside(c, x + w - 6 - vw, y, h, vs.c_str(), act ? c.P.accentText : (dim ? c.P.textFaint : c.P.text), tp, false);
     c.dl->PopClipRect();
   }
+  ImGui::PopID();
+  ImGui::PopID();
+  return changed;
+}
+
+void setFullView(Ctx& c, bool full) {
+  c.u.full = full, c.u.fullSet = true;
+  c.a.settings.set("ui.plasmaFull", full);
+}
+
+bool sgPower(Ctx& c, int k, float x, float y, float sz) {
+  reach(k);
+  ImGui::PushID(k);
+  ImGui::PushID("sgpwr");
+  ImGui::SetCursorScreenPos(c.p(x - 2, y - 2));
+  const bool click = ImGui::InvisibleButton("##p", c.F.sz(sz + 4, sz + 4));
+  const bool on = val(c, k) >= 0.5;
+  const bool hv = ImGui::IsItemHovered();
+  if (click) setv(c, k, on ? 0 : 1);
+  const ImVec2 C = c.p(x + sz * 0.5f, y + sz * 0.5f);
+  const float rr = c.s(sz * 0.38f);
+  if (on) {
+    const float g = glowK(c);
+    if (g > 0.01f) c.dl->AddCircleFilled(C, rr + c.s(3.2f) * g, theme::withAlpha(c.P.good, 0.22f * g), 16);
+    iconPower(c.dl, C, rr, c.P.good);
+  } else {
+    iconPower(c.dl, C, rr, hv ? c.P.textDim : c.P.textFaint);
+  }
+  if (hv) c.a.setHint(paramLongName(k) + (on ? ": on (click: off)" : ": off (click: on)")), helpTip(c, k);
+  ImGui::PopID();
+  ImGui::PopID();
+  return click;
+}
+
+int sgSeg(Ctx& c, const char* id, float x, float y, float w, float h, const std::vector<const char*>& labels, int cur, float designPx) {
+  layoutBox(c, x, y, w, h, id);
+  ImGui::PushID(id);
+  const int n = static_cast<int>(labels.size());
+  const float px = sgPx(designPx);
+  std::vector<float> ws(static_cast<size_t>(n), w / std::max(1, n));
+  bool eqOk = true;
+  float totText = 0;
+  std::vector<float> tws(static_cast<size_t>(n));
+  for (int i = 0; i < n; ++i) {
+    tws[static_cast<size_t>(i)] = textW(c, labels[static_cast<size_t>(i)], px, i == cur);
+    totText += tws[static_cast<size_t>(i)];
+    if (tws[static_cast<size_t>(i)] > ws[static_cast<size_t>(i)] - 6.f) eqOk = false;
+  }
+  if (!eqOk && n > 1 && totText > 0.f) {
+    const float spare = std::max(0.f, w - totText) / n;
+    float sumW = 0;
+    for (int i = 0; i < n; ++i) {
+      ws[static_cast<size_t>(i)] = (i + 1 == n) ? (w - sumW) : (tws[static_cast<size_t>(i)] + spare);
+      sumW += ws[static_cast<size_t>(i)];
+    }
+  }
+  int hit = -1;
+  float sx = x;
+  for (int i = 0; i < n; ++i) {
+    const float cw = ws[static_cast<size_t>(i)];
+    ImGui::PushID(i);
+    ImGui::SetCursorScreenPos(c.p(sx, y));
+    if (ImGui::InvisibleButton("##sg", c.F.sz(cw, h))) hit = i;
+    const bool hov = ImGui::IsItemHovered(), on = i == cur;
+    if (on) sgOnBox(c, sx, y, cw, h, 3.0f);
+    else sgRaised(c, sx, y, cw, h, hov, false, 3.0f);
+    const std::string shown = sgFitStr(c, labels[static_cast<size_t>(i)], cw - 4.f, px, on, false);
+    if (!shown.empty()) textMid(c, sx + 1, sx + cw - 1, y + h * 0.5f, shown.c_str(), on ? c.P.hotText : (hov ? c.P.title : c.P.text), px, on);
+    ImGui::PopID();
+    sx += cw;
+  }
+  ImGui::PopID();
+  return hit;
+}
+
+bool sgVField(Ctx& c, int k, float x, float y, float w, float h, const char* label, bool dim, bool showFill, const char* override) {
+  layoutBox(c, x, y, w, h, label && *label ? label : "vfield");
+  const ParamDesc* d = desc(k);
+  if (!d) return false;
+  reach(k);
+  ImGuiIO& io = ImGui::GetIO();
+  ImGui::PushID(k);
+  ImGui::PushID("sgvf");
+  ImGui::SetCursorScreenPos(c.p(x, y));
+  ImGui::InvisibleButton("##b", c.F.sz(w, h), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+  const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+  double v = val(c, k);
+  bool changed = false;
+  auto slots = modSlotsFor(c, k);
+  if (hov && modulatable(k) && (k < kModBase || k >= kFxBase)) c.u.focusK = k;
+  const float pxDrag = std::max(60.0f, c.s(w));
+  if (linkGesture(c, k, pxDrag)) {
+  } else if (act && io.KeyAlt && !slots.empty()) {
+    altDepth(c, slots.back(), pxDrag);
+  } else if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    ImGui::OpenPopup("##plmod");
+  } else {
+    changed = interact(c, k, v, pxDrag, true);
+  }
+  dropTarget(c, k);
+  bool openStd = false, openType = false;
+  if (ImGui::BeginPopup("##plmod")) {
+    modMenu(c, k, openStd, openType);
+    ImGui::EndPopup();
+  }
+  if (openStd) ImGui::OpenPopup("##pmenu");
+  if (openType) ImGui::OpenPopup("##type");
+
+  sgFieldBox(c, x, y, w, h, hov || act, 3.0f);
+  const double n = std::clamp(d->toNormalized(v), 0.0, 1.0);
+  if (showFill && n > 0.004) {
+    const ImVec2 fa = c.p(x + 1, y + h - 3.0f), fb = c.p(x + 1 + (w - 2) * static_cast<float>(n), y + h - 1.0f);
+    c.dl->AddRectFilled(fa, fb, theme::withAlpha(act ? c.P.hot : c.P.knob, 0.65f), c.s(1.0f));
+  }
+  if (!slots.empty()) {
+    const float amt = std::clamp(std::fabs(valf(c, modP(slots.front(), M_Amount))), 0.05f, 1.0f);
+    const ImVec2 ma = c.p(x + 1, y + h - 3.0f), mb = c.p(x + 1 + (w - 2) * amt, y + h - 1.0f);
+    c.dl->AddRectFilled(ma, mb, c.P.mod, c.s(1.0f));
+  }
+  const ImVec2 a = c.p(x, y), b = c.p(x + w, y + h);
+  gRouteEnds.push_back({k, ImVec2(b.x, (a.y + b.y) * 0.5f), 0.f});
+  if (hov || act) c.u.hoverKNext = k;
+  if (c.u.hoverSrc >= 0 && linkSlot(c, c.u.hoverSrc, k) >= 0)
+    c.dl->AddRect(ImVec2(a.x - c.s(1.5f), a.y - c.s(1.5f)), ImVec2(b.x + c.s(1.5f), b.y + c.s(1.5f)), c.P.mod, c.s(3.5f), 0, std::max(1.2f, c.s(1.6f)));
+  linkOutline(c, k, a, b, 3.0f);
+
+  const float tp = sgPx(11.0f);
+  std::string vs = override ? std::string(override) : paramText(k, v, &c.st.params);
+  if (const size_t cut = vs.find(" ["); cut != std::string::npos && cut > 0) vs.resize(cut);
+  float vw = 0;
+  {
+    MonoText mono;
+    vw = textW(c, vs.c_str(), tp, false);
+    if (vw > w - 12.f) vs = sgFitStr(c, vs, w - 12.f, tp, false, true), vw = textW(c, vs.c_str(), tp, false);
+  }
+  if (label && *label) {
+    const float availL = w - vw - 18.f;
+    if (availL >= 14.f) {
+      const std::string ls = sgFitStr(c, label, availL, tp, false, false);
+      if (!ls.empty()) labelBeside(c, x + 7.f, y, h, ls.c_str(), hov ? c.P.text : c.P.textDim, tp, false);
+    }
+  }
+  if (!vs.empty()) {
+    MonoText mono;
+    // mockup 11: the text colour at the default, the accent once changed, faint only when the control is off
+    const bool atDef = std::fabs(v - d->def) < 1e-6 && override == nullptr;
+    labelBeside(c, x + w - 7.f - vw, y, h, vs.c_str(), act ? c.P.hotText : (dim ? c.P.textFaint : (atDef ? c.P.text : c.P.hotText)), tp, false);
+  }
+  if (hov) c.a.setHint(paramLongName(k) + ": " + paramText(k, v, &c.st.params) + (slots.empty() ? kHintFree : kHintLinked)), helpTip(c, k);
+  ImGui::PopID();
+  ImGui::PopID();
+  return changed;
+}
+
+bool sgCField(Ctx& c, int k, float x, float y, float w, float h, const char* label) {
+  layoutBox(c, x, y, w, h, label && *label ? label : "cfield");
+  reach(k);
+  ImGui::PushID(k);
+  ImGui::PushID("sgcf");
+  ImGui::SetCursorScreenPos(c.p(x, y));
+  const bool click = ImGui::InvisibleButton("##c", c.F.sz(w, h));
+  const bool on = val(c, k) >= 0.5, hov = ImGui::IsItemHovered();
+  if (click) setv(c, k, on ? 0 : 1);
+  sgFieldBox(c, x, y, w, h, hov, 3.0f);
+  const float tp = sgPx(11.0f);
+  const float chk = 15.0f, cx = x + w - 4.0f - chk, cy = y + (h - chk) * 0.5f;
+  if (label && *label) {
+    const std::string ls = sgFitStr(c, label, w - chk - 16.f, tp, false, false);
+    if (!ls.empty()) labelBeside(c, x + 7.f, y, h, ls.c_str(), hov || on ? c.P.text : c.P.textDim, tp, false);
+  }
+  if (on) {
+    sgOnBox(c, cx, cy, chk, chk, 3.0f);
+    const ImVec2 p0 = c.p(cx + 3.2f, cy + 7.8f), p1 = c.p(cx + 6.4f, cy + 10.8f), p2 = c.p(cx + 12.0f, cy + 4.4f);
+    const float lw = std::max(1.5f, c.s(1.9f));
+    c.dl->AddLine(p0, p1, c.P.hot, lw);
+    c.dl->AddLine(p1, p2, c.P.hot, lw);
+  } else {
+    sgFieldBox(c, cx, cy, chk, chk, hov, 3.0f);
+  }
+  if (hov) c.a.setHint(paramLongName(k) + (on ? ": on (click: off)" : ": off (click: on)")), helpTip(c, k);
+  ImGui::PopID();
+  ImGui::PopID();
+  return click;
+}
+
+bool sgChoiceField(Ctx& c, int k, float x, float y, float w, float h, const char* label, bool hotVal, const char* override,
+                   const std::function<void()>& customMenu) {
+  layoutBox(c, x, y, w, h, label && *label ? label : (override ? override : "choice"));
+  const ParamDesc* d = k >= 0 ? desc(k) : nullptr;
+  if (k >= 0) reach(k);
+  ImGui::PushID(k >= 0 ? k : 77000);
+  ImGui::PushID(label && *label ? label : (override ? override : "sgch"));
+  const int cur = k >= 0 ? vali(c, k) : 0;
+  const int count = d ? static_cast<int>(d->choices.size()) : 0;
+  const std::string shown = override ? std::string(override) : (d && cur >= 0 && cur < count ? d->choices[static_cast<size_t>(cur)] : (k >= 0 ? ptext(c, k) : ""));
+  ImGui::SetCursorScreenPos(c.p(x, y));
+  const bool click = ImGui::InvisibleButton("##ch", c.F.sz(w, h));
+  const bool hov = ImGui::IsItemHovered();
+  bool changed = false;
+  // The wheel steps an ordinary choice (as the other editors' fields do), never a layer's engine: a scroll
+  // over the editor must not swap Wavetable for Sample.
+  const bool engine = k >= kOscBase && k < kSubBase && (k - kOscBase) % O_Count == O_Type;
+  if (k >= 0) pui::devItemHere(c.t.pid(k));  // scripted tests find the field (atparam)
+  if (hov && !customMenu && !engine && k >= 0 && count > 0 && ImGui::GetIO().MouseWheel != 0) {
+    setv(c, k, std::clamp(cur + (ImGui::GetIO().MouseWheel > 0 ? -1 : 1), 0, count - 1));
+    changed = true;
+  }
+  if (click) ImGui::OpenPopup("##sgchm");
+  sgFieldBox(c, x, y, w, h, hov, 3.0f);
+  const float tp = sgPx(11.0f);
+  const float chevR = x + w - 9.0f;
+  iconArrow(c.dl, c.p(chevR, y + h * 0.5f), c.s(5.5f), 3, hov ? c.P.text : c.P.textDim);
+  const ImU32 vc = hotVal ? c.P.hotText : c.P.text;
+  if (label && *label) {
+    const float room = w - 24.f;
+    const float lw0 = textW(c, label, tp, false);
+    const float vw0 = textW(c, shown.c_str(), tp, false);
+    std::string ls = label, vs = shown;
+    if (lw0 + vw0 + 8.f > room) {
+      const float maxV = std::max(room * 0.55f, room - lw0 - 8.f);
+      vs = sgFitStr(c, shown, maxV, tp, false, false);
+      const float vw1 = textW(c, vs.c_str(), tp, false);
+      ls = sgFitStr(c, label, room - vw1 - 8.f, tp, false, false);
+    }
+    if (!ls.empty()) labelBeside(c, x + 7.f, y, h, ls.c_str(), hov ? c.P.text : c.P.textDim, tp, false);
+    if (!vs.empty()) {
+      const float vw = textW(c, vs.c_str(), tp, false);
+      labelBeside(c, x + w - 16.f - vw, y, h, vs.c_str(), vc, tp, false);
+    }
+  } else {
+    const std::string vs = sgFitStr(c, shown, w - 24.f, tp, false, false);
+    if (!vs.empty()) labelBeside(c, x + 8.f, y, h, vs.c_str(), vc, tp, false);
+  }
+  ImGui::SetNextWindowSizeConstraints(ImVec2(c.s(std::max(w, 140.0f)), 0), ImVec2(FLT_MAX, c.s(520)));
+  if (ImGui::BeginPopup("##sgchm")) {
+    if (customMenu) {
+      customMenu();
+    } else if (d) {
+      for (int i = 0; i < count; ++i)
+        if (ImGui::Selectable(d->choices[static_cast<size_t>(i)].c_str(), i == cur)) setv(c, k, i), changed = true;
+    }
+    ImGui::EndPopup();
+  }
+  if (hov && k >= 0) c.a.setHint(paramLongName(k) + ": " + shown + "   (click: choose)"), helpTip(c, k);
+  ImGui::PopID();
+  ImGui::PopID();
+  return changed;
+}
+
+bool sgKnob(Ctx& c, int k, float cx, float topY, float size, float cellW, const char* label, bool bipolar, bool dim, bool sel, bool showVal) {
+  const ParamDesc* d = desc(k);
+  if (!d) return false;
+  reach(k);
+  ImGuiIO& io = ImGui::GetIO();
+  const float r = size * 0.5f, cy = topY + r;
+  const ImVec2 C = c.p(cx, cy);
+  const float R = c.s(r);
+  ImGui::PushID(k);
+  ImGui::PushID("sgk");
+  ImGui::SetCursorScreenPos(ImVec2(C.x - R - c.s(2), C.y - R - c.s(2)));
+  ImGui::InvisibleButton("##k", ImVec2(R * 2 + c.s(4), R * 2 + c.s(4)), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+  const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+  double v = val(c, k);
+  bool changed = false;
+  auto slots = modSlotsFor(c, k);
+  if (hov && modulatable(k) && (k < kModBase || k >= kFxBase)) c.u.focusK = k;
+  const bool rclick = hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+  if (linkGesture(c, k, 160.0f)) {
+  } else if (act && io.KeyAlt && !slots.empty()) {
+    altDepth(c, slots.back(), 160.0f);
+  } else if (rclick) {
+    ImGui::OpenPopup("##plmod");
+  } else {
+    changed = interact(c, k, v, 160.0f, false);
+  }
+  dropTarget(c, k);
+  bool openStd = false, openType = false;
+  if (ImGui::BeginPopup("##plmod")) {
+    modMenu(c, k, openStd, openType);
+    ImGui::EndPopup();
+  }
+  if (openStd) ImGui::OpenPopup("##pmenu");
+  if (openType) ImGui::OpenPopup("##type");
+
+  const double n = std::clamp(d->toNormalized(v), 0.0, 1.0);
+  const bool bip = bipolar || (d->min < 0 && d->max > 0);
+  const float an = kA0 + static_cast<float>(n) * (kA1 - kA0), from = bip ? (kA0 + kA1) * 0.5f : kA0;
+  const float th = std::max(1.5f, c.s(size >= 30.f ? 2.8f : size >= 24.f ? 2.4f : 2.0f));
+  const float rr = R - th * 0.5f;
+  const bool isSel = sel || act || hov;
+  const ImU32 vc = dim && !isSel ? c.P.textFaint : (isSel ? c.P.hot : c.P.knob);
+
+  c.dl->PathArcTo(ImVec2(C.x, C.y + c.s(0.8f)), rr, kA0, kA1, 32);
+  c.dl->PathStroke(theme::withAlpha(c.P.paper, c.P.dark ? 0.06f : 0.20f), 0, th);
+  c.dl->PathArcTo(C, rr, kA0, kA1, 32);
+  c.dl->PathStroke(c.P.rail, 0, th);
+  if (std::fabs(an - from) > 0.005f) {
+    c.dl->PathArcTo(C, rr, std::min(from, an), std::max(from, an), 32);
+    c.dl->PathStroke(vc, 0, std::max(1.2f, th - c.s(0.4f)));
+  } else if (bip) {
+    c.dl->AddCircleFilled(ImVec2(C.x + std::cos(an) * rr, C.y + std::sin(an) * rr), th * 0.45f, vc, 10);
+  }
+  float ringR = R + c.s(2.8f);
+  double live = 0;
+  for (size_t i = 0; i < slots.size(); ++i) {
+    const int s = slots[i];
+    const bool byp = val(c, modP(s, M_Bypass)) >= 0.5;
+    if (c.hasLive && !byp) live += c.live.mod[s];
+    if (i >= 2) continue;
+    const float amt = valf(c, modP(s, M_Amount)) * valf(c, modP(s, M_Out));
+    const bool cen = val(c, modP(s, M_Bipolar)) >= 0.5;
+    float a0 = an, a1 = std::clamp(an + amt * (kA1 - kA0), kA0, kA1);
+    if (cen) a0 = std::clamp(an - amt * 0.5f * (kA1 - kA0), kA0, kA1), a1 = std::clamp(an + amt * 0.5f * (kA1 - kA0), kA0, kA1);
+    const ImU32 mc = byp ? c.P.textFaint : theme::withAlpha(c.P.mod, i == 0 ? 0.95f : 0.45f);
+    if (std::fabs(a1 - a0) > 0.01f) {
+      c.dl->PathArcTo(C, ringR, std::min(a0, a1), std::max(a0, a1), 24);
+      c.dl->PathStroke(mc, 0, std::max(1.2f, c.s(1.8f)));
+    }
+    ringR += c.s(3.0f);
+  }
+  if (!slots.empty() && c.hasLive && c.live.voices > 0) {
+    const float al = std::clamp(an + static_cast<float>(live) * (kA1 - kA0), kA0, kA1);
+    const float mr = R + c.s(2.8f);
+    const ImVec2 dp(C.x + std::cos(al) * mr, C.y + std::sin(al) * mr);
+    c.dl->AddCircleFilled(dp, c.s(2.8f), c.P.lineHi, 12);
+    c.dl->AddCircleFilled(dp, c.s(2.1f), c.P.mod, 12);
+  }
+  {
+    const float dr = R * 0.72f;
+    c.dl->AddCircleFilled(ImVec2(C.x, C.y + c.s(1.2f)), dr + c.s(0.4f), IM_COL32(0, 0, 0, c.P.dark ? 84 : 42), 28);
+    const ImU32 cap = dim && !isSel ? c.P.capBot : theme::mix(c.P.capTop, c.P.capBot, isSel ? 0.25f : 0.44f);
+    c.dl->AddCircleFilled(C, dr, cap, 28);
+    c.dl->PathArcTo(C, std::max(1.f, dr - c.s(0.7f)), 3.45f, 5.97f, 16);
+    c.dl->PathStroke(theme::withAlpha(c.P.paper, c.P.dark ? 0.16f : 0.55f), 0, std::max(0.8f, c.s(0.9f)));
+    c.dl->AddCircle(C, dr, isSel ? c.P.lineHi : c.P.line, 28, 1.0f);
+    const ImU32 ptr = dim && !isSel ? c.P.textFaint : (isSel ? c.P.title : c.P.text);
+    c.dl->AddLine(ImVec2(C.x + std::cos(an) * dr * 0.28f, C.y + std::sin(an) * dr * 0.28f),
+                  ImVec2(C.x + std::cos(an) * (dr * 0.86f), C.y + std::sin(an) * (dr * 0.86f)), ptr, std::max(1.3f, c.s(size >= 30.f ? 2.0f : 1.7f)));
+  }
+  layoutAdd(c, ImVec2(C.x - R, C.y - R), ImVec2(C.x + R, C.y + R), true, label);
+  if (drawerReport()) {
+    DrawerDev& dd = drawerDev();
+    if (dd.underK < 0 && dd.rect.w > dd.rect.y && C.x > dd.rect.x + 4 && C.x < dd.rect.z - 4 && C.y > dd.rect.y + c.s(16) && C.y < dd.rect.w - 4)
+      dd.underK = k, dd.under = edzoomui::toScreenHere(C);
+  }
+  gRouteEnds.push_back({k, C, R + c.s(3)});
+  if (hov || act) c.u.hoverKNext = k;
+  if (c.u.hoverSrc >= 0 && linkSlot(c, c.u.hoverSrc, k) >= 0)
+    c.dl->AddCircle(C, R + c.s(5.5f), c.P.mod, 32, std::max(1.4f, c.s(2.0f)));
+  linkOutline(c, k, ImVec2(C.x - R - c.s(1.5f), C.y - R - c.s(1.5f)), ImVec2(C.x + R + c.s(1.5f), C.y + R + c.s(1.5f)), r + 1.5f);
+
+  const float maxW = std::max(28.f, cellW - 4.f);
+  const float lp = sgPx(10.8f);
+  if (label && *label) {
+    const std::string ls = sgFitStr(c, label, maxW, lp, false, false);
+    if (!ls.empty()) textC(c, cx, topY + size + 4.5f, ls.c_str(), isSel ? c.P.hotText : c.P.textDim, lp, false);
+  }
+  if (showVal) {
+    MonoText mono;
+    std::string vs = paramText(k, v, &c.st.params);
+    if (const size_t br = vs.find(" ["); br != std::string::npos && br > 0) vs.resize(br);
+    const std::string fs = sgFitStr(c, vs, maxW, sgPx(11.5f), false, true);  // mockup 11: values as tall as their labels
+    if (!fs.empty()) textC(c, cx, topY + size + 18.0f, fs.c_str(), act ? c.P.hotText : (dim ? c.P.textFaint : c.P.text), sgPx(11.5f), false);
+  }
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_NoSharedDelay) || act) {
+    std::string s = paramText(k, v, &c.st.params);
+    if (!slots.empty()) s += "   (" + std::to_string(slots.size()) + (slots.size() == 1 ? " link)" : " links)");
+    bubble(c, ImVec2(C.x, C.y - R - c.s(4)), s);
+  }
+  if (hov) c.a.setHint(paramLongName(k) + ": " + paramText(k, v, &c.st.params) + (slots.empty() ? kHintFree : kHintLinked)), helpTip(c, k);
   ImGui::PopID();
   ImGui::PopID();
   return changed;
@@ -1633,7 +2125,7 @@ bool valueBox(Ctx& c, int k, float x, float y, float w, float h, const char* lab
 }
 
 bool dropField(Ctx& c, const char* id, float x, float y, float w, float h, const char* shown, const std::function<void()>& items, bool arrows,
-               int* step, bool placeholder) {
+               int* step, bool placeholder, float px) {
   layoutBox(c, x, y, w, h, shown && *shown ? shown : id);
   ImGui::PushID(id);
   const float aw = arrows ? std::max(13.0f, h * 0.6f) : 0.0f;
@@ -1644,7 +2136,7 @@ bool dropField(Ctx& c, const char* id, float x, float y, float w, float h, const
   const ImVec2 a = c.p(x, y), b = c.p(x + fw, y + h);
   c.dl->AddRectFilled(a, b, hov ? c.P.panelHi : c.P.field, c.s(2));
   c.dl->AddRect(a, b, hov ? c.P.lineHi : c.P.line, c.s(2));
-  textMid(c, x + 2, x + fw - 12, y + h * 0.5f, shown, placeholder ? c.P.textDim : c.P.text, ctlPx(h), false);
+  textMid(c, x + 2, x + fw - 12, y + h * 0.5f, shown, placeholder ? c.P.textDim : c.P.text, px > 0 ? px : ctlPx(h), false);
   iconArrow(c.dl, c.p(x + fw - 8, y + h * 0.5f), c.s(std::max(6.f, h * 0.28f)), 3, c.P.textDim);
   if (click) ImGui::OpenPopup("##dd");
   bool changed = false;
@@ -2524,16 +3016,20 @@ std::string openReportText(const Model& m) {
   return t;
 }
 
-bool openPreset(Ctx& c, const std::string& path) {
+bool openPresetEntry(Ctx& c, const std::string& path, const std::string& archiveEntry) {
   PluginState ns;
   ImportReport rep;
-  if (!openPresetFile(path, ns, rep)) {
+  const bool ok = archiveEntry.empty() ? openPresetFile(path, ns, rep) : openPresetBankEntry(path, archiveEntry, ns, rep);
+  if (!ok) {
     c.a.notify(std::string(i18n::tr("Could not open the preset")) + ": " + rep.error, true);
     return false;
   }
   Model m = defaultModel();
   modelFromData(ns.data, m);
-  if (m.presetName.empty()) m.presetName = rep.presetName.empty() ? fs::u8path(path).stem().string() : rep.presetName;
+  if (m.presetName.empty()) {
+    const std::string stem = archiveEntry.empty() ? fs::u8path(path).stem().string() : fs::u8path(archiveEntry).stem().string();
+    m.presetName = rep.presetName.empty() ? stem : rep.presetName;
+  }
   keepLockedFx(c, ns, m);
   ns.data = modelToData(m);
   setPluginState(c.a, c.t, ns, "Open preset");
@@ -2541,6 +3037,34 @@ bool openPreset(Ctx& c, const std::string& path) {
     c.a.notify(std::string(i18n::tr("Opened")) + " " + m.presetName + ": " + i18n::tr("some settings are approximated (see the info mark)"), false,
                openReportText(m));
   return true;
+}
+
+bool openPreset(Ctx& c, const std::string& path) {
+  std::string ext = fs::u8path(path).extension().u8string();
+  for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  if (ext == ".vitalbank") {
+    const auto entries = listVitalBankPresets(path);
+    if (entries.empty()) {
+      c.a.notify(std::string(i18n::tr("Could not open the preset")) + ": " + i18n::tr("this .vitalbank file has no .vital presets"), true);
+      return false;
+    }
+    auto banks = extraVitalBanks();
+    if (std::find(banks.begin(), banks.end(), path) == banks.end()) {
+      banks.push_back(path);
+      setExtraVitalBanks(banks);
+    }
+    const std::string cacheFile = (fs::u8path(c.a.configDir()) / "plasma-library.json").u8string();
+    librarySaveFolders(cacheFile);
+    libraryRefresh(cacheFile, true);
+    c.u.browserDir = "serum:" + path;
+    const bool loaded = openPresetEntry(c, path, entries.front());
+    if (loaded) {
+      c.a.notify(std::string(i18n::tr("Added .vitalbank")) + " '" + fs::u8path(path).stem().u8string() + "' (" +
+                 std::to_string(entries.size()) + ")", false);
+    }
+    return loaded;
+  }
+  return openPresetEntry(c, path, {});
 }
 
 void editState(App& a, const PluginTarget& t, const char* label, const std::function<void(PluginState&, Model&)>& fn) {
@@ -2577,6 +3101,24 @@ void openFile(Ctx& c, const char* title, const std::vector<std::string>& exts,
 
 std::shared_ptr<const Aux> auxOf(const Ctx& c) { return buildAux(c.st); }
 
+namespace {
+Ui& uiFor(const PluginTarget& t);
+// A file dialog's answer arrives frames later: the editor it was asked from is looked up again by its
+// target, and the preset is applied only while that target still holds a Plasma (it may have been
+// removed, or swapped for another plugin, while the dialog was open). The draw list is the foreground
+// one (the answer may come outside any window).
+bool openPresetLater(App& a, const PluginTarget& t, const std::string& path) {
+  const PluginState* st = t.state(a.doc.song());
+  if (!st || st->type != kType) return false;
+  Model m;
+  modelFromData(st->data, m);
+  PluginState copy = *st;
+  const skin::Form F;
+  Ctx c2{a, t, F, ImGui::GetForegroundDrawList(), copy, m, uiFor(t), pal(), {}, false, false};
+  return openPreset(c2, path);
+}
+}  // namespace
+
 void openPresetDialog(Ctx& c) {
   App& a = c.a;
   const PluginTarget t = c.t;
@@ -2592,17 +3134,35 @@ void openPresetDialog(Ctx& c) {
   }
   a.fileDialog.dir = lastDir;
   a.fileDialog.exts = openableExtensions();  // every type Plasma opens, in one filter
-  Ui* u = &c.u;
-  a.fileDialog.onOk = [&a, t, u](const std::string& p) {
+  a.fileDialog.onOk = [&a, t](const std::string& p) {
     lastDir = fs::u8path(p).parent_path().string();
-    const PluginState* st = t.state(a.doc.song());
-    if (!st) return;
-    Model m;
-    modelFromData(st->data, m);
-    PluginState copy = *st;
-    const skin::Form F;
-    Ctx c2{a, t, F, ImGui::GetWindowDrawList(), copy, m, *u, pal(), {}, false, false};
-    openPreset(c2, p);
+    openPresetLater(a, t, p);
+  };
+}
+
+void importPresetDialog(Ctx& c) {
+  App& a = c.a;
+  const PluginTarget t = c.t;
+  a.fileDialog = {};
+  a.fileDialog.open = true;
+  a.fileDialog.title = i18n::tr("Import preset into Plasma");
+  static std::string lastDir;
+  std::error_code ec;
+  if (lastDir.empty() || !fs::is_directory(lastDir, ec)) {
+    const char* h = std::getenv("HOME");
+    lastDir = h ? h : ".";
+  }
+  a.fileDialog.dir = lastDir;
+  a.fileDialog.exts = openableExtensions();
+  a.fileDialog.onOk = [&a, t](const std::string& p) {
+    lastDir = fs::u8path(p).parent_path().string();
+    const UserImportResult r = importIntoUserPresets(a.configDir(), {p});
+    if (r.imported <= 0 || r.firstFile.empty()) {
+      a.notify(r.errors.empty() ? std::string(i18n::tr("Could not import the preset")) : r.errors.front(), true);
+      return;
+    }
+    openPresetLater(a, t, r.firstFile);  // (the copy stays in the folder even when the editor is gone)
+    a.notify(i18n::tr("Imported into Plasma's preset folder"));
   };
 }
 
@@ -2693,6 +3253,8 @@ void devView(Ui& u, const std::string& name) {
     // the Synth tab with n layers, a part dragged from the sidebar, the Modulation section
     if (v.rfind("synth", 0) == 0 && v.size() == 6) u.view = VLayer, u.devLayers = std::clamp(v[5] - '0', 1, 3);
     if (v.rfind("drag", 0) == 0) u.view = v == "dragfx" ? VEffects : VLayer, u.devDrag = v == "dragfx" ? 100 + FxReverb : v == "dragwt" ? 200 + 1 : 0;
+    if (v == "detail" || v == "allsettings") u.view = VLayer, u.full = true, u.fullSet = true;
+    if (v == "stage") u.view = VLayer, u.full = false, u.fullSet = true;
     if (v == "modulation") u.view = VLayer, u.devScrollMod = true;
     // a block's advanced panel opened by a double-click: "open:layer1", "open:filter1", "open:lfo1", "open:root"
     if (v == "open:layer1") u.view = VTable, u.wtOsc = 0, u.back = VLayer;
@@ -2764,7 +3326,7 @@ void reachDrive(Ctx& c) {
             x.u.view = VLayer, x.u.layer = o, x.u.layerCard = card;
             if (vali(x, oscP(o, O_Type)) != e) setv(x, oscP(o, O_Type), e);
           });
-    for (int e = 0; e < kEnvs; ++e) steps.push_back([e](Ctx& x) { x.u.view = VEnv, x.u.envTab = e; });
+    for (int e = 0; e < kEnvs; ++e) steps.push_back([e](Ctx& x) { x.u.view = VEnv, x.u.envTab = e, x.u.envAdv = true; });
     for (int l = 0; l < kLfos; ++l) steps.push_back([l](Ctx& x) { x.u.view = VLfo, x.u.lfoTab = l, x.u.lfoAdv = true; });
     for (int s = 0; s < kFxSlots; ++s)
       steps.push_back([s](Ctx& x) {
@@ -2872,6 +3434,61 @@ void devThemeDump(App&) {
   std::fprintf(stderr, "\n");
 }
 }
+namespace {
+// B2: Plasma's sound picker, its own switches and its pages on the plugin header row and strip. The
+// parts are its top bar's own, drawn on a form scaled to the row (the bar's 32 px controls at 24 px).
+constexpr float kHdrScale = 24.f / 32.f;
+template <class Fn>
+void withHeaderCtx(App& a, const PluginTarget& t, float x0, float w, Fn&& fn) {
+  const PluginState* sp = t.state(a.doc.song());
+  if (!sp || sp->type != kType) return;
+  const PluginState st = *sp;
+  const ImVec2 at = ImGui::GetCursorScreenPos();
+  skin::Form F;
+  F.s = kHdrScale;
+  F.o = ImVec2(at.x - x0 * F.s, std::round(at.y + (22.f - 32.f * F.s) * 0.5f) - 8.f * F.s);
+  skin::Scope scope(ui::skin());
+  ui::Ctx c{a, t, F, ImGui::GetWindowDrawList(), st, ui::modelFor(t, st.data), ui::uiFor(t), ui::pal(), {}, false, false};
+  if (t.isChannel())
+    if (auto rt = a.builder.channelRuntime(t.owner); rt && rt->gen) c.hasLive = c.u.prefLive && liveView(rt->gen.get(), c.live);
+  fn(c);
+  ImGui::SetCursorScreenPos(at);
+  ImGui::Dummy(ImVec2(w, 22.f));  // (the group's extent)
+}
+pui::HeaderParts plasmaHeader(App& a, const PluginTarget& t) {
+  pui::HeaderParts p;
+  const PluginState* sp = t.state(a.doc.song());
+  if (!sp || sp->type != kType) return p;
+  {
+    const Model& m = ui::modelFor(t, sp->data);
+    p.presetW = std::ceil((m.openFormat.empty() ? 456.f : 484.f) * kHdrScale);
+  }
+  const float pw = p.presetW;
+  p.presetGroup = [pw](App& a2, const PluginTarget& t2) { withHeaderCtx(a2, t2, 0.f, pw, [](ui::Ctx& c) { ui::soundPicker(c, 0.f); }); };
+  p.switchesW = std::ceil(ui::kOwnSwitchesW * kHdrScale) + 1;  // (+1: its scaled controls round up by a pixel)
+  const float sw = p.switchesW;
+  p.switches = [sw](App& a2, const PluginTarget& t2) { withHeaderCtx(a2, t2, 0.f, sw, [](ui::Ctx& c) { ui::ownSwitches(c, 0.f); }); };
+  p.pages.assign(ui::kTabNames, ui::kTabNames + ui::TabCount);
+  p.pageHints.assign(ui::kTabTips, ui::kTabTips + ui::TabCount);
+  p.pageDot = [](App& a2, const PluginTarget& t2, int k) {
+    if (k != ui::TabLinks) return false;
+    const PluginState* s2 = t2.state(a2.doc.song());
+    if (!s2 || s2->type != kType) return false;
+    const skin::Form F;
+    ui::Ctx c{a2, t2, F, ImGui::GetWindowDrawList(), *s2, ui::modelFor(t2, s2->data), ui::uiFor(t2), ui::pal(), {}, false, false};
+    return ui::linksUsed(c) > 0;
+  };
+  // the page the tabs show follows the view (a change made in the editor, a library overlay)
+  ui::Ui& u = ui::uiFor(t);
+  if (u.view != ui::VLibrary) {
+    const int cur = ui::tabOf(u.view);
+    if (u.hdrPage != cur) pui::editorPage(t) = cur, u.hdrPage = cur;
+  }
+  return p;
+}
+const pui::HeaderPartsReg kPlasmaHeader(kType, plasmaHeader);
+}  // namespace
+
 bool drawEditor(App& a, const PluginTarget& t, float width) {
   if (!t.state(a.doc.song())) return false;
   ui::applyThemeSwitch(a);  // before the palette is read and the skin scope opens
@@ -2882,7 +3499,16 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
   const PluginState st = *sp;
   using namespace ui;
   const skin::Skin& K = ui::skin();
-  skin::Form F = skin::Form::fit(width, kW);
+  // The editor's own form sits under the title band (kBandH; 0 while the band is not drawn here): every
+  // place in it is relative to its top, so a band moves the whole editor down as one.
+  const skin::Form F0 = skin::Form::fit(width, kW);
+  skin::Form F = F0;
+  // B2: under the plugin header its top bar (sound picker, switches, pages) is the header's: the form moves up
+  // by the bar (kBandH negative) and the bar's area is clipped away.
+  const bool hdr = pui::headerDrawn(t);
+  kBandH = hdr ? -kTopH : 0.f;
+  if (const char* e = std::getenv("GL_PLASMA_BAND_DEV")) kBandH = static_cast<float>(std::atof(e));  // dev (tests): a trial band
+  F.o.y += kBandH * F0.s;
   ImDrawList* dl = ImGui::GetWindowDrawList();
   skin::Scope scope(K);
   Ui& u = uiFor(t);
@@ -2939,10 +3565,22 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
   }
   // dev (tests): Link mode armed after six frames, so the controls first draw (and register) as usual
   if (u.devLinkArm >= 0 && ++u.devFrames <= 6) u.linkSrc = u.devFrames == 6 ? u.devLinkArm : -1;
+  if (hdr) {  // a page picked on the header's tabs
+    const int pg = pui::editorPage(t);
+    // The first frame on a view with no page tab (the library, opened before the header ever showed a
+    // page): the tabs take the page they show as it is; only a later change there is a click.
+    if (u.hdrPage < 0 && u.view == VLibrary) u.hdrPage = pg;
+    if (pg != u.hdrPage && pg >= 0 && pg < TabCount) {
+      pickTab(c, pg);
+      u.hdrPage = pg;
+    }
+    ImGui::PushClipRect(F.p(0, kTopH), ImVec2(F.p(kW, 0).x, F.p(0, kH).y + 1), true);
+  }
   drawFrame(c);
+  if (hdr) ImGui::PopClipRect();
   layoutReport(c);
-  c.dl->AddRect(F.o, F.p(kW, kH), c.P.line, 0);
-  F.end(kW, kH);
+  c.dl->AddRect(hdr ? F.p(0, kTopH) : F.o, F.p(kW, kH), c.P.line, 0);
+  F0.end(kW, kH + kBandH);
   ImGui::PopID();
   return true;
 }

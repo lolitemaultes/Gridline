@@ -65,8 +65,29 @@ inline const char* const* defaultModeNames() {
 
 // Draws and edits an envelope in the rect p0..p1. Returns Changed while editing
 // (envelope modified, prepared) and Released when a gesture ends.
+// K-457: a plugin's dark graph style in the Light theme: a light recessed field, theme grid
+// lines and dark ink, its curve colour deepened until it reads. The style itself in Dark, and
+// a style that is light already is kept.
+inline Style lightStyle(const Style& s) {
+  const theme::Palette& P = theme::pal();
+  const ImVec4 b = theme::vec(s.bg);
+  if (P.dark || 0.299f * b.x + 0.587f * b.y + 0.114f * b.z > 0.6f) return s;
+  Style r = s;
+  r.bg = P.field;
+  r.grid = theme::mix(P.field, P.text, 0.09f);
+  r.gridStrong = theme::mix(P.field, P.text, 0.2f);
+  r.line = theme::lit(s.line);
+  r.fill = theme::withAlpha(r.line, 0.14f);
+  r.point = P.text;
+  r.pointHot = theme::lit(s.pointHot);
+  r.handle = theme::withAlpha(P.textDim, 0.75f);
+  r.text = P.textDim;
+  return r;
+}
+
 template <int N>
-int edit(const char* id, ImVec2 p0, ImVec2 p1, menv::Env<N>& e, State& st, const Opts& o, const Style& sty) {
+int edit(const char* id, ImVec2 p0, ImVec2 p1, menv::Env<N>& e, State& st, const Opts& o, const Style& styIn) {
+  const Style sty = lightStyle(styIn);
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImGuiIO& io = ImGui::GetIO();
   const float W = p1.x - p0.x, H = p1.y - p0.y;
@@ -279,9 +300,10 @@ int edit(const char* id, ImVec2 p0, ImVec2 p1, menv::Env<N>& e, State& st, const
       if (b0.x + ts.x + 12 > p1.x - 2) b0.x = at.x - ts.x - 24;
       if (b0.y < p0.y + 2) b0.y = at.y + 12;
       const ImVec2 b1(b0.x + ts.x + 12, b0.y + ts.y + 6);
-      dl->AddRectFilled(b0, b1, theme::withAlpha(theme::mix(sty.bg, IM_COL32(0, 0, 0, 255), 0.55f), 0.94f), 3);
+      const bool lightPill = !theme::pal().dark;  // K-457: a light pill with dark ink in Light
+      dl->AddRectFilled(b0, b1, lightPill ? theme::withAlpha(theme::pal().surface800, 0.96f) : theme::withAlpha(theme::mix(sty.bg, IM_COL32(0, 0, 0, 255), 0.55f), 0.94f), 3);
       dl->AddRect(b0, b1, theme::withAlpha(sty.line, 0.6f), 3, 0, 1.0f);
-      dl->AddText(ImVec2(std::round(b0.x + 6), std::round(b0.y + 3)), sty.text, txt.c_str());
+      dl->AddText(ImVec2(std::round(b0.x + 6), std::round(b0.y + 3)), lightPill ? theme::pal().text : sty.text, txt.c_str());
     }
   }
   dl->PopClipRect();

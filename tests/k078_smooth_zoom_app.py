@@ -320,7 +320,7 @@ try:
     a.send("seekbeat 32 seek")  # the song position at bar 9, in view: the point the tracks area's slider holds
     a.frames(10)
     out_and_back(a, "Smooth tracks area zoom slider", "tracks", "plzoom")
-    a.send("sdlmove %d %d" % (850, 447 + a.yoff), "sdldown 0", "sdlup 0", "sdldown 0", "sdlup 0")  # the region's piano roll below
+    a.send("sdlmove %d %d" % (850, 491 + a.yoff), "sdldown 0", "sdlup 0", "sdldown 0", "sdlup 0")  # the region's piano roll below (c080: 44 px rows)
     a.frames(30)
     time.sleep(1.0)
     a.frames(10)

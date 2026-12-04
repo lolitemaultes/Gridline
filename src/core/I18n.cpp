@@ -4,6 +4,8 @@
 #include <fstream>
 #include <list>
 #include <map>
+#include <set>
+#include <cstdlib>
 #include <sstream>
 #include <unordered_map>
 #include "Json.h"
@@ -155,10 +157,53 @@ bool parsePo(const std::string& text, std::vector<std::pair<std::string, std::st
   return ok;
 }
 
+namespace {
+// The template's texts (gridline.pot), unescaped as a catalogue's are, so a catalogue counts only
+// the texts the interface still has (entries for texts since removed do not count).
+std::set<std::string> potTexts(const std::string& dir) {
+  bool ok = false;
+  std::string text = readFile(fs::path(dir) / "gridline.pot", &ok);
+  std::set<std::string> out;
+  if (!ok) return out;
+  // parsePo drops entries without a translation: give each one a stand-in.
+  std::string filled;
+  filled.reserve(text.size() + text.size() / 8);
+  std::istringstream in(text);
+  std::string line;
+  while (std::getline(in, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    filled += line == "msgstr \"\"" ? std::string("msgstr \"-\"") : line;
+    filled += '\n';
+  }
+  std::vector<std::pair<std::string, std::string>> entries;
+  parsePo(filled, entries);
+  for (auto& e : entries)
+    if (!e.first.empty()) out.insert(std::move(e.first));
+  return out;
+}
+}  // namespace
+
+bool offered(const Language& l) {
+  if (l.code == "en" || l.code == "pseudo") return true;
+  return l.coveragePercent() >= kOfferedCoverage;
+}
+
+std::string startupLanguage(const std::string& saved, const std::string& dir) {
+  if (const char* e = std::getenv("GRIDLINE_LANG"); e && *e) return e;  // tests and translators: any catalogue
+  if (saved.empty() || saved == "en" || saved == "pseudo") return saved;
+  for (const auto& l : available(dir))
+    if (l.code == saved) return offered(l) ? saved : std::string("en");
+  return "en";
+}
+
 std::vector<Language> available(const std::string& dir) {
-  std::vector<Language> out = {{"en", "English"}, {"pseudo", "Pseudo (layout test)"}};
+  const std::set<std::string> pot = potTexts(dir);
+  const int potTotal = static_cast<int>(pot.size());
+  auto known = [&](const std::string& k) { return pot.empty() || pot.count(k) > 0; };
+  std::vector<Language> out;
+  out.push_back({"en", "English", potTotal, potTotal});
   std::error_code ec;
-  std::map<std::string, std::string> found;
+  std::map<std::string, Language> found;
   for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
     const auto ext = it->path().extension().string();
     const std::string code = it->path().stem().string();
@@ -166,15 +211,23 @@ std::vector<Language> available(const std::string& dir) {
     if (ext == ".json") {
       Json j;
       if (!jsonParse(readFile(it->path()), j) || !j.is(Json::Type::Object)) continue;
-      found[code] = j.text("name", code);
+      int n = 0;
+      if (const Json* strs = j.find("strings"); strs && strs->is(Json::Type::Object))
+        for (const auto& [k, v] : strs->object)
+          if (v.is(Json::Type::String) && !v.str.empty() && known(k)) ++n;
+      found[code] = Language{code, j.text("name", code), n, potTotal};
     } else if (ext == ".po") {
       std::vector<std::pair<std::string, std::string>> entries;
       std::string name;
       if (!parsePo(readFile(it->path()), entries, &name)) continue;
-      found[code] = name.empty() ? code : name;
+      int n = 0;
+      for (const auto& e : entries)
+        if (known(e.first)) ++n;
+      found[code] = Language{code, name.empty() ? code : name, n, potTotal};
     }
   }
-  for (const auto& [code, name] : found) out.push_back({code, name});
+  for (const auto& [code, lang] : found) out.push_back(lang);
+  out.push_back({"pseudo", "Pseudo (layout test)", potTotal, potTotal});
   return out;
 }
 
@@ -216,6 +269,7 @@ bool setLanguage(const std::string& code, const std::string& dir, std::string* e
 }
 
 const std::string& language() { return st().code; }
+size_t activeCatalogueSize() { return st().catalogue.size(); }
 
 std::string plural(long n, const char* one, const char* other) {
   const std::string form = tr(n == 1 ? one : other);

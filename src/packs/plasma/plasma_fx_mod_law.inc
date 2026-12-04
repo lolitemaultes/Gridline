@@ -206,8 +206,9 @@ void bodeImported(FxUnit& u, const float* p, float* L, float* R, int n, const Fx
       }
       float I, Q;
       u.hb[ch].runQuad(static_cast<float>(x), I, Q);
-      As[ch] = I * cs - Q * sn;
-      Bs[ch] = I * cs + Q * sn;
+      // K-398: imported Bode Hilbert phase-splitter polarity matches midrange dry/wet cancellation and feedback phase.
+      As[ch] = -(I * cs - Q * sn);
+      Bs[ch] = -(I * cs + Q * sn);
       if (swap) std::swap(As[ch], Bs[ch]);
       A += 0.5 * As[ch];
       B += 0.5 * Bs[ch];
@@ -281,7 +282,8 @@ void mbImported(FxUnit& u, const float* p, float* L, float* R, int n, int flags)
   const double cr = std::clamp(1.000001 - rn, 1e-5, 1.0);
   double atk = std::max(0.1, P("kParamAttack"));
   double rel = std::max(0.1, P("kParamRelease"));
-  if (lim) atk = 0.01 * atk + 0.1, rel = 0.01 * rel + 0.1;
+  // K-398: at the limiter end of RATIO, multiband keeps the full release time (measured identical to ratio 20 across 5..400 ms).
+  if (lim) atk = 0.01 * atk + 0.1;
   const double kA[3] = {2.13392, 1.0, 0.602678}, kR[3] = {1.0, 1.0, 0.468}, kC[3] = {-57.8, -54.2, -59.5};
   const double t = N("kParamThresh"), tScale = 4.0 * t * t;
   const double below = N("kParamRatioBelow");
@@ -306,7 +308,7 @@ void mbImported(FxUnit& u, const float* p, float* L, float* R, int n, int flags)
   const double pc = 1.0 - std::exp(-200.0 / sr);
   const double mk2 = std::max(0.0, P("kParamMakeup") - 1.0) / 30.0;
   const double mkT = lim ? 1.0 + 63.0 * mk2 : 1.0 + 31.0 * mk2;
-  if (u.cMk < 0) u.cMk = mkT;
+  if (u.cMk < 0) u.cMk = 0.0, u.cWait = true;  // K-398 r21: starts like the single-band unit (compStart)
   const float w = static_cast<float>(N("kParamWet"));
   const float out = static_cast<float>(busGain(N("kParamLevelOut")));
   const bool plainDry = (flags & 64) != 0;
@@ -340,9 +342,12 @@ void mbImported(FxUnit& u, const float* p, float* L, float* R, int n, int flags)
       u.gr[b] = static_cast<float>(g);
     }
     if (plainDry) dl = L[i], dr = R[i];
-    u.cMk = std::fabs(mkT - u.cMk) < 1e-5 ? mkT : u.cMk + (mkT - u.cMk) * 0.01;
-    yl = std::clamp(yl * u.cMk, -kSrcUnit, kSrcUnit), yr = std::clamp(yr * u.cMk, -kSrcUnit, kSrcUnit);
-    double ol = yl * w + dl * (1 - w), orr = yr * w + dr * (1 - w);
+    const double dg = compStart(u, L[i], R[i]);
+    if (!u.cWait) u.cMk = std::fabs(mkT - u.cMk) < 1e-5 ? mkT : u.cMk + (mkT - u.cMk) * 0.01;
+    // K-398: multiband output headroom clips at +-2x source full scale (measured across Gain +12..+24 dB & Makeup 1..20).
+    constexpr double kMbCeil = 2.0 * kSrcUnit;
+    yl = std::clamp(yl * u.cMk, -kMbCeil, kMbCeil), yr = std::clamp(yr * u.cMk, -kMbCeil, kMbCeil);
+    double ol = yl * w + dl * (1 - w) * dg, orr = yr * w + dr * (1 - w) * dg;
     ol -= u.cDc[0], u.cDc[0] += ol * dcC;
     orr -= u.cDc[1], u.cDc[1] += orr * dcC;
     L[i] = static_cast<float>(ol) * out, R[i] = static_cast<float>(orr) * out;

@@ -12,6 +12,7 @@
 #include "../core/WindowPlacement.h"
 #include "../core/WindowRubber.h"
 #include "CommandPaletteUi.h"
+#include "LayoutStyleUi.h"
 #include "Theme.h"
 
 namespace gl::ui {
@@ -103,6 +104,18 @@ void WorkArea(ImVec2& a0, ImVec2& a1) {
   mainBars(vp, top, bottom);
   a0 = ImVec2(vp->WorkPos.x, top);
   a1 = ImVec2(vp->WorkPos.x + vp->WorkSize.x, bottom);
+}
+
+namespace {
+float gEditorFloor = 0;
+}
+void SetEditorFloor(float y) { gEditorFloor = y; }
+bool EditorRoom(ImVec2& a0, ImVec2& a1) {
+  WorkArea(a0, a1);
+  constexpr float kGap = 6.0f;
+  if (gEditorFloor <= 0 || gEditorFloor - kGap >= a1.y || gEditorFloor - kGap - a0.y < 240.0f) return false;  // (too little room: the whole area)
+  a1.y = gEditorFloor - kGap;
+  return true;
 }
 
 namespace {
@@ -459,9 +472,19 @@ ImVec2 FitDialogSize(ImVec2 want) {
   return ImVec2(want.x > 0 ? std::min(want.x, area.x) : want.x, want.y > 0 ? std::min(want.y, area.y) : want.y);
 }
 
+namespace {
+// c080-clips-c: in the Clips layout a dialog drops from under the bars as a sheet (centred across, its
+// top on the work area's top), so the clip grid's scenes and the band stay in sight under it; the
+// other layouts centre it.
+bool sheet() { return layoutui::styled() && layoutui::style().preset == layout::Preset::Live; }
+}  // namespace
+
 void PlaceNextDialog(ImVec2 want, ImGuiCond cond, ImVec2 minSize) {
   const ImVec2 area = DialogArea();
-  ImGui::SetNextWindowPos(dialogAnchor().centre, cond, ImVec2(0.5f, 0.5f));
+  if (sheet())
+    ImGui::SetNextWindowPos(ImVec2(dialogAnchor().centre.x, dialogAnchor().a0.y), cond, ImVec2(0.5f, 0.0f));
+  else
+    ImGui::SetNextWindowPos(dialogAnchor().centre, cond, ImVec2(0.5f, 0.5f));
   const ImVec2 size = FitDialogSize(want);
   if (size.x > 0 || size.y > 0) ImGui::SetNextWindowSize(size, cond);
   ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(minSize.x, area.x), std::min(minSize.y, area.y)), area);
@@ -479,6 +502,7 @@ void settleCentred() {
   if (n <= 0) return;
   w->StateStorage.SetInt(key, n - 1);
   const Anchor a = dialogAnchor();
+  if (sheet()) return ImGui::SetWindowPos(ImVec2(std::round(a.centre.x - w->Size.x * 0.5f), std::round(a.a0.y)));  // c080-clips-c: the sheet
   ImGui::SetWindowPos(ImVec2(std::round(a.centre.x - w->Size.x * 0.5f), std::round(std::max(a.a0.y, a.centre.y - w->Size.y * 0.5f))));
 }
 }  // namespace

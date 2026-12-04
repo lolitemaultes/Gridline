@@ -25,6 +25,7 @@
 #include "SettingsPages.h"
 #include "SmoothScrollUi.h"
 #include "SoundThemeUi.h"
+#include "TrackerPages.h"
 #include "Theme.h"
 #include "ThemeLayout.h"
 #include "ThemeSettings.h"
@@ -450,6 +451,9 @@ void shortcutReference(App& a) {
   row(tr("Ctrl+wheel / Alt+wheel"), tr("Zoom / row height"));
   row(tr("Alt+drag"), tr("Bypass snap"));
   row(tr("Right-click"), tr("Delete note"));
+  // c080-clips-rdel: the playlist in Studio and the Arrangement in Clips (Smooth's right-click is the region
+  // menu; the Tracker has no clips to sweep).
+  if (!logicplug::active(a) && !trackerpages::active(a)) row(tr("Right-click / right-drag clips"), tr("Delete clips (the name or its arrow: clip menu)"));
   row(tr("Double-click clip"), tr("Edit its pattern"));
   heading(tr("Typing keyboard"));
   const auto typingRow = [](const char* keys) {

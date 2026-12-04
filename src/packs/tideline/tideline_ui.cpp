@@ -1,20 +1,29 @@
-// Gridline — "tideline" pack: Tideline editor. Big Amount dial on the left, the
-// rate / trigger strip on top, a large live curve display (gain envelope over
-// one cycle, moving playhead, live gain, output trace folded over the cycle,
-// drag to stretch / move the curve, End marker, custom nodes), shift buttons
-// and a strip of shape thumbnails, then the band / stereo / trigger panels.
-// Everything is drawn here as vectors with Theme roles.
+// Gridline — "tideline" pack: Tideline editor ("Dial and stage", c080). One grid of family cards
+// (dusk:: helpers, 720 x 524 design units scaled to the window):
+//   top strip: the rate chips, the trigger switch and Loop;
+//   Amount card: the big dial with the live gain ring, and two live read-outs (ducking now, output);
+//   stage: the shape name, the drag hint, Reset and the live curve (gain over one cycle, playhead,
+//     live gain, output trace folded over the cycle, drag to stretch, Shift+drag to move, the
+//     one-shot End marker, the custom points);
+//   the 17 shapes in one row;
+//   three cards on one baseline: Curve (four knobs and the shift nudges), Band & stereo, and the
+//     card of the current trigger (Tempo: what it does; Audio: the detector knobs and the source;
+//     MIDI: Port / Note / To, the notes read and the note source).
+// Everything is drawn here as vectors with Theme roles; the accent is the Dynamics orange.
 #include "../../core/I18n.h"
 #include "../PacksUi.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <unordered_map>
 #include "../../core/Params.h"
 #include "../../core/PluginBrand.h"
 #include "../../engine/Program.h"
 #include "../../app/App.h"
+#include "../../app/DuskGridUi.h"
+#include "../../app/PluginEditorsB2.h"
 #include "../../app/Theme.h"
 #include "../../app/Widgets.h"
 #include "../../core/MenuOps.h"
@@ -24,9 +33,9 @@
 
 namespace gl::packs::tideline {
 
-using theme::pal;
-
 namespace {
+
+using dusk::Canvas;
 
 constexpr float kPi = 3.14159265f;
 
@@ -68,6 +77,7 @@ Trace& traceFor(const PluginTarget& t) {
 }
 
 double pv(App& a, const PluginTarget& t, int k) { return pui::paramValue(a, t, k); }
+int pvi(App& a, const PluginTarget& t, int k) { return static_cast<int>(std::lround(pv(a, t, k))); }
 
 CustomCurve customOf(App& a, const PluginTarget& t) {
   std::array<float, BwCount> v{};
@@ -80,14 +90,8 @@ CustomCurve customOf(App& a, const PluginTarget& t) {
 // Accent of the Dynamics family (J-94: orange, role::kMenu): curve and lit controls.
 ImU32 accent() { return theme::litRole(pui::brandRole(BrandFamily::Dynamics)); }
 
-void textC(ImDrawList* dl, ImFont* f, float size, ImVec2 c, ImU32 col, const char* s) {
-  ImVec2 ts = f->CalcTextSizeA(size, 1e9f, 0, s);
-  dl->AddText(f, size, ImVec2(std::round(c.x - ts.x * 0.5f), std::round(c.y - ts.y * 0.5f)), col, s);
-}
-
 // Shape polyline (gain 0..1 over one cycle) inside a rect.
-void shapePath(ImDrawList* dl, ImVec2 p0, ImVec2 p1, int shape, const CustomCurve& cc, double duration, double shift, ImU32 col,
-               float thick, ImU32 fill) {
+void shapePath(ImDrawList* dl, ImVec2 p0, ImVec2 p1, int shape, const CustomCurve& cc, double duration, double shift, ImU32 col, float thick) {
   const int N = std::max(16, static_cast<int>(p1.x - p0.x));
   static std::vector<ImVec2> pts;
   pts.resize(static_cast<size_t>(N + 1));
@@ -97,388 +101,7 @@ void shapePath(ImDrawList* dl, ImVec2 p0, ImVec2 p1, int shape, const CustomCurv
     double g = curveAt(shape, cc, p + shift, duration);
     pts[static_cast<size_t>(i)] = ImVec2(p0.x + w * static_cast<float>(p), p1.y - h * static_cast<float>(g));
   }
-  if (fill)
-    for (int i = 0; i < N; ++i) {
-      const ImVec2& q = pts[static_cast<size_t>(i)];
-      dl->AddRectFilled(ImVec2(q.x, q.y), ImVec2(pts[static_cast<size_t>(i + 1)].x + 0.5f, p1.y), fill);
-    }
   dl->AddPolyline(pts.data(), N + 1, col, 0, thick);
-}
-
-// ---------------------------------------------------------------- Amount dial
-
-void amountDial(App& a, const PluginTarget& t, ImVec2 c, float r, const Live& live) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const ParamId pid = t.pid(BwAmount);
-  auto d = describeParam(a.doc.song(), pid);
-  if (!d) return;
-  double val = pv(a, t, BwAmount);
-  ImGui::SetCursorScreenPos(ImVec2(c.x - r, c.y - r));
-  ImGui::InvisibleButton("##bwamount", ImVec2(r * 2, r * 2));
-  const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
-  pui::dragParamItem(a, pid, *d, val, 220.0f, false);
-  const float n = static_cast<float>(std::clamp(val, 0.0, 1.0));
-  const float a0 = kPi * 0.75f, a1 = kPi * 2.25f;
-  // outer track + value arc
-  dl->PathArcTo(c, r - 4, a0, a1, 64);
-  dl->PathStroke(P.surface700, ImDrawFlags_None, 7.0f);
-  if (n > 0.001f) {
-    dl->PathArcTo(c, r - 4, a0, a0 + (a1 - a0) * n, 64);
-    dl->PathStroke(act ? theme::mix(accent(), P.paper, 0.25f) : accent(), ImDrawFlags_None, 7.0f);
-  }
-  // live gain ring (inner): how much the curve is pulling down right now
-  const float g = std::clamp(live.gain, 0.0f, 1.0f);
-  dl->PathArcTo(c, r - 14, a0, a1, 64);
-  dl->PathStroke(P.surface800, ImDrawFlags_None, 3.0f);
-  if (live.ok && live.pos >= 0 && g < 0.999f) {
-    dl->PathArcTo(c, r - 14, a0, a0 + (a1 - a0) * (1.0f - g), 48);
-    dl->PathStroke(theme::withAlpha(P.paper, 0.75f), ImDrawFlags_None, 3.0f);
-  }
-  // body
-  const float br = r - 22;
-  dl->AddCircleFilled(c, br, hov || act ? P.surface600 : P.surface700, 64);
-  dl->AddCircle(c, br, P.lineStrong, 64, 1.0f);
-  dl->AddCircleFilled(ImVec2(c.x, c.y + 2), br * 0.62f, theme::withAlpha(P.surface950, 0.35f), 48);
-  dl->AddCircleFilled(c, br * 0.62f, P.surface800, 48);
-  // pointer
-  const float ang = a0 + (a1 - a0) * n;
-  const ImVec2 dir(std::cos(ang), std::sin(ang));
-  dl->PathLineTo(ImVec2(c.x + dir.x * br * 0.68f, c.y + dir.y * br * 0.68f));  // a path: AddLine is half a pixel off centre
-  dl->PathLineTo(ImVec2(c.x + dir.x * br * 0.94f, c.y + dir.y * br * 0.94f));
-  dl->PathStroke(accent(), 0, 4.0f);
-  // value in the centre
-  char b[16];
-  std::snprintf(b, sizeof b, "%d%%", static_cast<int>(std::lround(val * 100)));
-  textC(dl, a.fontBold, theme::kFontLcd, ImVec2(c.x, c.y - 2), P.text, b);
-  textC(dl, a.fontMono, theme::kFontLabel, ImVec2(c.x, c.y + 16), P.textFaint, i18n::tr("AMOUNT"));
-  if (pui::paramLinked(a, pid)) dl->AddCircleFilled(ImVec2(c.x + r * 0.8f, c.y - r * 0.8f), 3, accent());
-}
-
-// ---------------------------------------------------------------- display
-
-void curveDisplay(App& a, const PluginTarget& t, ImVec2 p0, ImVec2 p1, const Live& live) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const int shape = static_cast<int>(std::lround(pv(a, t, BwShape)));
-  const int rate = std::clamp(static_cast<int>(std::lround(pv(a, t, BwRate))), 0, kRateCount - 1);
-  const int trig = static_cast<int>(std::lround(pv(a, t, BwTrigger)));
-  const bool loop = pv(a, t, BwLoop) >= 0.5;
-  const double duration = pv(a, t, BwDuration), shift = pv(a, t, BwShift), amount = pv(a, t, BwAmount);
-  const double endAt = pv(a, t, BwEnd);
-  const CustomCurve cc = customOf(a, t);
-  pui::displayFrame(dl, p0, p1);
-  const ImVec2 g0(p0.x + 10, p0.y + 22), g1(p1.x - 10, p1.y - 10);
-  const float w = g1.x - g0.x, h = g1.y - g0.y;
-  // J-98: the display's x is time within the cycle; the curve drawn at x is the
-  // curve at phase x + Shift (see curveAt below). The engine reports the phase,
-  // so the playhead, the trace, the End marker and the custom points are placed
-  // at phase - Shift (wrapped while looping, clamped in one-shot mode).
-  const bool wraps = trig == TrigTempo || loop;
-  auto phaseToX = [&](double ph) {
-    double x = ph - shift;
-    if (wraps) x -= std::floor(x);
-    return std::clamp(x, 0.0, 1.0);
-  };
-  const float livePos = live.ok && live.pos >= 0 ? static_cast<float>(phaseToX(live.pos)) : -1.0f;
-  // grid: sixteenths of the cycle, quarters stronger, gain lines at 25 %
-  for (int i = 0; i <= 16; ++i) {
-    float x = std::round(g0.x + w * i / 16.0f) + 0.5f;
-    dl->AddLine(ImVec2(x, g0.y), ImVec2(x, g1.y), i % 4 == 0 ? P.gridBeat : theme::withAlpha(P.gridStep, 0.5f), 1);
-  }
-  for (int i = 0; i <= 4; ++i) {
-    float y = std::round(g0.y + h * i / 4.0f) + 0.5f;
-    dl->AddLine(ImVec2(g0.x, y), ImVec2(g1.x, y), theme::withAlpha(P.gridStep, i == 0 || i == 4 ? 0.9f : 0.45f), 1);
-  }
-  // output trace folded over the cycle
-  Trace& tr = traceFor(t);
-  const int TB = static_cast<int>(tr.lvl.size());
-  for (auto& v : tr.lvl) v *= 0.985f;
-  if (livePos >= 0) {
-    int bi = std::clamp(static_cast<int>(livePos * TB), 0, TB - 1);
-    int from = tr.lastPos >= 0 ? std::clamp(static_cast<int>(tr.lastPos * TB), 0, TB - 1) : bi;
-    if (from > bi || bi - from > TB / 2) from = bi;
-    for (int k = from; k <= bi; ++k) tr.lvl[static_cast<size_t>(k)] = std::max(tr.lvl[static_cast<size_t>(k)], live.peak);
-    tr.lastPos = livePos;
-  } else {
-    tr.lastPos = -1;
-  }
-  const float midY = g0.y + h * 0.5f;
-  for (int k = 0; k < TB; ++k) {
-    float v = std::clamp(tr.lvl[static_cast<size_t>(k)], 0.0f, 1.0f) * h * 0.48f;
-    if (v < 0.5f) continue;
-    float x0 = g0.x + w * k / TB, x1 = g0.x + w * (k + 1) / TB - 1;
-    dl->AddRectFilled(ImVec2(x0, midY - v), ImVec2(x1, midY + v), theme::withAlpha(P.paper, 0.13f));
-  }
-  // curve with amount applied (dim) and the full shape (bright)
-  {
-    const int N = std::max(16, static_cast<int>(w));
-    static std::vector<ImVec2> pts;
-    pts.resize(static_cast<size_t>(N + 1));
-    for (int i = 0; i <= N; ++i) {
-      double p = static_cast<double>(i) / N;
-      double gg = applyAmount(curveAt(shape, cc, p + shift, duration), amount);
-      pts[static_cast<size_t>(i)] = ImVec2(g0.x + w * static_cast<float>(p), g1.y - h * static_cast<float>(gg));
-    }
-    for (int i = 0; i < N; ++i)
-      dl->AddRectFilled(ImVec2(pts[static_cast<size_t>(i)].x, g0.y), ImVec2(pts[static_cast<size_t>(i + 1)].x, pts[static_cast<size_t>(i)].y),
-                        theme::withAlpha(accent(), 0.10f));
-    shapePath(dl, g0, g1, shape, cc, duration, shift, theme::withAlpha(accent(), 0.35f), 1.5f, 0);
-    dl->AddPolyline(pts.data(), N + 1, accent(), 0, 2.5f);
-  }
-  // one-shot end marker (triggered modes without loop)
-  const bool showEnd = trig != TrigTempo && !loop;
-  if (showEnd) {
-    float x = g0.x + w * static_cast<float>(std::clamp(endAt - shift, 0.0, 1.0));
-    dl->AddRectFilled(ImVec2(x, g0.y), g1, theme::withAlpha(P.surface950, 0.55f));
-    dl->AddLine(ImVec2(x, g0.y), ImVec2(x, g1.y), P.paper, 1.5f);
-    const ImVec2 hp(x - 7, g0.y), hq(x + 7, g0.y + 16);
-    dl->AddRectFilled(hp, hq, P.surface600, 3);
-    for (int k = -1; k <= 1; ++k) dl->AddLine(ImVec2(x + k * 3.0f, hp.y + 4), ImVec2(x + k * 3.0f, hq.y - 4), P.text, 1);
-    ImGui::SetCursorScreenPos(ImVec2(x - 8, g0.y));
-    ImGui::InvisibleButton("##bwend", ImVec2(16, h));
-    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-    static float grabEnd = 0;  // pointer - marker at the click: no jump when grabbed off centre
-    if (ImGui::IsItemActivated()) grabEnd = ImGui::GetIO().MousePos.x - x, a.doc.endGesture();
-    if (ImGui::IsItemDeactivated()) a.doc.endGesture();
-    if (ImGui::IsItemActive() && !ImGui::IsItemActivated()) {
-      double v = std::clamp((ImGui::GetIO().MousePos.x - grabEnd - g0.x) / w + shift, 0.0, 1.0);
-      pui::setParamValue(a, t, BwEnd, v, true);
-    }
-    if (ImGui::IsItemHovered()) ui::Tooltip(i18n::tr("One-shot end: the curve holds here until the next trigger"));
-  }
-  // custom nodes / stretch + move drag on the curve
-  if (shape == kShapeCustom) {
-    // A point at time x sounds at phase x0 + (x - x0) * f (Duration stretches
-    // around the first point x0, see customGain), shown at that phase - Shift.
-    const double f = durationFactor(duration);
-    int first = 0;
-    for (int i = 1; i < kNodes; ++i)
-      if (pv(a, t, BwNodeX0 + i) < pv(a, t, BwNodeX0 + first)) first = i;
-    const double x0 = pv(a, t, BwNodeX0 + first);
-    static ImVec2 grab(0, 0);  // pointer - point centre at the click
-    for (int i = 0; i < kNodes; ++i) {
-      const double x = pv(a, t, BwNodeX0 + i), y = pv(a, t, BwNodeY0 + i);
-      double ph = std::min(1.0, x0 + (x - x0) * f) - shift;
-      if (ph < 0 || ph > 1) ph -= std::floor(ph);
-      ImVec2 c(g0.x + w * static_cast<float>(ph), g1.y - h * static_cast<float>(y));
-      ImGui::PushID(i);
-      ImGui::SetCursorScreenPos(ImVec2(c.x - 7, c.y - 7));
-      ImGui::InvisibleButton("##node", ImVec2(14, 14));
-      const bool hv = ImGui::IsItemHovered(), ac = ImGui::IsItemActive();
-      if (ImGui::IsItemActivated()) grab = ImVec2(ImGui::GetIO().MousePos.x - c.x, ImGui::GetIO().MousePos.y - c.y), a.doc.endGesture();
-      if (ImGui::IsItemDeactivated()) a.doc.endGesture();
-      if (ac && !ImGui::IsItemActivated()) {
-        const ImVec2 m(ImGui::GetIO().MousePos.x - grab.x, ImGui::GetIO().MousePos.y - grab.y);
-        double p = std::clamp(static_cast<double>((m.x - g0.x) / w), 0.0, 1.0) + shift;
-        if (p < 0 || p > 1) p -= std::floor(p);
-        const double nx = i == first || p < x0 ? p : x0 + (p - x0) / f;
-        pui::setParamValue(a, t, BwNodeX0 + i, std::clamp(nx, 0.0, 1.0), true);
-        pui::setParamValue(a, t, BwNodeY0 + i, std::clamp((g1.y - m.y) / h, 0.0f, 1.0f), true);
-      }
-      if (hv) {
-        char tip[64];
-        std::snprintf(tip, sizeof tip, "%s %d: %.0f%% / %.0f%%", i18n::tr("Point"), i + 1, x * 100, y * 100);
-        ImGui::SetTooltip("%s", tip);
-      }
-      dl->AddCircleFilled(c, hv || ac ? 6.0f : 4.5f, ac ? P.paper : accent(), 20);
-      dl->AddCircle(c, hv || ac ? 6.0f : 4.5f, P.surface950, 20, 1.5f);
-      ImGui::PopID();
-    }
-  } else {
-    // drag on the curve area: left/right stretches the duck (Duration), Shift+drag moves it (Shift)
-    ImGui::SetCursorScreenPos(g0);
-    ImGui::SetNextItemAllowOverlap();
-    ImGui::InvisibleButton("##bwstretch", ImVec2(w, h));
-    static double startVal = 0;
-    static bool moving = false;
-    if (ImGui::IsItemActivated()) {
-      moving = ImGui::GetIO().KeyShift;
-      startVal = pv(a, t, moving ? BwShift : BwDuration);
-      a.doc.endGesture();
-    }
-    if (ImGui::IsItemDeactivated()) a.doc.endGesture();
-    if (ImGui::IsItemActive()) {
-      ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-      const float dx = ImGui::GetMouseDragDelta(0, 0).x / w;
-      if (moving) {  // the curve follows the pointer; Shift is cyclic, so it wraps instead of stopping at +-50 %
-        double v = startVal - dx;
-        v -= std::floor(v + 0.5);
-        pui::setParamValue(a, t, BwShift, std::clamp(v, -0.5, 0.5), true);
-      }
-      else pui::setParamValue(a, t, BwDuration, std::clamp(startVal + dx * 2.0, -1.0, 1.0), true);
-    }
-    if (ImGui::IsItemHovered() && !ImGui::IsItemActive())
-      ui::Tooltip(i18n::tr("Drag left / right to shorten or stretch the duck. Shift+drag moves it against the beat."));
-  }
-  // playhead + live gain
-  if (livePos >= 0) {
-    float x = g0.x + w * livePos;
-    dl->AddLine(ImVec2(x, g0.y), ImVec2(x, g1.y), theme::withAlpha(P.playhead, 0.9f), 1.5f);
-    float y = g1.y - h * std::clamp(live.gain, 0.0f, 1.0f);
-    dl->AddCircleFilled(ImVec2(x, y), 5.5f, P.paper, 20);
-    dl->AddCircle(ImVec2(x, y), 5.5f, accent(), 20, 2);
-  }
-  if (live.flash > 0.02f) dl->AddRectFilled(ImVec2(g0.x, g0.y - 18), ImVec2(g0.x + 6, g0.y - 6), theme::withAlpha(P.led, live.flash), 2);
-  // header line inside the display: shape name, rate, live reduction
-  {
-    char b[96];
-    const char* nm = shape >= 0 && shape <= kShapeCustom ? kShapeUi[shape] : "";
-    std::snprintf(b, sizeof b, "%s  ·  %s", i18n::tr(nm), i18n::tr(kRateUi[rate]));
-    dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(g0.x + 10, p0.y + 6), P.textDim, b);
-    float db = live.ok && live.pos >= 0 ? live.grDb : 0.0f;
-    if (db < -0.05f) std::snprintf(b, sizeof b, "%.1f dB", db);
-    else std::snprintf(b, sizeof b, "0.0 dB");
-    ImVec2 ts = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, b);
-    dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(g1.x - ts.x - 34, p0.y + 6), db < -0.05f ? P.text : P.textFaint, b);
-  }
-  // reset (duration, shift, custom points)
-  ImGui::SetCursorScreenPos(ImVec2(g1.x - 24, p0.y + 2));
-  if (ui::IconButton("##bwreset", ui::Icon::Undo, false, 20, i18n::tr("Reset the curve's duration, shift and points"))) {
-    const PluginState* sp = t.state(a.doc.song());
-    if (sp) {
-      PluginState st = *sp;
-      st.params[BwDuration] = 0;
-      st.params[BwShift] = 0;
-      if (shape == kShapeCustom) {
-        st.params[BwTension] = 0.3f;
-        for (int i = 0; i < kNodes; ++i) {
-          st.params[static_cast<size_t>(BwNodeX0 + i)] = kDefNodeX[i];
-          st.params[static_cast<size_t>(BwNodeY0 + i)] = kDefNodeY[i];
-        }
-      }
-      setPluginState(a, t, st, i18n::tr("Reset curve"));
-    }
-  }
-}
-
-// ---------------------------------------------------------------- shape strip
-
-void shapeStrip(App& a, const PluginTarget& t, ImVec2 p0, float w, float cellH) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const int cur = static_cast<int>(std::lround(pv(a, t, BwShape)));
-  const CustomCurve cc = customOf(a, t);
-  const int cols = 9;
-  const float gap = 4, cw = (w - gap * (cols - 1)) / cols;
-  for (int i = 0; i <= kShapeCustom; ++i) {
-    const int row = i / cols, col = i % cols;
-    ImVec2 q0(p0.x + col * (cw + gap), p0.y + row * (cellH + gap)), q1(q0.x + cw, q0.y + cellH);
-    ImGui::PushID(i);
-    ImGui::SetCursorScreenPos(q0);
-    if (ImGui::InvisibleButton("##shape", ImVec2(cw, cellH))) pui::setParamValue(a, t, BwShape, i, false);
-    const bool hv = ImGui::IsItemHovered();
-    if (hv) ui::Tooltip(kShapeUi[i]);
-    const bool on = i == cur;
-    dl->AddRectFilled(q0, q1, on ? accent() : (hv ? P.surface600 : P.surface700), theme::kRadiusLg);
-    if (!on) dl->AddRect(q0, q1, P.line, theme::kRadiusLg);
-    const ImVec2 i0(q0.x + 6, q0.y + 6), i1(q1.x - 6, q1.y - 6);
-    shapePath(dl, i0, i1, i, cc, 0, 0, on ? P.surface950 : (hv ? P.text : P.textDim), on ? 2.0f : 1.5f, 0);
-    if (i == kShapeCustom) dl->AddCircleFilled(ImVec2(q1.x - 6, q0.y + 6), 2.5f, on ? P.surface950 : accent());
-    ImGui::PopID();
-  }
-}
-
-// Coarse / fine nudge buttons for Shift (1/16 and 1/256 of the cycle).
-void shiftRow(App& a, const PluginTarget& t, ImVec2 p0, float w) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const double s = pv(a, t, BwShift);
-  struct B {
-    const char* id;
-    ui::Icon icon;
-    double step;
-    const char* hint;
-  };
-  const B bs[4] = {{"##sh0", ui::Icon::Left, -1.0 / 16, i18n::N_("Move the curve earlier by 1/16")},
-                   {"##sh1", ui::Icon::Chevron, -1.0 / 256, i18n::N_("Nudge the curve earlier (fine)")},
-                   {"##sh2", ui::Icon::Chevron, 1.0 / 256, i18n::N_("Nudge the curve later (fine)")},
-                   {"##sh3", ui::Icon::Right, 1.0 / 16, i18n::N_("Move the curve later by 1/16")}};
-  const float bw = 34, bh = 22;
-  for (int k = 0; k < 4; ++k) {
-    float x = k < 2 ? p0.x + k * (bw + 4) : p0.x + w - (4 - k) * (bw + 4) + 4;
-    ImVec2 q0(x, p0.y), q1(x + bw, p0.y + bh);
-    ImGui::SetCursorScreenPos(q0);
-    if (ImGui::InvisibleButton(bs[k].id, ImVec2(bw, bh))) {
-      double v = s - bs[k].step;  // later = curve moves right = earlier phase
-      v -= std::floor(v + 0.5);
-      pui::setParamValue(a, t, BwShift, std::clamp(v, -0.5, 0.5), false);
-    }
-    const bool hv = ImGui::IsItemHovered(), ac = ImGui::IsItemActive();
-    if (hv) ui::Tooltip(bs[k].hint);
-    dl->AddRectFilled(q0, q1, ac ? P.surface600 : (hv ? P.surface700 : P.surface800), theme::kRadius);
-    dl->AddRect(q0, q1, P.line, theme::kRadius);
-    const ImVec2 c((q0.x + q1.x) * 0.5f, (q0.y + q1.y) * 0.5f);
-    if (bs[k].icon == ui::Icon::Chevron) {  // fine: small chevron pointing the way
-      ui::drawIconFit(dl, k == 1 ? ui::Icon::ChevronLeft : ui::Icon::Chevron, ImVec2(c.x - 3.8f, c.y - 5.3f), ImVec2(c.x + 3.8f, c.y + 5.3f), P.text);
-    } else {
-      ui::drawIcon(dl, bs[k].icon, c, 14, P.text);
-    }
-  }
-  char b[48];
-  std::snprintf(b, sizeof b, "%s %+.1f%%", i18n::tr("SHIFT"), s * 100.0);
-  textC(dl, a.fontMono, theme::kFontLabel, ImVec2(p0.x + w * 0.5f, p0.y + bh * 0.5f), std::fabs(s) > 1e-6 ? P.text : P.textFaint, b);
-}
-
-// Pill selector over a choice parameter (equal cells, lit cell in the accent).
-void pills(App& a, const PluginTarget& t, int param, ImVec2 p0, float w, float h, const char* const* labels, int count) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const int cur = static_cast<int>(std::lround(pv(a, t, param)));
-  dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), P.surface800, h * 0.5f);
-  dl->AddRect(p0, ImVec2(p0.x + w, p0.y + h), P.line, h * 0.5f);
-  const float cw = w / count;
-  for (int i = 0; i < count; ++i) {
-    const float x = p0.x + cw * i;
-    ImGui::PushID(param * 64 + i);
-    ImGui::SetCursorScreenPos(ImVec2(x, p0.y));
-    if (ImGui::InvisibleButton("##pill", ImVec2(cw, h))) pui::setParamValue(a, t, param, i, false);
-    const bool hv = ImGui::IsItemHovered();
-    if (i == cur) dl->AddRectFilled(ImVec2(x + 2, p0.y + 2), ImVec2(x + cw - 2, p0.y + h - 2), accent(), (h - 4) * 0.5f);
-    else if (hv) dl->AddRectFilled(ImVec2(x + 2, p0.y + 2), ImVec2(x + cw - 2, p0.y + h - 2), P.surface700, (h - 4) * 0.5f);
-    textC(dl, a.fontRegular, theme::kFontCaption, ImVec2(x + cw * 0.5f, p0.y + h * 0.5f), i == cur ? P.surface950 : (hv ? P.text : P.textDim),
-          i18n::tr(labels[i]));
-    ImGui::PopID();
-  }
-}
-
-// Rate selector: straight values as pills, triplet / dotted ones after a divider.
-void ratePills(App& a, const PluginTarget& t, ImVec2 p0, float w, float h) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  static const char* const rl[kRateCount] = {"1/16", "1/8", "1/4", "1/2", "1", "2", "1/8T", "1/4T", "1/8.", "1/4."};
-  const int cur = static_cast<int>(std::lround(pv(a, t, BwRate)));
-  float tw[kRateCount], total = 0;
-  for (int i = 0; i < kRateCount; ++i) total += tw[i] = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, rl[i]).x;
-  const float divider = 10;
-  const float pad = std::max(4.0f, (w - total - divider) / kRateCount);
-  float x = p0.x;
-  dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), P.surface800, h * 0.5f);
-  for (int i = 0; i < kRateCount; ++i) {
-    if (i == 6) {
-      dl->AddLine(ImVec2(x + divider * 0.5f, p0.y + 5), ImVec2(x + divider * 0.5f, p0.y + h - 5), P.line, 1);
-      x += divider;
-    }
-    const float cw = tw[i] + pad;
-    ImGui::PushID(i);
-    ImGui::SetCursorScreenPos(ImVec2(x, p0.y));
-    if (ImGui::InvisibleButton("##rate", ImVec2(cw, h))) pui::setParamValue(a, t, BwRate, i, false);
-    const bool hv = ImGui::IsItemHovered();
-    if (hv) {
-      char tip[64];
-      std::snprintf(tip, sizeof tip, "%s: %s", i18n::tr("Cycle"), i18n::tr(kRateUi[i]));
-      ui::Tooltip(tip);
-    }
-    if (i == cur) dl->AddRectFilled(ImVec2(x + 1, p0.y + 2), ImVec2(x + cw - 1, p0.y + h - 2), accent(), (h - 4) * 0.5f);
-    else if (hv) dl->AddRectFilled(ImVec2(x + 1, p0.y + 2), ImVec2(x + cw - 1, p0.y + h - 2), P.surface700, (h - 4) * 0.5f);
-    textC(dl, a.fontMono, theme::kFontLabel, ImVec2(x + cw * 0.5f, p0.y + h * 0.5f), i == cur ? P.surface950 : (hv ? P.text : P.textDim), rl[i]);
-    ImGui::PopID();
-    x += cw;
-  }
-}
-
-void caption(ImDrawList* dl, App& a, ImVec2 p, const char* s) {
-  dl->AddText(a.fontMono, theme::kFontLabel, p, pal().textFaint, i18n::tr(s));
 }
 
 // ---------------------------------------------------------------- J-165 trigger sources
@@ -539,7 +162,7 @@ void audioSourcePicker(App& a, const PluginTarget& t, float width) {
     for (size_t k = 0; k < keys.size(); ++k) preview += (k ? " + " : "") + trackName(s, keys[k]);
     kind = 1, code = keys.size() == 1 ? keys[0] : 0;
   } else {
-    preview = i18n::tr(scIn < 0 ? "Own input (pick a source)" : "Own input");
+    preview = (scIn < 0 ? i18n::tr("Own input (pick a source)") : i18n::tr("Own input"));
   }
   ImGui::PushID("bwsrc");
   const bool open = ui::BeginCombo("##src", preview.c_str(), width);
@@ -627,143 +250,671 @@ void noteSourcePicker(App& a, const PluginTarget& t, const PluginState& st, floa
 
 std::string noteLabel(int n) { return tools::pitchName(std::clamp(n, 0, 127)) + " (" + std::to_string(n) + ")"; }
 
+// ---------------------------------------------------------------- family faces and switches
+
+void textCentred(const Canvas& cv, ImFont* f, float pt, float x0, float y0, float x1, float y1, ImU32 col, const char* s) {
+  theme::centreText(cv.dl, f, cv.font(pt), cv.p(x0, y0), cv.p(x1, y1), col, s);
+}
+
+// Raised face, or lit in the accent (the family's segmented look).
+void face(const Canvas& cv, ImVec2 p0, ImVec2 p1, bool on, bool hov, const char* lbl, float pt, bool mono = false) {
+  const auto& P = theme::pal();
+  const ImU32 tone = accent();
+  const float r = cv.d(3.0f);
+  if (on) {
+    dusk::vgradRect(cv.dl, p0, p1, theme::mix(P.surface800, tone, P.dark ? 0.24f : 0.16f), theme::mix(P.surface900, tone, P.dark ? 0.15f : 0.10f), r);
+    cv.dl->AddRect(p0, p1, theme::withAlpha(tone, P.dark ? 0.68f : 0.80f), r, 0, 1.0f);
+    cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(4.0f), p1.y - cv.d(2.6f)), ImVec2(p1.x - cv.d(4.0f), p1.y - cv.d(0.8f)), tone, 1.0f);
+  } else {
+    dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(cv.c.raisedTop, cv.c.text, 0.08f) : cv.c.raisedTop, cv.c.raisedBot, r);
+    cv.dl->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), cv.c.cardSheen, 1.0f);
+    cv.dl->AddRect(p0, p1, cv.c.raisedBorder, r, 0, 1.0f);
+  }
+  if (lbl && *lbl) {
+    ImFont* f = mono ? (on ? app().fontMonoBold : app().fontMono) : (on ? app().fontBold : app().fontRegular);
+    theme::centreText(cv.dl, f, cv.font(pt), p0, p1, on ? tone : hov ? cv.c.text : cv.c.textDim, lbl);
+  }
+}
+
+// Segmented choice over a choice parameter: equal cells, 3 px apart. Automation / link menu on every cell.
+void segChoice(App& a, const PluginTarget& t, const Canvas& cv, int param, float x, float y, float w, float h, const char* const* labels, int n) {
+  const ParamId pid = t.pid(param);
+  auto desc = describeParam(a.doc.song(), pid);
+  if (!desc) return;
+  const int cur = pvi(a, t, param);
+  const float sw = (w - 3.0f * static_cast<float>(n - 1)) / static_cast<float>(n);
+  ImGui::PushID(param + 7000);
+  for (int i = 0; i < n; ++i) {
+    const float sx = x + static_cast<float>(i) * (sw + 3.0f);
+    const ImVec2 p0 = cv.p(sx, y), p1 = cv.p(sx + sw, y + h);
+    ImGui::PushID(i);
+    ImGui::SetCursorScreenPos(p0);
+    if (ImGui::InvisibleButton("##seg", ImVec2(p1.x - p0.x, p1.y - p0.y)) && i != cur) pui::setParamValue(a, t, param, i, false);
+    const bool hov = ImGui::IsItemHovered();
+    if (i == 0) pui::devItemHere(pid);
+    pui::paramMenuItem(a, pid, *desc);
+    if (hov && static_cast<size_t>(i) < desc->choices.size()) a.setHint(desc->name + ": " + desc->choices[static_cast<size_t>(i)]);
+    face(cv, p0, p1, i == cur, hov, i18n::tr(labels[i]), 10.0f);
+    ImGui::PopID();
+  }
+  ImGui::PopID();
+}
+
+// Rate chips in one row: the straight values, a divider, then the triplet and dotted ones.
+void rateChips(App& a, const PluginTarget& t, const Canvas& cv, float x, float y, float w, float h) {
+  const ParamId pid = t.pid(BwRate);
+  auto desc = describeParam(a.doc.song(), pid);
+  if (!desc) return;
+  const int cur = pvi(a, t, BwRate);
+  const float gap = 3.0f, divider = 10.0f;
+  const float cw = (w - divider - gap * (kRateCount - 1)) / kRateCount;
+  ImGui::PushID("rates");
+  for (int i = 0; i < kRateCount; ++i) {
+    const float cx = x + static_cast<float>(i) * (cw + gap) + (i >= 6 ? divider : 0.0f);
+    const ImVec2 p0 = cv.p(cx, y), p1 = cv.p(cx + cw, y + h);
+    ImGui::PushID(i);
+    ImGui::SetCursorScreenPos(p0);
+    if (ImGui::InvisibleButton("##rate", ImVec2(p1.x - p0.x, p1.y - p0.y)) && i != cur) pui::setParamValue(a, t, BwRate, i, false);
+    const bool hov = ImGui::IsItemHovered();
+    if (i == 0) pui::devItemHere(pid);
+    pui::paramMenuItem(a, pid, *desc);
+    if (hov) a.setHint(std::string(i18n::tr("Cycle")) + ": " + i18n::tr(kRateUi[i]));
+    face(cv, p0, p1, i == cur, hov, i18n::tr(kRateUi[i]), 10.0f);
+    ImGui::PopID();
+  }
+  const float dx = x + 6 * (cw + gap) + divider * 0.5f - gap * 0.5f;
+  cv.dl->AddLine(cv.p(dx, y + 4), cv.p(dx, y + h - 4), cv.c.gridLine, 1.0f);
+  ImGui::PopID();
+}
+
+// Loop: an LED switch in the triggered modes; in Tempo it is drawn idle (it only applies there).
+void loopSwitch(App& a, const PluginTarget& t, const Canvas& cv, float x, float y, float w, float h) {
+  if (pvi(a, t, BwTrigger) != TrigTempo) {
+    dusk::togglePill(a, t, cv, BwLoop, x, y, w, h, i18n::N_("Loop"), true, cv.c.led);
+    if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Loop: repeat the curve until the next trigger (off = one shot with an end marker)"));
+    return;
+  }
+  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
+  ImGui::SetCursorScreenPos(p0);
+  ImGui::InvisibleButton("##loopidle", ImVec2(p1.x - p0.x, p1.y - p0.y));
+  if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Loop repeats the curve until the next trigger: used by the Audio and MIDI triggers"));
+  face(cv, p0, p1, false, false, "", 10.0f);
+  const ImVec2 lc(p0.x + cv.d(10.0f), (p0.y + p1.y) * 0.5f);
+  cv.dl->AddCircle(lc, cv.d(3.0f), cv.c.textFaint, 14, 1.0f);
+  ImGui::PushFont(app().fontRegular, cv.font(10.0f));
+  cv.dl->AddText(ImVec2(p0.x + cv.d(18.0f), theme::textTop(ImGui::GetFont(), cv.font(10.0f), p0.y, p1.y - p0.y)), cv.c.textFaint, i18n::tr("Loop"));
+  ImGui::PopFont();
+}
+
+// Small icon button in the family face. `flip`: the chevron points left.
+bool iconButton(App& a, const Canvas& cv, const char* id, float x, float y, float w, float h, ui::Icon icon, bool on, const char* hint, bool flip = false) {
+  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
+  ImGui::SetCursorScreenPos(p0);
+  const bool clicked = ImGui::InvisibleButton(id, ImVec2(p1.x - p0.x, p1.y - p0.y));
+  const bool hov = ImGui::IsItemHovered();
+  if (hov) a.setHint(hint);
+  face(cv, p0, p1, on, hov, "", 10.0f);
+  const ImVec2 c((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f - (on ? cv.d(0.8f) : 0.0f));
+  const ImU32 col = on ? accent() : hov ? cv.c.textHi : cv.c.text;
+  if (icon == ui::Icon::Chevron)
+    ui::drawIconFit(cv.dl, flip ? ui::Icon::ChevronLeft : ui::Icon::Chevron, ImVec2(c.x - cv.d(3.4f), c.y - cv.d(4.8f)), ImVec2(c.x + cv.d(3.4f), c.y + cv.d(4.8f)), col);
+  else
+    ui::drawIcon(cv.dl, icon, c, cv.d(13.0f), col);
+  return clicked;
+}
+
+// Shift nudges: [<<][<]  +0.0 %  [>][>>] (1/16 and 1/256 of the cycle each way).
+void shiftNudges(App& a, const PluginTarget& t, const Canvas& cv, float x, float y, float w, float h) {
+  const double s = pv(a, t, BwShift);
+  struct B {
+    const char* id;
+    ui::Icon icon;
+    double step;
+    const char* hint;
+    bool flip;
+  };
+  const B bs[4] = {{"##sh0", ui::Icon::Left, -1.0 / 16, i18n::N_("Move the curve earlier by 1/16"), false},
+                   {"##sh1", ui::Icon::Chevron, -1.0 / 256, i18n::N_("Nudge the curve earlier (fine)"), true},
+                   {"##sh2", ui::Icon::Chevron, 1.0 / 256, i18n::N_("Nudge the curve later (fine)"), false},
+                   {"##sh3", ui::Icon::Right, 1.0 / 16, i18n::N_("Move the curve later by 1/16"), false}};
+  const float bw = 30.0f, gap = 3.0f;
+  for (int k = 0; k < 4; ++k) {
+    const float bx = k < 2 ? x + static_cast<float>(k) * (bw + gap) : x + w - static_cast<float>(4 - k) * (bw + gap) + gap;
+    if (iconButton(a, cv, bs[k].id, bx, y, bw, h, bs[k].icon, false, i18n::tr(bs[k].hint), bs[k].flip)) {
+      double v = s - bs[k].step;  // later = the curve moves right = an earlier phase
+      v -= std::floor(v + 0.5);
+      pui::setParamValue(a, t, BwShift, std::clamp(v, -0.5, 0.5), false);
+    }
+  }
+  char b[24];
+  std::snprintf(b, sizeof b, "%+.1f%%", s * 100.0);
+  const float rx0 = x + 2 * (bw + gap), rx1 = x + w - 2 * (bw + gap);
+  textCentred(cv, app().fontMono, 9.4f, rx0, y, rx1, y + h, std::fabs(s) > 1e-6 ? cv.c.text : cv.c.textDim, b);
+}
+
+// ---------------------------------------------------------------- the big Amount dial
+
+void amountDial(App& a, const PluginTarget& t, const Canvas& cv, float cx, float cy, float diam, const Live& live) {
+  const auto& P = theme::pal();
+  const ParamId pid = t.pid(BwAmount);
+  auto d = describeParam(a.doc.song(), pid);
+  if (!d) return;
+  double val = pv(a, t, BwAmount);
+  const ImVec2 c = cv.p(cx, cy);
+  const float r = cv.d(diam * 0.5f);
+  ImGui::SetCursorScreenPos(ImVec2(c.x - r, c.y - r));
+  ImGui::InvisibleButton("##bwamount", ImVec2(r * 2, r * 2));
+  const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+  audit::nextKind(align::kKnob);
+  pui::dragParamItem(a, pid, *d, val, 220.0f, false);
+  const float n = static_cast<float>(std::clamp(val, 0.0, 1.0));
+  constexpr float a0 = kPi * 0.75f, a1 = kPi * 2.25f;
+  const float th = cv.d(6.0f), rr = r - th * 0.5f;
+  // rail and value arc
+  cv.dl->PathArcTo(ImVec2(c.x, c.y + cv.d(0.8f)), rr, a0, a1, 64);
+  cv.dl->PathStroke(cv.c.cardSheen, 0, th);
+  cv.dl->PathArcTo(c, rr, a0, a1, 64);
+  cv.dl->PathStroke(cv.c.knobRail, 0, th);
+  if (n > 0.001f) {
+    if (cv.c.dark) {
+      cv.dl->PathArcTo(c, rr, a0, a0 + (a1 - a0) * n, 64);
+      cv.dl->PathStroke(theme::withAlpha(accent(), 0.16f), 0, th + cv.d(4.0f));
+    }
+    cv.dl->PathArcTo(c, rr, a0, a0 + (a1 - a0) * n, 64);
+    cv.dl->PathStroke(act ? theme::mix(accent(), cv.c.textHi, 0.25f) : accent(), 0, th);
+  }
+  // live gain ring: how far the curve pulls down right now
+  const float lr = r - th - cv.d(6.0f);
+  cv.dl->PathArcTo(c, lr, a0, a1, 56);
+  cv.dl->PathStroke(theme::withAlpha(cv.c.text, cv.c.dark ? 0.08f : 0.10f), 0, cv.d(2.5f));
+  const float g = std::clamp(live.gain, 0.0f, 1.0f);
+  if (live.ok && live.pos >= 0 && g < 0.999f) {
+    cv.dl->PathArcTo(c, lr, a0, a0 + (a1 - a0) * (1.0f - g), 48);
+    cv.dl->PathStroke(theme::withAlpha(cv.c.textHi, 0.8f), 0, cv.d(2.5f));
+  }
+  // machined cap
+  const float cr = lr - cv.d(9.0f);
+  cv.dl->AddCircleFilled(ImVec2(c.x, c.y + cv.d(2.0f)), cr + cv.d(0.5f), cv.c.knobShadow, 48);
+  cv.dl->AddCircleFilled(c, cr, cv.c.knobCapBot, 48);
+  cv.dl->AddCircleFilled(ImVec2(c.x, c.y - cr * 0.06f), cr * 0.94f, theme::mix(cv.c.knobCapBot, cv.c.knobCapTop, 0.65f), 48);
+  cv.dl->PathArcTo(c, cr - cv.d(1.0f), kPi * 1.12f, kPi * 1.88f, 24);
+  cv.dl->PathStroke(theme::withAlpha(P.paper, cv.c.dark ? 0.16f : 0.45f), 0, 1.0f);
+  cv.dl->AddCircle(c, cr, hov || act ? accent() : cv.c.fieldBorder, 48, 1.0f);
+  const float ang = a0 + (a1 - a0) * n;
+  const ImVec2 dir(std::cos(ang), std::sin(ang));
+  cv.dl->PathLineTo(ImVec2(c.x + dir.x * cr * 0.70f, c.y + dir.y * cr * 0.70f));  // a path: AddLine is half a pixel off centre
+  cv.dl->PathLineTo(ImVec2(c.x + dir.x * cr * 0.92f, c.y + dir.y * cr * 0.92f));
+  cv.dl->PathStroke(accent(), 0, cv.d(3.2f));
+  char b[16];
+  std::snprintf(b, sizeof b, "%d%%", static_cast<int>(std::lround(val * 100)));
+  const float vp = std::max(14.0f, diam * 0.15f);
+  theme::centreText(cv.dl, app().fontBold, cv.font(vp), ImVec2(c.x - cr, c.y - cv.d(vp * 0.9f)), ImVec2(c.x + cr, c.y + cv.d(vp * 0.25f)), cv.c.textHi, b);
+  theme::centreText(cv.dl, app().fontMono, cv.font(9.0f), ImVec2(c.x - cr, c.y + cv.d(vp * 0.35f)), ImVec2(c.x + cr, c.y + cv.d(vp * 0.35f + 12.0f)),
+                    cv.c.textFaint, i18n::tr("AMOUNT"));
+  if (pui::paramLinked(a, pid)) cv.dl->AddCircleFilled(ImVec2(c.x + r * 0.8f, c.y - r * 0.8f), cv.d(3.0f), cv.c.hot);
+  if (hov) a.setHint(std::string(i18n::tr("Amount")) + ": " + b + "   (" + i18n::tr("drag · right-click for automation, links") + ")");
+}
+
+// Live read-outs under the dial: the reduction now and the output level.
+void liveReadouts(const Canvas& cv, float x, float y, float w, float h, float gap, const Live& live) {
+  char b[32];
+  const float db = live.ok && live.pos >= 0 ? live.grDb : 0.0f;
+  std::snprintf(b, sizeof b, "%.1f dB", db < -0.05f ? db : 0.0f);
+  dusk::readout(cv, x, y, w, h, i18n::tr("Ducking now"), b, std::clamp(-db / 40.0f, 0.0f, 1.0f), accent());
+  const float pk = live.ok ? std::clamp(live.peak, 0.0f, 1.0f) : 0.0f;
+  const float pdb = pk > 1e-5f ? 20.0f * std::log10(pk) : -120.0f;
+  if (pdb > -119.0f) std::snprintf(b, sizeof b, "%.1f dB", pdb);
+  else std::snprintf(b, sizeof b, "-inf");
+  dusk::readout(cv, x, y + h + gap, w, h, i18n::tr("Output"), b, std::clamp((pdb + 60.0f) / 60.0f, 0.0f, 1.0f), cv.c.meterLow);
+}
+
+// ---------------------------------------------------------------- the curve stage (interactive)
+
+void curveStage(App& a, const PluginTarget& t, const Canvas& cv, float x, float y, float w0, float h0, const Live& live) {
+  const auto& P = theme::pal();
+  ImDrawList* dl = cv.dl;
+  const int shape = pvi(a, t, BwShape);
+  const int trig = pvi(a, t, BwTrigger);
+  const bool loop = pv(a, t, BwLoop) >= 0.5;
+  const double duration = pv(a, t, BwDuration), shift = pv(a, t, BwShift), amount = pv(a, t, BwAmount);
+  const double endAt = pv(a, t, BwEnd);
+  const CustomCurve cc = customOf(a, t);
+  const auto wl = dusk::well(cv, x, y, w0, h0);
+  const ImVec2 p0 = wl.first, p1 = wl.second;
+  const ImVec2 g0(p0.x + cv.d(8.0f), p0.y + cv.d(8.0f)), g1(p1.x - cv.d(8.0f), p1.y - cv.d(8.0f));
+  const float w = g1.x - g0.x, h = g1.y - g0.y;
+  // J-98: the display's x is time within the cycle; the curve drawn at x is the curve at phase
+  // x + Shift. The engine reports the phase, so the playhead, the trace, the End marker and the
+  // custom points are placed at phase - Shift (wrapped while looping, clamped in one-shot mode).
+  const bool wraps = trig == TrigTempo || loop;
+  auto phaseToX = [&](double ph) {
+    double xx = ph - shift;
+    if (wraps) xx -= std::floor(xx);
+    return std::clamp(xx, 0.0, 1.0);
+  };
+  const float livePos = live.ok && live.pos >= 0 ? static_cast<float>(phaseToX(live.pos)) : -1.0f;
+  // grid: sixteenths of the cycle, quarters stronger, gain lines at 25 %
+  for (int i = 0; i <= 16; ++i) {
+    const float gx = std::round(g0.x + w * static_cast<float>(i) / 16.0f) + 0.5f;
+    dl->AddLine(ImVec2(gx, g0.y), ImVec2(gx, g1.y), i % 4 == 0 ? cv.c.gridLine : cv.c.gridSub, 1);
+  }
+  for (int i = 0; i <= 4; ++i) {
+    const float gy = std::round(g0.y + h * static_cast<float>(i) / 4.0f) + 0.5f;
+    dl->AddLine(ImVec2(g0.x, gy), ImVec2(g1.x, gy), i == 0 || i == 4 ? cv.c.gridLine : cv.c.gridSub, 1);
+  }
+  // output trace folded over the cycle
+  Trace& tr = traceFor(t);
+  const int TB = static_cast<int>(tr.lvl.size());
+  for (auto& v : tr.lvl) v *= 0.985f;
+  if (livePos >= 0) {
+    const int bi = std::clamp(static_cast<int>(livePos * static_cast<float>(TB)), 0, TB - 1);
+    int from = tr.lastPos >= 0 ? std::clamp(static_cast<int>(tr.lastPos * static_cast<float>(TB)), 0, TB - 1) : bi;
+    if (from > bi || bi - from > TB / 2) from = bi;
+    for (int k = from; k <= bi; ++k) tr.lvl[static_cast<size_t>(k)] = std::max(tr.lvl[static_cast<size_t>(k)], live.peak);
+    tr.lastPos = livePos;
+  } else {
+    tr.lastPos = -1;
+  }
+  const float midY = g0.y + h * 0.5f;
+  for (int k = 0; k < TB; ++k) {
+    const float v = std::clamp(tr.lvl[static_cast<size_t>(k)], 0.0f, 1.0f) * h * 0.48f;
+    if (v < 0.5f) continue;
+    dl->AddRectFilled(ImVec2(g0.x + w * static_cast<float>(k) / static_cast<float>(TB), midY - v),
+                      ImVec2(g0.x + w * static_cast<float>(k + 1) / static_cast<float>(TB) - 1, midY + v), theme::withAlpha(cv.c.text, 0.10f));
+  }
+  // the full shape (ghost, when Amount is below 100 %) and the curve with Amount applied
+  {
+    const int N = std::max(16, static_cast<int>(w));
+    static std::vector<ImVec2> pts;
+    pts.resize(static_cast<size_t>(N + 1));
+    for (int i = 0; i <= N; ++i) {
+      const double p = static_cast<double>(i) / N;
+      const double gg = applyAmount(curveAt(shape, cc, p + shift, duration), amount);
+      pts[static_cast<size_t>(i)] = ImVec2(g0.x + w * static_cast<float>(p), g1.y - h * static_cast<float>(gg));
+    }
+    dusk::fillUnder(dl, pts.data(), N + 1, g1.y, accent(), cv.c.dark ? 0.26f : 0.20f, 0.02f, g0.y);
+    if (amount < 0.999) shapePath(dl, g0, g1, shape, cc, duration, shift, theme::withAlpha(accent(), 0.40f), cv.d(1.2f));
+    dusk::glowPoly(dl, pts.data(), N + 1, accent(), cv.d(2.2f), cv.c.dark);
+  }
+  // one-shot end marker (triggered modes without Loop)
+  if (trig != TrigTempo && !loop) {
+    const float ex = g0.x + w * static_cast<float>(std::clamp(endAt - shift, 0.0, 1.0));
+    dl->AddRectFilled(ImVec2(ex, g0.y), g1, theme::withAlpha(cv.c.stageBg, 0.55f));
+    dl->AddLine(ImVec2(ex, g0.y), ImVec2(ex, g1.y), cv.c.textHi, cv.d(1.4f));
+    const ImVec2 hp(ex - cv.d(6.0f), g0.y), hq(ex + cv.d(6.0f), g0.y + cv.d(14.0f));
+    dl->AddRectFilled(hp, hq, cv.c.raisedTop, cv.d(3.0f));
+    dl->AddRect(hp, hq, cv.c.raisedBorder, cv.d(3.0f));
+    for (int k = -1; k <= 1; ++k)
+      dl->AddLine(ImVec2(ex + static_cast<float>(k) * cv.d(2.6f), hp.y + cv.d(4.0f)), ImVec2(ex + static_cast<float>(k) * cv.d(2.6f), hq.y - cv.d(4.0f)), cv.c.text, 1);
+    ImGui::SetCursorScreenPos(ImVec2(ex - cv.d(8.0f), g0.y));
+    ImGui::InvisibleButton("##bwend", ImVec2(cv.d(16.0f), h));
+    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+    static float grabEnd = 0;  // pointer - marker at the click: no jump when grabbed off centre
+    if (ImGui::IsItemActivated()) grabEnd = ImGui::GetIO().MousePos.x - ex, a.doc.endGesture();
+    if (ImGui::IsItemDeactivated()) a.doc.endGesture();
+    if (ImGui::IsItemActive() && !ImGui::IsItemActivated())
+      pui::setParamValue(a, t, BwEnd, std::clamp((ImGui::GetIO().MousePos.x - grabEnd - g0.x) / w + shift, 0.0, 1.0), true);
+    if (ImGui::IsItemHovered()) a.setHint(i18n::tr("One-shot end: the curve holds here until the next trigger (drag)"));
+  }
+  if (shape == kShapeCustom) {
+    // A point at time x sounds at phase x0 + (x - x0) * f (Duration stretches around the first
+    // point x0, see customGain), shown at that phase - Shift.
+    const double f = durationFactor(duration);
+    int first = 0;
+    for (int i = 1; i < kNodes; ++i)
+      if (pv(a, t, BwNodeX0 + i) < pv(a, t, BwNodeX0 + first)) first = i;
+    const double x0 = pv(a, t, BwNodeX0 + first);
+    static ImVec2 grab(0, 0);  // pointer - point centre at the click
+    for (int i = 0; i < kNodes; ++i) {
+      const double nx = pv(a, t, BwNodeX0 + i), ny = pv(a, t, BwNodeY0 + i);
+      double ph = std::min(1.0, x0 + (nx - x0) * f) - shift;
+      if (ph < 0 || ph > 1) ph -= std::floor(ph);
+      const ImVec2 c(g0.x + w * static_cast<float>(ph), g1.y - h * static_cast<float>(ny));
+      ImGui::PushID(i);
+      ImGui::SetCursorScreenPos(ImVec2(c.x - cv.d(7.0f), c.y - cv.d(7.0f)));
+      ImGui::InvisibleButton("##node", cv.sz(14.0f, 14.0f));
+      const bool hv = ImGui::IsItemHovered(), ac = ImGui::IsItemActive();
+      if (ImGui::IsItemActivated()) grab = ImVec2(ImGui::GetIO().MousePos.x - c.x, ImGui::GetIO().MousePos.y - c.y), a.doc.endGesture();
+      if (ImGui::IsItemDeactivated()) a.doc.endGesture();
+      if (ac && !ImGui::IsItemActivated()) {
+        const ImVec2 m(ImGui::GetIO().MousePos.x - grab.x, ImGui::GetIO().MousePos.y - grab.y);
+        double p = std::clamp(static_cast<double>((m.x - g0.x) / w), 0.0, 1.0) + shift;
+        if (p < 0 || p > 1) p -= std::floor(p);
+        const double nnx = i == first || p < x0 ? p : x0 + (p - x0) / f;
+        pui::setParamValue(a, t, BwNodeX0 + i, std::clamp(nnx, 0.0, 1.0), true);
+        pui::setParamValue(a, t, BwNodeY0 + i, std::clamp((g1.y - m.y) / h, 0.0f, 1.0f), true);
+      }
+      if (hv) {
+        char tip[64];
+        std::snprintf(tip, sizeof tip, "%s %d: %.0f%% / %.0f%%   (%s)", i18n::tr("Point"), i + 1, nx * 100, ny * 100, i18n::tr("drag"));
+        a.setHint(tip);
+      }
+      const float rr = cv.d(hv || ac ? 5.5f : 4.2f);
+      dusk::glowDot(dl, c, rr, ac ? cv.c.textHi : accent(), cv.c.dark);
+      dl->AddCircle(c, rr, cv.c.stageBg, 20, cv.d(1.4f));
+      ImGui::PopID();
+    }
+  } else {
+    // drag on the curve: left / right stretches the duck (Duration), Shift+drag moves it (Shift)
+    ImGui::SetCursorScreenPos(g0);
+    ImGui::SetNextItemAllowOverlap();
+    ImGui::InvisibleButton("##bwstretch", ImVec2(w, h));
+    static double startVal = 0;
+    static bool moving = false;
+    if (ImGui::IsItemActivated()) {
+      moving = ImGui::GetIO().KeyShift;
+      startVal = pv(a, t, moving ? BwShift : BwDuration);
+      a.doc.endGesture();
+    }
+    if (ImGui::IsItemDeactivated()) a.doc.endGesture();
+    if (ImGui::IsItemActive()) {
+      ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+      const float dx = ImGui::GetMouseDragDelta(0, 0).x / w;
+      if (moving) {  // the curve follows the pointer; Shift is cyclic, so it wraps instead of stopping at +-50 %
+        double v = startVal - dx;
+        v -= std::floor(v + 0.5);
+        pui::setParamValue(a, t, BwShift, std::clamp(v, -0.5, 0.5), true);
+      } else {
+        pui::setParamValue(a, t, BwDuration, std::clamp(startVal + dx * 2.0, -1.0, 1.0), true);
+      }
+    }
+    if (ImGui::IsItemHovered() && !ImGui::IsItemActive())
+      a.setHint(i18n::tr("Drag left / right to shorten or stretch the duck. Shift+drag moves it against the beat."));
+  }
+  // playhead and live gain
+  if (livePos >= 0) {
+    const float lx = g0.x + w * livePos;
+    dl->AddLine(ImVec2(lx, g0.y), ImVec2(lx, g1.y), theme::withAlpha(P.playhead, 0.9f), cv.d(1.4f));
+    const float ly = g1.y - h * std::clamp(live.gain, 0.0f, 1.0f);
+    dusk::glowDot(dl, ImVec2(lx, ly), cv.d(4.5f), cv.c.textHi, cv.c.dark);
+    dl->AddCircle(ImVec2(lx, ly), cv.d(4.5f), accent(), 20, cv.d(1.8f));
+  }
+  if (live.flash > 0.02f) dl->AddCircleFilled(ImVec2(p0.x + cv.d(10.0f), p0.y + cv.d(10.0f)), cv.d(3.5f), theme::withAlpha(cv.c.led, live.flash), 12);
+}
+
+// Reset of duration and shift (and the custom points with Tension, on Custom).
+void resetButton(App& a, const PluginTarget& t, const Canvas& cv, float x, float y, float w, float h) {
+  if (!iconButton(a, cv, "##bwreset", x, y, w, h, ui::Icon::Undo, false, i18n::tr("Reset the curve's duration, shift and points"))) return;
+  const PluginState* sp = t.state(a.doc.song());
+  if (!sp) return;
+  PluginState st = *sp;
+  st.params[BwDuration] = 0;
+  st.params[BwShift] = 0;
+  if (pvi(a, t, BwShape) == kShapeCustom) {
+    st.params[BwTension] = 0.3f;
+    for (int i = 0; i < kNodes; ++i) {
+      st.params[static_cast<size_t>(BwNodeX0 + i)] = kDefNodeX[i];
+      st.params[static_cast<size_t>(BwNodeY0 + i)] = kDefNodeY[i];
+    }
+  }
+  setPluginState(a, t, st, i18n::tr("Reset curve"));
+}
+
+// The 17 shapes in one row of equal tiles.
+void shapeRow(App& a, const PluginTarget& t, const Canvas& cv, float x, float y, float w, float h) {
+  const CustomCurve cc = customOf(a, t);
+  const int cur = pvi(a, t, BwShape);
+  const float gap = 4.0f, cw = (w - gap * kShapeCustom) / (kShapeCustom + 1);
+  ImGui::PushID("shapes");
+  for (int i = 0; i <= kShapeCustom; ++i) {
+    const float sx = x + static_cast<float>(i) * (cw + gap);
+    const ImVec2 q0 = cv.p(sx, y), q1 = cv.p(sx + cw, y + h);
+    ImGui::PushID(i);
+    ImGui::SetCursorScreenPos(q0);
+    if (ImGui::InvisibleButton("##shape", ImVec2(q1.x - q0.x, q1.y - q0.y)) && i != cur) pui::setParamValue(a, t, BwShape, i, false);
+    const bool hv = ImGui::IsItemHovered(), on = i == cur;
+    if (i == 0) pui::devItemHere(t.pid(BwShape));
+    pui::paramMenuItem(a, t.pid(BwShape));
+    if (hv) a.setHint(std::string(i18n::tr("Shape")) + ": " + i18n::tr(kShapeUi[i]));
+    face(cv, q0, q1, on, hv, "", 9.0f);
+    shapePath(cv.dl, cv.p(sx + 5, y + 5), cv.p(sx + cw - 5, y + h - 6), i, cc, 0, 0, on ? accent() : hv ? cv.c.textHi : cv.c.textDim, cv.d(on ? 1.8f : 1.3f));
+    if (i == kShapeCustom) cv.dl->AddCircleFilled(cv.p(sx + cw - 6, y + 6), cv.d(2.2f), accent());
+    ImGui::PopID();
+  }
+  ImGui::PopID();
+}
+
+// A knob of the family, tinted in the accent (faint when idle).
+void knob(App& a, const PluginTarget& t, const Canvas& cv, int param, float cx, float y, const char* label, float cellW, bool idle = false) {
+  // MIDI port -1 reads "Any" (any port), as the source picker says it
+  std::function<std::string(double)> fmt;
+  if (param == BwMidiPort) fmt = [](double v) { return v < 0 ? std::string(i18n::tr("Any")) : std::to_string(static_cast<int>(std::lround(v))); };
+  dusk::tintKnob(a, t, cv, param, cx, y, 30.0f, i18n::tr(label), cellW, idle ? cv.c.textFaint : accent(), false, fmt);
+}
+
+void stageTitle(const Canvas& cv, float x, float y, const char* title) {
+  ImGui::PushFont(app().fontBold, cv.font(11.5f));
+  cv.dl->AddText(cv.p(x, y), cv.c.textHi, i18n::tr(title));
+  ImGui::PopFont();
+}
+
+// Two lines in a quiet panel: Tempo explains itself; MIDI shows the notes read and how.
+void triggerNote(App& a, const PluginTarget& t, const Canvas& cv, float x, float y, float w, float h) {
+  const int trig = pvi(a, t, BwTrigger);
+  dusk::subCard(cv, x, y, w, h);
+  std::string l1, l2;
+  if (trig == TrigTempo) {
+    const int rate = std::clamp(pvi(a, t, BwRate), 0, kRateCount - 1);
+    l1 = std::string(i18n::tr("Locked to the song, one cycle every")) + " " + i18n::tr(kRateUi[rate]);
+    l2 = i18n::tr("Audio or MIDI follows a kick instead.");
+  } else {
+    const int src = std::clamp(pvi(a, t, BwNoteSrc), 0, 2);
+    const int lo = pvi(a, t, BwMidiNote), hi = pvi(a, t, BwMidiNoteHi);
+    l1 = lo < 0 ? std::string(i18n::tr("Any note")) : hi > lo ? noteLabel(lo) + " - " + noteLabel(hi) : noteLabel(lo);
+    l2 = i18n::tr(src == SrcChannel ? i18n::N_("Notes and clip starts, exact") : src == SrcInput ? i18n::N_("Every note played in") : i18n::N_("Notes from MIDI Out channels"));
+  }
+  // the second line wraps in a narrow panel (MIDI: next to the knobs) instead of being cut
+  ImGui::PushFont(app().fontRegular, cv.font(10.0f));
+  const float wrap = cv.d(w - 16);
+  const float l2h = ImGui::GetFont()->CalcTextSizeA(cv.font(10.0f), 1e9f, wrap, l2.c_str()).y / cv.s;
+  const float lh = 14.0f, ty = y + (h - lh - std::max(l2h, 13.0f)) * 0.5f;
+  theme::textEllipsis(cv.dl, ImGui::GetFont(), cv.font(10.0f), cv.p(x + 8, ty), wrap, cv.c.text, l1.c_str());
+  cv.dl->AddText(ImGui::GetFont(), cv.font(10.0f), cv.p(x + 8, ty + lh), cv.c.textFaint, l2.c_str(), nullptr, wrap);
+  ImGui::PopFont();
+}
+
+// Tempo: one bar of the song with the duck as it lands there (the cycle repeated at the rate, Amount
+// applied), the beats marked and numbered, and what the rate means in words above it. A cycle
+// longer than the bar shows its first bar.
+void tempoStrip(App& a, const PluginTarget& t, const Canvas& cv, float x, float y, float w, float h) {
+  const int rate = std::clamp(pvi(a, t, BwRate), 0, kRateCount - 1);
+  const double beats = kRateBeats[rate];
+  const int shape = pvi(a, t, BwShape);
+  const double duration = pv(a, t, BwDuration), shift = pv(a, t, BwShift), amount = pv(a, t, BwAmount);
+  const CustomCurve cc = customOf(a, t);
+  dusk::subCard(cv, x, y, w, h);
+  // the caption: the cycle in words and how many land in a bar
+  const double per = 4.0 / beats;
+  const long whole = std::lround(per);
+  const bool even = per >= 1.0 - 1e-9 && std::fabs(per - static_cast<double>(whole)) < 1e-6;
+  std::string line = std::string(i18n::tr("Locked to the song, one cycle every")) + " " + i18n::tr(kRateUi[rate]);
+  char count[48];
+  if (even) std::snprintf(count, sizeof count, "%ld / %s", whole, i18n::tr("bar"));
+  else if (per > 1.0) std::snprintf(count, sizeof count, "%.1f / %s", per, i18n::tr("bar"));
+  else std::snprintf(count, sizeof count, "1 / %ld %s", std::lround(1.0 / per), i18n::tr("bars"));
+  const float lh = 14.0f;
+  ImGui::PushFont(app().fontMono, cv.font(9.4f));
+  const float cw = ui::TextSizeExact(count).x / cv.s;
+  cv.dl->AddText(ImVec2(cv.p(x + w - 8 - cw, 0).x, theme::textTop(ImGui::GetFont(), cv.font(9.4f), cv.p(0, y + 5).y, cv.d(lh))), accent(), count);
+  ImGui::PopFont();
+  ImGui::PushFont(app().fontRegular, cv.font(10.0f));
+  theme::textEllipsis(cv.dl, ImGui::GetFont(), cv.font(10.0f), ImVec2(cv.p(x + 8, 0).x, theme::textTop(ImGui::GetFont(), cv.font(10.0f), cv.p(0, y + 5).y, cv.d(lh))),
+                      cv.d(w - 16 - cw - 8), cv.c.text, line.c_str());
+  ImGui::PopFont();
+  // the strip: a well, the beats, the curve over one bar
+  const float sx = x + 8, sw = w - 16, sy = y + 5 + lh + 4, sh = h - (5 + lh + 4) - 20;
+  dusk::well(cv, sx, sy, sw, sh);
+  const ImVec2 g0 = cv.p(sx + 3, sy + 4), g1 = cv.p(sx + sw - 3, sy + sh - 3);
+  const float gw = g1.x - g0.x, gh = g1.y - g0.y;
+  for (int b = 1; b < 4; ++b) {
+    const float bx = g0.x + gw * static_cast<float>(b) / 4.0f;
+    cv.dl->AddLine(ImVec2(bx, g0.y), ImVec2(bx, g1.y), cv.c.gridLine, 1.0f);
+  }
+  const int N = std::max(32, static_cast<int>(gw));
+  static std::vector<ImVec2> pts;
+  pts.resize(static_cast<size_t>(N + 1));
+  for (int i = 0; i <= N; ++i) {
+    const double bar = static_cast<double>(i) / N;  // 0..1 of the bar
+    double ph = std::fmod(bar * per, 1.0);           // the cycle's phase there
+    if (i == N && even) ph = 1.0;
+    const double g = applyAmount(curveAt(shape, cc, ph + shift, duration), amount);
+    pts[static_cast<size_t>(i)] = ImVec2(g0.x + gw * static_cast<float>(bar), g1.y - gh * static_cast<float>(g));
+  }
+  dusk::fillUnder(cv.dl, pts.data(), N + 1, g1.y, accent(), cv.c.dark ? 0.22f : 0.18f, 0.02f, g0.y);
+  cv.dl->AddPolyline(pts.data(), N + 1, accent(), 0, cv.d(1.6f));
+  // the beat numbers under the strip, each under its beat's start
+  ImGui::PushFont(app().fontMono, cv.font(9.0f));
+  for (int b = 0; b < 4; ++b) {
+    char n[4];
+    std::snprintf(n, sizeof n, "%d", b + 1);
+    const float bx = sx + 3 + (sw - 6) * static_cast<float>(b) / 4.0f;
+    cv.dl->AddText(cv.p(bx + 3, sy + sh + 4), cv.c.textFaint, n);
+  }
+  ImGui::PopFont();
+}
+
+// Source row: a caption and the real picker, dressed as a family field (same height as the rows around it).
+void sourceRow(App& a, const PluginTarget& t, const PluginState& st, const Canvas& cv, float x, float y, float w, float h) {
+  const int trig = pvi(a, t, BwTrigger);
+  if (trig == TrigTempo) return;
+  ImGui::PushFont(app().fontMonoBold, cv.font(9.0f));
+  cv.dl->AddText(ImVec2(cv.p(x, y).x, theme::textTop(ImGui::GetFont(), cv.font(9.0f), cv.p(x, y).y, cv.d(h))), cv.c.textFaint, i18n::tr("SOURCE"));
+  ImGui::PopFont();
+  const float cx = x + 52;
+  ImGui::PushFont(app().fontRegular, cv.font(10.2f));
+  const float fpad = std::max(0.0f, (cv.d(h) - ImGui::GetFontSize()) * 0.5f);
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(cv.d(7.0f), fpad));
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, cv.d(3.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+  ImGui::PushStyleColor(ImGuiCol_FrameBg, theme::vec(cv.c.fieldBg));
+  ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, theme::vec(theme::mix(cv.c.fieldBg, cv.c.raisedTop, 0.25f)));
+  ImGui::PushStyleColor(ImGuiCol_Border, theme::vec(cv.c.fieldBorder));
+  ImGui::PushStyleColor(ImGuiCol_Button, theme::vec(cv.c.fieldBg));
+  ImGui::SetCursorScreenPos(cv.p(cx, y));
+  if (trig == TrigAudio) audioSourcePicker(a, t, cv.d(x + w - cx));
+  else noteSourcePicker(a, t, st, cv.d(x + w - cx));
+  ImGui::PopStyleColor(4);
+  ImGui::PopStyleVar(3);
+  ImGui::PopFont();
+}
+
 }  // namespace
 
+// ================================================================ the editor
+// 720 x 524 design units. Columns: 12 .. 208 (Amount, Curve), 216 .. 708 (stage); the bottom row
+// 12 .. 208 | 216 .. 412 | 420 .. 708. 8 px gutters, 8 px card insets, rows of 22 / 24 px, 3 px gaps.
 bool drawEditor(App& a, const PluginTarget& t, float width) {
   const PluginState* sp = t.state(a.doc.song());
   if (!sp || sp->type != "gl.tideline") return false;
-  const auto& P = pal();
+  constexpr float W = 720, H = 524;
   const Live live = liveOf(a, t);
-  const float W = std::max(width, 640.0f);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const ImVec2 o = ImGui::GetCursorScreenPos();
-  const int trig = static_cast<int>(std::lround(pv(a, t, BwTrigger)));
-
-  // ---- top strip: title, rate, trigger, loop
-  const float topH = 30;
-  const float leftW = 210;
-  const float rx = o.x + leftW + 12, rw = W - leftW - 12;
-  const float rateW = rw * 0.62f;
-  ratePills(a, t, ImVec2(rx, o.y + 3), rateW, 24);
-  const float trigX = rx + rateW + 10;
-  const float trigW = rw - (trigX - rx) - (trig != TrigTempo ? 30 : 0);
-  {
+  ImGui::PushID("tideline");
+  const Canvas cv = b2ed::begin(t, width, W, H, 44);
+  const int trig = pvi(a, t, BwTrigger);
+  const int shape = std::clamp(pvi(a, t, BwShape), 0, kShapeCustom);
+  // top strip: rate | trigger | loop (B2: on the plugin header row under the header, in the b2ed strip pass; the
+  // strip's card is left out)
+  if (b2ed::frame(t)) dusk::card(cv, 12, 8, 696, 36);
+  if (b2ed::items(t)) {
+    rateChips(a, t, cv, 20, 14, 384, 24);
     static const char* const tl[3] = {i18n::N_("Tempo"), i18n::N_("Audio"), i18n::N_("MIDI")};
-    pills(a, t, BwTrigger, ImVec2(trigX, o.y + 3), trigW, 24, tl, 3);
+    segChoice(a, t, cv, BwTrigger, 428, 14, 192, 24, tl, 3);
+    loopSwitch(a, t, cv, 628, 14, 72, 24);
   }
-  if (trig != TrigTempo) {
-    const bool loop = pv(a, t, BwLoop) >= 0.5;
-    ImGui::SetCursorScreenPos(ImVec2(rx + rw - 26, o.y + 3));
-    if (ui::IconButton("##bwloop", ui::Icon::Loop, loop, 24,
-                       i18n::tr("Loop: repeat the curve until the next trigger (off = one shot with an end marker)")))
-      pui::setParamValue(a, t, BwLoop, loop ? 0.0 : 1.0, false);
+  if (b2ed::inStrip()) {
+    ImGui::PopID();
+    return true;
   }
-
-  // ---- main row: dial (left) + display (right)
-  const float mainY = o.y + topH + 8, dispH = 214;
-  amountDial(a, t, ImVec2(o.x + leftW * 0.5f, mainY + 96), 92, live);
-  curveDisplay(a, t, ImVec2(rx, mainY), ImVec2(rx + rw, mainY + dispH), live);
-  shiftRow(a, t, ImVec2(rx, mainY + dispH + 6), rw);
-  const float stripY = mainY + dispH + 34, cellH = 38;
-  shapeStrip(a, t, ImVec2(rx, stripY), rw, cellH);
-
-  // left column below the dial: band split
+  // Amount: the dial and the live read-outs
+  dusk::card(cv, 12, 52, 196, 250);
+  dusk::cardStripe(cv, 12, 52, 196, accent());
+  stageTitle(cv, 22, 62, i18n::N_("Amount"));
+  amountDial(a, t, cv, 110, 160, 148, live);
+  liveReadouts(cv, 22, 246, 176, 22, 4, live);
+  // the stage: shape name, drag hint, Reset, the curve
+  dusk::card(cv, 216, 52, 492, 250);
+  dusk::cardStripe(cv, 216, 52, 492, accent());
+  stageTitle(cv, 226, 62, kShapeUi[shape]);
   {
-    const float by = mainY + 200;
-    caption(dl, a, ImVec2(o.x + 4, by), i18n::N_("BAND"));
+    const char* right = shape == kShapeCustom ? i18n::tr("drag the points") : i18n::tr("drag: stretch · shift+drag: move");
+    ImGui::PushFont(app().fontMono, cv.font(9.0f));
+    const float tw = ui::TextSizeExact(right).x / cv.s;
+    cv.dl->AddText(cv.p(700 - 30 - tw, 63.5f), cv.c.textFaint, right);
+    ImGui::PopFont();
+  }
+  resetButton(a, t, cv, 676, 58, 24, 20);
+  curveStage(a, t, cv, 224, 84, 476, 210, live);
+  // shapes
+  dusk::card(cv, 12, 310, 696, 60);
+  shapeRow(a, t, cv, 20, 318, 680, 44);
+  // the bottom cards, on one baseline
+  const float by = 378, bh = 138;
+  dusk::card(cv, 12, by, 196, bh);
+  stageTitle(cv, 22, by + 10, i18n::N_("Curve"));
+  {
+    const int ks[4] = {BwDuration, BwShift, BwSmooth, BwTension};
+    const char* kl[4] = {i18n::N_("Duration"), i18n::N_("Shift"), i18n::N_("Smooth"), i18n::N_("Tension")};
+    for (int k = 0; k < 4; ++k) knob(a, t, cv, ks[k], 16 + 47.0f * static_cast<float>(k) + 23.5f, by + 36, kl[k], 47, k == 3 && shape != kShapeCustom);
+  }
+  shiftNudges(a, t, cv, 22, by + 106, 176, 22);
+  dusk::card(cv, 216, by, 196, bh);
+  stageTitle(cv, 226, by + 10, i18n::N_("Band & stereo"));
+  {
     static const char* const bl[3] = {i18n::N_("Full"), i18n::N_("Lows"), i18n::N_("Highs")};
-    pills(a, t, BwBand, ImVec2(o.x + 4, by + 16), leftW - 40, 24, bl, 3);
-    ImGui::SetCursorScreenPos(ImVec2(o.x + leftW - 30, by + 15));
+    segChoice(a, t, cv, BwBand, 226, by + 34, 176 - 22 - 3, 22, bl, 3);
+    // J-98: Listen solos what is ducked (the band, of the mid or side when one is picked). Full
+    // band in Stereo ducks everything, so there it changes nothing and says so.
     const bool listen = pv(a, t, BwBandListen) >= 0.5;
-    // J-98: Listen solos what is ducked (the band, of the mid or side when one is
-    // picked). Full band in Stereo ducks everything, so there it changes nothing:
-    // the button stays usable but is drawn faint and says so.
-    const bool solos = static_cast<int>(std::lround(pv(a, t, BwBand))) != BandFull || static_cast<int>(std::lround(pv(a, t, BwStereo))) != StStereo;
-    if (ui::IconButton("##bwlisten", ui::Icon::Audio, listen, 24,
-                       solos ? i18n::tr("Listen: hear only the part being ducked")
-                             : i18n::tr("Listen: Full band in Stereo ducks everything, so there is nothing to solo. Pick Lows / Highs or Mid / Side."),
-                       solos ? 0 : P.textFaint, solos ? 0 : P.textFaint))
+    const bool solos = pvi(a, t, BwBand) != BandFull || pvi(a, t, BwStereo) != StStereo;
+    if (iconButton(a, cv, "##bwlisten", 226 + 176 - 22, by + 34, 22, 22, ui::Icon::Audio, listen,
+                   solos ? i18n::tr("Listen: hear only the part being ducked")
+                         : i18n::tr("Listen: Full band in Stereo ducks everything, so there is nothing to solo. Pick Lows / Highs or Mid / Side.")))
       pui::setParamValue(a, t, BwBandListen, listen ? 0.0 : 1.0, false);
-    ImGui::SetCursorScreenPos(ImVec2(o.x + 4, by + 46));
-    pui::hslider(a, t, BwBandFreq, i18n::tr("Split"), leftW - 8);
-  }
-
-  // ---- lower panels
-  const float lowY = stripY + 2 * cellH + 4 + 12;
-  ImGui::SetCursorScreenPos(ImVec2(o.x, lowY));
-  const float kh = pui::knobCellHeight(pui::KnobSmall);
-  const float kw = pui::knobCellWidth(pui::KnobSmall);
-  // Curve panel
-  float x = o.x;
-  const float panelH = kh + 40 + 30;  // J-165: room for the trigger source row
-  auto panel = [&](float px, float pw, const char* title) {
-    dl->AddRectFilled(ImVec2(px, lowY), ImVec2(px + pw, lowY + panelH), P.surface800, theme::kRadiusLg);
-    dl->AddRect(ImVec2(px, lowY), ImVec2(px + pw, lowY + panelH), P.line, theme::kRadiusLg);
-    dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(px + 8, lowY + 5), P.textFaint, i18n::tr(title));
-  };
-  const bool custom = static_cast<int>(std::lround(pv(a, t, BwShape))) == kShapeCustom;
-  const float curveW = kw * (custom ? 4 : 3) + 16;
-  panel(x, curveW, i18n::N_("CURVE"));
-  pui::knobAt(a, t, BwDuration, ImVec2(x + 8, lowY + 22), i18n::tr("Duration"), pui::KnobSmall);
-  pui::knobAt(a, t, BwShift, ImVec2(x + 8 + kw, lowY + 22), i18n::tr("Shift"), pui::KnobSmall);
-  pui::knobAt(a, t, BwSmooth, ImVec2(x + 8 + 2 * kw, lowY + 22), i18n::tr("Smooth"), pui::KnobSmall);
-  if (custom) pui::knobAt(a, t, BwTension, ImVec2(x + 8 + 3 * kw, lowY + 22), i18n::tr("Tension"), pui::KnobSmall);
-  x += curveW + 8;
-  // Stereo panel
-  const float stW = 150;
-  panel(x, stW, i18n::N_("STEREO"));
-  {
+    const bool full = pvi(a, t, BwBand) == BandFull;
+    dusk::valueBar(a, t, cv, BwBandFreq, 226, by + 62, 176, 22, i18n::N_("Split"), full ? cv.c.textFaint : accent());
+    const int stv = pvi(a, t, BwStereo);
+    const char* hint = stv == StMid ? i18n::N_("Ducks the centre only") : stv == StSide ? i18n::N_("Ducks the sides only") : i18n::N_("Ducks both channels");
+    ImGui::PushFont(app().fontRegular, cv.font(9.4f));
+    cv.dl->AddText(cv.p(226, by + 88), cv.c.textFaint, i18n::tr(hint));
+    ImGui::PopFont();
     static const char* const sl[3] = {i18n::N_("Stereo"), i18n::N_("Mid"), i18n::N_("Side")};
-    pills(a, t, BwStereo, ImVec2(x + 8, lowY + 26), stW - 16, 24, sl, 3);
+    segChoice(a, t, cv, BwStereo, 226, by + 106, 176, 22, sl, 3);
   }
-  {
-    const int st = static_cast<int>(std::lround(pv(a, t, BwStereo)));
-    const char* hint = st == StMid ? i18n::N_("Ducks the centre only") : st == StSide ? i18n::N_("Ducks the sides only") : i18n::N_("Ducks both channels together");
-    dl->AddText(a.fontRegular, theme::kFontCaption, ImVec2(x + 8, lowY + 56), P.textDim, i18n::tr(hint));
-  }
-  x += stW + 8;
-  // Trigger panel (contents depend on the mode). J-165: a source row under the knobs.
-  const float trW = o.x + W - x;
-  panel(x, trW, trig == TrigAudio ? i18n::N_("AUDIO TRIGGER") : trig == TrigMidi ? i18n::N_("MIDI TRIGGER") : i18n::N_("TEMPO SYNC"));
-  const float srcY = lowY + 22 + kh + 6;
-  const float srcLabelW = 58;
-  if (trig != TrigTempo) caption(dl, a, ImVec2(x + 10, srcY + 5), i18n::N_("SOURCE"));
-  if (trig == TrigAudio) {
-    float kx = x + 8;
-    const int ks[5] = {BwThreshold, BwRetrigger, BwDetLow, BwDetHigh, BwLookahead};
-    const char* kl[5] = {i18n::N_("Threshold"), i18n::N_("Gap"), i18n::N_("Low cut"), i18n::N_("High cut"), i18n::N_("Look-ahead")};
-    for (int k = 0; k < 5 && kx + kw <= x + trW; ++k, kx += kw) pui::knobAt(a, t, ks[k], ImVec2(kx, lowY + 22), i18n::tr(kl[k]), pui::KnobSmall);
-    ImGui::SetCursorScreenPos(ImVec2(x + srcLabelW, srcY));
-    audioSourcePicker(a, t, x + trW - 10 - (x + srcLabelW));
-  } else if (trig == TrigMidi) {
-    const int src = std::clamp(static_cast<int>(std::lround(pv(a, t, BwNoteSrc))), 0, 2);
-    float kx = x + 8;
-    if (src == SrcPorts) {
-      pui::knobAt(a, t, BwMidiPort, ImVec2(kx, lowY + 22), i18n::tr("Port"), pui::KnobSmall);
-      kx += kw;
-    }
-    pui::knobAt(a, t, BwMidiNote, ImVec2(kx, lowY + 22), i18n::tr("Note"), pui::KnobSmall);
-    kx += kw;
-    pui::knobAt(a, t, BwMidiNoteHi, ImVec2(kx, lowY + 22), i18n::tr("To"), pui::KnobSmall);
-    kx += kw;
-    const int lo = static_cast<int>(std::lround(pv(a, t, BwMidiNote))), hi = static_cast<int>(std::lround(pv(a, t, BwMidiNoteHi)));
-    const std::string notes = lo < 0 ? std::string(i18n::tr("Any note")) : hi > lo ? noteLabel(lo) + " - " + noteLabel(hi) : noteLabel(lo);
-    const float tx = kx + 8, tw = x + trW - 10 - tx;
-    dl->AddText(a.fontRegular, theme::kFontCaption, ImVec2(tx, lowY + 30), P.textDim, theme::fitText(notes.c_str(), tw));
-    const char* how = src == SrcChannel ? i18n::N_("Notes and clip starts, exact")
-                      : src == SrcInput ? i18n::N_("Every note played in")
-                                        : i18n::N_("Notes from MIDI Out channels");
-    dl->AddText(a.fontRegular, theme::kFontCaption, ImVec2(tx, lowY + 48), P.textFaint, theme::fitText(i18n::tr(how), tw));
-    ImGui::SetCursorScreenPos(ImVec2(x + srcLabelW, srcY));
-    noteSourcePicker(a, t, *sp, x + trW - 10 - (x + srcLabelW));
+  dusk::card(cv, 420, by, 288, bh);
+  stageTitle(cv, 430, by + 10, trig == TrigAudio ? i18n::N_("Audio trigger") : trig == TrigMidi ? i18n::N_("MIDI trigger") : i18n::N_("Tempo sync"));
+  if (trig == TrigTempo) {
+    tempoStrip(a, t, cv, 430, by + 34, 268, 94);
   } else {
-    dl->AddText(a.fontRegular, theme::kFontCaption, ImVec2(x + 10, lowY + 28), P.textDim, i18n::tr("Locked to the song position."));
-    dl->AddText(a.fontRegular, theme::kFontCaption, ImVec2(x + 10, lowY + 46), P.textFaint,
-                i18n::tr("Switch to Audio or MIDI to follow a kick."));
+    // the trigger's knobs, 56 wide cells from 424 (five fill the card), the source picker under them
+    int ks[5] = {};
+    const char* kl[5] = {};
+    int n = 0;
+    if (trig == TrigAudio) {
+      const int a5[5] = {BwThreshold, BwRetrigger, BwDetLow, BwDetHigh, BwLookahead};
+      const char* l5[5] = {i18n::N_("Threshold"), i18n::N_("Gap"), i18n::N_("Low cut"), i18n::N_("High cut"), i18n::N_("Look-ahead")};
+      for (int k = 0; k < 5; ++k) ks[k] = a5[k], kl[k] = l5[k];
+      n = 5;
+    } else {
+      if (std::clamp(pvi(a, t, BwNoteSrc), 0, 2) == SrcPorts) ks[n] = BwMidiPort, kl[n++] = i18n::N_("Port");
+      ks[n] = BwMidiNote, kl[n++] = i18n::N_("Note");
+      ks[n] = BwMidiNoteHi, kl[n++] = i18n::N_("To");
+    }
+    for (int k = 0; k < n; ++k) knob(a, t, cv, ks[k], 424 + 56.0f * static_cast<float>(k) + 28.0f, by + 36, kl[k], 56);
+    if (trig == TrigMidi) {
+      const float nx = 424 + 56.0f * static_cast<float>(n) + 6;
+      triggerNote(a, t, cv, nx, by + 36, 698 - nx, 64);
+    }
+    sourceRow(a, t, *sp, cv, 430, by + 106, 268, 22);
   }
-  ImGui::SetCursorScreenPos(ImVec2(o.x, lowY + panelH));
-  ImGui::Dummy(ImVec2(W, 1));
+  dusk::end(cv);
+  ImGui::PopID();
   return true;
 }
+
+namespace {
+void stripPass(App& a, const PluginTarget& t, float width) { drawEditor(a, t, width); }
+// B2: the top strip on the plugin header row (b2ed strip pass): design x 20..700, centre line 26.
+const pui::HeaderPartsReg kHdrTideline("gl.tideline", b2ed::stripParts<stripPass, 20, 700, 26>);
+}  // namespace
 
 }  // namespace gl::packs::tideline

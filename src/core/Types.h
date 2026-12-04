@@ -211,6 +211,26 @@ struct ClipLaunch {
   bool operator==(const ClipLaunch& o) const { return mode == o.mode && quant == o.quant && legato == o.legato && follow == o.follow; }
 };
 
+// K-100: one record pass stacked on a clip of the clip grid (a loop layer). The clip's own content is
+// the base (pass 0); every layer plays with it, in step, from the clip's start. MIDI: `source` is a
+// pattern holding this pass's notes only; audio: a sample channel holding this pass's recording (as a
+// take is stored). Song data, written only when a clip has layers.
+inline constexpr int kMaxClipLayers = 16;
+struct ClipLayer {
+  ObjectId source = kNoId;  // MIDI: Pattern::id; audio: Channel::id
+  int pass = 1;             // 1, 2, ... (the base is 0)
+  float gain = 1.0f;        // 0..2
+  bool muted = false;
+  bool solo = false;
+  // Audio: where the pass lies in the source (seconds), how long it is, and the tempo it was recorded
+  // at (the layer keeps its length in beats at any tempo: the loop's tempo is locked at its first pass).
+  double offset = 0, seconds = 0, bpm = 0;
+  bool operator==(const ClipLayer& o) const {
+    return source == o.source && pass == o.pass && gain == o.gain && muted == o.muted && solo == o.solo && offset == o.offset &&
+           seconds == o.seconds && bpm == o.bpm;
+  }
+};
+
 // One arrangement clip: a pattern, audio or automation clip placed on a playlist track.
 struct Clip {
   ObjectId id = kNoId;
@@ -301,6 +321,12 @@ struct Clip {
   int playVelocity = 0;    // added to each note's velocity, MIDI steps -127 .. 127
   Tick playDelay = 0;      // ticks, earlier (< 0) or later (> 0)
   Tick playQuantize = 0;   // ticks of the grid the notes' starts snap to (0 = off)
+  // K-84 (Scribe clip link): audio clips only, compact JSON {"model": {...}, "bypass": 0|1} (the
+  // note-by-note edits of the clip's sound, engine/pitch/ScribeLink.h); empty = none (plays as it
+  // always did). Written only when set, as an object, so projects without it save byte for byte as before.
+  std::string scribe;
+  // K-100: loop layers recorded over the clip (at most kMaxClipLayers; "Merge layers" folds them in).
+  std::vector<ClipLayer> layers;
 
   bool operator==(const Clip& o) const {
     return id == o.id && pattern == o.pattern && track == o.track && start == o.start && length == o.length &&
@@ -314,7 +340,7 @@ struct Clip {
            fadeInManual == o.fadeInManual && fadeOutManual == o.fadeOutManual &&
            fadeInDeclick == o.fadeInDeclick && fadeOutDeclick == o.fadeOutDeclick && warp == o.warp &&
            playTranspose == o.playTranspose && playVelocity == o.playVelocity && playDelay == o.playDelay && playQuantize == o.playQuantize &&
-           name == o.name;
+           name == o.name && scribe == o.scribe && layers == o.layers;
   }
 };
 

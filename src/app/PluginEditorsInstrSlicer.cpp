@@ -1,11 +1,10 @@
-// Gridline — Kerf, the region slicer editor (J-2, J-176, J-181).
-// Laid out on the reference region slicer's form (714 × 625) as its bands:
-// master band (sliders, X/Y pad, slicing mode, options, display mode), region
-// panel (region selector and wheels, filter, a tabbed view: amp envelope /
-// region / detection), deck bar (transport, menus, tools, sample info), the
-// wave view (region flags, layered waveform, ruler, scroller) and the keyboard.
-// Display modes hide bands (the form height follows) and the form scales down
-// to fit a short channel window. Kerf's own drawing pieces: PluginEditorsInstrSlicerKit.
+// Gridline — Kerf, the region slicer editor (J-2, J-176, J-181; the stage, region and tabs form).
+// One 820-wide form on the Dusk Grid canvas (theme roles, so Dark and Light both follow the theme):
+// a top bar (the nine menus, the loop, transport, display modes, keyboard switch), the wave card
+// (cutting row, the wave view with its flags and ruler, the sample row), the Region card and the
+// tabbed page card (Sound, Amp, Detect, Mod, Env, LFO) side by side, and the keyboard at the foot.
+// Display modes hide cards (the form height follows) and the form scales down to fit a short
+// channel window. Kerf's own drawing pieces: PluginEditorsInstrSlicerKit.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -14,6 +13,7 @@
 #include <filesystem>
 #include <map>
 #include <tuple>
+#include "EditorZoomUi.h"
 #include "../engine/KerfGrid.h"
 #include "SilenceUi.h"
 #include "../engine/KerfMarks.h"
@@ -36,6 +36,8 @@
 #include "SmoothScrollUi.h"
 #include "../engine/RegionActivity.h"
 #include "Widgets.h"
+#include "DuskFree.h"
+#include "KeyGlide.h"
 #include "../core/Platform.h"
 
 namespace gl {
@@ -45,14 +47,7 @@ bool drawSlicerEditorJ2(App& a, const PluginTarget& t, float width);
 namespace {
 
 using namespace pp;
-using iskin::lerp;
-using iskin::rgb;
 namespace fs = std::filesystem;
-
-// K-217: the modulation targets' short names (pp::SlDest order).
-const char* const kDestShort[pp::SlDestCount] = {"OFF", "LEVEL", "CUTOFF", "RES", "PITCH", "PAN", "START"};
-constexpr float kSxW = 714;  // form width (the full form is 625 high: the bands below)
-constexpr uint32_t kOrange = 0xFFA830, kOrangeDeep = 0xF5781B;
 
 // K-217: slice layers. The editor shows the layer chosen by SlLayer (classic engine); every
 // per-slice id goes through it. Layer B keeps its marker names on slots 64.. of the names.
@@ -115,28 +110,6 @@ void syncSlicerPlay(App& a) {
   if (end != RunLatch::End::None) pl.key = -1;
 }
 
-iskin::Palette slicexPalette() {
-  iskin::Palette p;
-  p.bgTop = rgb(0x1A2633);
-  p.bgBottom = rgb(0x111A23);
-  p.panel = rgb(0x41474B);
-  p.panelLine = rgb(0x0E1419);
-  p.rail = rgb(0x3F484D);
-  p.fill = rgb(kOrange);
-  p.fill2 = rgb(0x989EA7);
-  p.fill3 = rgb(kOrangeDeep);
-  p.cap = rgb(0x4A5257);
-  p.handle = rgb(0x30373B);
-  p.label = rgb(0xA7B0B9);
-  p.text = rgb(0xE9EDFA);
-  p.textDim = rgb(0xACB4BA);
-  p.lcdBg = rgb(0x6E7186);
-  p.lcdText = rgb(0xF2F4FB);
-  p.led = rgb(kOrange);
-  p.ledOff = rgb(0x2A3136);
-  return p;
-}
-
 // Per editor instance (UI only, not saved).
 struct SlicerUi {
   int slice = 0;
@@ -145,12 +118,10 @@ struct SlicerUi {
   double viewFrom = 0, viewTo = 1;   // the wave view shown (fractions of the sample)
   double goFrom = 0, goTo = 1;       // where it glides to (smooth zoom / scroll)
   int kbLow = -1;                    // the keyboard's lowest key (follows the selected region)
-  int tab = -1;                      // region panel view: 0 amp, 1 region, 2 detection (-1: by engine)
-  int ampPart = 0;                   // amp view: 0 envelope, 1 velocity
-  int modPart = 0;                   // K-217: mod view: 0 Mod X, 1 Mod Y, 2 velocity
+  int tab = 0;                       // the page card: 0 sound, 1 amp, 2 detect, 3 mod, 4 env, 5 lfo
   int envSet = 0, envKind = 0;       // K-217: env view: the set edited, the envelope (volume, pan, pitch, filter)
-  int display = 0;                   // 0 full, 1 no wave editor, 2 no region panel, 3 compact
-  bool keys = true;                  // keyboard band shown
+  int display = 0;                   // 0 full, 1 no wave card, 2 no region row, 3 compact
+  bool keys = true;                  // keyboard card shown
   int kbMenuKey = -1;                // key under the keyboard's context menu
   // J-182: marker editing (snap, ruler and grid are the instance's parameters).
   int64_t follow = -1;               // a marker just moved: select the region starting there
@@ -301,34 +272,6 @@ int nearestMarkerParam(const PluginState& st, double pos) {
   return mp;
 }
 
-// J-176: a part of the form that does nothing in the current engine: dimmed
-// (its controls are disabled by the caller with ImGui::BeginDisabled).
-void dimArea(const iskin::Skin& sk, float x, float y, float w, float h, uint32_t under) {
-  sk.dl()->AddRectFilled(sk.at(x, y), sk.at(x + w, y + h), rgb(under, 0.62f));  // `under`: the colour beneath
-}
-
-// A dark display well (envelope / region / detection view, wave view): gradient ground, inner shadow.
-void darkWell(const iskin::Skin& sk, float x, float y, float w, float h, float round = 3) {
-  ImDrawList* dl = sk.dl();
-  const ImVec2 p = sk.at(x, y), q = sk.at(x + w, y + h);
-  iskin::bevel(sk, x, y, w, h, rgb(0x0C1116), rgb(0x05080B), round);
-  dl->AddRectFilledMultiColor(ImVec2(p.x + 1, p.y + 1), ImVec2(q.x - 1, q.y - 1), rgb(0x111921), rgb(0x111921), rgb(0x0A0F14), rgb(0x0A0F14));
-  dl->AddLine(ImVec2(p.x + 1, p.y + 1.5f), ImVec2(q.x - 1, p.y + 1.5f), IM_COL32(0, 0, 0, 120));
-  dl->AddLine(ImVec2(p.x + 2, q.y - 1.0f), ImVec2(q.x - 2, q.y - 1.0f), theme::withAlpha(IM_COL32_WHITE, 0.05f));
-}
-
-// Faint grid inside a screen rect (n columns × m rows).
-void faintGrid(ImDrawList* dl, ImVec2 p0, ImVec2 p1, int cols, int rows, float alpha = 0.045f) {
-  for (int i = 1; i < cols; ++i) {
-    const float x = std::round(p0.x + (p1.x - p0.x) * static_cast<float>(i) / static_cast<float>(cols)) + 0.5f;
-    dl->AddLine(ImVec2(x, p0.y), ImVec2(x, p1.y), theme::withAlpha(IM_COL32_WHITE, alpha));
-  }
-  for (int i = 1; i < rows; ++i) {
-    const float y = std::round(p0.y + (p1.y - p0.y) * static_cast<float>(i) / static_cast<float>(rows)) + 0.5f;
-    dl->AddLine(ImVec2(p0.x, y), ImVec2(p1.x, y), theme::withAlpha(IM_COL32_WHITE, alpha));
-  }
-}
-
 std::string fmtTime(double s) {
   char b[32];
   if (s < 10) std::snprintf(b, sizeof b, "%.3f s", s);
@@ -336,21 +279,144 @@ std::string fmtTime(double s) {
   return b;
 }
 
-// Layout (J-183, on the reference's band order): the bands, each drawn on its own
-// form coordinates and placed under the bands shown before it.
-//   master (0..99): three cards: sliders 22/46/70/94 with icon tiles (8..126), MODULATION
-//     pad 136 + X / Y wheels 220 (130..336), PLAYBACK trigger 424,10 / fit tempo + beats
-//     row 38 / options + mono + declick row 66 (340..562); logo 590,10, keyboard
-//     button 574,62, display mode selector 604,62;
-//   region panel (99..296): REGION card 8..170 (menu, selector 130, key/cut row 156,
-//     AMP / FILTER / PITCH / START rows 184..268), SLICES card 174..334 (mode 130,
-//     FILTER inset 158), view column 338..706 (tabs 106, part row 124, view 142..258, row 264);
-//   deck bar (296..362): row 1 (298, 32 high): loop 8, play 38, stop 68, menus 160..392,
-//     tools 428..708; row 2: captions 333 over values 346, view switches 622..712;
-//   wave view (362..540): overview 362, flags 376, wave 390..504, ruler 504, switch row 517;
-//   keyboard (540..594): base note 4, two rows of pads 30..710.
-enum Band { BMaster, BRegion, BDeck, BWave, BKeys, BCount };
-constexpr float kBandY[BCount] = {0, 99, 296, 362, 540}, kBandH[BCount] = {99, 197, 66, 178, 54};
+// Kerf's parameter controls in the Dusk look (dusk::valueBar, togglePill, segSwitch), every word of a
+// control on the one baseline its row shares (duskfree::rowTop over the whole box, lit or not), so
+// the caption and the value of a field, a lit pill and its neighbours all line up.
+namespace kd {
+using dusk::Canvas;
+
+float top(const Canvas& cv, ImFont* f, float pt, ImVec2 p0, ImVec2 p1) { return duskfree::rowTop(f, cv.font(pt), p0.y, p1.y - p0.y); }
+
+bool valueBar(App& a, const PluginTarget& t, const Canvas& cv, int param, float x, float y, float w, float h, const char* label, ImU32 accentCol = 0,
+              const std::function<std::string(double)>& fmt = {}) {
+  const Song& s = a.doc.song();
+  const ParamId pid = t.pid(param);
+  auto desc = describeParam(s, pid);
+  auto cur = getParam(s, pid);
+  if (!desc || !cur) return false;
+  double val = *cur;
+  const double shown = pui::shownValue(a, pid, val);
+  ImGui::PushID(param);
+  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
+  ImGui::SetCursorScreenPos(p0);
+  ImGui::InvisibleButton("##kvb", cv.sz(w, h));
+  const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+  const bool changed = pui::dragParamTrack(a, pid, *desc, val, p0.x, p1.x - p0.x, true);
+  const double disp = changed ? val : shown;
+  const float norm = static_cast<float>(std::clamp(desc->toNormalized(disp), 0.0, 1.0));
+  const float r = cv.d(3.0f);
+  const ImU32 fillCol = accentCol ? accentCol : cv.c.hot;
+  cv.dl->AddRectFilled(p0, p1, hov || act ? theme::mix(cv.c.fieldBg, cv.c.raisedTop, 0.28f) : cv.c.fieldBg, r);
+  cv.dl->AddRect(p0, p1, act ? cv.c.onBorder : cv.c.fieldBorder, r, 0, 1.0f);
+  const bool bip = desc->min < 0.0 && desc->max > 0.0;  // the fill along the foot (from the middle when the range spans zero)
+  const float bx0 = p0.x + cv.d(2.0f), bx1 = p1.x - cv.d(2.0f), bw = std::max(1.0f, bx1 - bx0);
+  const float by0 = p1.y - cv.d(3.0f), by1 = p1.y - cv.d(1.0f);
+  if (bip) {
+    const float z = bx0 + bw * static_cast<float>(desc->toNormalized(0.0)), vx = bx0 + bw * norm;
+    cv.dl->AddRectFilled(ImVec2(std::min(z, vx), by0), ImVec2(std::max(z, vx) + 1.0f, by1), theme::withAlpha(fillCol, 0.85f), 1.0f);
+  } else if (norm > 0.002f) {
+    cv.dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + bw * norm, by1), theme::withAlpha(fillCol, 0.85f), 1.0f);
+  }
+  const char* lbl = label ? i18n::tr(label) : desc->name.c_str();
+  const std::string vs = fmt ? fmt(disp) : desc->format(disp);
+  constexpr float pt = 10.0f;
+  cv.dl->PushClipRect(ImVec2(p0.x + 2.0f, p0.y), ImVec2(p1.x - 2.0f, p1.y), true);
+  ImGui::PushFont(nullptr, cv.font(pt));
+  cv.dl->AddText(ImVec2(p0.x + cv.d(7.0f), top(cv, ImGui::GetFont(), pt, p0, p1)), cv.c.textDim, lbl);
+  ImGui::PopFont();
+  ImGui::PushFont(app().fontMono, cv.font(pt));
+  const ImVec2 vsz = ui::TextSizeExact(vs.c_str());
+  cv.dl->AddText(ImVec2(p1.x - cv.d(7.0f) - vsz.x, top(cv, ImGui::GetFont(), pt, p0, p1)), act ? cv.c.textHi : fillCol, vs.c_str());
+  ImGui::PopFont();
+  cv.dl->PopClipRect();
+  ImGui::PopID();
+  return changed;
+}
+
+bool togglePill(App& a, const PluginTarget& t, const Canvas& cv, int param, float x, float y, float w, float h, const char* label, bool withLed = true) {
+  const Song& s = a.doc.song();
+  const ParamId pid = t.pid(param);
+  auto desc = describeParam(s, pid);
+  if (!desc) return false;
+  const bool on = getParam(s, pid).value_or(0.0) >= 0.5;
+  ImGui::PushID(param);
+  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
+  ImGui::SetCursorScreenPos(p0);
+  const bool clicked = ImGui::InvisibleButton("##ktog", cv.sz(w, h));
+  const bool hov = ImGui::IsItemHovered();
+  pui::devItemHere(pid);
+  pui::paramMenuItem(a, pid, *desc);
+  if (clicked) a.doc.setParam(pid, on ? 0.0 : 1.0, false);
+  duskfree::face(cv, p0, p1, on, hov, false);
+  const ImVec2 lc(p0.x + cv.d(10.0f), (p0.y + p1.y) * 0.5f);
+  const float lr = cv.d(3.0f);
+  constexpr float pt = 10.0f;
+  const char* lbl = label ? i18n::tr(label) : desc->name.c_str();
+  if (!withLed) {  // a narrow pill: the word centred, lit in the accent
+    ImGui::PushFont(on ? app().fontBold : nullptr, cv.font(pt));
+    const float tw = ui::TextSizeExact(lbl).x;
+    cv.dl->AddText(ImVec2(std::round((p0.x + p1.x - tw) * 0.5f), top(cv, ImGui::GetFont(), pt, p0, p1)), on ? cv.c.hot : hov ? cv.c.text : cv.c.textDim, lbl);
+    ImGui::PopFont();
+  } else if (on) {
+    if (cv.c.dark) cv.dl->AddCircleFilled(lc, lr * 2.0f, theme::withAlpha(cv.c.led, 0.25f), 14);
+    cv.dl->AddCircleFilled(lc, lr, cv.c.led, 14);
+  } else {
+    cv.dl->AddCircleFilled(lc, lr, cv.c.fieldBg, 14);
+    cv.dl->AddCircle(lc, lr, cv.c.textFaint, 14, 1.0f);
+  }
+  if (withLed) {
+    ImGui::PushFont(on ? app().fontBold : nullptr, cv.font(pt));
+    cv.dl->PushClipRect(ImVec2(p0.x + cv.d(17.0f), p0.y), ImVec2(p1.x - cv.d(4.0f), p1.y), true);
+    cv.dl->AddText(ImVec2(p0.x + cv.d(19.0f), top(cv, ImGui::GetFont(), pt, p0, p1)), on ? cv.c.textHi : hov ? cv.c.text : cv.c.textDim, lbl);
+    cv.dl->PopClipRect();
+    ImGui::PopFont();
+  }
+  if (hov) a.setHint(desc->name + ": " + (on ? "on" : "off") + "   (click to switch)");
+  ImGui::PopID();
+  return clicked;
+}
+
+bool segSwitch(App& a, const PluginTarget& t, const Canvas& cv, int param, float x, float y, float w, float h, const char* const* labels, int count) {
+  const Song& s = a.doc.song();
+  const ParamId pid = t.pid(param);
+  auto desc = describeParam(s, pid);
+  if (!desc || desc->choices.empty()) return false;
+  const int n = count > 0 ? std::min(count, static_cast<int>(desc->choices.size())) : static_cast<int>(desc->choices.size());
+  const int cur = std::clamp(static_cast<int>(std::lround(getParam(s, pid).value_or(0.0))), 0, n - 1);
+  bool changed = false;
+  ImGui::PushID(param);
+  const float cw = w / static_cast<float>(n);
+  constexpr float pt = 10.0f;
+  for (int i = 0; i < n; ++i) {
+    const float sx = x + cw * static_cast<float>(i);
+    const ImVec2 p0 = cv.p(sx, y), p1 = cv.p(sx + cw - (i + 1 < n ? 1.0f : 0.0f), y + h);
+    ImGui::PushID(i);
+    ImGui::SetCursorScreenPos(p0);
+    if (ImGui::InvisibleButton("##kseg", ImVec2(p1.x - p0.x, p1.y - p0.y)) && i != cur) {
+      a.doc.setParam(pid, static_cast<double>(i), false);
+      changed = true;
+    }
+    const bool hov = ImGui::IsItemHovered(), on = i == cur;
+    if (i == 0) pui::devItemHere(pid);
+    pui::paramMenuItem(a, pid, *desc);
+    dusk::segFace(cv, p0, p1, on, hov, "", pt);
+    const char* lb = labels ? i18n::tr(labels[i]) : desc->choices[static_cast<size_t>(i)].c_str();
+    ImGui::PushFont(on ? app().fontBold : nullptr, cv.font(pt));
+    const std::string fit = theme::fitText(lb, p1.x - p0.x - 4);
+    const float tw = ui::TextSizeExact(fit.c_str()).x;
+    cv.dl->AddText(ImVec2(std::round((p0.x + p1.x - tw) * 0.5f), top(cv, ImGui::GetFont(), pt, p0, p1)), on ? cv.c.hot : hov ? cv.c.text : cv.c.textDim,
+                   fit.c_str());
+    ImGui::PopFont();
+    if (hov) a.setHint(desc->name + ": " + desc->choices[static_cast<size_t>(i)]);
+    ImGui::PopID();
+  }
+  ImGui::PopID();
+  return changed;
+}
+}  // namespace kd
+
+// The form (design units; J-183: the form scales down to fit, never below kMinScale).
+constexpr float kFormW = 820;
 constexpr float kMinScale = 0.86f;  // smallest scale of the form (below it the window scrolls)
 
 void editorSlicex(App& a, const PluginTarget& t, float width) {
@@ -391,7 +457,8 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
   const int base = ed::ival(st, SlBaseNote, 60);
   const bool classic = !rv.on;
   const bool manual = classic && lMode(st) == SlModeManual;
-  if (ui.tab < 0 || (rv.on && ui.tab != 1)) ui.tab = rv.on ? 1 : 0;
+  // A loop that brought its own regions plays them as stored: only the Sound page applies to it.
+  ui.tab = rv.on ? 0 : std::clamp(ui.tab, 0, 5);
   // Keys of every region (region engine: from the key map, one pass).
   std::vector<int> keyOf(static_cast<size_t>(nSl), -1);
   if (rv.on) {
@@ -746,37 +813,64 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
   };
   auto setSnap = [&](int m) { a.doc.setParam(t.pid(SlSnap), m, false); };
 
-  // ---- bands shown and the form height; scaled down to fit a short window (J-181),
-  // never below kMinScale (J-183: under that the channel window scrolls, text stays readable).
-  const bool shown[BCount] = {true, ui.display == 0 || ui.display == 1, ui.display == 0 || ui.display == 2, ui.display == 0 || ui.display == 2, ui.keys};
-  float placed[BCount] = {}, formH = 0;
-  for (int b = 0; b < BCount; ++b) placed[b] = formH, formH += shown[b] ? kBandH[b] : 0;
+  // ======================================================================= the form
+  // One grid (form units, 820 wide): margins 12, cards 8 apart, card insets 10, one control
+  // height (24; the top bar 26), knob rows on shared centre lines.
+  //   top bar (10, 26 high): the nine menus, the loop, transport, display modes, keyboard switch;
+  //   wave card (262 high): cutting row (mode, grid, layer, tools), the wave view (flags, wave,
+  //     ruler), the sample row (read-outs, ruler unit, snap, length, zoom);
+  //   Region card (300 wide) and the page card beside it (268 high);
+  //   keyboard card (52 high). Display modes hide the wave card or the region row; compact keeps one row.
+  constexpr float W = kFormW, L = 12, R = kFormW - 12, kIn = 10;
+  constexpr float kTopH = 26, kWaveMinH = 262, kPanelH = 268, kKeysH = 52, kCompactH = 78, kGap = 8, kRegionW = 300;
+  const bool waveOn = ui.display == 0 || ui.display == 2;
+  const bool panelOn = ui.display == 0 || ui.display == 1;
+  const bool compactOnly = ui.display == 3;
+  float H = 10 + kTopH + kGap;
+  if (compactOnly) {
+    H += kCompactH + kGap;
+  } else {
+    if (waveOn) H += kWaveMinH + kGap;
+    if (panelOn) H += kPanelH + kGap;
+  }
+  if (ui.keys) H += kKeysH + kGap;
+  H += 2;
+  // cleanup-079 round 2: in a plugin window the wave card stretches with the window (its smallest height is the
+  // form's 262; the window's zoom is fitted to that, so the stretch never shrinks it).
+  float waveH = kWaveMinH;
+  if (waveOn && !compactOnly && !browserui::thumbMode()) {
+    const float room = edzoomui::roomBelow();
+    if (room > 0) {
+      const float extra = std::max(0.0f, std::floor(room * W / width - H - 2));
+      waveH += extra;
+      H += extra;
+      edzoomui::stretched(extra * width / W);
+    }
+  }
+  // Scaled down to fit a short window (J-181), never below kMinScale (J-183: under that the window scrolls).
   float w = width;
-  if (!browserui::thumbMode()) {
+  if (!browserui::thumbMode() && waveH <= kWaveMinH) {
     const float avail = ui::EditorArea().y - ImGui::GetCursorPosY() - ImGui::GetStyle().WindowPadding.y - 2;
-    if (formH * width / kSxW > avail && avail > 0) {
-      w = std::max(width * kMinScale, std::floor(avail * kSxW / formH));
+    if (H * width / W > avail && avail > 0) {
+      w = std::max(width * kMinScale, std::floor(avail * W / H));
       ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x + std::floor((width - w) * 0.5f), ImGui::GetCursorScreenPos().y));
     }
   }
-  const iskin::Skin root = iskin::begin(w, kSxW, formH, slicexPalette());
-  auto bandSkin = [&](int b) {
-    iskin::Skin s = root;
-    s.o.y = root.o.y + (placed[b] - kBandY[b]) * root.s;
-    return s;
-  };
-  ImDrawList* dl = root.dl();
+  const dusk::Canvas cv = dusk::begin(w, W, H);
+  ImDrawList* dl = cv.dl;
+  iskin::Skin root;  // the same canvas for the layout audit and the traced places
+  root.o = cv.o;
+  root.s = cv.s;
+  const bool dark = cv.c.dark;
+  const ImU32 cSlice = theme::litRole(theme::role::kSlice), cGraph = theme::litRole(theme::role::kGraph), cMod = theme::litRole(theme::role::kPaint),
+              cLfo = theme::litRole(theme::role::kLfo[0]), cEnv = theme::litRole(theme::role::kDraw), cWarp = theme::litRole(theme::role::kWarp);
+  const ImU32 cLit = theme::mix(cv.c.hot, cv.c.textHi, 0.35f);  // J-186: a sounding region
+  const ImU32 flagInk = dark ? cv.c.stageBg : theme::pal().paper;
   static const bool trace = std::getenv("GRIDLINE_KERF_TRACE") != nullptr;
   kerf::auditBegin(trace && !browserui::thumbMode());
   // A control's box for the layout audit: controls with the same top share one row (and its height).
-  auto ctl = [](const iskin::Skin& s, const char* id, float x, float y, float bw, float bh) { kerf::auditBox(id, s, x, y, bw, bh, 9000 + static_cast<int>(y)); };
-  // Form ground and the accent strip.
-  iskin::background(root, 0, 0, kSxW, formH, rgb(0x1A2633), rgb(0x0F171F), 4);
-  {
-    const ImVec2 p = root.at(0, 0), q = root.at(kSxW, 4);
-    dl->AddRectFilledMultiColor(p, q, rgb(0xFF8A10), rgb(kOrange), rgb(kOrange), rgb(0xFF8A10));
-    dl->AddLine(ImVec2(p.x, q.y), ImVec2(q.x, q.y), IM_COL32(0, 0, 0, 120));
-  }
+  auto ctl = [&](const char* id, float x, float y, float bw, float bh) { kerf::auditBox(id, root, x, y, bw, bh, 9000 + static_cast<int>(y)); };
+  auto kctl = [&](const char* id, float x, float y, float bw, float bh) { kerf::auditBox(id, root, x, y, bw, bh, -1); };
   std::string traceLine;
   auto traceRect = [&](const char* name, ImVec2 p, ImVec2 q) {
     if (!trace) return;
@@ -785,13 +879,44 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
                   static_cast<double>(q.y));
     traceLine += b;
   };
-  using kerf::Role;
+  auto traceBox = [&](const char* name, float x, float y, float bw, float bh) { traceRect(name, cv.p(x, y), cv.p(x + bw, y + bh)); };
+  // Text in a box (registered with the audit: its ink against its box).
+  auto text = [&](float x, float y, float bw, float bh, const char* s, ImU32 col, float pt = 10.0f, int align = 0, ImFont* font = nullptr) {
+    if (!s || !*s) return;
+    duskfree::label(cv, x, y, bw, bh, s, col, pt, align, font);
+    if (kerf::auditOn()) {
+      ImGui::PushFont(font, cv.font(pt));
+      const float ink = ui::TextSizeExact(s).x;
+      ImGui::PopFont();
+      kerf::auditText(s, cv.p(x, y), cv.p(x + bw, y + bh), ink, cv.font(pt));
+    }
+  };
+  auto caps = [&](float x, float y, float bw, const char* s) { text(x, y, bw, 12, s, cv.c.textFaint, 9.6f, 0, app().fontMonoBold); };
+  // A knob of a parameter in a cell `cellW` wide (centre cx, top y); its label is checked against the cell.
+  auto knob = [&](const char* id, int param, float cx, float y, float diam, float cellW, const char* lbl, ImU32 tint,
+                  const std::function<std::string(double)>& fmt = {}) {
+    dusk::tintKnob(a, t, cv, param, cx, y, diam, lbl, cellW, tint, false, fmt);
+    kctl(id, cx - cellW * 0.5f, y, cellW, diam + 30);
+    if (kerf::auditOn() && lbl) {
+      const char* s = i18n::tr(lbl);
+      ImGui::PushFont(nullptr, cv.font(9.8f));
+      const float ink = ui::TextSizeExact(s).x;
+      ImGui::PopFont();
+      kerf::auditText(s, cv.p(cx - cellW * 0.5f, y + diam + 3), cv.p(cx + cellW * 0.5f, y + diam + 16), ink, cv.font(9.8f));
+    }
+  };
+  // A faded veil over a part that does nothing in the current engine (its controls are disabled by the caller).
+  auto veil = [&](float x, float y, float bw, float bh) { dl->AddRectFilled(cv.p(x, y), cv.p(x + bw, y + bh), theme::withAlpha(cv.c.cardBot, 0.62f), cv.d(3)); };
+  using duskfree::field;
+  using duskfree::iconBtn;
+  using duskfree::seg;
+  using duskfree::textBtn;
   // The detected meter as text ("4/4", "3/4", "6/8"; "" when the grid is not a detected one).
   auto detectedMeter = [&]() -> std::string {
     if (!kg || kg->source != kerfgrid::SourceDetected || !kg->grid) return std::string();
     return kg->compound && kg->beatsPerBar == 2 ? std::string("6/8") : std::to_string(kg->beatsPerBar) + "/4";
   };
-  // The beat grid menu (the SLICES card's grid field and the Regions menu): cells, meter, options, status.
+  // The beat grid menu (the grid field and the Regions menu): cells, meter, options, status.
   auto gridMenuItems = [&]() {
     const kerfgrid::Settings gs = kerfgrid::settingsOf(st);
     ImGui::TextDisabled("%s", i18n::tr("Slice on the beat grid"));
@@ -829,768 +954,152 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
     }
     if (kg && kg->found > kMaxSlices) ImGui::TextDisabled("%s", i18n::tr("Only the first 64 slices are kept"));
   };
-  const ImU32 capLight = rgb(0xA7B0B9), titleLight = rgb(0xC6D0D9), capDarkCol = rgb(0x22282D), titleDarkCol = rgb(0x2B3237);
-  // A field of the wave view's switch row: dark well, the value (or a dim placeholder), a pen glyph when it can be edited.
-  auto field = [&](const iskin::Skin& sk, const char* id, float x, float y, float fw, float fh, const std::string& value, const char* placeholder, bool mono,
-                   bool enabled, const char* hint) {
-    const ImVec2 q0 = sk.at(x, y), q1 = sk.at(x + fw, y + fh);
-    ImGui::SetCursorScreenPos(q0);
-    ImGui::BeginDisabled(!enabled);
-    const bool hit = ImGui::InvisibleButton(id, ImVec2(q1.x - q0.x, q1.y - q0.y));
-    const bool hv = enabled && ImGui::IsItemHovered();
-    ImGui::EndDisabled();
-    iskin::bevel(sk, x, y, fw, fh, hv ? rgb(0x2C353C) : rgb(0x1E252B), hv ? rgb(kOrange, 0.8f) : rgb(0x0F1418), 3);
-    const bool empty = value.empty();
-    const ImU32 tc = !enabled ? rgb(0x5C666E) : empty ? rgb(0x7D8892) : mono ? rgb(0xFFD49A) : sk.c.lcdText;
-    const Role r = empty || !mono ? Role::Body : Role::Value;
-    const std::string shownText = empty ? (*placeholder ? std::string(i18n::tr(placeholder)) : std::string()) : value;
-    kerf::text(sk, x + 6, y, fw - 22, fh, kerf::fit(sk, shownText, r, fw - 22).c_str(), r, tc, 0);
-    if (enabled) ui::drawIconFit(dl, ui::Icon::ToolDraw, sk.at(x + fw - 13, y + fh * 0.5f - 4.5f), sk.at(x + fw - 4, y + fh * 0.5f + 4.5f), hv ? rgb(kOrange) : rgb(0x6F7B85));
-    if (hv) a.setHint(i18n::tr(hint));
-    traceRect(id + 2, q0, q1);
-    ctl(sk, id, x, y, fw, fh);
-    return hit && enabled;
+  // J-182: snapping (grid sizes of the loop, zero crossings), then the zero crossing, the grid lines.
+  auto snapMenuItems = [&](bool traced) {
+    static const char* const names[kerfmarks::SnapCount] = {i18n::N_("No snapping"), i18n::N_("Zero crossings"), i18n::N_("Bar"),
+                                                            i18n::N_("Half bar"), i18n::N_("Beat"), i18n::N_("1/2 beat"),
+                                                            i18n::N_("1/3 beat (triplets)"), i18n::N_("1/4 beat"),
+                                                            i18n::N_("1/6 beat (triplets)"), i18n::N_("1/8 beat")};
+    for (int m = 0; m < kerfmarks::SnapCount; ++m) {
+      if (m == kerfmarks::SnapBar) ImGui::Separator();
+      if (ImGui::MenuItem(i18n::tr(names[m]), nullptr, snap == m, m < kerfmarks::SnapBar || fpb > 0)) setSnap(m);
+      if (traced) {
+        char id[16];
+        std::snprintf(id, sizeof id, "snapitem%d", m);
+        traceRect(id, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+      }
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem(i18n::tr("Then the nearest zero crossing"), nullptr, snapZero, kerfmarks::isGrid(snap)))
+      a.doc.setParam(t.pid(SlSnapZero), snapZero ? 0 : 1, false);
+    if (ImGui::MenuItem(i18n::tr("Beat grid lines"), nullptr, gridShown)) a.doc.setParam(t.pid(SlGridLines), gridShown ? 0 : 1, false);
+    ImGui::Separator();
+    ImGui::TextDisabled("%s", i18n::tr("Hold Alt while dragging: no snapping"));
+  };
+  auto removeLoop = [&]() {
+    PluginState ns = st;
+    ns.data.clear();
+    setPluginState(a, t, ns, "remove loop");
+  };
+  auto addMarkerMid = [&]() {  // a marker in the middle of the selected region (snapped)
+    if (smp && nSl > 0) addMarkerAt(snapped((static_cast<double>(starts[static_cast<size_t>(k)]) + sliceEnd(k)) * 0.5, false));
   };
 
-  // ======================================================================= master band
-  // Three cards like the reference: sliders (with icon tiles), MODULATION (pad, X / Y), PLAYBACK
-  // (trigger, fit tempo + beats, options + mono + declick); logo, keyboard switch and display mode.
-  {
-    const iskin::Skin sk = bandSkin(BMaster);
-    kerf::card(sk, 8, 8, 118, 86, false);
-    kerf::card(sk, 130, 8, 206, 86, false);
-    kerf::card(sk, 340, 8, 222, 86, false);
-    struct Sl {
-      int param;
-      float x;
-      ui::Icon icon;  // Count: the pan glyph
-      bool centered, classicOnly;
-      const char* id;
-      const char* tile;
-      const char* hint;
-    };
-    const Sl sliders[4] = {{rv.on ? SlMaster : SlVolume, 22, ui::Icon::SpeakerSmall, false, false, "##slv", "##tlv", "Master level"},
-                           {SlFine, 46, ui::Icon::Detune, true, true, "##sfn", "##tfn", "Fine tune (cents)"},
-                           {SlPan, 70, ui::Icon::Count, true, true, "##spn", "##tpn", "Master pan"},
-                           {SlPitch, 94, ui::Icon::Piano, true, false, "##spt", "##tpt", "Master pitch (semitones)"}};
-    for (const Sl& s : sliders) {
-      const bool off = rv.on && s.classicOnly;
-      ImGui::BeginDisabled(off);
-      iskin::slider(a, t, sk, s.param, s.x, 12, 20, 62, sk.c.fill, s.centered);
-      ImGui::EndDisabled();
-      ctl(sk, s.id, s.x, 12, 20, 62);
-      // The tile under the slider names it (the reference's icon tiles; the hint gives the name).
-      const bool hv = ImGui::IsMouseHoveringRect(sk.at(s.x, 78), sk.at(s.x + 20, 92));
-      iskin::bevel(sk, s.x, 78, 20, 14, hv ? rgb(0x323D48) : rgb(0x26313C), rgb(0x0C1217), 2);
-      const ImU32 ic = off ? rgb(0x4E5A64) : hv ? rgb(kOrange) : rgb(0x9AA6B0);
-      const ImVec2 c = sk.at(s.x + 10, 85);
-      if (s.icon == ui::Icon::Count) iskin::glyphPan(dl, c, sk.px(4.5f), ic);
-      else ui::drawIconFit(dl, s.icon, ImVec2(c.x - sk.px(5.5f), c.y - sk.px(5.5f)), ImVec2(c.x + sk.px(5.5f), c.y + sk.px(5.5f)), ic);
-      if (hv) a.setHint(i18n::tr(s.hint));
-      ctl(sk, s.tile, s.x, 78, 20, 14);
-    }
-    {  // X/Y modulation pad and the X / Y wheels
-      kerf::text(sk, 220, 12, 110, 16, "MODULATION", Role::Title, titleLight);
-      darkWell(sk, 136, 14, 74, 74, 3);
-      const ImVec2 p0 = sk.at(136, 14), p1 = sk.at(210, 88);
-      faintGrid(dl, p0, p1, 4, 4, 0.06f);
-      const float mx = ed::val(st, SlModX, 0.5f), my = ed::val(st, SlModY, 0.5f);
-      const ImVec2 c(p0.x + (p1.x - p0.x) * mx, p1.y - (p1.y - p0.y) * my);
-      dl->PushClipRect(p0, p1, true);
-      dl->AddLine(ImVec2(c.x, p0.y), ImVec2(c.x, p1.y), rgb(kOrange, 0.35f));
-      dl->AddLine(ImVec2(p0.x, c.y), ImVec2(p1.x, c.y), rgb(kOrange, 0.35f));
-      dl->AddCircleFilled(c, sk.px(9), rgb(kOrange, 0.10f), 24);
-      dl->AddCircleFilled(c, sk.px(5.5f), rgb(kOrange, 0.22f), 24);
-      dl->AddCircleFilled(c, sk.px(3.2f), rgb(0xFFD38A), 20);
-      dl->PopClipRect();
-      ImGui::SetCursorScreenPos(p0);
-      ImGui::InvisibleButton("##xy", ImVec2(p1.x - p0.x, p1.y - p0.y));
-      if (ImGui::IsItemActive()) {
-        ImVec2 m = ImGui::GetIO().MousePos;
-        a.doc.setParam(t.pid(SlModX), std::clamp((m.x - p0.x) / (p1.x - p0.x), 0.0f, 1.0f), true);
-        a.doc.setParam(t.pid(SlModY), std::clamp((p1.y - m.y) / (p1.y - p0.y), 0.0f, 1.0f), true);
-      }
-      if (ImGui::IsItemDeactivated()) a.doc.endGesture();
-      if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Modulation X and Y (their targets: the MOD tab): drag"));
-      ctl(sk, "##xy", 136, 14, 74, 74);
-      iskin::wheel(a, t, sk, SlModX, 220, 36, 24, rgb(0x959EA6));
-      ctl(sk, "##modx", 220, 36, 24, 24);
-      kerf::text(sk, 250, 36, 14, 24, "X", Role::Title, rgb(0xB4BEC7));
-      kerf::text(sk, 266, 36, 64, 24, kDestShort[std::clamp(ed::ival(st, SlModXDest), 0, SlDestCount - 1)], Role::Label, capLight);
-      iskin::wheel(a, t, sk, SlModY, 220, 64, 24, rgb(0x959EA6));
-      ctl(sk, "##mody", 220, 64, 24, 24);
-      kerf::text(sk, 250, 64, 14, 24, "Y", Role::Title, rgb(0xB4BEC7));
-      kerf::text(sk, 266, 64, 64, 24, kDestShort[std::clamp(ed::ival(st, SlModYDest), 0, SlDestCount - 1)], Role::Label, capLight);
-    }
-    // PLAYBACK: how a region plays (one choice over Hold and Play to end), fit to tempo and its beats, options, mono, declick.
-    kerf::text(sk, 346, 12, 74, 16, "PLAYBACK", Role::Title, titleLight);
-    const int trig = (ed::bval(st, SlHold) ? 1 : 0) + (ed::bval(st, SlPlayToEnd) ? 2 : 0);
-    static const char* const trigShort[4] = {i18n::N_("Region, gated"), i18n::N_("Region, one shot"), i18n::N_("To end, gated"), i18n::N_("To end, one shot")};
-    static const char* const trigLong[4] = {i18n::N_("Play the region, stop when the key is let go"), i18n::N_("Play the whole region (one shot)"),
-                                            i18n::N_("Play on to the end of the loop, stop when the key is let go"),
-                                            i18n::N_("Play on to the end of the loop (one shot)")};
-    ImGui::BeginDisabled(rv.on);
-    {
-      iskin::lcd(sk, 424, 10, 132, 20, "", sk.c.lcdBg, sk.c.lcdText, 10);
-      const std::string tl = rv.on ? std::string(i18n::tr("Regions of the loop")) : std::string(i18n::tr(trigShort[trig]));
-      kerf::text(sk, 430, 10, 112, 20, kerf::fit(sk, tl, Role::Value, 112).c_str(), Role::Value, sk.c.lcdText, 0);
-      iskin::glyphArrow(dl, sk.at(549, 20), sk.px(3.5f), sk.c.lcdText, 3);
-      ImGui::SetCursorScreenPos(sk.at(424, 10));
-      if (ImGui::InvisibleButton("##trigger", ImVec2(sk.px(132), sk.px(20)))) ImGui::OpenPopup("##ktrigger");
-      if (ImGui::IsItemHovered())
-        a.setHint(rv.on ? i18n::tr("The loop brought its own regions: they play as they are stored") : i18n::tr("How a region plays: click to choose"));
-      ctl(sk, "##trigger", 424, 10, 132, 20);
-      ImGui::SetNextWindowPos(sk.at(424, 30));
-      if (ImGui::BeginPopup("##ktrigger")) {
-        for (int m = 0; m < 4; ++m)
-          if (ImGui::MenuItem(i18n::tr(trigLong[m]), nullptr, trig == m) && trig != m) {
-            PluginState ns = st;  // both switches in one undo step
-            ns.params[static_cast<size_t>(SlHold)] = (m & 1) ? 1.f : 0.f;
-            ns.params[static_cast<size_t>(SlPlayToEnd)] = (m & 2) ? 1.f : 0.f;
-            setPluginState(a, t, ns, "region play mode");
+  // ---------------------------------------------------------------- top bar: the nine menus
+  auto menuBar = [&](float x, float y, float cellW, float h) {
+    static const char* const names[9] = {i18n::N_("File"), i18n::N_("Sample"), i18n::N_("Edit"), i18n::N_("Tools"), i18n::N_("Regions"),
+                                         i18n::N_("View"), i18n::N_("Snap"), i18n::N_("Select"), i18n::N_("Zoom")};
+    for (int m = 0; m < 9; ++m) {
+      char id[24], pid[24];
+      std::snprintf(id, sizeof id, "##km%d", m);
+      std::snprintf(pid, sizeof pid, "##kmp%d", m);
+      const float mx = x + static_cast<float>(m) * cellW;
+      if (textBtn(cv, id, mx, y, cellW, h, i18n::tr(names[m]), ImGui::IsPopupOpen(pid), true, nullptr, true, 11.0f)) ImGui::OpenPopup(pid);
+      ctl(id, mx, y, cellW, h);
+      if (m == 4) traceBox("menu_regions", mx, y, cellW, h);
+      ImGui::SetNextWindowPos(cv.p(mx, y + h + 2));
+      if (!ImGui::BeginPopup(pid)) continue;
+      switch (m) {
+        case 0:  // File
+          if (ImGui::MenuItem(i18n::tr("Load a loop..."))) loadLoop();
+          if (ImGui::MenuItem(i18n::tr("Import from URL..."))) urlimportui::openForPlugin(a, t, 0);
+          if (ImGui::MenuItem(i18n::tr("Remove the loop"), nullptr, false, !file.empty())) removeLoop();
+          break;
+        case 1:  // Sample
+          if (smp) {
+            ImGui::TextDisabled("%s", fs::path(file).filename().string().c_str());
+            ImGui::Text("%s: %.0f Hz", i18n::tr("Rate"), rate);
+            ImGui::Text("%s: %s", i18n::tr("Channels"), smp->mono() ? i18n::tr("mono") : i18n::tr("stereo"));
+            ImGui::Text("%s: %s", i18n::tr("Length"), fmtTime(smp->seconds()).c_str());
+            ImGui::Text("%s: %.1f BPM (%.0f beats)", i18n::tr("Tempo"), tempoEst, loopBeats);
+          } else {
+            ImGui::TextDisabled("%s", i18n::tr("No loop loaded"));
           }
-        ImGui::EndPopup();
-      }
-    }
-    auto togParam = [&](const char* id, int param, float x, float y, float tw, float th, const char* caption) {
-      const bool on = ed::bval(st, param);
-      const PluginInfo* info = findPlugin("gl.slicer");
-      const std::string hint = info && static_cast<size_t>(param) < info->params.size() ? info->params[static_cast<size_t>(param)].name + ": click to switch" : "";
-      if (kerf::ledToggle(a, sk, id, x, y, tw, th, caption, on, nullptr)) a.doc.setParam(t.pid(param), on ? 0 : 1, false);
-      if (ImGui::IsItemHovered() && !hint.empty()) a.setHint(hint);
-    };
-    togParam("##fittempo", SlFitTempo, 346, 38, 82, 20, "FIT TEMPO");
-    kerf::text(sk, 430, 38, 42, 20, "BEATS", Role::Label, capLight, 2);
-    iskin::digi(a, t, sk, SlLoopBeats, 476, 38, 80, 20, [](double v) {
-      char b[24];
-      std::snprintf(b, sizeof b, "%.0f beats", v);
-      return std::string(b);
-    }, 10);
-    ctl(sk, "##beats", 476, 38, 80, 20);
-    togParam("##mono", SlMono, 374, 66, 70, 20, "MONO");
-    togParam("##declick", SlDeclick, 476, 66, 80, 20, "DECLICK");
-    ImGui::EndDisabled();
-    if (rv.on) dimArea(sk, 344, 32, 214, 58, 0x1C2733);
-    // Options menu (macros and settings).
-    if (kerf::deckButton(a, sk, "##options", 346, 66, 20, 20, ui::Icon::ChevronDown, "Options: key macros and playback settings")) ImGui::OpenPopup("##kerfoptions");
-    ctl(sk, "##options", 346, 66, 20, 20);
-    if (ImGui::BeginPopup("##kerfoptions")) {
-      ImGui::TextDisabled("%s", i18n::tr("Macros"));
-      if (ImGui::MenuItem(i18n::tr("Map regions upwards from the base note"), nullptr, false, classic && nSl > 0)) resetKeys();
-      if (ImGui::MenuItem(i18n::tr("Reset every region's settings"), nullptr, false, classic && nSl > 0)) resetRegion(0, true);
-      if (ImGui::MenuItem(i18n::tr("Write the regions to the piano roll"), nullptr, false, nSl > 0 && t.isChannel())) dumpScore();
-      ImGui::Separator();
-      ImGui::TextDisabled("%s", i18n::tr("Settings"));
-      auto tog = [&](const char* label, int param) {
-        const bool on = ed::bval(st, param);
-        if (ImGui::MenuItem(i18n::tr(label), nullptr, on, classic)) a.doc.setParam(t.pid(param), on ? 0 : 1, false);
-      };
-      tog("Monophonic", SlMono);
-      tog("Declick region edges", SlDeclick);
-      tog("Hold while the key is down", SlHold);
-      tog("Play to the end of the loop", SlPlayToEnd);
-      tog("Reverse every region", SlReverse);
-      tog("Fit the loop to the tempo", SlFitTempo);
-      {  // K-239: the fit through the stretch (the loop's pitch stays), or by speed (the pitch follows)
-        const bool on = ed::bval(st, SlFitKeepPitch);
-        if (ImGui::MenuItem(i18n::tr("Keep the pitch when fitting"), nullptr, on, classic && ed::bval(st, SlFitTempo)))
-          a.doc.setParam(t.pid(SlFitKeepPitch), on ? 0 : 1, false);
+          break;
+        case 2:  // Edit. Next frame (App::later): the step may replace the channels, and this editor holds its plugin state.
+          if (ImGui::MenuItem(i18n::tr("Undo"))) a.later([&a] { a.doc.undo(); });
+          if (ImGui::MenuItem(i18n::tr("Redo"))) a.later([&a] { a.doc.redo(); });
+          ImGui::Separator();
+          if (ImGui::MenuItem(i18n::tr("Edit the cuts by hand"), nullptr, manual, classic && smp)) makeManual(a, t, st, starts, smp.get());
+          if (ImGui::MenuItem(i18n::tr("Clear the markers"), nullptr, false, manual)) clearMarkers();
+          if (t.isChannel() && smp) {  // K-253: the loop's silence (a new file; the markers move with the audio)
+            ImGui::Separator();
+            silenceui::channelItems(a, t.owner);
+          }
+          break;
+        case 3:  // Tools: the macros
+          if (ImGui::MenuItem(i18n::tr("Write the regions to the piano roll"), nullptr, false, nSl > 0 && t.isChannel())) dumpScore();
+          if (ImGui::MenuItem(i18n::tr("Map regions upwards from the base note"), nullptr, false, classic && nSl > 0)) resetKeys();
+          if (ImGui::MenuItem(i18n::tr("Reset every region's settings"), nullptr, false, classic && nSl > 0)) resetRegion(0, true);
+          break;
+        case 4: {  // Regions: slicing, markers, layers, the selected region's marker
+          const int md = lMode(st);
+          if (ImGui::MenuItem(i18n::tr("Slice at the hits"), nullptr, classic && md == 0, classic)) setMode(0);
+          if (ImGui::MenuItem(i18n::tr("Even slices: 4"), nullptr, classic && md == 1, classic)) setMode(1);
+          if (ImGui::MenuItem(i18n::tr("Even slices: 8"), nullptr, classic && md == 2, classic)) setMode(2);
+          if (ImGui::MenuItem(i18n::tr("Even slices: 16"), nullptr, classic && md == 3, classic)) setMode(3);
+          if (ImGui::MenuItem(i18n::tr("Even slices: 32"), nullptr, classic && md == 4, classic)) setMode(4);
+          if (ImGui::BeginMenu(i18n::tr("On the beat grid"), classic)) {  // J-190
+            gridMenuItems();
+            ImGui::EndMenu();
+          }
+          ImGui::Separator();
+          if (ImGui::MenuItem(i18n::tr("Edit markers by hand"), nullptr, manual, classic)) makeManual(a, t, st, starts, smp.get());
+          if (ImGui::MenuItem(i18n::tr("Add a marker in the selected region"), nullptr, false, classic && nSl > 0 && smp)) addMarkerMid();
+          if (ImGui::MenuItem(i18n::tr("Clear markers"), nullptr, false, manual)) clearMarkers();
+          {  // K-248: the slices at the warp markers (the warp lane under the wave)
+            const bool haveWarp = !regionModel && sampleWarpOf(st).markers.size() >= 2;
+            if (ImGui::MenuItem(i18n::tr("Slice at warp markers"), nullptr, classic && md == SlModeWarp, classic && haveWarp)) setMode(SlModeWarp);
+          }
+          ImGui::Separator();
+          layerMenuItems();  // K-217
+          ImGui::Separator();
+          if (ImGui::MenuItem(i18n::tr("Rename the region..."), nullptr, false, canRename(k))) beginRename(k);
+          if (ImGui::MenuItem(i18n::tr("Type the marker's position..."), nullptr, false, canMove(k))) beginPosition(k);
+          if (ImGui::MenuItem(i18n::tr("Nudge the marker left"), nullptr, false, canMove(k))) nudge(k, -1);
+          if (ImGui::MenuItem(i18n::tr("Nudge the marker right"), nullptr, false, canMove(k))) nudge(k, 1);
+          break;
+        }
+        case 5: {  // View: display modes, keyboard, ruler units, grid lines
+          static const char* const dn[4] = {i18n::N_("Everything"), i18n::N_("No wave editor"), i18n::N_("No region panel"), i18n::N_("Compact")};
+          for (int d = 0; d < 4; ++d)
+            if (ImGui::MenuItem(i18n::tr(dn[d]), nullptr, ui.display == d)) ui.display = d;
+          ImGui::Separator();
+          if (ImGui::MenuItem(i18n::tr("Keyboard"), nullptr, ui.keys)) ui.keys = !ui.keys;
+          ImGui::Separator();
+          if (ImGui::MenuItem(i18n::tr("Ruler in seconds"), nullptr, !barsRuler)) a.doc.setParam(t.pid(SlRuler), kerfmarks::RulerSeconds, false);
+          if (ImGui::MenuItem(i18n::tr("Ruler in bars and beats"), nullptr, barsRuler)) a.doc.setParam(t.pid(SlRuler), kerfmarks::RulerBars, false);
+          if (ImGui::MenuItem(i18n::tr("Beat grid lines"), nullptr, gridShown)) a.doc.setParam(t.pid(SlGridLines), gridShown ? 0 : 1, false);
+          break;
+        }
+        case 6:  // Snap
+          snapMenuItems(false);
+          break;
+        case 7:  // Select
+          if (ImGui::MenuItem(i18n::tr("First region"), nullptr, false, nSl > 0)) selectRegion(0);
+          if (ImGui::MenuItem(i18n::tr("Previous region"), nullptr, false, k > 0)) selectRegion(k - 1);
+          if (ImGui::MenuItem(i18n::tr("Next region"), nullptr, false, k + 1 < nSl)) selectRegion(k + 1);
+          if (ImGui::MenuItem(i18n::tr("Last region"), nullptr, false, nSl > 0)) selectRegion(nSl - 1);
+          ImGui::Separator();
+          if (ImGui::MenuItem(i18n::tr("Play region"), nullptr, false, nSl > 0 && sliceKey(k) >= 0)) audition(k);
+          break;
+        default: {  // Zoom
+          const double mid = (ui.goFrom + ui.goTo) * 0.5;
+          if (ImGui::MenuItem(i18n::tr("Zoom in"))) zoom(0.5, mid);
+          if (ImGui::MenuItem(i18n::tr("Zoom out"))) zoom(2.0, mid);
+          if (ImGui::MenuItem(i18n::tr("Show the whole loop"))) setView(0, 1);
+          if (ImGui::MenuItem(i18n::tr("Show the selected region"), nullptr, false, nSl > 0 && smp)) fitRegion(k);
+          break;
+        }
       }
       ImGui::EndPopup();
     }
-    if (!pui::titleWordmarkIn(sk.dl(), "gl.slicer", sk.at(590, 10), sk.at(706, 54), sk.px(26), 2, sk.c.text))  // J-136: the wordmark
-      iskin::text(sk, 590, 10, 116, 44, pluginTitle("gl.slicer").c_str(), 26, rgb(kOrangeDeep), 2, false, true);
-    // Keyboard switch and display mode.
-    if (kerf::deckButton(a, sk, "##kbbtn", 574, 62, 26, 30, ui::Icon::Piano, "Show or hide the keyboard", ui.keys ? 2 : 0)) ui.keys = !ui.keys;
-    ctl(sk, "##kbbtn", 574, 62, 26, 30);
-    {
-      const char* hints[4] = {"Display: everything", "Display: no wave editor", "Display: no region panel", "Display: compact (master band only)"};
-      iskin::bevel(sk, 604, 62, 108, 30, rgb(0x0D1318), rgb(0x05080B), 3);
-      for (int m = 0; m < 4; ++m) {
-        const float x = 606 + m * 26.0f;
-        const ImVec2 p = sk.at(x, 64), q = sk.at(x + 24, 90);
-        ImGui::SetCursorScreenPos(p);
-        ImGui::PushID(m);
-        if (ImGui::InvisibleButton("##disp", ImVec2(q.x - p.x, q.y - p.y))) ui.display = m;
-        const bool hov = ImGui::IsItemHovered();
-        ImGui::PopID();
-        if (hov) a.setHint(i18n::tr(hints[m]));
-        const bool on = ui.display == m;
-        if (on) dl->AddRectFilled(p, q, rgb(kOrange, 0.16f), sk.px(2));
-        else if (hov) dl->AddRectFilled(p, q, theme::withAlpha(IM_COL32_WHITE, 0.05f), sk.px(2));
-        kerf::bandGlyph(dl, sk.at(x + 6, 68), sk.at(x + 18, 86), m, on ? rgb(kOrange) : hov ? rgb(0xC8D0D7) : rgb(0x7C8892), rgb(0x46515A));
-      }
-      ctl(sk, "##display", 604, 62, 108, 30);
-      traceRect("display", sk.at(604, 62), sk.at(712, 92));
-    }
-  }
+  };
 
-  // ======================================================================= region panel
-  // REGION card (menu, title, count; selector; KEY / CUT; AMP, FILTER, PITCH, START rows of
-  // two wheels with the per-region switches beside them), SLICES card (slicing mode, FILTER
-  // inset) and the view column (target tabs, part row, view, knob row).
-  if (shown[BRegion]) {
-    const iskin::Skin sk = bandSkin(BRegion);
-    {
-      const ImVec2 p = sk.at(0, 99), q = sk.at(kSxW, 296);
-      iskin::bevel(sk, 0, 99, kSxW, 197, rgb(0x5F676C), 0, 0);
-      dl->AddRectFilledMultiColor(p, q, rgb(0x687075), rgb(0x687075), rgb(0x585F64), rgb(0x585F64));
-      dl->AddLine(p, ImVec2(q.x, p.y), theme::withAlpha(IM_COL32_WHITE, 0.16f));
-      dl->AddLine(ImVec2(p.x, q.y - 1), ImVec2(q.x, q.y - 1), IM_COL32(0, 0, 0, 90));
-    }
-    // ---- REGION card.
-    kerf::card(sk, 8, 104, 162, 190, true);
-    if (!smp) {  // nothing loaded: the wordmark and a load button
-      const ImVec2 p = sk.at(9, 105), q = sk.at(169, 293);
-      dl->AddRectFilledMultiColor(p, q, rgb(0x4C5358), rgb(0x4C5358), rgb(0x40464B), rgb(0x40464B));
-      if (!pui::titleWordmarkIn(dl, "gl.slicer", sk.at(24, 146), sk.at(154, 186), sk.px(30), 1, rgb(0xDCE2E7)))
-        iskin::text(sk, 24, 146, 130, 40, pluginTitle("gl.slicer").c_str(), 26, rgb(0xDCE2E7), 1, false, true);
-      kerf::text(sk, 14, 192, 150, 18, i18n::tr("No loop loaded"), Role::Body, rgb(0xB5BDC4), 1);
-      if (kerf::deckButton(a, sk, "##loadbig", 39, 222, 100, 26, ui::Icon::Open, "Load a loop", false, false, i18n::tr("Load a loop"))) loadLoop();
-      ctl(sk, "##loadbig", 39, 222, 100, 26);
-      traceRect("loadbig", sk.at(39, 222), sk.at(139, 248));
-      if (kerf::deckButton(a, sk, "##urlbig", 39, 256, 100, 26, ui::Icon::Download, "Import from URL: a web link's audio as the loop", false, false,
-                           i18n::tr("From URL")))
-        urlimportui::openForPlugin(a, t, 0);
-      ctl(sk, "##urlbig", 39, 256, 100, 26);
-      traceRect("urlbig", sk.at(39, 256), sk.at(139, 282));
-    } else {
-      if (kerf::deckButton(a, sk, "##rmenu", 12, 108, 18, 18, ui::Icon::Menu, "Region menu")) ImGui::OpenPopup("##regionmenu");
-      ctl(sk, "##rmenu", 12, 108, 18, 18);
-      if (ImGui::BeginPopup("##regionmenu")) {
-        if (ImGui::MenuItem(i18n::tr("Previous region"), nullptr, false, k > 0)) selectRegion(k - 1);
-        if (ImGui::MenuItem(i18n::tr("Next region"), nullptr, false, k + 1 < nSl)) selectRegion(k + 1);
-        if (ImGui::MenuItem(i18n::tr("Play region"), nullptr, false, nSl > 0 && sliceKey(k) >= 0)) audition(k);
-        if (ImGui::MenuItem(i18n::tr("Show region"), nullptr, false, nSl > 0)) fitRegion(k);
-        ImGui::Separator();
-        if (ImGui::MenuItem(i18n::tr("Rename the region..."), nullptr, false, canRename(k))) beginRename(k);
-        if (ImGui::MenuItem(i18n::tr("Reset this region's settings"), nullptr, false, classic && nSl > 0 && hasParams)) resetRegion(kp, false);
-        if (ImGui::MenuItem(i18n::tr("Back to its automatic key"), nullptr, false, classic && nSl > 0 && hasParams)) a.doc.setParam(t.pid(lParam2(kp, SliceKey)), -1, false);
-        ImGui::EndPopup();
-      }
-      kerf::text(sk, 34, 108, 56, 18, "REGION", Role::Title, titleDarkCol);
-      {
-        char cnt[24];
-        std::snprintf(cnt, sizeof cnt, "%d / %d", nSl > 0 ? k + 1 : 0, nSl);
-        kerf::text(sk, 128, 108, 38, 18, cnt, Role::Eyebrow, rgb(0x30373C), 2);
-      }
-      {  // K-217: slice layer A / B (the layer shown and played; right-click: the layer menu)
-        static const char* const labels[2] = {"A", "B"};
-        static const char* const hints[2] = {"Slice layer A (right-click: layer options)", "Slice layer B: its own cuts and settings (right-click: layer options)"};
-        const bool on = classic && ed::val(st, SlEngine, 0) < 0.5f;
-        ImGui::BeginDisabled(!on);
-        const int lc = kerf::segmented(a, sk, "##layer", 90, 109, 36, 16, labels, nullptr, 2, on ? g_layer : -1, hints, true);
-        ImGui::EndDisabled();
-        if (lc >= 0 && lc != g_layer) setLayer(lc);
-        if (on && ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows) && ImGui::IsMouseHoveringRect(sk.at(90, 109), sk.at(126, 125)) && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
-          ImGui::OpenPopup("##layermenu");
-        if (ImGui::BeginPopup("##layermenu")) {
-          layerMenuItems();
-          ImGui::EndPopup();
-        }
-        traceRect("layersw", sk.at(90, 109), sk.at(126, 125));
-        traceRect("layerb", sk.at(108, 109), sk.at(126, 125));
-      }
-      const std::string cur = nSl > 0 ? regionLabel(k) : std::string(i18n::tr("(no regions)"));
-      iskin::lcd(sk, 12, 130, 154, 20, "", sk.c.lcdBg, sk.c.lcdText, 10);
-      kerf::text(sk, 17, 130, 134, 20, kerf::fit(sk, cur, Role::Value, 134).c_str(), Role::Value, sk.c.lcdText, 0);
-      iskin::glyphArrow(dl, sk.at(158, 140), sk.px(3.5f), sk.c.lcdText, 3);
-      ImGui::SetCursorScreenPos(sk.at(12, 130));
-      ImGui::InvisibleButton("##rsel", ImVec2(sk.px(154), sk.px(20)));
-      if (ImGui::IsItemClicked() && nSl > 0) ImGui::OpenPopup("##regionlist");
-      if (ImGui::IsItemHovered()) {
-        a.setHint(i18n::tr("Current region: click for the list, mouse wheel to step"));
-        const float wh = ImGui::GetIO().MouseWheel;
-        if (wh != 0 && nSl > 0) selectRegion(k + (wh > 0 ? -1 : 1));
-      }
-      ctl(sk, "##rsel", 12, 130, 154, 20);
-      ImGui::SetNextWindowPos(sk.at(12, 150));
-      if (ImGui::BeginPopup("##regionlist")) {
-        const float rowH = ImGui::GetTextLineHeightWithSpacing();
-        ImGui::BeginChild("##rlist", ImVec2(std::max(sk.px(220), 220.0f), std::min(16, std::max(1, nSl)) * rowH + 4), ImGuiChildFlags_None);
-        ImGuiListClipper clip;
-        clip.Begin(nSl, rowH);
-        if (ImGui::IsWindowAppearing()) clip.IncludeItemByIndex(k);
-        while (clip.Step())
-          for (int s = clip.DisplayStart; s < clip.DisplayEnd; ++s) {
-            ImGui::PushID(s);
-            if (ImGui::Selectable(regionLabel(s).c_str(), s == k)) {
-              selectRegion(s);
-              ImGui::CloseCurrentPopup();
-            }
-            if (ImGui::IsWindowAppearing() && s == k) ImGui::SetScrollHereY();
-            ImGui::PopID();
-          }
-        ImGui::EndChild();
-        ImGui::EndPopup();
-      }
-      // Rows: label column 12..56, wheels at 58 and 86 (24), switch / value column 114..168; 28 apart.
-      auto rowLabel = [&](float y, float h, const char* s) { kerf::text(sk, 12, y, 44, h, s, Role::Label, capDarkCol, 0); };
-      auto rw = [&](const char* id, int param, float x, float y) {
-        iskin::wheel(a, t, sk, param, x, y, 24, sk.c.fill);
-        ctl(sk, id, x, y, 24, 24);
-      };
-      auto regionToggle = [&](const char* id, int param, float y, const char* caption) {
-        const bool on = ed::bval(st, param);
-        if (kerf::ledToggle(a, sk, id, 116, y, 52, 24, caption, on, nullptr, true)) a.doc.setParam(t.pid(param), on ? 0 : 1, false);
-        if (ImGui::IsItemHovered()) a.setHint(std::string(i18n::tr(caption)) + ": " + (on ? i18n::tr("on") : i18n::tr("off")) + "   " + i18n::tr("(click to switch)"));
-      };
-      if (hasParams || nSl == 0) {
-        ImGui::BeginDisabled(nSl == 0);
-        rowLabel(156, 22, "KEY");
-        iskin::digi(a, t, sk, lParam2(kp, SliceKey), 58, 156, 52, 22, [&](double v) {
-          int n = static_cast<int>(std::lround(v));
-          if (n < 0) return keyName(k) + "*";  // automatic: the key the region gets
-          return ed::noteName(n);
-        }, 10);
-        ctl(sk, "##key", 58, 156, 52, 22);
-        kerf::text(sk, 114, 156, 26, 22, "CUT", Role::Label, capDarkCol, 2);
-        iskin::digi(a, t, sk, lParam2(kp, SliceCut), 142, 156, 26, 22, [](double v) {
-          int n = static_cast<int>(std::lround(v));
-          return n <= 0 ? std::string("-") : std::to_string(n);
-        }, 10);
-        ctl(sk, "##cut", 142, 156, 26, 22);
-        rowLabel(184, 24, "AMP");
-        rw("##rpan", lParam(kp, SlicePan), 58, 184);
-        rw("##rvol", lParam(kp, SliceGain), 86, 184);
-        rowLabel(212, 24, "FILTER");
-        rowLabel(240, 24, "PITCH");
-        rw("##rpitch", lParam(kp, SlicePitch), 86, 240);
-        kerf::text(sk, 114, 240, 26, 24, "END", Role::Label, capDarkCol, 2);
-        iskin::digi(a, t, sk, lParam2(kp, SliceEnd), 142, 240, 26, 24, [](double v) {
-          if (v < 0) return std::string("next");
-          char b[16];
-          std::snprintf(b, sizeof b, "%.0f%%", v * 100);
-          return std::string(b);
-        }, 9.5f);
-        ctl(sk, "##end", 142, 240, 26, 24);
-        rowLabel(268, 24, "START");
-        rw("##rdelay", lParam2(kp, SliceDelay), 58, 268);
-        ImGui::EndDisabled();
-        ImGui::BeginDisabled(nSl == 0 || rv.on);  // classic engine only
-        rw("##rcut", lParam(kp, SliceCutoff), 58, 212);
-        rw("##rres", lParam2(kp, SliceReso), 86, 212);
-        rw("##rstart", lParam(kp, SliceStart), 86, 268);
-        rw("##rspeed", lParam3(kp, SliceSpeed), 58, 240);  // K-217: the slice's speed beside its pitch
-        regionToggle("##rrev", lParam(kp, SliceReverse), 184, "REV");
-        regionToggle("##rmute", lParam(kp, SliceMute), 212, "MUTE");
-        ImGui::EndDisabled();
-        if (rv.on) {
-          dimArea(sk, 56, 210, 56, 28, 0x5A6166);
-          dimArea(sk, 84, 266, 28, 28, 0x5A6166);
-          dimArea(sk, 56, 238, 28, 28, 0x5A6166);
-          dimArea(sk, 114, 182, 56, 56, 0x5A6166);
-        }
-      } else {  // regions past the 64 slice parameters: their imported settings play as they are
-        kerf::text(sk, 14, 172, 150, 16, i18n::tr("This region plays with"), Role::Body, capDarkCol, 1);
-        kerf::text(sk, 14, 188, 150, 16, i18n::tr("its imported settings."), Role::Body, capDarkCol, 1);
-        kerf::text(sk, 14, 214, 150, 16, i18n::tr("Regions 1 to 64 can"), Role::Body, capDarkCol, 1);
-        kerf::text(sk, 14, 230, 150, 16, i18n::tr("be edited here."), Role::Body, capDarkCol, 1);
-      }
-    }
-    // ---- SLICES card: slicing mode, FILTER inset (type, response, cutoff / resonance).
-    {
-      kerf::card(sk, 174, 104, 160, 190, true);
-      kerf::text(sk, 180, 108, 62, 18, "SLICES", Role::Title, titleDarkCol);
-      ImGui::BeginDisabled(rv.on);
-      {
-        // Cells: hits, 4, 8, 16, 32, the beat grid (J-190), by hand. Cell 5 is mode 6 and cell 6 mode 5.
-        static const ui::Icon icons[7] = {ui::Icon::SliceWave, ui::Icon::Count, ui::Icon::Count, ui::Icon::Count, ui::Icon::Count, ui::Icon::Metronome,
-                                          ui::Icon::ToolDraw};
-        static const char* const labels[7] = {nullptr, "4", "8", "16", "32", nullptr, nullptr};
-        static const char* const hints[7] = {"Slice at the hits (transients)", "Four even slices", "Eight even slices", "Sixteen even slices",
-                                             "Thirty-two even slices", "Slice on the beat grid (the size: the field above)",
-                                             "Slice at the markers set by hand"};
-        const int md = lMode(st);
-        const int cur = !classic || md == SlModeWarp ? -1 : md == SlModeGrid ? 5 : md == SlModeManual ? 6 : md;  // (K-248: warp markers: the Regions menu)
-        const int mc = kerf::segmented(a, sk, "##slmode", 178, 130, 152, 20, labels, icons, 7, cur, hints, false);
-        if (mc >= 0) {
-          const int mode = mc == 5 ? SlModeGrid : mc == 6 ? SlModeManual : mc;
-          if (mode == SlModeManual) makeManual(a, t, st, starts, smp.get());
-          if (mode != SlModeManual || !smp) setMode(mode);
-        }
-        traceRect("slmode", sk.at(178, 130), sk.at(330, 150));
-        traceRect("slgrid", sk.at(178 + 152.0f * 5 / 7, 130), sk.at(178 + 152.0f * 6 / 7, 150));
-      }
-      {  // J-190: the beat grid's cell and meter (a field on the title row; click: the grid menu)
-        const kerfgrid::Settings gs = kerfgrid::settingsOf(st);
-        const bool on = classic && gridMode;
-        iskin::lcd(sk, 246, 108, 84, 18, "", on ? sk.c.lcdBg : rgb(0x4C5257), on ? sk.c.lcdText : rgb(0x8C949A), 10);
-        const std::string meter = gs.meter != kerfgrid::MeterDetected ? std::string(kerfgrid::meterName(gs.meter)) : detectedMeter();
-        const std::string val = std::string(kerfgrid::divisionName(gs.division)) + (meter.empty() ? "" : "  " + meter);
-        kerf::text(sk, 250, 108, 66, 18, kerf::fit(sk, val, Role::Value, 66).c_str(), Role::Value, on ? sk.c.lcdText : rgb(0x8C949A), 0);
-        iskin::glyphArrow(dl, sk.at(322, 117), sk.px(3.0f), on ? sk.c.lcdText : rgb(0x8C949A), 3);
-        if (on && kg && kg->analysing) {  // busy: a sweep along the field's foot while the beat is found
-          const float ph = static_cast<float>(std::fmod(ImGui::GetTime() * 0.8, 1.0));
-          const ImVec2 f0 = sk.at(248, 124), f1 = sk.at(328, 125.5f);
-          const float w = (f1.x - f0.x) * 0.3f, x0 = f0.x + (f1.x - f0.x - w) * ph;
-          dl->AddRectFilled(ImVec2(x0, f0.y), ImVec2(x0 + w, f1.y), rgb(kOrange, 0.9f));
-        }
-        ImGui::SetCursorScreenPos(sk.at(246, 108));
-        ImGui::InvisibleButton("##gridfield", ImVec2(sk.px(84), sk.px(18)));
-        if (ImGui::IsItemClicked()) ImGui::OpenPopup("##gridmenu");
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-          a.setHint(on && kg && kg->analysing ? i18n::tr("Finding the beat of the loop...")
-                                               : i18n::tr("Beat grid: slice size and meter (click to choose)"));
-        ctl(sk, "##gridfield", 246, 108, 84, 18);
-        traceRect("gridfield", sk.at(246, 108), sk.at(330, 126));
-        if (ImGui::BeginPopup("##gridmenu")) {
-          gridMenuItems();
-          ImGui::EndPopup();
-        }
-      }
-      iskin::bevel(sk, 178, 158, 152, 132, rgb(0x50575C), rgb(0x3F454A), 3);
-      kerf::text(sk, 184, 160, 70, 18, "FILTER", Role::Title, titleDarkCol);
-      {
-        static const char* const types[4] = {"OFF", "LP", "HP", "BP"};
-        static const char* const typeHints[4] = {"No filter", "Low pass", "High pass", "Band pass"};
-        const int tc = kerf::segmented(a, sk, "##ftype", 184, 180, 140, 20, types, nullptr, 4, ed::ival(st, SlFilterType), typeHints, true);
-        if (tc >= 0) a.doc.setParam(t.pid(SlFilterType), tc, false);
-      }
-      // Response curve (vector sketch of the chosen type at the cutoff and resonance).
-      darkWell(sk, 184, 204, 140, 28, 3);
-      {
-        const ImVec2 p0 = sk.at(186, 206), p1 = sk.at(322, 230);
-        faintGrid(dl, p0, p1, 6, 2, 0.05f);
-        const int ft = ed::ival(st, SlFilterType);
-        const double fc = ed::val(st, SlCutoff, 20000), q = ed::val(st, SlReso, 0);
-        const double lc = std::log(20.0), hc = std::log(20000.0);
-        const double xc = (std::log(std::clamp(fc, 20.0, 20000.0)) - lc) / (hc - lc);
-        std::vector<ImVec2> pts;
-        for (int i = 0; i <= 72; ++i) {
-          const double u = i / 72.0, r = std::exp((u - xc) * (hc - lc));  // f / fc
-          double g = 1;
-          const double peak = 1 + q * 3.0 / (1 + std::pow((r - 1) * 4.0, 2));
-          if (ft == 1) g = 1 / std::sqrt(1 + std::pow(r, 4)) * peak;
-          else if (ft == 2) g = 1 / std::sqrt(1 + std::pow(1 / std::max(1e-6, r), 4)) * peak;
-          else if (ft == 3) g = 1 / std::sqrt(1 + std::pow((r - 1 / std::max(1e-6, r)) * (1.2 - q), 2)) * (1 + q);
-          const double db = std::clamp(20 * std::log10(std::max(1e-6, g)), -30.0, 12.0);
-          pts.push_back(ImVec2(p0.x + static_cast<float>(u) * (p1.x - p0.x), p0.y + static_cast<float>((12 - db) / 42.0) * (p1.y - p0.y)));
-        }
-        const ImU32 cc = ft == 0 ? rgb(0x6F7B85) : rgb(kOrange);
-        for (size_t i = 1; i < pts.size(); ++i)
-          dl->AddQuadFilled(ImVec2(pts[i - 1].x, p1.y), pts[i - 1], pts[i], ImVec2(pts[i].x, p1.y), theme::withAlpha(cc, 0.10f));
-        dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), cc, 0, std::max(1.2f, sk.px(1.4f)));
-      }
-      ctl(sk, "##fresp", 184, 204, 140, 28);
-      iskin::wheel(a, t, sk, SlCutoff, 204, 236, 34, sk.c.fill2);
-      ctl(sk, "##fcut", 204, 236, 34, 34);
-      iskin::wheel(a, t, sk, SlReso, 270, 236, 34, sk.c.fill2);
-      ctl(sk, "##fres", 270, 236, 34, 34);
-      ImGui::EndDisabled();
-      kerf::text(sk, 188, 272, 66, 14, "CUTOFF", Role::Label, capDarkCol, 1);
-      kerf::text(sk, 254, 272, 66, 14, "RES", Role::Label, capDarkCol, 1);
-      if (rv.on) dimArea(sk, 175, 128, 158, 165, 0x5A6166);
-    }
-    // ---- view column: target tabs, part row, the view and its knob row.
-    {
-      const float ex = 338, ew = 368;
-      const ImU32 acc = rgb(kOrange);
-      constexpr int kTabs = 6;  // K-217: MOD, ENV and LFO appended (the stored tab numbers stay)
-      const char* targets[kTabs] = {"AMP", "REGION", "DETECT", "MOD", "ENV", "LFO"};
-      const char* targetHints[kTabs] = {"Amp envelope and velocity", "The selected region", "How the loop is sliced",
-                                        "Where Mod X, Mod Y and velocity go", "Envelope sets: volume, pan, pitch and filter",
-                                        "The LFO: shape, rate and where it goes"};
-      const bool targetOn[kTabs] = {classic, true, classic, classic, classic, classic};
-      const int tc = kerf::tabStrip(a, sk, "##target", ex, 106, ew, 16, targets, kTabs, ui.tab, targetOn, targetHints, acc);
-      if (tc >= 0) ui.tab = tc;
-      ctl(sk, "##target", ex, 106, ew, 16);
-      const float tw = ew / kTabs;
-      traceRect("tab_amp", sk.at(ex, 106), sk.at(ex + tw, 122));
-      traceRect("tab_region", sk.at(ex + tw, 106), sk.at(ex + tw * 2, 122));
-      traceRect("tab_detect", sk.at(ex + tw * 2, 106), sk.at(ex + tw * 3, 122));
-      traceRect("tab_mod", sk.at(ex + tw * 3, 106), sk.at(ex + tw * 4, 122));
-      traceRect("tab_env", sk.at(ex + tw * 4, 106), sk.at(ex + tw * 5, 122));
-      traceRect("tab_lfo", sk.at(ex + tw * 5, 106), sk.at(ex + tw * 6, 122));
-      darkWell(sk, ex, 142, ew, 116, 3);
-      if (ui.tab >= 3)  // K-217: the MOD / ENV / LFO views hold their selectors over the graph
-        ctl(sk, "##view", ex, 172, ew, 86);
-      else
-        ctl(sk, "##view", ex, 142, ew, 116);
-      const ImVec2 p0 = sk.at(ex + 5, 148), p1 = sk.at(ex + ew - 5, 252);
-      // A knob of the row under the view with its caption to the right.
-      auto knobCell = [&](const char* id, int param, float x, float capW, const char* cap) {
-        iskin::wheel(a, t, sk, param, x, 264, 24, sk.c.fill);
-        ctl(sk, id, x, 264, 24, 24);
-        kerf::text(sk, x + 28, 264, capW, 24, cap, Role::Label, capDarkCol, 0);
-      };
-      auto infoStrip = [&](const std::string& s) {
-        iskin::bevel(sk, ex, 124, ew, 16, rgb(0x262D33), rgb(0x161B20), 2);
-        kerf::text(sk, ex + 6, 124, ew - 12, 16, kerf::fit(sk, s, Role::Body, ew - 12).c_str(), Role::Body, rgb(0xB9C3CC), 0);
-        ctl(sk, "##part", ex, 124, ew, 16);
-      };
-      if (ui.tab == 1) {  // ---- the selected region
-        char info[160] = "-";
-        if (nSl > 0 && smp) {
-          const double s0 = static_cast<double>(starts[static_cast<size_t>(k)]), s1 = sliceEnd(k);
-          std::snprintf(info, sizeof info, "%s %d / %d  \xC2\xB7  %s %s  \xC2\xB7  %s %s  \xC2\xB7  %s %s", i18n::tr("Region"), k + 1, nSl, i18n::tr("from"),
-                        posText(s0).c_str(), fmtTime((s1 - s0) / rate).c_str(), i18n::tr("long"), i18n::tr("key"), keyName(k).c_str());
-        }
-        infoStrip(info);
-        if (nSl > 0 && smp) {
-          const auto [s0, s1] = regionSpan(k);
-          kerf::WaveStyle ws;
-          ws.peak = rgb(0xF0B060, 0.85f), ws.rms = rgb(0xFFD9A0), ws.edge = rgb(0xFFE2B8, 0.55f), ws.centre = theme::withAlpha(IM_COL32_WHITE, 0.08f);
-          faintGrid(dl, p0, p1, 8, 2, 0.04f);
-          dl->PushClipRect(p0, p1, true);  // (a very short region draws its samples past the view)
-          kerf::drawWave(dl, smp.get(), p0, p1, s0 * frames, std::max(s0 * frames + 1, s1 * frames), ws);
-          dl->PopClipRect();
-          ImGui::SetCursorScreenPos(p0);
-          ImGui::InvisibleButton("##rprev", ImVec2(p1.x - p0.x, p1.y - p0.y));
-          if (ImGui::IsItemClicked()) audition(k);
-          if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Click: play the region"));
-        } else {
-          kerf::text(sk, ex, 142, ew, 116, smp ? i18n::tr("No regions") : i18n::tr("Load a loop to see its regions"), Role::Body, rgb(0x6E7A85), 1);
-        }
-        // Row: step through the regions, play it, show it; its name (click: rename, also on the wave's switch row).
-        if (kerf::deckButton(a, sk, "##rpv", ex + 2, 264, 24, 24, ui::Icon::ChevronLeft, "Previous region") && k > 0) selectRegion(k - 1);
-        if (kerf::deckButton(a, sk, "##rnx", ex + 28, 264, 24, 24, ui::Icon::Chevron, "Next region") && k + 1 < nSl) selectRegion(k + 1);
-        if (kerf::deckButton(a, sk, "##rplay", ex + 54, 264, 24, 24, ui::Icon::Play, "Play the region") && nSl > 0) audition(k);
-        if (kerf::deckButton(a, sk, "##rshow", ex + 80, 264, 24, 24, ui::Icon::ScrollTo, "Show the whole region on the wave view") && nSl > 0) fitRegion(k);
-        ctl(sk, "##rpv", ex + 2, 264, 24, 24), ctl(sk, "##rnx", ex + 28, 264, 24, 24), ctl(sk, "##rplay", ex + 54, 264, 24, 24),
-            ctl(sk, "##rshow", ex + 80, 264, 24, 24);
-        const std::string nm = nSl > 0 ? regionName(k) : std::string();
-        kerf::text(sk, ex + 112, 264, ew - 116, 24, kerf::fit(sk, nm.empty() ? std::string(nSl > 0 ? i18n::tr("(unnamed region)") : "") : nm, Role::Body, ew - 116).c_str(),
-                   Role::Body, nm.empty() ? rgb(0x30373C) : capDarkCol, 0);
-      } else if (ui.tab == 0) {  // ---- amp: shape or velocity
-        const char* parts[2] = {"SHAPE", "VELOCITY"};
-        const char* partHints[2] = {"Attack, release and the fades of every region", "How strongly velocity sets the level"};
-        const int pc = kerf::tabStrip(a, sk, "##amppart", ex, 124, ew, 16, parts, 2, ui.ampPart, nullptr, partHints, acc);
-        if (pc >= 0) ui.ampPart = pc;
-        ctl(sk, "##part", ex, 124, ew, 16);
-        auto X = [&](double u) { return p0.x + static_cast<float>(u) * (p1.x - p0.x); };
-        auto Y = [&](double v) { return p1.y - static_cast<float>(v) * (p1.y - p0.y); };
-        faintGrid(dl, p0, p1, 8, 4, 0.04f);
-        std::vector<ImVec2> pts;
-        if (ui.ampPart == 0) {
-          const double at = ed::val(st, SlAttack, 0.001f), re = ed::val(st, SlRelease, 0.01f), fi = ed::val(st, SlFadeIn), fo = ed::val(st, SlFadeOut);
-          // Width shares: attack and release grow with their times (so short ones stay visible).
-          const double fa = 0.06 + 0.22 * std::sqrt(std::clamp(at / 0.5, 0.0, 1.0));
-          const double fr = 0.06 + 0.22 * std::sqrt(std::clamp(re / 1.0, 0.0, 1.0));
-          const double fb = 1.0 - fa - fr;
-          for (int i = 0; i <= 120; ++i) {
-            const double u = i / 120.0;
-            double v;
-            if (u < fa) {
-              v = u / fa;
-            } else if (u < fa + fb) {
-              const double rel = (u - fa) / fb;
-              v = 1;
-              if (fi > 0 && rel < fi) v *= rel / fi;
-              if (fo > 0 && rel > 1 - fo) v *= (1 - rel) / fo;
-            } else {
-              v = fo > 0 ? 0.0 : 1.0 - (u - fa - fb) / fr;
-            }
-            pts.push_back(ImVec2(X(u), Y(std::clamp(v, 0.0, 1.0) * 0.86)));
-          }
-          kerf::dashedLine(dl, ImVec2(X(fa), p0.y), ImVec2(X(fa), p1.y), theme::withAlpha(IM_COL32_WHITE, 0.16f), 3, 3);
-          kerf::dashedLine(dl, ImVec2(X(fa + fb), p0.y), ImVec2(X(fa + fb), p1.y), theme::withAlpha(IM_COL32_WHITE, 0.16f), 3, 3);
-          kerf::text(sk, ex + 8, 146, 80, 14, "ATTACK", Role::Eyebrow, rgb(0x6F7B85), 0);
-          kerf::text(sk, ex + ew - 88, 146, 80, 14, "RELEASE", Role::Eyebrow, rgb(0x6F7B85), 2);
-          knobCell("##katt", SlAttack, ex + 2, 62, "ATTACK");
-          knobCell("##krel", SlRelease, ex + 94, 62, "RELEASE");
-          knobCell("##kfin", SlFadeIn, ex + 186, 62, "FADE IN");
-          knobCell("##kfout", SlFadeOut, ex + 278, 62, "FADE OUT");
-        } else {
-          const double amt = ed::val(st, SlVelocity, 1);
-          for (int i = 0; i <= 60; ++i) {
-            const double u = i / 60.0;
-            pts.push_back(ImVec2(X(u), Y((1.0 - amt + amt * u) * 0.86)));
-          }
-          kerf::text(sk, ex + 8, 236, 80, 14, "SOFT", Role::Eyebrow, rgb(0x6F7B85), 0);
-          kerf::text(sk, ex + ew - 88, 236, 80, 14, "HARD", Role::Eyebrow, rgb(0x6F7B85), 2);
-          knobCell("##kvel", SlVelocity, ex + 2, 62, "VELOCITY");
-          knobCell("##klev", SlVolume, ex + 94, 62, "LEVEL");
-          knobCell("##kchr", SlChromatic, ex + 186, 120, "CHROMATIC");
-        }
-        for (size_t i = 1; i < pts.size(); ++i) {
-          const ImU32 tc0 = rgb(kOrange, 0.20f), tc1 = rgb(kOrange, 0.02f);
-          dl->AddRectFilledMultiColor(ImVec2(pts[i - 1].x, std::min(pts[i - 1].y, pts[i].y)), ImVec2(pts[i].x, p1.y), tc0, tc0, tc1, tc1);
-        }
-        dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), rgb(kOrange), 0, std::max(1.4f, sk.px(1.8f)));
-        traceRect("part_vel", sk.at(ex + ew / 2, 124), sk.at(ex + ew, 140));
-      } else if (ui.tab == 3) {  // ---- K-217: modulation routes (source part, its target, the response)
-        const char* parts[3] = {"MOD X", "MOD Y", "VELOCITY"};
-        const char* partHints[3] = {"Where Modulation X goes", "Where Modulation Y goes", "Where velocity goes"};
-        const int pc = kerf::tabStrip(a, sk, "##modpart", ex, 124, ew, 16, parts, 3, ui.modPart, nullptr, partHints, acc);
-        if (pc >= 0) ui.modPart = pc;
-        ctl(sk, "##part", ex, 124, ew, 16);
-        const int destP = ui.modPart == 0 ? SlModXDest : ui.modPart == 1 ? SlModYDest : SlVelDest;
-        const int amtP = ui.modPart == 0 ? SlModXAmt : ui.modPart == 1 ? SlModYAmt : SlVelocity;
-        const int dest = std::clamp(ed::ival(st, destP), 0, SlDestCount - 1);
-        static const char* const destHints[SlDestCount] = {"Not routed", "The level", "The filter cutoff (with the filter on)", "The filter resonance (with the filter on)",
-                                                           "The pitch", "The pan", "Where the slice starts playing"};
-        const int dc = kerf::segmented(a, sk, "##moddest", ex + 6, 148, ew - 12, 20, kDestShort, nullptr, SlDestCount, dest, destHints, true);
-        if (dc >= 0) a.doc.setParam(t.pid(destP), static_cast<float>(dc), false);
-        traceRect("mod_dest", sk.at(ex + 6, 148), sk.at(ex + ew - 6, 168));
-        // The response: the source across, the target's change up (centre line: no change).
-        const ImVec2 g0 = sk.at(ex + 6, 174), g1 = sk.at(ex + ew - 6, 252);
-        faintGrid(dl, g0, g1, 8, 2, 0.04f);
-        const double amt = ed::val(st, amtP, 1);
-        std::vector<ImVec2> pts;
-        for (int i = 0; i <= 60; ++i) {
-          const double u = i / 60.0;
-          double y;
-          if (ui.modPart == 2)
-            y = dest == SlDestLevel ? (1.0 - amt + amt * u) - 0.5 : (u - 1.0) * 0.5 * amt;  // velocity
-          else
-            y = (u - 0.5) * amt;
-          if (dest == SlDestStart) y = std::max(0.0, y);
-          if (dest == SlDestOff) y = 0;
-          pts.push_back(ImVec2(g0.x + static_cast<float>(u) * (g1.x - g0.x), (g0.y + g1.y) * 0.5f - static_cast<float>(std::clamp(y, -0.5, 0.5)) * (g1.y - g0.y)));
-        }
-        dl->AddLine(ImVec2(g0.x, (g0.y + g1.y) * 0.5f), ImVec2(g1.x, (g0.y + g1.y) * 0.5f), theme::withAlpha(IM_COL32_WHITE, 0.10f));
-        dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), dest == SlDestOff ? rgb(0x6E7A85) : rgb(kOrange), 0, std::max(1.4f, sk.px(1.8f)));
-        kerf::text(sk, ex + 8, 236, 80, 14, ui.modPart == 2 ? "SOFT" : "LOW", Role::Eyebrow, rgb(0x6F7B85), 0);
-        kerf::text(sk, ex + ew - 88, 236, 80, 14, ui.modPart == 2 ? "HARD" : "HIGH", Role::Eyebrow, rgb(0x6F7B85), 2);
-        knobCell("##modamt", amtP, ex + 2, 62, "AMOUNT");
-        if (ui.modPart < 2) knobCell("##modsrc", ui.modPart == 0 ? SlModX : SlModY, ex + 94, 62, ui.modPart == 0 ? "MOD X" : "MOD Y");
-      } else if (ui.tab == 4) {  // ---- K-217: envelope sets (set part, envelope, the region's set, shape, knobs)
-        const char* parts[kEnvSets] = {"MAIN", "SET 2", "SET 3", "SET 4"};
-        const char* partHints[kEnvSets] = {"The envelopes every region plays with unless it picks another set", "Envelope set 2",
-                                           "Envelope set 3", "Envelope set 4"};
-        const int pc = kerf::tabStrip(a, sk, "##envpart", ex, 124, ew, 16, parts, kEnvSets, ui.envSet, nullptr, partHints, acc);
-        if (pc >= 0) ui.envSet = pc;
-        ctl(sk, "##part", ex, 124, ew, 16);
-        static const char* const kinds[4] = {"VOLUME", "PAN", "PITCH", "FILTER"};
-        static const char* const kindHints[4] = {"The level of each note", "Moves the pan by the amount", "Bends the pitch by the amount (semitones)",
-                                                 "Moves the filter cutoff by the amount (octaves; with the filter on)"};
-        const int kc = kerf::segmented(a, sk, "##envkind", ex + 6, 148, 228, 20, kinds, nullptr, 4, ui.envKind, kindHints, true);
-        if (kc >= 0) ui.envKind = kc;
-        traceRect("env_kind", sk.at(ex + 6, 148), sk.at(ex + 234, 168));
-        if (nSl > 0 && k < kMaxSlices) {  // the selected region's set
-          iskin::digi(a, t, sk, lParam3(k, SliceEnvSet), ex + 240, 148, ew - 246, 20, [&](double v) {
-            const int e = std::clamp(static_cast<int>(std::lround(v)), 0, kEnvSets - 1);
-            return std::string(i18n::tr("Region")) + " " + std::to_string(k + 1) + ": " + (e == 0 ? std::string("Main") : "Set " + std::to_string(e + 1));
-          }, 10);
-          ctl(sk, "##envset", ex + 240, 148, ew - 246, 20);
-        }
-        const int set = std::clamp(ui.envSet, 0, kEnvSets - 1), kind = std::clamp(ui.envKind, 0, 3);
-        auto pid = [&](int f) { return kind == 0 ? slVolEnv(set, f) : slModEnv(set, kind - 1, f); };
-        const double at = ed::val(st, pid(SlEnvA)), de = ed::val(st, pid(SlEnvD)), su = ed::val(st, pid(SlEnvS)), re = ed::val(st, pid(SlEnvR));
-        const double amt = kind == 0 ? 1.0 : ed::val(st, pid(SlEnvAmt));
-        // The shape: attack, decay to the sustain level, a held stretch, release (widths grow with the times).
-        const ImVec2 g0 = sk.at(ex + 6, 174), g1 = sk.at(ex + ew - 6, 252);
-        faintGrid(dl, g0, g1, 8, 2, 0.04f);
-        const double wa = 0.04 + 0.2 * std::sqrt(std::clamp(at / 5.0, 0.0, 1.0)), wd = 0.04 + 0.2 * std::sqrt(std::clamp(de / 10.0, 0.0, 1.0));
-        const double wr = 0.04 + 0.2 * std::sqrt(std::clamp(re / 10.0, 0.0, 1.0)), ws = std::max(0.1, 1.0 - wa - wd - wr);
-        const double tot = wa + wd + ws + wr;
-        std::vector<ImVec2> pts;
-        auto P = [&](double u, double v) {
-          pts.push_back(ImVec2(g0.x + static_cast<float>(u / tot) * (g1.x - g0.x), g1.y - static_cast<float>(std::clamp(v, 0.0, 1.0) * 0.9) * (g1.y - g0.y)));
-        };
-        P(0, 0), P(wa, 1);
-        for (int i = 1; i <= 20; ++i) P(wa + wd * i / 20.0, su + (1 - su) * std::exp(-4.0 * i / 20.0));
-        P(wa + wd + ws, su);
-        for (int i = 1; i <= 20; ++i) P(wa + wd + ws + wr * i / 20.0, su * std::exp(-4.0 * i / 20.0));
-        dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), amt == 0 ? rgb(0x6E7A85) : rgb(kOrange), 0, std::max(1.4f, sk.px(1.8f)));
-        if (kind > 0 && amt == 0) kerf::text(sk, ex + 8, 236, 200, 14, "OFF (AMOUNT 0)", Role::Eyebrow, rgb(0x6F7B85), 0);
-        knobCell("##enva", pid(SlEnvA), ex + 2, 40, "ATT");
-        knobCell("##envd", pid(SlEnvD), ex + 74, 40, "DEC");
-        knobCell("##envs", pid(SlEnvS), ex + 146, 40, "SUS");
-        knobCell("##envr", pid(SlEnvR), ex + 218, 40, "REL");
-        if (kind > 0) knobCell("##envamt", pid(SlEnvAmt), ex + 290, 40, "AMT");
-      } else if (ui.tab == 5) {  // ---- K-217: the LFO (shape strip, sync and phase, the wave, rate / delay / depths)
-        static const char* const shapes[SlLfoShapeCount] = {"SINE", "TRI", "SAW UP", "SAW DN", "SQUARE", "RANDOM"};
-        static const char* const shapeHints[SlLfoShapeCount] = {"Sine", "Triangle", "Saw rising", "Saw falling", "Square", "Random (a new value each cycle)"};
-        const int shape = std::clamp(ed::ival(st, SlLfoShape), 0, SlLfoShapeCount - 1);
-        const int sc = kerf::tabStrip(a, sk, "##lfoshape", ex, 124, ew, 16, shapes, SlLfoShapeCount, shape, nullptr, shapeHints, acc);
-        if (sc >= 0) a.doc.setParam(t.pid(SlLfoShape), static_cast<float>(sc), false);
-        ctl(sk, "##part", ex, 124, ew, 16);
-        iskin::digi(a, t, sk, SlLfoSync, ex + 6, 148, 120, 20, [](double v) {
-          static const char* const n[9] = {"Free (rate)", "4 bars", "2 bars", "1 bar", "1/2", "1/4", "1/8", "1/16", "1/32"};
-          return std::string("Sync: ") + n[std::clamp(static_cast<int>(std::lround(v)), 0, 8)];
-        }, 10);
-        ctl(sk, "##lfosync", ex + 6, 148, 120, 20);
-        const bool retrig = ed::bval(st, SlLfoRetrig);
-        if (kerf::ledToggle(a, sk, "##lforetrig", ex + 132, 148, 112, 20, "PER NOTE", retrig, nullptr, false))
-          a.doc.setParam(t.pid(SlLfoRetrig), retrig ? 0 : 1, false);
-        if (ImGui::IsItemHovered()) a.setHint(i18n::tr("On: the LFO starts with each note. Off: one LFO runs for every note"));
-        // Two cycles of the wave, faded in over the delay (as a share of the view: 2 s).
-        const ImVec2 g0 = sk.at(ex + 6, 174), g1 = sk.at(ex + ew - 6, 252);
-        faintGrid(dl, g0, g1, 8, 2, 0.04f);
-        const double delay = ed::val(st, SlLfoDelay);
-        const bool on = ed::val(st, SlLfoVol) > 0 || ed::val(st, SlLfoPan) > 0 || ed::val(st, SlLfoPitch) > 0 || ed::val(st, SlLfoCut) > 0;
-        std::vector<ImVec2> pts;
-        for (int i = 0; i <= 160; ++i) {
-          const double u = i / 160.0, ph = u * 2.0, f = ph - std::floor(ph);
-          double w;
-          switch (shape) {
-            case SlLfoTri: w = f < 0.25 ? 4 * f : f < 0.75 ? 2 - 4 * f : 4 * f - 4; break;
-            case SlLfoSawUp: w = 2 * f - 1; break;
-            case SlLfoSawDown: w = 1 - 2 * f; break;
-            case SlLfoSquare: w = f < 0.5 ? 1.0 : -1.0; break;
-            case SlLfoRandom: w = std::floor(ph) < 1 ? 0.55 : -0.35; break;
-            default: w = std::sin(2.0 * 3.14159265358979323846 * f);
-          }
-          if (delay > 0) w *= std::min(1.0, u * 2.0 / delay);
-          pts.push_back(ImVec2(g0.x + static_cast<float>(u) * (g1.x - g0.x), (g0.y + g1.y) * 0.5f - static_cast<float>(w * 0.42) * (g1.y - g0.y)));
-        }
-        dl->AddLine(ImVec2(g0.x, (g0.y + g1.y) * 0.5f), ImVec2(g1.x, (g0.y + g1.y) * 0.5f), theme::withAlpha(IM_COL32_WHITE, 0.10f));
-        dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), on ? rgb(kOrange) : rgb(0x6E7A85), 0, std::max(1.4f, sk.px(1.8f)));
-        if (!on) kerf::text(sk, ex + 8, 236, 220, 14, "OFF (EVERY DEPTH 0)", Role::Eyebrow, rgb(0x6F7B85), 0);
-        knobCell("##lforate", SlLfoRate, ex + 2, 30, "RATE");
-        knobCell("##lfodelay", SlLfoDelay, ex + 63, 30, "DELAY");
-        knobCell("##lfovol", SlLfoVol, ex + 124, 30, "VOL");
-        knobCell("##lfopan", SlLfoPan, ex + 185, 30, "PAN");
-        knobCell("##lfopitch", SlLfoPitch, ex + 246, 30, "PITCH");
-        knobCell("##lfocut", SlLfoCut, ex + 307, 30, "CUT");
-      } else {  // ---- detection: the loop with its cuts, sensitivity / gap (the mode is the SLICES card's)
-        char b[96];
-        std::snprintf(b, sizeof b, "%d %s  \xC2\xB7  %.1f BPM  \xC2\xB7  %s", nSl, i18n::tr("slices"), tempoEst,
-                      lMode(st) == 0 ? i18n::tr("cut at the hits") : manual ? i18n::tr("cut at the markers")
-                      : !gridMode                ? i18n::tr("even slices")
-                      : kg && kg->analysing      ? i18n::tr("finding the beat...")
-                      : detectedGrid             ? i18n::tr("on the detected beat")
-                                                 : i18n::tr("on the loop-length grid"));
-        infoStrip(smp ? b : i18n::tr("No loop loaded"));
-        if (smp) {
-          kerf::WaveStyle ws;
-          ws.peak = rgb(0x5D7C99, 0.9f), ws.rms = rgb(0x86A9C8), ws.centre = theme::withAlpha(IM_COL32_WHITE, 0.06f);
-          kerf::drawWave(dl, smp.get(), p0, p1, 0, frames, ws);
-          if (gridMode && tg.valid()) {  // J-190: the bars of the grid it cuts on
-            for (double bt = std::ceil(tg.beatAt(0) / bpb) * bpb; tg.frameAt(bt) < frames; bt += bpb) {
-              const float x = std::round(p0.x + static_cast<float>(tg.frameAt(bt) / frames) * (p1.x - p0.x)) + 0.5f;
-              dl->AddLine(ImVec2(x, p0.y), ImVec2(x, p1.y), rgb(0xBFD6EA, 0.22f));
-            }
-          }
-          for (int s = 0; s < nSl; ++s) {
-            const float x = std::round(p0.x + static_cast<float>(static_cast<double>(starts[static_cast<size_t>(s)]) / frames) * (p1.x - p0.x)) + 0.5f;
-            dl->AddLine(ImVec2(x, p0.y), ImVec2(x, p1.y), s == k ? rgb(kOrange) : rgb(kOrangeDeep, 0.6f));
-          }
-        } else {
-          kerf::text(sk, ex, 142, ew, 116, i18n::tr("Load a loop to see where it is cut"), Role::Body, rgb(0x6E7A85), 1);
-        }
-        const bool detect = lMode(st) == 0;
-        ImGui::BeginDisabled(!detect);
-        knobCell("##ksens", SlSensitivity, ex + 2, 80, "SENSITIVITY");
-        knobCell("##kgap", SlMinGap, ex + 114, 62, "MIN GAP");
-        ImGui::EndDisabled();
-        if (!detect) dimArea(sk, ex, 262, 206, 28, 0x5F676C);
-        if (kerf::deckButton(a, sk, "##detedit", ex + ew - 122, 264, 120, 24, ui::Icon::ToolDraw, "Edit the cuts by hand on the wave view", manual, false,
-                             i18n::tr("Edit by hand")))
-          makeManual(a, t, st, starts, smp.get());
-        ctl(sk, "##detedit", ex + ew - 122, 264, 120, 24);
-      }
-    }
-  }
-
-  // ======================================================================= deck bar
-  // Row 1 (298, 32 high): flat transport; menus File, Sample | Edit, Tools, Regions | View, Snap,
-  // Select, Zoom; tools Undo, Redo, nudge left / right, marker | hand, add, auto, dump | clear, drag.
-  // Row 2: captions over values (rate, channels, tempo, ruler unit, title, length) and view switches.
-  if (shown[BDeck]) {
-    const iskin::Skin sk = bandSkin(BDeck);
-    {
-      const ImVec2 p = sk.at(0, 296), q = sk.at(kSxW, 362);
-      iskin::bevel(sk, 0, 296, kSxW, 66, rgb(0x293136), 0, 0);
-      dl->AddRectFilledMultiColor(p, q, rgb(0x2E373D), rgb(0x2E373D), rgb(0x232A2F), rgb(0x232A2F));
-      dl->AddLine(p, ImVec2(q.x, p.y), theme::withAlpha(IM_COL32_WHITE, 0.07f));
-      dl->AddLine(sk.at(0, 332), sk.at(kSxW, 332), IM_COL32(0, 0, 0, 60));
-    }
-    // Transport: loop, play the selected region / stop. J-110: the button follows
-    // what sounds: the engine's Stop / panic / focus loss (stop epoch) and the
-    // region ending by itself (the channel falls silent).
+  // ---------------------------------------------------------------- top bar: transport, display modes, keyboard
+  // J-110: Play follows what sounds: the engine's Stop / panic / focus loss (stop epoch) and the region
+  // ending by itself (the channel falls silent). J-181: Loop plays it again each time it ends.
+  auto transport = [&](float x, float y, float bw, float h) {
     SlicerPlay& pl = slicerPlay();
     syncSlicerPlay(a);
     const bool playing = pl.latch.on && pl.ch == t.owner;
@@ -1599,8 +1108,10 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
       pl.latch.stop();
       pl.key = -1;
     };
-    if (kerf::flatButton(a, sk, "##loop", 8, 298, 28, 32, ui::Icon::LoopArrows, "Loop: play the region again each time it ends", pl.loop)) pl.loop = !pl.loop;
-    if (kerf::flatButton(a, sk, "##play", 38, 298, 28, 32, ui::Icon::Play, "Play the selected region / stop", playing) && t.isChannel() && nSl > 0 &&
+    if (iconBtn(cv, "##loop", x, y, bw, h, ui::Icon::LoopArrows, pl.loop, true, i18n::N_("Loop: play the region again each time it ends"))) pl.loop = !pl.loop;
+    ctl("##loop", x, y, bw, h);
+    const float px = x + bw + 3;
+    if (iconBtn(cv, "##play", px, y, bw, h, ui::Icon::Play, playing, t.isChannel() && (playing || nSl > 0), i18n::N_("Play the selected region / stop")) &&
         (playing || sliceKey(k) >= 0)) {
       if (playing) {
         stopPlay();
@@ -1608,13 +1119,14 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
         if (pl.latch.on) stopPlay();  // (another instance's region)
         pl.ch = t.owner;
         pl.key = sliceKey(k);
-        a.engine.ownNoteOn(pl.ch, pl.key, 0.9f);  // J-112: the deck's own Play (plugin playback)
+        a.engine.ownNoteOn(pl.ch, pl.key, 0.9f);  // J-112: the editor's own Play (plugin playback)
         pl.latch.start(a.engine);
       }
     }
+    ctl("##play", px, y, bw, h);
     if (trace) {  // J-110 dev check: the play button's place and state (printed when it changes)
       static std::string last;
-      const ImVec2 pc = sk.at(52, 314);
+      const ImVec2 pc = cv.p(px + bw * 0.5f, y + h * 0.5f);
       char b[96];
       std::snprintf(b, sizeof b, "kerf: play %.0f %.0f on %d", static_cast<double>(pc.x), static_cast<double>(pc.y), pl.latch.on && pl.ch == t.owner ? 1 : 0);
       if (last != b) {
@@ -1623,317 +1135,275 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
         std::fflush(stdout);
       }
     }
-    if (kerf::flatButton(a, sk, "##stop", 68, 298, 28, 32, ui::Icon::Stop, "Stop", false) && playing && t.isChannel()) stopPlay();
-    // A tool tile of row 1 (24 x 32; `menu`: the small caret under the glyph).
-    auto tile = [&](const char* id, float x, ui::Icon icon, const char* hint, int lit = 0, bool menu = false) {
-      const bool hit = kerf::deckButton(a, sk, id, x, 298, 24, 32, icon, hint, lit, menu);
-      ctl(sk, id, x, 298, 24, 32);
-      return hit;
-    };
-    // Menus: file, sample | edit, tools, regions | view, snap, select, zoom.
-    if (tile("##mfile", 160, ui::Icon::Folder, "File", 0, true)) ImGui::OpenPopup("##kfile");
-    if (ImGui::BeginPopup("##kfile")) {
-      if (ImGui::MenuItem(i18n::tr("Load a loop..."))) loadLoop();
-      if (ImGui::MenuItem(i18n::tr("Import from URL..."))) urlimportui::openForPlugin(a, t, 0);
-      if (ImGui::MenuItem(i18n::tr("Remove the loop"), nullptr, false, !file.empty())) {
-        PluginState ns = st;
-        ns.data.clear();
-        setPluginState(a, t, ns, "remove loop");
-      }
-      ImGui::EndPopup();
+    if (iconBtn(cv, "##stop", px + bw + 3, y, bw, h, ui::Icon::Stop, false, true, i18n::N_("Stop")) && playing && t.isChannel()) stopPlay();
+    ctl("##stop", px + bw + 3, y, bw, h);
+  };
+  auto displaySeg = [&](float x, float y, float cw, float h) {  // four band glyphs, then the keyboard switch
+    static const char* const hints[4] = {i18n::N_("Display: everything"), i18n::N_("Display: no wave editor"), i18n::N_("Display: no region panel"),
+                                         i18n::N_("Display: compact (one row)")};
+    for (int m = 0; m < 4; ++m) {
+      const ImVec2 p0 = cv.p(x + static_cast<float>(m) * cw, y), p1 = cv.p(x + static_cast<float>(m + 1) * cw - (m < 3 ? 1.0f : 0.0f), y + h);
+      ImGui::PushID(m);
+      ImGui::SetCursorScreenPos(p0);
+      if (ImGui::InvisibleButton("##kdisp", ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)))) ui.display = m;
+      const bool hov = ImGui::IsItemHovered();
+      if (hov) a.setHint(i18n::tr(hints[m]));
+      ImGui::PopID();
+      dusk::segFace(cv, p0, p1, ui.display == m, hov, "", 9.0f);
+      const float gx = std::round((p0.x + p1.x) * 0.5f), gy = std::round((p0.y + p1.y) * 0.5f);
+      kerf::bandGlyph(dl, ImVec2(gx - cv.d(6), gy - cv.d(7)), ImVec2(gx + cv.d(6), gy + cv.d(6)), m, ui.display == m ? cv.c.hot : cv.c.text,
+                      theme::withAlpha(cv.c.textFaint, 0.8f));
     }
-    if (tile("##msample", 184, ui::Icon::Info, "Sample", 0, true)) ImGui::OpenPopup("##ksample");
-    if (ImGui::BeginPopup("##ksample")) {
-      if (smp) {
-        ImGui::TextDisabled("%s", fs::path(file).filename().string().c_str());
-        ImGui::Text("%s: %.0f Hz", i18n::tr("Rate"), rate);
-        ImGui::Text("%s: %s", i18n::tr("Channels"), smp->mono() ? i18n::tr("mono") : i18n::tr("stereo"));
-        ImGui::Text("%s: %s", i18n::tr("Length"), fmtTime(smp->seconds()).c_str());
-        ImGui::Text("%s: %.1f BPM (%.0f beats)", i18n::tr("Tempo"), tempoEst, loopBeats);
-      } else {
-        ImGui::TextDisabled("%s", i18n::tr("No loop loaded"));
-      }
-      ImGui::EndPopup();
-    }
-    if (tile("##medit", 216, ui::Icon::Clone, "Edit", 0, true)) ImGui::OpenPopup("##kedit");
-    if (ImGui::BeginPopup("##kedit")) {
-      // Next frame (App::later): the step may replace the channels, and this editor holds its plugin state.
-      if (ImGui::MenuItem(i18n::tr("Undo"))) a.later([&a] { a.doc.undo(); });
-      if (ImGui::MenuItem(i18n::tr("Redo"))) a.later([&a] { a.doc.redo(); });
-      ImGui::Separator();
-      if (ImGui::MenuItem(i18n::tr("Edit the cuts by hand"), nullptr, manual, classic && smp)) makeManual(a, t, st, starts, smp.get());
-      if (ImGui::MenuItem(i18n::tr("Clear the markers"), nullptr, false, manual)) clearMarkers();
-      if (t.isChannel() && smp) {  // K-253: the loop's silence (a new file; the markers move with the audio)
-        ImGui::Separator();
-        silenceui::channelItems(a, t.owner);
-      }
-      ImGui::EndPopup();
-    }
-    if (tile("##mtools", 240, ui::Icon::Settings, "Tools", 0, true)) ImGui::OpenPopup("##ktools");
-    if (ImGui::BeginPopup("##ktools")) {
-      if (ImGui::MenuItem(i18n::tr("Write the regions to the piano roll"), nullptr, false, nSl > 0 && t.isChannel())) dumpScore();
-      if (ImGui::MenuItem(i18n::tr("Map regions upwards from the base note"), nullptr, false, classic && nSl > 0)) resetKeys();
-      if (ImGui::MenuItem(i18n::tr("Reset every region's settings"), nullptr, false, classic && nSl > 0)) resetRegion(0, true);
-      ImGui::EndPopup();
-    }
-    if (tile("##mregions", 264, ui::Icon::ToolSlice, "Regions: slicing", 0, true)) ImGui::OpenPopup("##regionsmenu");
-    if (ImGui::BeginPopup("##regionsmenu")) {
-      const int md = lMode(st);
-      if (ImGui::MenuItem(i18n::tr("Slice at the hits"), nullptr, classic && md == 0, classic)) setMode(0);
-      if (ImGui::MenuItem(i18n::tr("Even slices: 4"), nullptr, classic && md == 1, classic)) setMode(1);
-      if (ImGui::MenuItem(i18n::tr("Even slices: 8"), nullptr, classic && md == 2, classic)) setMode(2);
-      if (ImGui::MenuItem(i18n::tr("Even slices: 16"), nullptr, classic && md == 3, classic)) setMode(3);
-      if (ImGui::MenuItem(i18n::tr("Even slices: 32"), nullptr, classic && md == 4, classic)) setMode(4);
-      if (ImGui::BeginMenu(i18n::tr("On the beat grid"), classic)) {  // J-190
-        gridMenuItems();
-        ImGui::EndMenu();
-      }
-      ImGui::Separator();
-      if (ImGui::MenuItem(i18n::tr("Edit markers by hand"), nullptr, manual, classic)) makeManual(a, t, st, starts, smp.get());
-      if (ImGui::MenuItem(i18n::tr("Add a marker in the selected region"), nullptr, false, classic && nSl > 0 && smp)) {
-        addMarkerAt(snapped((static_cast<double>(starts[static_cast<size_t>(k)]) + sliceEnd(k)) * 0.5, false));
-      }
-      if (ImGui::MenuItem(i18n::tr("Clear markers"), nullptr, false, manual)) clearMarkers();
-      {  // K-248: the slices at the warp markers (the warp lane under the wave)
-        const bool haveWarp = !regionModel && sampleWarpOf(st).markers.size() >= 2;
-        if (ImGui::MenuItem(i18n::tr("Slice at warp markers"), nullptr, classic && lMode(st) == SlModeWarp, classic && haveWarp)) setMode(SlModeWarp);
-      }
-      ImGui::Separator();
-      layerMenuItems();  // K-217
-      ImGui::Separator();
-      // J-182: the selected region's marker: name, exact position, one snap step either way.
-      if (ImGui::MenuItem(i18n::tr("Rename the region..."), nullptr, false, canRename(k))) beginRename(k);
-      if (ImGui::MenuItem(i18n::tr("Type the marker's position..."), nullptr, false, canMove(k))) beginPosition(k);
-      if (ImGui::MenuItem(i18n::tr("Nudge the marker left"), nullptr, false, canMove(k))) nudge(k, -1);
-      if (ImGui::MenuItem(i18n::tr("Nudge the marker right"), nullptr, false, canMove(k))) nudge(k, 1);
-      ImGui::EndPopup();
-    }
-    if (tile("##mview", 296, ui::Icon::Eye, "View", 0, true)) ImGui::OpenPopup("##kview");
-    if (ImGui::BeginPopup("##kview")) {
-      const char* names[4] = {"Everything", "No wave editor", "No region panel", "Compact"};
-      for (int m = 0; m < 4; ++m)
-        if (ImGui::MenuItem(i18n::tr(names[m]), nullptr, ui.display == m)) ui.display = m;
-      ImGui::Separator();
-      if (ImGui::MenuItem(i18n::tr("Keyboard"), nullptr, ui.keys)) ui.keys = !ui.keys;
-      ImGui::Separator();  // J-182: time units of the ruler, the beat grid
-      if (ImGui::MenuItem(i18n::tr("Ruler in seconds"), nullptr, !barsRuler)) a.doc.setParam(t.pid(SlRuler), kerfmarks::RulerSeconds, false);
-      if (ImGui::MenuItem(i18n::tr("Ruler in bars and beats"), nullptr, barsRuler)) a.doc.setParam(t.pid(SlRuler), kerfmarks::RulerBars, false);
-      if (ImGui::MenuItem(i18n::tr("Beat grid lines"), nullptr, gridShown)) a.doc.setParam(t.pid(SlGridLines), gridShown ? 0 : 1, false);
-      ImGui::EndPopup();
-    }
-    if (tile("##msnap", 320, ui::Icon::Magnet, "Snap: where moved and added markers land", snap != 0 ? 2 : 0, true)) ImGui::OpenPopup("##ksnap");
-    traceRect("snapbtn", sk.at(320, 298), sk.at(344, 330));
-    if (ImGui::BeginPopup("##ksnap")) {
-      // J-182: grid sizes of the loop (4/4 over its beats), zero crossings, and grid then zero crossing.
-      static const char* const names[kerfmarks::SnapCount] = {i18n::N_("No snapping"), i18n::N_("Zero crossings"), i18n::N_("Bar"),
-                                                              i18n::N_("Half bar"), i18n::N_("Beat"), i18n::N_("1/2 beat"),
-                                                              i18n::N_("1/3 beat (triplets)"), i18n::N_("1/4 beat"),
-                                                              i18n::N_("1/6 beat (triplets)"), i18n::N_("1/8 beat")};
-      for (int m = 0; m < kerfmarks::SnapCount; ++m) {
-        if (m == kerfmarks::SnapBar) ImGui::Separator();
-        if (ImGui::MenuItem(i18n::tr(names[m]), nullptr, snap == m, m < kerfmarks::SnapBar || fpb > 0)) setSnap(m);
-        char id[16];
-        std::snprintf(id, sizeof id, "snapitem%d", m);
-        traceRect(id, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
-      }
-      ImGui::Separator();
-      if (ImGui::MenuItem(i18n::tr("Then the nearest zero crossing"), nullptr, snapZero, kerfmarks::isGrid(snap)))
-        a.doc.setParam(t.pid(SlSnapZero), snapZero ? 0 : 1, false);
-      ImGui::Separator();
-      ImGui::TextDisabled("%s", i18n::tr("Hold Alt while dragging: no snapping"));
-      ImGui::EndPopup();
-    }
-    if (tile("##mselect", 344, ui::Icon::Select, "Select", 0, true)) ImGui::OpenPopup("##kselect");
-    if (ImGui::BeginPopup("##kselect")) {
-      if (ImGui::MenuItem(i18n::tr("First region"), nullptr, false, nSl > 0)) selectRegion(0);
-      if (ImGui::MenuItem(i18n::tr("Previous region"), nullptr, false, k > 0)) selectRegion(k - 1);
-      if (ImGui::MenuItem(i18n::tr("Next region"), nullptr, false, k + 1 < nSl)) selectRegion(k + 1);
-      if (ImGui::MenuItem(i18n::tr("Last region"), nullptr, false, nSl > 0)) selectRegion(nSl - 1);
-      ImGui::EndPopup();
-    }
-    if (tile("##mzoom", 368, ui::Icon::Zoom, "Zoom", 0, true)) ImGui::OpenPopup("##viewmenu");
-    if (ImGui::BeginPopup("##viewmenu")) {
-      const double mid = (ui.goFrom + ui.goTo) * 0.5;
-      if (ImGui::MenuItem(i18n::tr("Zoom in"))) zoom(0.5, mid);
-      if (ImGui::MenuItem(i18n::tr("Zoom out"))) zoom(2.0, mid);
-      if (ImGui::MenuItem(i18n::tr("Show the whole loop"))) setView(0, 1);
-      if (ImGui::MenuItem(i18n::tr("Show the selected region"), nullptr, false, nSl > 0 && smp)) fitRegion(k);
-      ImGui::EndPopup();
-    }
-    traceRect("menu_regions", sk.at(264, 298), sk.at(288, 330));
-    // Tools: undo, redo, the marker one snap step left / right, the marker's name and position.
-    if (tile("##undo", 428, ui::Icon::Undo, "Undo")) a.later([&a] { a.doc.undo(); });  // next frame, as in the Edit menu
-    if (tile("##redo", 452, ui::Icon::Redo, "Redo")) a.later([&a] { a.doc.redo(); });
-    ImGui::BeginDisabled(!canMove(k));
-    if (tile("##nudgel", 476, ui::Icon::Left, "Nudge the marker left by one snap step (Left arrow over the wave)")) nudge(k, -1);
-    if (tile("##nudger", 500, ui::Icon::Right, "Nudge the marker right by one snap step (Right arrow over the wave)")) nudge(k, 1);
-    ImGui::EndDisabled();
-    ImGui::BeginDisabled(!canRename(k) && !canMove(k));
-    if (tile("##marker", 524, ui::Icon::ListBullets, "The selected region's marker: name, position", 0, true)) ImGui::OpenPopup("##kmarker");
-    ImGui::EndDisabled();
-    if (ImGui::BeginPopup("##kmarker")) {
-      if (nSl > 0) ImGui::TextDisabled("%s", regionLabel(k).c_str());
-      if (ImGui::MenuItem(i18n::tr("Rename the region..."), nullptr, false, canRename(k))) beginRename(k);
-      if (ImGui::MenuItem(i18n::tr("Type the marker's position..."), nullptr, false, canMove(k))) beginPosition(k);
-      if (ImGui::MenuItem(i18n::tr("Snap the marker"), nullptr, false, canMove(k) && snap != kerfmarks::SnapOff))
-        moveMarker(k, snapped(static_cast<double>(starts[static_cast<size_t>(k)]), false));
-      if (ImGui::MenuItem(i18n::tr("Remove the marker"), nullptr, false, manual && canMove(k))) removeMarker(k);
-      ImGui::EndPopup();
-    }
-    // Hand, add, auto (right-click: even slices), dump | clear, drag out.
-    ImGui::BeginDisabled(rv.on);
-    if (tile("##hand", 556, ui::Icon::ToolDraw, "Edit the markers by hand (double-click the wave: add, right-click a marker: remove)", manual))
-      makeManual(a, t, st, starts, smp.get());
-    if (tile("##add", 580, ui::Icon::Flag, "Add a marker in the middle of the selected region") && smp && nSl > 0)
-      addMarkerAt(snapped((static_cast<double>(starts[static_cast<size_t>(k)]) + sliceEnd(k)) * 0.5, false));
-    if (tile("##auto", 604, ui::Icon::SliceWave, "Slice at the hits (right-click: even slices)", classic && lMode(st) == 0)) setMode(0);
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##kevens");
-    ImGui::EndDisabled();
-    if (ImGui::BeginPopup("##kevens")) {
-      const int md = lMode(st);
-      for (int m = 1; m <= 4; ++m) {
-        char lb[48];
-        std::snprintf(lb, sizeof lb, "%s: %d", i18n::tr("Even slices"), 2 << m);
-        if (ImGui::MenuItem(lb, nullptr, classic && md == m, classic)) setMode(m);
-      }
-      ImGui::EndPopup();
-    }
-    ImGui::BeginDisabled(nSl == 0 || !t.isChannel());
-    if (tile("##dump", 628, ui::Icon::Piano, "Write the regions to the piano roll (current pattern)")) dumpScore();
-    ImGui::EndDisabled();
-    ImGui::BeginDisabled(!manual);
-    if (tile("##clear", 660, ui::Icon::Trash, "Clear the markers")) clearMarkers();
-    ImGui::EndDisabled();
-    ImGui::BeginDisabled(file.empty());
-    tile("##drag", 684, ui::Icon::GripDots, "Drag the loop out (to the playlist, a channel or the browser)");
-    if (!file.empty()) browserui::fileDragSource(file);
-    if (!file.empty() && ImGui::BeginPopupContextItem("##dragmenu")) {  // K-445: the loop without a drag
-      if (ImGui::MenuItem(browserui::playlistAddText(a))) browserui::addFileToPlaylist(a, file);
-      if (ImGui::MenuItem(i18n::tr(browserui::revealText()))) browserui::revealInFileManager(a, file);
-      ImGui::EndPopup();
-    }
-    ImGui::EndDisabled();
-    traceRect("dump", sk.at(628, 298), sk.at(652, 330));
-    // Row 2: a caption over each value, hairlines between the fields.
-    const ImU32 dim = rgb(0x7F8B95), lit = rgb(0xD8DFE5);
-    auto infoField = [&](float x, float fw, const char* caption, const std::string& value, int align, ImU32 col) {
-      kerf::text(sk, x, 333, fw, 12, caption, Role::Eyebrow, dim, align);
-      kerf::text(sk, x, 346, fw, 14, kerf::fit(sk, value, Role::Value, fw).c_str(), Role::Value, col, align);
-    };
-    auto hairline = [&](float x) { dl->AddLine(sk.at(x, 336), sk.at(x, 359), theme::withAlpha(IM_COL32_WHITE, 0.08f)); };
-    char info[96];
-    std::snprintf(info, sizeof info, "%d Hz", static_cast<int>(rate));
-    infoField(8, 56, "RATE", smp ? info : "--", 0, lit);
-    hairline(68);
-    infoField(72, 56, "CHANNELS", smp ? (smp->mono() ? "mono" : "stereo") : "--", 0, lit);
-    hairline(132);
-    std::snprintf(info, sizeof info, "%.1f BPM", tempoEst);
-    infoField(136, 62, "TEMPO", smp ? info : "--", 0, lit);
-    if (ImGui::IsMouseHoveringRect(sk.at(136, 333), sk.at(198, 360))) a.setHint(i18n::tr("Tempo of the loop at its length in beats (Fit tempo)"));
-    hairline(202);
-    {  // J-182: the ruler's unit (seconds / bars and beats), also a click on the ruler and the View menu
-      kerf::text(sk, 206, 333, 64, 12, "RULER", Role::Eyebrow, dim, 0);
-      static const char* const units[2] = {"SEC", "BAR"};
-      static const char* const unitHints[2] = {"Ruler and positions in seconds", "Ruler and positions in bars and beats"};
-      const int uc = kerf::segmented(a, sk, "##rulerunit", 206, 345, 64, 15, units, nullptr, 2, barsRuler ? 1 : 0, unitHints, true);
-      if (uc >= 0) a.doc.setParam(t.pid(SlRuler), uc == 1 ? kerfmarks::RulerBars : kerfmarks::RulerSeconds, false);
-    }
-    hairline(274);
-    const std::string nm = smp ? fs::path(file).filename().string() : std::string(i18n::tr("No loop: drop one on the wave view"));
-    infoField(278, 262, "TITLE", nm, 0, smp ? lit : dim);
-    hairline(544);
-    std::string len = "--";
-    if (nSl > 0 && smp) {
-      const double s0 = static_cast<double>(starts[static_cast<size_t>(k)]), s1 = sliceEnd(k);
-      kerfmarks::Grid dur = kerfmarks::straightGrid(fpb);  // a length: in mean beats of the grid
-      dur.beatsPerBar = bpb;
-      len = barsRuler ? kerfmarks::barsBeats(s1 - s0, dur, true) : fmtTime((s1 - s0) / rate);
-    }
-    infoField(548, 68, "LENGTH / SEL", len, 2, rgb(kOrange, 0.95f));
-    const double mid = (ui.goFrom + ui.goTo) * 0.5;
-    auto vbtn = [&](const char* id, float x, ui::Icon icon, const char* hint) {
-      const bool hit = kerf::deckButton(a, sk, id, x, 338, 18, 20, icon, hint);
-      ctl(sk, id, x, 338, 18, 20);
-      return hit;
-    };
-    if (vbtn("##zout", 622, ui::Icon::Minus, "Zoom out")) zoom(2.0, mid);
-    if (vbtn("##zin", 640, ui::Icon::Plus, "Zoom in")) zoom(0.5, mid);
-    if (vbtn("##zall", 658, ui::Icon::Zoom, "Show the whole loop")) setView(0, 1);
-    if (vbtn("##zreg", 676, ui::Icon::ScrollTo, "Show the selected region") && nSl > 0) fitRegion(k);
-    if (vbtn("##zplay", 694, ui::Icon::Speaker, "Play the selected region once") && nSl > 0) audition(k);
-  }
+    ctl("##display", x, y, 4 * cw, h);
+    traceBox("display", x, y, 4 * cw, h);
+    const float kx = x + 4 * cw + 6;
+    if (iconBtn(cv, "##kbbtn", kx, y, cw, h, ui::Icon::Piano, ui.keys, true, i18n::N_("Show or hide the keyboard"))) ui.keys = !ui.keys;
+    ctl("##kbbtn", kx, y, cw, h);
+  };
+  auto topBar = [&](float y) {
+    constexpr float cellW = 46, bw = 28, dispW = 4 * kTopH + 6 + kTopH;
+    menuBar(L, y, cellW, kTopH);
+    displaySeg(R - dispW, y, kTopH, kTopH);
+    const float trX = R - dispW - 16 - (3 * bw + 6);
+    transport(trX, y, bw, kTopH);
+    const float nx = L + 9 * cellW + 8;  // the loop between the menus and the transport (click: load another)
+    const std::string nm = smp ? fs::path(file).filename().string() : std::string(i18n::tr("No loop"));
+    if (field(cv, "##loopname", nx, y, trX - 8 - nx, kTopH, nullptr, nm.c_str(), smp ? cv.c.textHi : cv.c.textDim, true, true,
+              i18n::N_("The loop: click to load another (or drop one on the wave view)")))
+      loadLoop();
+    ctl("##loopname", nx, y, trX - 8 - nx, kTopH);
+  };
 
-  // ======================================================================= wave view
-  // Overview scroller (362, on top as in the reference), region flags (376), the wave (390..504),
-  // the ruler (504) and the switch row (517: options, hand edit, snap, name, position, view switches).
-  if (shown[BWave]) {
-    const iskin::Skin sk = bandSkin(BWave);
-    const float wx = 0, wy = 362, ww = kSxW, scrollH = 14, flagH = 14, waveY = 390, waveB = 504, rulerH = 13, rowY = 517;
-    iskin::bevel(sk, wx, wy, ww, 178, rgb(0x0B1014), 0, 0);
-    {
-      const ImVec2 p = sk.at(wx, waveY), q = sk.at(wx + ww, waveB);
-      dl->AddRectFilledMultiColor(p, q, rgb(0x0F161D), rgb(0x0F161D), rgb(0x0A1015), rgb(0x0A1015));
+  // ---------------------------------------------------------------- the cutting row
+  auto modeSeg = [&](float x, float y, float sw, float h) {
+    // Cells: hits, 4, 8, 16, 32, the beat grid (J-190), by hand. Cell 5 is mode 6 and cell 6 mode 5.
+    static const char* const labels[7] = {i18n::N_("Hits"), "4", "8", "16", "32", i18n::N_("Grid"), i18n::N_("Hand")};
+    static const char* const hints[7] = {i18n::N_("Slice at the hits (transients)"), i18n::N_("Four even slices"), i18n::N_("Eight even slices"),
+                                         i18n::N_("Sixteen even slices"), i18n::N_("Thirty-two even slices"),
+                                         i18n::N_("Slice on the beat grid (the size: the grid field)"), i18n::N_("Slice at the markers set by hand")};
+    const char* shown[7];
+    for (int i = 0; i < 7; ++i) shown[i] = i18n::tr(labels[i]);
+    const int md = lMode(st);
+    const int cur = !classic || md == SlModeWarp ? -1 : md == SlModeGrid ? 5 : md == SlModeManual ? 6 : md;  // (K-248: warp markers: the Regions menu)
+    const int mc = seg(cv, "##slmode", x, y, sw, h, shown, 7, cur, classic, hints, 10.0f);
+    if (mc >= 0) {
+      const int mode = mc == 5 ? SlModeGrid : mc == 6 ? SlModeManual : mc;
+      if (mode == SlModeManual) makeManual(a, t, st, starts, smp.get());
+      if (mode != SlModeManual || !smp) setMode(mode);
     }
-    iskin::bevel(sk, wx, wy + scrollH, ww, flagH, rgb(0x161E26), 0, 0);
-    sk.dl()->AddLine(sk.at(wx, waveY), sk.at(wx + ww, waveY), IM_COL32(0, 0, 0, 140));
-    const ImVec2 top = sk.at(wx + 2, wy + scrollH), p0 = sk.at(wx + 2, waveY), p1 = sk.at(wx + ww - 2, waveB);
-    const double f0 = ui.viewFrom * frames, f1 = ui.viewTo * frames;
-    auto fx = [&](double f) { return p0.x + static_cast<float>((f - f0) / std::max(1e-9, f1 - f0)) * (p1.x - p0.x); };
-    auto frameAt = [&](float x) { return f0 + std::clamp((x - p0.x) / (p1.x - p0.x), 0.0f, 1.0f) * (f1 - f0); };
+    ctl("##slmode", x, y, sw, h);
+    traceBox("slmode", x, y, sw, h);
+    traceBox("slgrid", x + sw * 5 / 7, y, sw / 7, h);
+  };
+  auto gridField = [&](const char* id, float x, float y, float gw, float h, bool traced) {  // J-190: the beat grid's cell and meter
+    const kerfgrid::Settings gs = kerfgrid::settingsOf(st);
+    const bool on = classic && gridMode;
+    const std::string meter = gs.meter != kerfgrid::MeterDetected ? std::string(kerfgrid::meterName(gs.meter)) : detectedMeter();
+    const std::string val = std::string(kerfgrid::divisionName(gs.division)) + (meter.empty() ? "" : " " + meter);
+    if (field(cv, id, x, y, gw, h, i18n::tr("Grid"), val.c_str(), on ? cv.c.hot : cv.c.textDim, true, true,
+              on && kg && kg->analysing ? i18n::N_("Finding the beat of the loop...") : i18n::N_("Beat grid: slice size and meter (click to choose)")))
+      ImGui::OpenPopup("##gridmenu");
+    if (on && kg && kg->analysing) {  // busy: a sweep along the field's foot while the beat is found
+      const float ph = static_cast<float>(std::fmod(ImGui::GetTime() * 0.8, 1.0));
+      const ImVec2 f0 = cv.p(x + 3, y + h - 3), f1 = cv.p(x + gw - 3, y + h - 1.5f);
+      const float sw = (f1.x - f0.x) * 0.3f, x0 = f0.x + (f1.x - f0.x - sw) * ph;
+      dl->AddRectFilled(ImVec2(x0, f0.y), ImVec2(x0 + sw, f1.y), cv.c.hot);
+    }
+    ctl(id, x, y, gw, h);
+    if (traced) traceBox("gridfield", x, y, gw, h);
+    ImGui::SetNextWindowPos(cv.p(x, y + h + 2));
+    if (ImGui::BeginPopup("##gridmenu")) {
+      gridMenuItems();
+      ImGui::EndPopup();
+    }
+  };
+  auto layerSeg = [&](float x, float y, float lw, float h) {  // K-217: slice layer A / B (right-click: the layer menu)
+    static const char* const labels[2] = {"A", "B"};
+    static const char* const hints[2] = {i18n::N_("Slice layer A (right-click: layer options)"),
+                                         i18n::N_("Slice layer B: its own cuts and settings (right-click: layer options)")};
+    const bool on = classic && ed::val(st, SlEngine, 0) < 0.5f;
+    const int c = seg(cv, "##layer", x, y, lw, h, labels, 2, on ? g_layer : -1, on, hints, 10.0f);
+    if (c >= 0 && c != g_layer) setLayer(c);
+    if (on && ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows) && ImGui::IsMouseHoveringRect(cv.p(x, y), cv.p(x + lw, y + h)) &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+      ImGui::OpenPopup("##layermenu");
+    if (ImGui::BeginPopup("##layermenu")) {
+      layerMenuItems();
+      ImGui::EndPopup();
+    }
+    ctl("##layer", x, y, lw, h);
+    traceBox("layersw", x, y, lw, h);
+    traceBox("layerb", x + lw * 0.5f, y, lw * 0.5f, h);
+  };
+  // Tools: undo, redo | nudge left / right, the marker | hand, add, clear | dump, drag out.
+  constexpr float kToolW = 24, kToolGap = 3, kToolGroup = 9;
+  constexpr int kToolN = 10;
+  constexpr float kToolsW = kToolN * kToolW + (kToolN - 1) * kToolGap + 3 * (kToolGroup - kToolGap);
+  auto tools = [&](float x, float y, float h) {
+    struct TDef {
+      const char* id;
+      ui::Icon icon;
+      const char* hint;
+      int group;
+    };
+    static const TDef kT[kToolN] = {
+        {"##undo", ui::Icon::Undo, i18n::N_("Undo"), 0},
+        {"##redo", ui::Icon::Redo, i18n::N_("Redo"), 0},
+        {"##nudgel", ui::Icon::Left, i18n::N_("Nudge the marker left by one snap step (Left arrow over the wave)"), 1},
+        {"##nudger", ui::Icon::Right, i18n::N_("Nudge the marker right by one snap step (Right arrow over the wave)"), 1},
+        {"##marker", ui::Icon::ListBullets, i18n::N_("The selected region's marker: name, position"), 1},
+        {"##hand", ui::Icon::ToolDraw, i18n::N_("Edit the markers by hand (double-click the wave: add, right-click a marker: remove)"), 2},
+        {"##add", ui::Icon::Flag, i18n::N_("Add a marker in the middle of the selected region"), 2},
+        {"##clear", ui::Icon::Trash, i18n::N_("Clear the markers"), 2},
+        {"##dump", ui::Icon::Piano, i18n::N_("Write the regions to the piano roll (current pattern)"), 3},
+        {"##drag", ui::Icon::GripDots, i18n::N_("Drag the loop out (to the playlist, a channel or the browser; right-click: more)"), 3},
+    };
+    for (int i = 0; i < kToolN; ++i) {
+      if (i > 0 && kT[i].group != kT[i - 1].group) x += kToolGroup - kToolGap;
+      bool en = true, lit = false;
+      switch (i) {
+        case 2:
+        case 3: en = canMove(k); break;
+        case 4: en = canRename(k) || canMove(k); break;
+        case 5: en = classic && smp, lit = manual; break;
+        case 6: en = classic && smp && nSl > 0; break;
+        case 7: en = manual; break;
+        case 8: en = nSl > 0 && t.isChannel(); break;
+        case 9: en = !file.empty(); break;
+        default: break;
+      }
+      if (iconBtn(cv, kT[i].id, x, y, kToolW, h, kT[i].icon, lit, en, kT[i].hint, nullptr, 0, 13.0f)) {
+        switch (i) {
+          case 0: a.later([&a] { a.doc.undo(); }); break;  // next frame, as in the Edit menu
+          case 1: a.later([&a] { a.doc.redo(); }); break;
+          case 2: nudge(k, -1); break;
+          case 3: nudge(k, 1); break;
+          case 4: ImGui::OpenPopup("##kmarker"); break;
+          case 5: makeManual(a, t, st, starts, smp.get()); break;
+          case 6: addMarkerMid(); break;
+          case 7: clearMarkers(); break;
+          case 8: dumpScore(); break;
+          default: break;
+        }
+      }
+      if (i == 9 && en) {
+        browserui::fileDragSource(file);
+        if (ImGui::BeginPopupContextItem("##dragmenu")) {  // K-445: the loop without a drag
+          if (ImGui::MenuItem(browserui::playlistAddText(a))) browserui::addFileToPlaylist(a, file);
+          if (ImGui::MenuItem(i18n::tr(browserui::revealText()))) browserui::revealInFileManager(a, file);
+          ImGui::EndPopup();
+        }
+      }
+      if (i == 4) ImGui::SetNextWindowPos(cv.p(x, y + h + 2));
+      if (i == 4 && ImGui::BeginPopup("##kmarker")) {
+        if (nSl > 0) ImGui::TextDisabled("%s", regionLabel(k).c_str());
+        if (ImGui::MenuItem(i18n::tr("Rename the region..."), nullptr, false, canRename(k))) beginRename(k);
+        if (ImGui::MenuItem(i18n::tr("Type the marker's position..."), nullptr, false, canMove(k))) beginPosition(k);
+        if (ImGui::MenuItem(i18n::tr("Snap the marker"), nullptr, false, canMove(k) && snap != kerfmarks::SnapOff))
+          moveMarker(k, snapped(static_cast<double>(starts[static_cast<size_t>(k)]), false));
+        if (ImGui::MenuItem(i18n::tr("Remove the marker"), nullptr, false, manual && canMove(k))) removeMarker(k);
+        ImGui::EndPopup();
+      }
+      ctl(kT[i].id, x, y, kToolW, h);
+      if (i == 8) traceBox("dump", x, y, kToolW, h);
+      x += kToolW + kToolGap;
+    }
+  };
+
+  // ---------------------------------------------------------------- the wave view
+  // In a well (x, y, ww, wh): region flags on top (16), the wave, the ruler at the foot (16).
+  // Empty: a drop zone with Load and From URL. The whole well takes dropped files (GL_FILE).
+  auto waveView = [&](float x, float y, float ww, float wh) {
+    const auto well = dusk::well(cv, x, y, ww, wh);
+    const ImVec2 w0 = well.first, w1 = well.second;
+    constexpr float ovH = 14, flagH = ovH + 16, rulerH = 16;  // the overview on top, the flags under it
     const ImGuiIO& io = ImGui::GetIO();
     const ImVec2 m = io.MousePos;
     if (!smp) {  // ---- empty: the drop zone
-      if (kerf::dropZone(a, sk, "##drop", 24, waveY + 6, ww - 48, waveB - waveY - 12, rgb(theme::role::kSlice))) loadLoop();
-      traceRect("dropzone", sk.at(24, waveY + 6), sk.at(ww - 24, waveB - 6));
-    }
-    const float labelPx = std::max(kerf::kMinTextPx, sk.px(10));
-    // Dense markers (hundreds of regions at once): drawn faint so the audio shows,
-    // and grabbed for moving only once zoomed in far enough.
-    int visible = 0;
-    for (int s = 0; s < nSl; ++s) visible += static_cast<double>(starts[static_cast<size_t>(s)]) >= f0 && static_cast<double>(starts[static_cast<size_t>(s)]) <= f1;
-    const float spacing = (p1.x - p0.x) / static_cast<float>(std::max(1, visible));
-    const float markerAlpha = std::clamp(spacing / sk.px(24), 0.10f, 0.7f);
-    const bool grabMarkers = spacing >= sk.px(6);
-    const bool hovWave = smp && ImGui::IsMouseHoveringRect(top, ImVec2(p1.x, p1.y)) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-    // The region under the mouse (hover tint).
-    auto regionAt = [&](double f) {
-      int s = -1;
-      if (rv.on) {  // regions may overlap or be out of order: the latest start whose region holds the point
-        for (int q = 0; q < nSl; ++q)
-          if (static_cast<double>(starts[static_cast<size_t>(q)]) <= f && f < sliceEnd(q) && (s < 0 || starts[static_cast<size_t>(q)] >= starts[static_cast<size_t>(s)]))
-            s = q;
-      } else if (nSl > 0) {
-        s = 0;
-        while (s + 1 < nSl && static_cast<double>(starts[static_cast<size_t>(s + 1)]) <= f) ++s;
-      }
-      return s;
-    };
-    const int hovRegion = hovWave && m.y >= p0.y ? regionAt(frameAt(m.x)) : -1;
-    struct FlagRect {
-      float x0, x1;
-      int s;
-    };
-    std::vector<FlagRect> flagRects;  // J-182: the flags as drawn (right-click: the region's menu)
-    if (smp) {
-      dl->PushClipRect(top, ImVec2(p1.x, p1.y), true);
-      faintGrid(dl, p0, p1, 1, 4, 0.035f);
+      const float zx = x + 10, zy = y + 10, zw = ww - 20, zh = wh - 20;
+      const ImVec2 z0 = cv.p(zx, zy), z1 = cv.p(zx + zw, zy + zh);
+      ImGui::SetCursorScreenPos(z0);
+      ImGui::SetNextItemAllowOverlap();  // (the buttons inside take their own clicks)
+      const bool hit = ImGui::InvisibleButton("##drop", ImVec2(z1.x - z0.x, z1.y - z0.y));
+      const ImGuiPayload* pl = ImGui::GetDragDropPayload();
+      const bool dragging = pl && pl->IsDataType("GL_FILE");
+      const bool hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) || (dragging && ImGui::IsMouseHoveringRect(z0, z1));
+      if (hov && !dragging) a.setHint(i18n::tr("Drop a loop here, or click to choose one"));
+      if (hit) loadLoop();
+      traceRect("dropzone", z0, z1);
+      const ImU32 line = theme::withAlpha(cSlice, hov || dragging ? 1.0f : 0.6f);
+      if (hov || dragging) dl->AddRectFilled(z0, z1, theme::withAlpha(cSlice, 0.06f), cv.d(4));
+      const float dsh = cv.d(5), gp = cv.d(4);
+      dusk::dashedLine(dl, z0, ImVec2(z1.x, z0.y), line, dsh, gp);
+      dusk::dashedLine(dl, ImVec2(z0.x, z1.y), z1, line, dsh, gp);
+      dusk::dashedLine(dl, z0, ImVec2(z0.x, z1.y), line, dsh, gp);
+      dusk::dashedLine(dl, ImVec2(z1.x, z0.y), z1, line, dsh, gp);
+      const float cy = y + wh * 0.5f;
+      ui::drawIcon(dl, ui::Icon::SliceWave, cv.p(x + ww * 0.5f, cy - 40), cv.d(22), cSlice);
+      text(x + 20, cy - 26, ww - 40, 18, i18n::tr("Drop a loop here"), cv.c.textHi, 12.0f, 1, app().fontBold);
+      text(x + 20, cy - 6, ww - 40, 16, i18n::tr("or click to load one: WAV, FLAC, MP3, Ogg, WavPack"), cv.c.textDim, 10.0f, 1);
+      constexpr float bw = 130, bh = 26, bg = 8;
+      const float bx = x + ww * 0.5f - bw - bg * 0.5f, by = cy + 18;
+      if (textBtn(cv, "##loadbig", bx, by, bw, bh, i18n::tr("Load a loop"), false, true, i18n::N_("Load a loop"), false, 10.5f, ui::Icon::Open)) loadLoop();
+      ctl("##loadbig", bx, by, bw, bh);
+      traceBox("loadbig", bx, by, bw, bh);
+      if (textBtn(cv, "##urlbig", bx + bw + bg, by, bw, bh, i18n::tr("From URL"), false, true, i18n::N_("Import from URL: a web link's audio as the loop"), false,
+                  10.5f, ui::Icon::Download))
+        urlimportui::openForPlugin(a, t, 0);
+      ctl("##urlbig", bx + bw + bg, by, bw, bh);
+      traceBox("urlbig", bx + bw + bg, by, bw, bh);
+    } else {
+      const ImVec2 top = cv.p(x + 2, y + ovH + 1), p0 = cv.p(x + 2, y + flagH), p1 = cv.p(x + ww - 2, y + wh - rulerH);
+      const double f0 = ui.viewFrom * frames, f1 = ui.viewTo * frames;
+      auto fx = [&](double f) { return p0.x + static_cast<float>((f - f0) / std::max(1e-9, f1 - f0)) * (p1.x - p0.x); };
+      auto frameAt = [&](float px) { return f0 + std::clamp((px - p0.x) / (p1.x - p0.x), 0.0f, 1.0f) * (f1 - f0); };
+      const float labelPx = std::max(kerf::kMinTextPx, cv.d(9.5f));
+      // Dense markers (hundreds of regions at once): drawn faint so the audio shows,
+      // and grabbed for moving only once zoomed in far enough.
+      int visible = 0;
+      for (int s = 0; s < nSl; ++s) visible += static_cast<double>(starts[static_cast<size_t>(s)]) >= f0 && static_cast<double>(starts[static_cast<size_t>(s)]) <= f1;
+      const float spacing = (p1.x - p0.x) / static_cast<float>(std::max(1, visible));
+      const float markerAlpha = std::clamp(spacing / cv.d(24), 0.10f, 0.7f);
+      const bool grabMarkers = spacing >= cv.d(6);
+      const bool hovWave = ImGui::IsMouseHoveringRect(top, p1) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+      auto regionAt = [&](double f) {  // the region under a frame
+        int s = -1;
+        if (rv.on) {  // regions may overlap or be out of order: the latest start whose region holds the point
+          for (int q = 0; q < nSl; ++q)
+            if (static_cast<double>(starts[static_cast<size_t>(q)]) <= f && f < sliceEnd(q) && (s < 0 || starts[static_cast<size_t>(q)] >= starts[static_cast<size_t>(s)]))
+              s = q;
+        } else if (nSl > 0) {
+          s = 0;
+          while (s + 1 < nSl && static_cast<double>(starts[static_cast<size_t>(s + 1)]) <= f) ++s;
+        }
+        return s;
+      };
+      const int hovRegion = hovWave && m.y >= p0.y ? regionAt(frameAt(m.x)) : -1;
+      struct FlagRect {
+        float x0, x1;
+        int s;
+      };
+      std::vector<FlagRect> flagRects;  // J-182: the flags as drawn (right-click: the region's menu)
+      dl->PushClipRect(top, p1, true);
       for (int s = 0; s < nSl; ++s) {  // region shading (J-166: region engine: the region's own end)
         const double s0 = static_cast<double>(starts[static_cast<size_t>(s)]), s1 = sliceEnd(s);
         if (s1 < f0 || s0 > f1) continue;
         const bool muted = classic && s < kMaxSlices && ed::bval(st, lParam(s, SliceMute));
         const ImVec2 r0(fx(s0), p0.y), r1(fx(s1), p1.y);
         if (s == k) {
-          dl->AddRectFilledMultiColor(r0, r1, rgb(kOrange, 0.16f), rgb(kOrange, 0.16f), rgb(kOrange, 0.06f), rgb(kOrange, 0.06f));
-          dl->AddLine(ImVec2(r0.x, p0.y + 0.5f), ImVec2(r1.x, p0.y + 0.5f), rgb(kOrange, 0.8f), 2.0f);
+          const ImU32 c0 = theme::withAlpha(cv.c.hot, dark ? 0.18f : 0.16f), c1 = theme::withAlpha(cv.c.hot, dark ? 0.06f : 0.05f);
+          dl->AddRectFilledMultiColor(r0, r1, c0, c0, c1, c1);
+          dl->AddLine(ImVec2(r0.x, p0.y + 0.5f), ImVec2(r1.x, p0.y + 0.5f), theme::withAlpha(cv.c.hot, 0.8f), 2.0f);
         } else if (muted) {
-          dl->AddRectFilled(r0, r1, rgb(0x3A1A1A, 0.55f));
+          dl->AddRectFilled(r0, r1, theme::withAlpha(cv.c.danger, 0.12f));
         } else if (s % 2) {
-          dl->AddRectFilled(r0, r1, theme::withAlpha(IM_COL32_WHITE, 0.018f));
+          dl->AddRectFilled(r0, r1, theme::withAlpha(cv.c.text, 0.035f));
         }
-        if (s == hovRegion && s != k) dl->AddRectFilled(r0, r1, theme::withAlpha(IM_COL32_WHITE, 0.035f));
+        if (s == hovRegion && s != k) dl->AddRectFilled(r0, r1, theme::withAlpha(cv.c.text, 0.04f));
         if (const float pl = play.light(s); pl > 0.003f) {  // J-186: sounding: lit from the top, a bright rim
-          dl->AddRectFilledMultiColor(r0, r1, rgb(0xFFD08A, 0.26f * pl), rgb(0xFFD08A, 0.26f * pl), rgb(0xFFD08A, 0.07f * pl), rgb(0xFFD08A, 0.07f * pl));
-          dl->AddLine(ImVec2(r0.x, p0.y + 1.0f), ImVec2(r1.x, p0.y + 1.0f), rgb(0xFFE6BF, 0.95f * pl), 2.0f);
+          const ImU32 c0 = theme::withAlpha(cLit, 0.26f * pl), c1 = theme::withAlpha(cLit, 0.07f * pl);
+          dl->AddRectFilledMultiColor(r0, r1, c0, c0, c1, c1);
+          dl->AddLine(ImVec2(r0.x, p0.y + 1.0f), ImVec2(r1.x, p0.y + 1.0f), theme::withAlpha(cLit, 0.95f * pl), 2.0f);
         }
       }
       // J-182: the beat grid at the snap size (or beats under a bars:beats ruler): bars over beats over
@@ -1945,7 +1415,7 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
       if (gridShown && gStep > 0 && fpb > 0 && f1 > f0) {
         const double pxPerBeat = static_cast<double>(p1.x - p0.x) / ((f1 - f0) / fpb);
         auto fade = [](double px) { return static_cast<float>(std::clamp((px - 4.0) / 10.0, 0.0, 1.0)); };
-        const float aBar = 0.24f * fade(pxPerBeat * bpb), aBeat = 0.13f * fade(pxPerBeat), aSub = 0.075f * fade(pxPerBeat * gStep);
+        const float aBar = 0.26f * fade(pxPerBeat * bpb), aBeat = 0.14f * fade(pxPerBeat), aSub = 0.08f * fade(pxPerBeat * gStep);
         double each = gStep;  // the finest level still shown
         if (each < 1 && aSub <= 0) each = 1;
         if (each <= 1 && aBeat <= 0) each = bpb;
@@ -1958,22 +1428,22 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
             const bool onBar = onBeat && ((std::llround(beat) % bpb) + bpb) % bpb == 0;
             const float al = onBar ? aBar : onBeat ? aBeat : aSub;
             if (al < 0.004f) continue;
-            const float x = std::round(fx(tg.frameAt(beat))) + 0.5f;
-            dl->AddLine(ImVec2(x, p0.y), ImVec2(x, p1.y), onBar ? rgb(0xBFD6EA, al) : theme::withAlpha(IM_COL32_WHITE, al));
+            const float gx = std::round(fx(tg.frameAt(beat))) + 0.5f;
+            dl->AddLine(ImVec2(gx, p0.y), ImVec2(gx, p1.y), onBar ? theme::withAlpha(cSlice, al * 1.4f) : theme::withAlpha(cv.c.text, al));
           }
         }
       }
       kerf::WaveStyle ws;
-      const ImU32 blue = rgb(theme::role::kSlice);
-      ws.peak = lerp(blue, rgb(0x0F161D), 0.28f), ws.rms = lerp(blue, IM_COL32_WHITE, 0.35f), ws.edge = theme::withAlpha(lerp(blue, IM_COL32_WHITE, 0.25f), 0.6f);
-      ws.centre = theme::withAlpha(IM_COL32_WHITE, 0.07f);
+      ws.peak = theme::withAlpha(cv.c.text, dark ? 0.42f : 0.38f);
+      ws.rms = theme::withAlpha(cv.c.textHi, dark ? 0.80f : 0.72f);
+      ws.centre = cv.c.gridSub;
       kerf::drawWave(dl, smp.get(), p0, p1, f0, f1, ws);
       if (nSl > 0) {  // the selected region's audio in the accent colour
         const double s0 = static_cast<double>(starts[static_cast<size_t>(k)]), s1 = sliceEnd(k);
         if (s1 > f0 && s0 < f1) {
           dl->PushClipRect(ImVec2(std::max(p0.x, fx(s0)), p0.y), ImVec2(std::min(p1.x, fx(s1)), p1.y), true);
           kerf::WaveStyle wsel;
-          wsel.peak = rgb(0xD99A4A, 0.85f), wsel.rms = rgb(0xFFD49A), wsel.edge = rgb(0xFFE0B0, 0.6f);
+          wsel.peak = theme::withAlpha(cv.c.hot, 0.55f), wsel.rms = cv.c.hot, wsel.edge = theme::withAlpha(cv.c.hot, 0.45f);
           kerf::drawWave(dl, smp.get(), p0, p1, f0, f1, wsel);
           dl->PopClipRect();
         }
@@ -1981,11 +1451,11 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
       for (int h = 0; h < play.headCount; ++h) {  // J-186: the read position of each voice, in its region
         const auto& hd = play.heads[h];
         if (hd.region >= nSl || static_cast<double>(hd.frame) < f0 || static_cast<double>(hd.frame) > f1) continue;
-        const float x = std::round(fx(static_cast<double>(hd.frame))) + 0.5f, pl = play.light(hd.region);
-        dl->AddLine(ImVec2(x, p0.y), ImVec2(x, p1.y), rgb(0xFFF1DA, 0.35f + 0.55f * pl), 1.0f);
+        const float hx = std::round(fx(static_cast<double>(hd.frame))) + 0.5f, pl = play.light(hd.region);
+        dl->AddLine(ImVec2(hx, p0.y), ImVec2(hx, p1.y), theme::withAlpha(cv.c.textHi, 0.35f + 0.55f * pl), 1.0f);
       }
-      // Flags: an orange handle on the marker with the number and name (number only, or
-      // nothing, when there is no room before the next region's flag).
+      // Flags: a tag on the marker with the number and name (number only, or a bare
+      // handle, when there is no room before the next region's flag).
       for (int s = 0; s < nSl; ++s) {
         const double s0 = static_cast<double>(starts[static_cast<size_t>(s)]);
         if (s0 > f1) continue;
@@ -1996,150 +1466,253 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
             break;
           }
         if (next < f0) continue;
-        const float x = std::round(fx(s0)), room = fx(next) - std::max(x, p0.x) - 4;
+        const float mx = std::round(fx(s0)), room = fx(next) - std::max(mx, p0.x) - 3;
         std::string lbl = std::to_string(s + 1);
         const std::string rn = regionName(s);
-        auto fits = [&](const std::string& tx) { return a.fontMono && a.fontMono->CalcTextSizeA(labelPx, FLT_MAX, 0, tx.c_str()).x + sk.px(10) <= room; };
+        auto fits = [&](const std::string& tx) { return app().fontMonoBold->CalcTextSizeA(labelPx, FLT_MAX, 0, tx.c_str()).x + cv.d(8) <= room; };
         if (!rn.empty() && fits(lbl + " " + rn)) lbl += " " + rn;
         if (!fits(lbl)) lbl.clear();
         const bool sel = s == k, hv = s == hovRegion;
-        const float tw = lbl.empty() ? std::clamp(spacing * 0.35f, 1.0f, sk.px(5))
-                                     : a.fontMono->CalcTextSizeA(labelPx, FLT_MAX, 0, lbl.c_str()).x + sk.px(10);
-        const ImVec2 t0(x, top.y + sk.px(1)), t1(x + tw, p0.y);
-        flagRects.push_back({x - 2, std::max(x + tw, x + 3), s});
+        const float tw = lbl.empty() ? std::clamp(spacing * 0.35f, 1.0f, cv.d(4)) : app().fontMonoBold->CalcTextSizeA(labelPx, FLT_MAX, 0, lbl.c_str()).x + cv.d(8);
+        const ImVec2 t0(mx, top.y + cv.d(1)), t1(mx + tw, p0.y - cv.d(2));
+        flagRects.push_back({mx - 2, std::max(mx + tw, mx + 3), s});
         const float pl = play.light(s);  // J-186: a sounding region's flag lights up
-        ImU32 fc = sel ? rgb(kOrange) : hv ? rgb(kOrangeDeep, 0.85f) : rgb(kOrangeDeep, lbl.empty() ? std::min(0.8f, markerAlpha * 1.6f) : 0.62f);
+        ImU32 fc = sel ? cv.c.hot : hv ? theme::mix(cSlice, cv.c.textHi, 0.25f) : theme::withAlpha(cSlice, lbl.empty() ? std::min(0.8f, markerAlpha * 1.6f) : 0.9f);
         if (pl > 0.003f) {
-          fc = lerp(fc, rgb(0xFFE6BF), pl);
-          dl->AddRectFilled(ImVec2(x - sk.px(1.5f), t0.y - sk.px(1)), ImVec2(x + std::max(tw, sk.px(5)) + sk.px(1.5f), t1.y), rgb(0xFFB54A, 0.30f * pl), sk.px(3),
-                            ImDrawFlags_RoundCornersTop);  // glow
+          fc = theme::mix(fc, cLit, pl);
+          dl->AddRectFilled(ImVec2(mx - cv.d(1.5f), t0.y - cv.d(1)), ImVec2(t1.x + cv.d(1.5f), t1.y + cv.d(1)), theme::withAlpha(cLit, 0.30f * pl), cv.d(3));
         }
-        dl->AddRectFilled(t0, ImVec2(x + std::min(tw, sk.px(5)), t1.y), fc, sk.px(1.5f), ImDrawFlags_RoundCornersTop);  // the handle
-        if (!lbl.empty()) {
-          const bool bright = sel || pl > 0.5f;
-          dl->AddRectFilled(ImVec2(x + sk.px(5), t0.y), t1, lerp(sel ? rgb(kOrange, 0.9f) : rgb(0x2A1D10, 0.85f), rgb(0xFFC873), pl), sk.px(2),
-                            ImDrawFlags_RoundCornersTopRight);
-          dl->AddText(a.fontMono, labelPx, ImVec2(x + sk.px(7), t0.y + (t1.y - t0.y - labelPx) * 0.5f - 0.5f), bright ? rgb(0x1E160A) : rgb(0xF4D2A6), lbl.c_str());
-        }
+        dl->AddRectFilled(t0, t1, fc, cv.d(2), ImDrawFlags_RoundCornersRight);
+        if (!lbl.empty()) dl->AddText(app().fontMonoBold, labelPx, ImVec2(mx + cv.d(4), std::round((t0.y + t1.y - labelPx) * 0.5f)), flagInk, lbl.c_str());
       }
       dl->PopClipRect();
-    }
-    ImGui::SetCursorScreenPos(top);
-    ImGui::SetNextItemAllowOverlap();  // K-248: the warp lane's Warp button, drawn over the wave, takes its own clicks
-    ImGui::InvisibleButton("##wave", ImVec2(p1.x - top.x, p1.y - top.y));
-    traceRect("wave", p0, p1);
-    ctl(sk, "##wave", 2, wy + scrollH, ww - 4, waveB - wy - scrollH);
-    // K-248: in warp mode the warp lane at the wave's bottom belongs to the warp markers: a click,
-    // double-click or right-click there never selects, adds or removes a region.
-    const bool warpLaneOn = smpLoaded && !regionModel && t.isChannel() && sampleWarpOf(st).on;
-    const float warpLaneH = sk.px(12);
-    const bool inWarpLane = warpLaneOn && m.y >= p1.y - warpLaneH && m.y < p1.y;
-    if (warpLaneOn) traceRect("warplane", ImVec2(p0.x, p1.y - warpLaneH), p1);
-    const bool hov = ImGui::IsItemHovered() && smp;
-    const bool hovRegions = hov && !inWarpLane;  // the pointer over the regions (not the warp lane)
-    // This item's state now: the warp lane's own button comes after it.
-    const bool waveActivated = ImGui::IsItemActivated(), waveDeactivated = ImGui::IsItemDeactivated();
-    if (waveActivated) ui.pressInWarpLane = inWarpLane;
-    int hoverMarker = -1;
-    // J-182: a dragged marker is shown where it will land (snapped unless Alt is held) and moves on release (one undo step).
-    const bool dragging = ui.drag >= 0 && ui.drag < nSl && ImGui::IsItemActive();
-    const int64_t dragTo = dragging ? snapped(frameAt(m.x), io.KeyAlt) : -1;
-    if (smp) {
-      dl->PushClipRect(top, ImVec2(p1.x, p1.y), true);
+      ImGui::SetCursorScreenPos(top);
+      ImGui::SetNextItemAllowOverlap();  // K-248: the warp lane's Warp button, drawn over the wave, takes its own clicks
+      ImGui::InvisibleButton("##wave", ImVec2(p1.x - top.x, p1.y - top.y));
+      traceRect("wave", p0, p1);
+      ctl("##wave", x + 2, y + ovH + 1, ww - 4, wh - rulerH - ovH - 1);
+      // K-248: in warp mode the warp lane at the wave's bottom belongs to the warp markers: a click,
+      // double-click or right-click there never selects, adds or removes a region.
+      const bool warpLaneOn = smpLoaded && !regionModel && t.isChannel() && sampleWarpOf(st).on;
+      const float warpLaneH = cv.d(12);
+      const bool inWarpLane = warpLaneOn && m.y >= p1.y - warpLaneH && m.y < p1.y;
+      if (warpLaneOn) traceRect("warplane", ImVec2(p0.x, p1.y - warpLaneH), p1);
+      const bool hov = ImGui::IsItemHovered();
+      const bool hovRegions = hov && !inWarpLane;  // the pointer over the regions (not the warp lane)
+      // This item's state now: the warp lane's own button comes after it.
+      const bool waveActivated = ImGui::IsItemActivated(), waveDeactivated = ImGui::IsItemDeactivated();
+      if (waveActivated) ui.pressInWarpLane = inWarpLane;
+      int hoverMarker = -1;
+      // J-182: a dragged marker is shown where it will land (snapped unless Alt is held) and moves on release (one undo step).
+      const bool dragging = ui.drag >= 0 && ui.drag < nSl && ImGui::IsItemActive();
+      const int64_t dragTo = dragging ? snapped(frameAt(m.x), io.KeyAlt) : -1;
+      dl->PushClipRect(top, p1, true);
       for (int s = 0; s < nSl; ++s) {
-        float x = std::round(fx(static_cast<double>(starts[static_cast<size_t>(s)]))) + 0.5f;
-        if (dragging && s == ui.drag) x = std::round(fx(static_cast<double>(dragTo))) + 0.5f;
-        if (x < p0.x - 1 || x > p1.x + 1) continue;
-        if (s == 1) traceRect("mk1", ImVec2(x, p0.y), ImVec2(x, p1.y));
-        const bool near = grabMarkers && hovRegions && std::fabs(m.x - x) < 4 && canMove(s);
+        float mx = std::round(fx(static_cast<double>(starts[static_cast<size_t>(s)]))) + 0.5f;
+        if (dragging && s == ui.drag) mx = std::round(fx(static_cast<double>(dragTo))) + 0.5f;
+        if (mx < p0.x - 1 || mx > p1.x + 1) continue;
+        if (s == 1) traceRect("mk1", ImVec2(mx, p0.y), ImVec2(mx, p1.y));
+        const bool near = grabMarkers && hovRegions && std::fabs(m.x - mx) < 4 && canMove(s);
         if (near) hoverMarker = s;
-        if (s != k) dl->AddLine(ImVec2(x, p0.y), ImVec2(x, p1.y), near ? rgb(0xFFFFFF, 0.9f) : rgb(kOrangeDeep, markerAlpha), near ? 2.0f : 1.0f);
+        if (s != k)
+          dl->AddLine(ImVec2(mx, p0.y), ImVec2(mx, p1.y), near ? theme::withAlpha(cv.c.textHi, 0.9f) : theme::withAlpha(cSlice, std::min(1.0f, markerAlpha + 0.2f)),
+                      near ? 2.0f : 1.0f);
       }
       if (k < nSl) {  // the selected region's marker on top
-        float x = std::round(fx(static_cast<double>(starts[static_cast<size_t>(k)]))) + 0.5f;
-        if (dragging && k == ui.drag) x = std::round(fx(static_cast<double>(dragTo))) + 0.5f;
-        dl->AddLine(ImVec2(x, p0.y), ImVec2(x, p1.y), rgb(kOrange), hoverMarker == k ? 2.0f : 1.4f);
+        float mx = std::round(fx(static_cast<double>(starts[static_cast<size_t>(k)]))) + 0.5f;
+        if (dragging && k == ui.drag) mx = std::round(fx(static_cast<double>(dragTo))) + 0.5f;
+        dl->AddLine(ImVec2(mx, p0.y), ImVec2(mx, p1.y), cv.c.hot, hoverMarker == k ? 2.0f : 1.4f);
       }
       if (dragging) {  // where it lands, in the ruler's unit
-        const float x = std::round(fx(static_cast<double>(dragTo))) + 0.5f;
+        const float mx = std::round(fx(static_cast<double>(dragTo))) + 0.5f;
         const std::string lt = posText(static_cast<double>(dragTo)) + (io.KeyAlt && snap != kerfmarks::SnapOff ? "  (free)" : "");
-        const ImVec2 ts = a.fontMono->CalcTextSizeA(labelPx, FLT_MAX, 0, lt.c_str());
-        const float bx = std::clamp(x + sk.px(5), p0.x + 2, p1.x - ts.x - sk.px(8));
-        dl->AddRectFilled(ImVec2(bx, p0.y + sk.px(4)), ImVec2(bx + ts.x + sk.px(8), p0.y + sk.px(4) + ts.y + sk.px(4)), IM_COL32(8, 12, 16, 220), sk.px(3));
-        dl->AddText(a.fontMono, labelPx, ImVec2(bx + sk.px(4), p0.y + sk.px(6)), rgb(0xFFD49A), lt.c_str());
+        const ImVec2 ts = app().fontMono->CalcTextSizeA(labelPx, FLT_MAX, 0, lt.c_str());
+        const float bx = std::clamp(mx + cv.d(5), p0.x + 2, p1.x - ts.x - cv.d(8));
+        const ImVec2 b0(bx, p0.y + cv.d(4)), b1(bx + ts.x + cv.d(8), p0.y + cv.d(4) + ts.y + cv.d(4));
+        dl->AddRectFilled(b0, b1, theme::withAlpha(cv.c.stageBg, 0.92f), cv.d(3));
+        dl->AddRect(b0, b1, theme::withAlpha(cv.c.hot, 0.7f), cv.d(3));
+        dl->AddText(app().fontMono, labelPx, ImVec2(bx + cv.d(4), p0.y + cv.d(6)), cv.c.hot, lt.c_str());
       }
-      if (hovRegions && hoverMarker < 0 && m.y >= p0.y) dl->AddLine(ImVec2(m.x, p0.y), ImVec2(m.x, p1.y), theme::withAlpha(IM_COL32_WHITE, 0.18f));  // hover cursor
+      if (hovRegions && hoverMarker < 0 && m.y >= p0.y) dl->AddLine(ImVec2(m.x, p0.y), ImVec2(m.x, p1.y), theme::withAlpha(cv.c.textHi, 0.18f));  // hover cursor
       dl->PopClipRect();
-    }
-    if (hov && io.MouseWheel != 0) {
-      if (io.KeyShift) {  // Shift + wheel: scroll
-        const double wv = ui.goTo - ui.goFrom;
-        setView(ui.goFrom - io.MouseWheel * wv * 0.15, ui.goTo - io.MouseWheel * wv * 0.15);
-      } else {
-        zoom(io.MouseWheel > 0 ? 0.8 : 1.25, frameAt(m.x) / frames);
-      }
-    }
-    if (hov && io.MouseWheelH != 0) {
-      const double wv = ui.goTo - ui.goFrom;
-      setView(ui.goFrom - io.MouseWheelH * wv * 0.15, ui.goTo - io.MouseWheelH * wv * 0.15);
-    }
-    if (waveActivated && smp && !ui.pressInWarpLane) {
-      ui.drag = hoverMarker;
-      if (ui.drag < 0) {
-        const int s = regionAt(frameAt(m.x));
-        if (s >= 0 && s < nSl) {
-          ui.slice = s;
-          audition(s);
+      // Mouse wheel: zoom around the pointer; Shift + wheel (or a sideways wheel): scroll.
+      if (hov && io.MouseWheel != 0) {
+        if (io.KeyShift) {
+          const double wv = ui.goTo - ui.goFrom;
+          setView(ui.goFrom - io.MouseWheel * wv * 0.15, ui.goTo - io.MouseWheel * wv * 0.15);
+        } else {
+          zoom(io.MouseWheel > 0 ? 0.8 : 1.25, frameAt(m.x) / frames);
         }
       }
-    }
-    if (ui.drag >= 0 && waveDeactivated && ui.drag < nSl && smp) {
-      // Released: the marker moves (one undo step; classic slicing becomes hand-set markers); a click without moving selects.
-      const int64_t to = snapped(frameAt(m.x), io.KeyAlt);
-      if (std::fabs(fx(static_cast<double>(to)) - fx(static_cast<double>(starts[static_cast<size_t>(ui.drag)]))) >= 2.0f)
-        moveMarker(ui.drag, to);
-      else
-        ui.slice = ui.drag;
-    }
-    if (waveDeactivated) ui.drag = -1, ui.pressInWarpLane = false;
-    if (hovRegions && classic && m.y >= p0.y && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) addMarkerAt(snapped(frameAt(m.x), io.KeyAlt));
-    if (hovRegions && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-      if (m.y < p0.y) {  // a flag: the region's menu
-        for (auto it = flagRects.rbegin(); it != flagRects.rend(); ++it)
-          if (m.x >= it->x0 && m.x < it->x1) {
-            ui.flagMenu = it->s;
-            ImGui::OpenPopup("##kflag");
-            break;
+      if (hov && io.MouseWheelH != 0) {
+        const double wv = ui.goTo - ui.goFrom;
+        setView(ui.goFrom - io.MouseWheelH * wv * 0.15, ui.goTo - io.MouseWheelH * wv * 0.15);
+      }
+      if (waveActivated && !ui.pressInWarpLane) {
+        ui.drag = hoverMarker;
+        if (ui.drag < 0) {
+          const int s = regionAt(frameAt(m.x));
+          if (s >= 0 && s < nSl) {
+            ui.slice = s;
+            audition(s);
           }
-      } else if (hoverMarker > 0 && manual) {
-        removeMarker(hoverMarker);
+        }
+      }
+      if (ui.drag >= 0 && waveDeactivated && ui.drag < nSl) {
+        // Released: the marker moves (one undo step; classic slicing becomes hand-set markers); a click without moving selects.
+        const int64_t to = snapped(frameAt(m.x), io.KeyAlt);
+        if (std::fabs(fx(static_cast<double>(to)) - fx(static_cast<double>(starts[static_cast<size_t>(ui.drag)]))) >= 2.0f)
+          moveMarker(ui.drag, to);
+        else
+          ui.slice = ui.drag;
+      }
+      if (waveDeactivated) ui.drag = -1, ui.pressInWarpLane = false;
+      if (hovRegions && classic && m.y >= p0.y && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) addMarkerAt(snapped(frameAt(m.x), io.KeyAlt));
+      if (hovRegions && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        if (m.y < p0.y) {  // a flag: the region's menu
+          for (auto it = flagRects.rbegin(); it != flagRects.rend(); ++it)
+            if (m.x >= it->x0 && m.x < it->x1) {
+              ui.flagMenu = it->s;
+              ImGui::OpenPopup("##kflag");
+              break;
+            }
+        } else if (hoverMarker > 0 && manual) {
+          removeMarker(hoverMarker);
+        }
+      }
+      if (ImGui::BeginPopup("##kflag")) {
+        const int s = ui.flagMenu;
+        if (s >= 0 && s < nSl) {
+          ImGui::TextDisabled("%s", regionLabel(s).c_str());
+          ImGui::Separator();
+          if (ImGui::MenuItem(i18n::tr("Rename..."), nullptr, false, canRename(s))) beginRename(s);
+          if (ImGui::MenuItem(i18n::tr("Type the position..."), nullptr, false, canMove(s))) beginPosition(s);
+          if (ImGui::MenuItem(i18n::tr("Nudge left by one snap step"), nullptr, false, canMove(s))) nudge(s, -1);
+          if (ImGui::MenuItem(i18n::tr("Nudge right by one snap step"), nullptr, false, canMove(s))) nudge(s, 1);
+          if (ImGui::MenuItem(i18n::tr("Snap the marker"), nullptr, false, canMove(s) && snap != kerfmarks::SnapOff))
+            moveMarker(s, snapped(static_cast<double>(starts[static_cast<size_t>(s)]), false));
+          ImGui::Separator();
+          if (ImGui::MenuItem(i18n::tr("Select"), nullptr, s == k)) selectRegion(s);
+          if (ImGui::MenuItem(i18n::tr("Play"), nullptr, false, sliceKey(s) >= 0)) audition(s);
+          if (ImGui::MenuItem(i18n::tr("Show the whole region"))) fitRegion(s);
+          if (ImGui::MenuItem(i18n::tr("Remove the marker"), nullptr, false, manual && canMove(s))) removeMarker(s);
+        }
+        ImGui::EndPopup();
+      }
+      // Arrow keys over the wave view: the selected region's marker by one snap step.
+      if (hovWave && nSl > 0 && !io.WantTextInput && !ImGui::IsAnyItemActive()) {
+        if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) nudge(k, -1);
+        if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) nudge(k, 1);
+      }
+      if (smpLoaded && !regionModel && t.isChannel()) {  // K-248: the warp lane under the wave, its Warp button at the top right
+        // (after the wave's own item checks: the button is the last item from here)
+        const double srate = std::max(1.0, smp->sampleRate);
+        warpwave::WellOpts wo;
+        wo.slicer = true;
+        bool sliceNow = false;
+        wo.sliceAtMarkers = &sliceNow;
+        wo.xOf = [&](double sec) { return fx(sec * srate); };
+        wo.wOf = [&](float px) { return frameAt(px) / srate; };
+        wo.laneH = warpLaneH;
+        wo.buttonRight = cv.d(8);
+        warpwave::sampleWell(a, t.owner, "##kerfwarp", p0, p1, smpLoaded, cWarp, wo);
+        if (sliceNow) setMode(SlModeWarp);
+      }
+      if (hov && rv.on)
+        a.setHint(std::to_string(nSl) + " " +
+                  i18n::tr("regions \xC2\xB7 click: select + play \xC2\xB7 drag a marker: move the region's start (Alt: no snap) \xC2\xB7 right-click a flag: rename, position \xC2\xB7 "
+                           "arrows: nudge \xC2\xB7 wheel: zoom, Shift+wheel: scroll"));
+      else if (hov)
+        a.setHint(std::to_string(nSl) + " " +
+                  i18n::tr("regions \xC2\xB7 click: select + play \xC2\xB7 drag a marker (Alt: no snap) \xC2\xB7 double-click: add marker \xC2\xB7 right-click a marker: remove, a flag: "
+                           "rename, position \xC2\xB7 arrows: nudge \xC2\xB7 wheel: zoom, Shift+wheel: scroll"));
+      // The overview on top: the whole loop with the visible part; drag to scroll, the arrows step.
+      {
+        const double wv = ui.goTo - ui.goFrom;
+        if (iconBtn(cv, "##ovl", x + 2, y + 1, 16, ovH - 1, ui::Icon::ChevronLeft, false, true, i18n::N_("Scroll left"), nullptr, 0, 10.0f))
+          setView(ui.goFrom - wv * 0.25, ui.goTo - wv * 0.25);
+        ctl("##ovl", x + 2, y + 1, 16, ovH - 1);
+        if (iconBtn(cv, "##ovr", x + ww - 18, y + 1, 16, ovH - 1, ui::Icon::Chevron, false, true, i18n::N_("Scroll right"), nullptr, 0, 10.0f))
+          setView(ui.goFrom + wv * 0.25, ui.goTo + wv * 0.25);
+        ctl("##ovr", x + ww - 18, y + 1, 16, ovH - 1);
+        const ImVec2 q0 = cv.p(x + 21, y + 1), q1 = cv.p(x + ww - 21, y + ovH);
+        kerf::WaveStyle ows;
+        ows.peak = theme::withAlpha(cv.c.text, 0.28f), ows.rms = theme::withAlpha(cv.c.text, 0.45f), ows.centre = 0;
+        kerf::drawWave(dl, smp.get(), q0, q1, 0, frames, ows);
+        for (int s = 0; s < nSl; ++s) {
+          const float sx = std::round(q0.x + static_cast<float>(static_cast<double>(starts[static_cast<size_t>(s)]) / frames) * (q1.x - q0.x)) + 0.5f;
+          dl->AddLine(ImVec2(sx, q0.y), ImVec2(sx, q0.y + cv.d(4)), s == k ? cv.c.hot : theme::withAlpha(cSlice, 0.6f));
+        }
+        const float v0 = q0.x + static_cast<float>(ui.viewFrom) * (q1.x - q0.x), v1 = q0.x + static_cast<float>(ui.viewTo) * (q1.x - q0.x);
+        const bool full = ui.viewFrom <= 1e-6 && ui.viewTo >= 1 - 1e-6;
+        dl->AddRectFilled(ImVec2(v0, q0.y), ImVec2(std::max(v1, v0 + 3), q1.y), theme::withAlpha(cv.c.textHi, full ? 0.05f : 0.12f), cv.d(2));
+        dl->AddRect(ImVec2(v0, q0.y), ImVec2(std::max(v1, v0 + 3), q1.y), theme::withAlpha(cv.c.textHi, full ? 0.22f : 0.55f), cv.d(2));
+        dl->AddLine(ImVec2(w0.x + 1, q1.y + 0.5f), ImVec2(w1.x - 1, q1.y + 0.5f), cv.c.gridLine);
+        ImGui::SetCursorScreenPos(q0);
+        ImGui::InvisibleButton("##scroll", ImVec2(q1.x - q0.x, q1.y - q0.y));
+        if (ImGui::IsItemActive()) {
+          const double c = (io.MousePos.x - q0.x) / std::max(1.0f, q1.x - q0.x);
+          jumpView(c - wv * 0.5, c + wv * 0.5);
+        }
+        if (ImGui::IsItemHovered()) {
+          a.setHint(i18n::tr("Drag to scroll the wave view, wheel to zoom"));
+          if (io.MouseWheel != 0) zoom(io.MouseWheel > 0 ? 0.8 : 1.25, (ui.goFrom + ui.goTo) * 0.5);
+        }
+        ctl("##scroll", x + 21, y + 1, ww - 42, ovH - 1);
+      }
+      // Ruler: time ticks under the waveform (J-182: seconds or bars:beats; a click switches).
+      {
+        const ImVec2 r0 = cv.p(x + 2, y + wh - rulerH), r1 = cv.p(x + ww - 2, y + wh - 1);
+        dl->AddLine(ImVec2(w0.x + 1, r0.y), ImVec2(w1.x - 1, r0.y), cv.c.gridLine);
+        traceRect("ruler", r0, r1);
+        ctl("##ruler", x + 2, y + wh - rulerH, ww - 4, rulerH - 1);
+        const float fsz = std::max(kerf::kMinTextPx, cv.d(9.0f));
+        const double pxPerFrame = static_cast<double>(p1.x - p0.x) / std::max(1e-9, f1 - f0);
+        dl->PushClipRect(r0, r1, true);
+        auto tick = [&](double f, const char* lb, bool major) {
+          const float tx = std::round(fx(f)) + 0.5f;
+          dl->AddLine(ImVec2(tx, r0.y), ImVec2(tx, r0.y + cv.d(major ? 5 : 3)), major ? cv.c.textDim : cv.c.textFaint);
+          if (lb) dl->AddText(app().fontMono, fsz, ImVec2(tx + cv.d(3), std::round(r0.y + (r1.y - r0.y - fsz) * 0.5f)), major ? cv.c.textDim : cv.c.textFaint, lb);
+        };
+        if (barsRuler && fpb > 0) {  // J-182: bars:beats (over the loop's beats; J-190: or its detected beats); ticks between the labels
+          const double pxPerBeat = pxPerFrame * fpb;
+          const double step = kerfmarks::rulerStepBeats(pxPerBeat, cv.d(54));
+          // J-190: label steps of a bar or more are whole bars of the meter.
+          const double barStep = step >= kerfmarks::kBeatsPerBar ? std::ceil(step / bpb) * bpb : step;
+          const double minor = barStep >= bpb ? (pxPerBeat * bpb >= cv.d(6) ? static_cast<double>(bpb) : barStep) : step / 2;
+          const double b0 = tg.beatAt(f0), b1 = tg.beatAt(f1);
+          for (long long i = static_cast<long long>(std::ceil(b0 / minor - 1e-9)); static_cast<double>(i) * minor <= b1 + 1e-9; ++i) {
+            const double beat = static_cast<double>(i) * minor;
+            const bool labelled = std::fabs(beat / barStep - std::round(beat / barStep)) < 1e-6;
+            const bool onBar = std::fabs(beat / bpb - std::round(beat / bpb)) < 1e-6;
+            std::string lb;
+            if (labelled) lb = barStep >= bpb ? std::to_string(static_cast<long long>(std::floor(beat / bpb + 1e-6)) + 1) : kerfmarks::barsBeats(tg.frameAt(beat), tg, step < 1);
+            tick(tg.frameAt(beat), labelled ? lb.c_str() : nullptr, onBar);
+          }
+        } else {
+          const double t0 = f0 / rate, t1 = f1 / rate;
+          const double step = kerfmarks::rulerStepSeconds(pxPerFrame * rate, cv.d(54));
+          for (long long i = static_cast<long long>(std::ceil(t0 / step - 1e-9)); static_cast<double>(i) * step <= t1 + 1e-9; ++i) {
+            const double tt = static_cast<double>(i) * step;
+            char b[24];
+            if (step < 0.01) std::snprintf(b, sizeof b, "%.3f", tt);
+            else if (step < 0.1) std::snprintf(b, sizeof b, "%.2f", tt);
+            else if (step < 1) std::snprintf(b, sizeof b, "%.1f", tt);
+            else std::snprintf(b, sizeof b, "%.0f s", tt);
+            tick(tt * rate, b, true);
+          }
+        }
+        dl->PopClipRect();
+        // A click on the ruler switches its unit (also the Sec / Bar switch and the View menu).
+        ImGui::SetCursorScreenPos(r0);
+        if (ImGui::InvisibleButton("##ruler", ImVec2(r1.x - r0.x, r1.y - r0.y)))
+          a.doc.setParam(t.pid(SlRuler), barsRuler ? kerfmarks::RulerSeconds : kerfmarks::RulerBars, false);
+        if (ImGui::IsItemHovered())
+          a.setHint(barsRuler ? i18n::tr("Ruler in bars and beats (4/4 over the loop's beats): click for seconds") : i18n::tr("Ruler in seconds: click for bars and beats"));
       }
     }
-    if (ImGui::BeginPopup("##kflag")) {
-      const int s = ui.flagMenu;
-      if (s >= 0 && s < nSl) {
-        ImGui::TextDisabled("%s", regionLabel(s).c_str());
-        ImGui::Separator();
-        if (ImGui::MenuItem(i18n::tr("Rename..."), nullptr, false, canRename(s))) beginRename(s);
-        if (ImGui::MenuItem(i18n::tr("Type the position..."), nullptr, false, canMove(s))) beginPosition(s);
-        if (ImGui::MenuItem(i18n::tr("Nudge left by one snap step"), nullptr, false, canMove(s))) nudge(s, -1);
-        if (ImGui::MenuItem(i18n::tr("Nudge right by one snap step"), nullptr, false, canMove(s))) nudge(s, 1);
-        if (ImGui::MenuItem(i18n::tr("Snap the marker"), nullptr, false, canMove(s) && snap != kerfmarks::SnapOff))
-          moveMarker(s, snapped(static_cast<double>(starts[static_cast<size_t>(s)]), false));
-        ImGui::Separator();
-        if (ImGui::MenuItem(i18n::tr("Select"), nullptr, s == k)) selectRegion(s);
-        if (ImGui::MenuItem(i18n::tr("Play"), nullptr, false, sliceKey(s) >= 0)) audition(s);
-        if (ImGui::MenuItem(i18n::tr("Show the whole region"))) fitRegion(s);
-        if (ImGui::MenuItem(i18n::tr("Remove the marker"), nullptr, false, manual && canMove(s))) removeMarker(s);
-      }
-      ImGui::EndPopup();
-    }
-    // Arrow keys over the wave view: the selected region's marker by one snap step.
-    if (hovWave && nSl > 0 && !io.WantTextInput && !ImGui::IsAnyItemActive()) {
-      if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) nudge(k, -1);
-      if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) nudge(k, 1);
-    }
-    if (ImGui::BeginDragDropTarget()) {
+    // Dropped audio files load (the whole well, with or without a loop).
+    if (ImGui::BeginDragDropTargetCustom(ImRect(w0, w1), ImGui::GetID("##kerfdrop"))) {
       if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("GL_FILE")) {
         std::string path(static_cast<const char*>(pl->Data), static_cast<size_t>(pl->DataSize));
         if (isAudioFile(path)) {
@@ -2151,205 +1724,673 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
       }
       ImGui::EndDragDropTarget();
     }
-    if (smpLoaded && !regionModel && t.isChannel()) {  // K-248: the warp lane under the wave, its Warp button at the top right
-      // (after the wave's own item checks and drop target: the button is the last item from here)
-      const double rate = std::max(1.0, smp->sampleRate);
-      warpwave::WellOpts wo;
-      wo.slicer = true;
-      bool sliceNow = false;
-      wo.sliceAtMarkers = &sliceNow;
-      wo.xOf = [&](double sec) { return fx(sec * rate); };
-      wo.wOf = [&](float x) { return frameAt(x) / rate; };
-      wo.laneH = warpLaneH;
-      wo.buttonRight = sk.px(8);
-      warpwave::sampleWell(a, t.owner, "##kerfwarp", p0, p1, smpLoaded, rgb(theme::role::kWarp), wo);
-      if (sliceNow) setMode(SlModeWarp);
+  };
+
+  // ---------------------------------------------------------------- the sample row under the wave
+  // Rate, channels, tempo | ruler unit | snap | the region's length / the loop's | zoom.
+  constexpr float kZoomW = 4 * 24 + 3 * 3;
+  auto sampleRow = [&](float x, float y, float rw, float h) {
+    char b[64];
+    std::snprintf(b, sizeof b, "%d Hz", static_cast<int>(rate));
+    float fx2 = x;
+    field(cv, nullptr, fx2, y, 92, h, nullptr, smp ? b : "--", cv.c.textDim);
+    fx2 += 98;
+    field(cv, nullptr, fx2, y, 66, h, nullptr, smp ? (smp->mono() ? i18n::tr("mono") : i18n::tr("stereo")) : "--", cv.c.textDim);
+    fx2 += 72;
+    std::snprintf(b, sizeof b, "%.1f BPM", tempoEst);
+    field(cv, "##tempo", fx2, y, 84, h, nullptr, smp ? b : "--", cv.c.textDim, false, false, i18n::N_("Tempo of the loop at its length in beats (Fit tempo)"));
+    ctl("##tempo", fx2, y, 84, h);
+    fx2 += 90;
+    {  // J-182: the ruler's unit (also a click on the ruler and the View menu)
+      const char* units[2] = {i18n::tr("Sec"), i18n::tr("Bar")};
+      static const char* const uh[2] = {i18n::N_("Ruler and positions in seconds"), i18n::N_("Ruler and positions in bars and beats")};
+      const int uc = seg(cv, "##rulerunit", fx2, y, 72, h, units, 2, barsRuler ? 1 : 0, true, uh, 10.0f);
+      if (uc >= 0) a.doc.setParam(t.pid(SlRuler), uc == 1 ? kerfmarks::RulerBars : kerfmarks::RulerSeconds, false);
+      ctl("##rulerunit", fx2, y, 72, h);
     }
-    if (hov && rv.on)
-      a.setHint(std::to_string(nSl) + " " +
-                i18n::tr("regions \xC2\xB7 click: select + play \xC2\xB7 drag a marker: move the region's start (Alt: no snap) \xC2\xB7 right-click a flag: rename, position \xC2\xB7 "
-                         "arrows: nudge \xC2\xB7 wheel: zoom, Shift+wheel: scroll"));
-    else if (hov)
-      a.setHint(std::to_string(nSl) + " " +
-                i18n::tr("regions \xC2\xB7 click: select + play \xC2\xB7 drag a marker (Alt: no snap) \xC2\xB7 double-click: add marker \xC2\xB7 right-click a marker: remove, a flag: "
-                         "rename, position \xC2\xB7 arrows: nudge \xC2\xB7 wheel: zoom"));
-    // Ruler: time ticks under the waveform (J-182: seconds or bars:beats; a click switches).
-    {
-      const float ry = waveB;
-      iskin::bevel(sk, wx, ry, ww, rulerH, rgb(0x121A21), 0, 0);
-      dl->AddLine(sk.at(wx, ry), sk.at(wx + ww, ry), theme::withAlpha(IM_COL32_WHITE, 0.06f));
-      const ImVec2 r0 = sk.at(wx + 2, ry), r1 = sk.at(wx + ww - 2, ry + rulerH);
-      traceRect("ruler", r0, r1);
-      ctl(sk, "##ruler", wx + 2, ry, ww - 4, rulerH);
-      if (smp) {
-        const float fsz = std::max(kerf::kMinTextPx, sk.px(10));
-        const double pxPerFrame = static_cast<double>(p1.x - p0.x) / std::max(1e-9, f1 - f0);
-        dl->PushClipRect(r0, r1, true);
-        auto tick = [&](double f, const char* label, bool major) {
-          const float x = std::round(fx(f)) + 0.5f;
-          dl->AddLine(ImVec2(x, r0.y), ImVec2(x, r0.y + sk.px(major ? 5 : 3)), major ? rgb(0x8A97A2) : rgb(0x5A6670));
-          if (label) dl->AddText(a.fontMono, fsz, ImVec2(x + sk.px(3), r0.y + (r1.y - r0.y - fsz) * 0.5f), major ? rgb(0x9AA7B2) : rgb(0x7E8B96), label);
-        };
-        if (barsRuler && fpb > 0) {  // J-182: bars:beats (over the loop's beats; J-190: or its detected beats); ticks between the labels
-          const double pxPerBeat = pxPerFrame * fpb;
-          const double step = kerfmarks::rulerStepBeats(pxPerBeat, sk.px(54));
-          // J-190: label steps of a bar or more are whole bars of the meter.
-          const double barStep = step >= kerfmarks::kBeatsPerBar ? std::ceil(step / bpb) * bpb : step;
-          const double minor = barStep >= bpb ? (pxPerBeat * bpb >= sk.px(6) ? static_cast<double>(bpb) : barStep) : step / 2;
-          const double b0 = tg.beatAt(f0), b1 = tg.beatAt(f1);
-          for (long long i = static_cast<long long>(std::ceil(b0 / minor - 1e-9)); static_cast<double>(i) * minor <= b1 + 1e-9; ++i) {
-            const double beat = static_cast<double>(i) * minor;
-            const bool labelled = std::fabs(beat / barStep - std::round(beat / barStep)) < 1e-6;
-            const bool onBar = std::fabs(beat / bpb - std::round(beat / bpb)) < 1e-6;
-            std::string lb;
-            if (labelled) lb = barStep >= bpb ? std::to_string(static_cast<long long>(std::floor(beat / bpb + 1e-6)) + 1)
-                               : kerfmarks::barsBeats(tg.frameAt(beat), tg, step < 1);
-            tick(tg.frameAt(beat), labelled ? lb.c_str() : nullptr, onBar);
-          }
-        } else {
-          const double t0 = f0 / rate, t1 = f1 / rate;
-          const double step = kerfmarks::rulerStepSeconds(pxPerFrame * rate, sk.px(54));
-          for (long long i = static_cast<long long>(std::ceil(t0 / step - 1e-9)); static_cast<double>(i) * step <= t1 + 1e-9; ++i) {
-            const double tt = static_cast<double>(i) * step;
-            char b[24];
-            if (step < 0.01) std::snprintf(b, sizeof b, "%.3f", tt);
-            else if (step < 0.1) std::snprintf(b, sizeof b, "%.2f", tt);
-            else if (step < 1) std::snprintf(b, sizeof b, "%.1f", tt);
-            else std::snprintf(b, sizeof b, "%.0f s", tt);
-            tick(tt * rate, b, false);
-          }
-        }
-        dl->PopClipRect();
-        // A click on the ruler switches its unit (also in the View menu and the RULER field).
-        ImGui::SetCursorScreenPos(r0);
-        if (ImGui::InvisibleButton("##ruler", ImVec2(r1.x - r0.x, r1.y - r0.y)))
-          a.doc.setParam(t.pid(SlRuler), barsRuler ? kerfmarks::RulerSeconds : kerfmarks::RulerBars, false);
-        if (ImGui::IsItemHovered())
-          a.setHint(barsRuler ? i18n::tr("Ruler in bars and beats (4/4 over the loop's beats): click for seconds")
-                              : i18n::tr("Ruler in seconds: click for bars and beats"));
-      }
-    }
-    // Overview scroller on top: the whole loop with the visible part; drag to scroll, arrows step.
-    {
-      iskin::bevel(sk, wx, wy, ww, scrollH, rgb(0x1B232A), 0, 0);
-      dl->AddLine(sk.at(wx, wy + scrollH), sk.at(wx + ww, wy + scrollH), IM_COL32(0, 0, 0, 140));
-      const double wv = ui.goTo - ui.goFrom;
-      if (kerf::flatButton(a, sk, "##ovl", 0, wy, 12, scrollH, ui::Icon::ChevronLeft, "Scroll left", false) && smp) setView(ui.goFrom - wv * 0.25, ui.goTo - wv * 0.25);
-      if (kerf::flatButton(a, sk, "##ovr", ww - 12, wy, 12, scrollH, ui::Icon::Chevron, "Scroll right", false) && smp) setView(ui.goFrom + wv * 0.25, ui.goTo + wv * 0.25);
-      const ImVec2 q0 = sk.at(14, wy + 1), q1 = sk.at(ww - 14, wy + scrollH - 1);
-      if (smp) {
-        kerf::WaveStyle ws;
-        ws.peak = rgb(0x45607A), ws.rms = rgb(0x5E7F9C);
-        kerf::drawWave(dl, smp.get(), q0, q1, 0, frames, ws);
-        for (int s = 0; s < nSl; ++s) {
-          const float x = std::round(q0.x + static_cast<float>(static_cast<double>(starts[static_cast<size_t>(s)]) / frames) * (q1.x - q0.x)) + 0.5f;
-          dl->AddLine(ImVec2(x, q0.y), ImVec2(x, q0.y + sk.px(4)), s == k ? rgb(kOrange) : rgb(kOrangeDeep, 0.6f));
-        }
-        const float v0 = q0.x + static_cast<float>(ui.viewFrom) * (q1.x - q0.x), v1 = q0.x + static_cast<float>(ui.viewTo) * (q1.x - q0.x);
-        const bool full = ui.viewFrom <= 1e-6 && ui.viewTo >= 1 - 1e-6;
-        dl->AddRectFilled(ImVec2(v0, q0.y), ImVec2(std::max(v1, v0 + 3), q1.y), rgb(0xB9BFC3, full ? 0.06f : 0.14f), sk.px(2));
-        dl->AddRect(ImVec2(v0, q0.y), ImVec2(std::max(v1, v0 + 3), q1.y), rgb(0xB9BFC3, full ? 0.25f : 0.6f), sk.px(2));
-      }
-      ImGui::SetCursorScreenPos(q0);
-      ImGui::InvisibleButton("##scroll", ImVec2(q1.x - q0.x, q1.y - q0.y));
-      if (ImGui::IsItemActive() && smp) {
-        const double c = (io.MousePos.x - q0.x) / std::max(1.0f, q1.x - q0.x);
-        jumpView(c - wv * 0.5, c + wv * 0.5);
-      }
-      if (ImGui::IsItemHovered() && smp) {
-        a.setHint(i18n::tr("Drag to scroll the wave view, wheel to zoom"));
-        if (io.MouseWheel != 0) zoom(io.MouseWheel > 0 ? 0.8 : 1.25, (ui.goFrom + ui.goTo) * 0.5);
-      }
-      ctl(sk, "##scroll", 14, wy, ww - 28, scrollH);
-    }
-    // Switch row: options, hand edit | SNAP size, then-zero-crossing | NAME, POS of the selected marker | grid lines, show region.
-    {
-      iskin::bevel(sk, wx, rowY, ww, 540 - rowY, rgb(0x161E26), 0, 0);
-      dl->AddLine(sk.at(wx, rowY), sk.at(wx + ww, rowY), IM_COL32(0, 0, 0, 160));
-      const float ry = rowY + 2, rh = 20;
-      if (kerf::deckButton(a, sk, "##wopts", 4, ry, 22, rh, ui::Icon::ChevronDown, "Wave view options")) ImGui::OpenPopup("##kwopts");
-      ctl(sk, "##wopts", 4, ry, 22, rh);
-      if (ImGui::BeginPopup("##kwopts")) {
-        if (ImGui::MenuItem(i18n::tr("Ruler in seconds"), nullptr, !barsRuler)) a.doc.setParam(t.pid(SlRuler), kerfmarks::RulerSeconds, false);
-        if (ImGui::MenuItem(i18n::tr("Ruler in bars and beats"), nullptr, barsRuler)) a.doc.setParam(t.pid(SlRuler), kerfmarks::RulerBars, false);
-        if (ImGui::MenuItem(i18n::tr("Beat grid lines"), nullptr, gridShown)) a.doc.setParam(t.pid(SlGridLines), gridShown ? 0 : 1, false);
-        ImGui::Separator();
-        const double mid = (ui.goFrom + ui.goTo) * 0.5;
-        if (ImGui::MenuItem(i18n::tr("Zoom in"))) zoom(0.5, mid);
-        if (ImGui::MenuItem(i18n::tr("Zoom out"))) zoom(2.0, mid);
-        if (ImGui::MenuItem(i18n::tr("Show the whole loop"))) setView(0, 1);
-        if (ImGui::MenuItem(i18n::tr("Show the selected region"), nullptr, false, nSl > 0 && smp)) fitRegion(k);
+    fx2 += 78;
+    {  // J-182: snapping (the popup holds the zero crossing and the grid lines)
+      static const char* const shortNames[kerfmarks::SnapCount] = {i18n::N_("Off"), i18n::N_("Zero crossing"), i18n::N_("Bar"), i18n::N_("1/2 bar"),
+                                                                   i18n::N_("Beat"), "1/2", "1/3", "1/4", "1/6", "1/8"};
+      std::string sv = std::string(i18n::tr(shortNames[snap])) + (snap >= kerfmarks::SnapBeat + 1 ? " " + std::string(i18n::tr("beat")) : std::string());
+      if (snapZero && kerfmarks::isGrid(snap)) sv += " +0";
+      if (field(cv, "##snapbtn", fx2, y, 140, h, i18n::tr("Snap"), sv.c_str(), snap ? cv.c.hot : cv.c.textDim, true, true,
+                i18n::N_("Snap: where moved and added markers land (hold Alt while dragging: no snapping)")))
+        ImGui::OpenPopup("##ksnap");
+      ctl("##snapbtn", fx2, y, 140, h);
+      traceBox("snapbtn", fx2, y, 140, h);
+      ImGui::SetNextWindowPos(cv.p(fx2, y + h + 2));
+      if (ImGui::BeginPopup("##ksnap")) {
+        snapMenuItems(true);
         ImGui::EndPopup();
       }
-      ImGui::BeginDisabled(rv.on || !smp);
-      if (kerf::iconSwitch(a, sk, "##whand", 30, ry, 22, rh, ui::Icon::ToolDraw, "Edit the markers by hand", manual)) makeManual(a, t, st, starts, smp.get());
-      ImGui::EndDisabled();
-      kerf::text(sk, 58, ry, 30, rh, "SNAP", Role::Eyebrow, rgb(0x7F8B95), 0);
-      {
-        static const char* const shortNames[kerfmarks::SnapCount] = {i18n::N_("Off"), i18n::N_("Zero crossing"), i18n::N_("Bar"), i18n::N_("1/2 bar"),
-                                                                     i18n::N_("Beat"), "1/2", "1/3", "1/4", "1/6", "1/8"};
-        iskin::lcd(sk, 90, ry, 100, rh, "", rgb(0x262D33), sk.c.lcdText, 10);
-        const std::string sn = std::string(i18n::tr(shortNames[snap])) + (snap >= kerfmarks::SnapBeat + 1 ? " " + std::string(i18n::tr("beat")) : std::string());
-        kerf::text(sk, 95, ry, 82, rh, kerf::fit(sk, sn, Role::Value, 82).c_str(), Role::Value, snap ? rgb(0xFFD49A) : rgb(0xA4AEB7), 0);
-        iskin::glyphArrow(dl, sk.at(183, ry + rh * 0.5f), sk.px(3.2f), rgb(0xA4AEB7), 3);
-        ImGui::SetCursorScreenPos(sk.at(90, ry));
-        if (ImGui::InvisibleButton("##snaplcd", ImVec2(sk.px(100), sk.px(rh)))) ImGui::OpenPopup("##ksnap");
-        if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Snap: where moved and added markers land (hold Alt while dragging: no snapping)"));
-        ctl(sk, "##snaplcd", 90, ry, 100, rh);
+    }
+    fx2 += 146;
+    std::string len = "--";
+    if (nSl > 0 && smp) {
+      const double s0 = static_cast<double>(starts[static_cast<size_t>(k)]), s1 = sliceEnd(k);
+      kerfmarks::Grid dur = kerfmarks::straightGrid(fpb);  // a length: in mean beats of the grid
+      dur.beatsPerBar = bpb;
+      len = (barsRuler ? kerfmarks::barsBeats(s1 - s0, dur, true) : fmtTime((s1 - s0) / rate)) + " / " +
+            (barsRuler ? kerfmarks::barsBeats(frames, dur, true) : fmtTime(smp->seconds()));
+    }
+    field(cv, nullptr, fx2, y, x + rw - fx2, h, nSl > 0 ? i18n::tr("Region / loop") : nullptr, len.c_str(), nSl > 0 ? cv.c.hot : cv.c.textDim);
+  };
+  auto zoomBtns = [&](float x, float y, float h) {
+    const double mid = (ui.goFrom + ui.goTo) * 0.5;
+    if (iconBtn(cv, "##zout", x, y, 24, h, ui::Icon::Minus, false, smp != nullptr, i18n::N_("Zoom out (or the mouse wheel over the wave)"), nullptr, 0, 12.0f)) zoom(2.0, mid);
+    if (iconBtn(cv, "##zin", x + 27, y, 24, h, ui::Icon::Plus, false, smp != nullptr, i18n::N_("Zoom in (or the mouse wheel over the wave)"), nullptr, 0, 12.0f)) zoom(0.5, mid);
+    if (iconBtn(cv, "##zall", x + 54, y, 24, h, ui::Icon::Zoom, false, smp != nullptr, i18n::N_("Show the whole loop"), nullptr, 0, 12.0f)) setView(0, 1);
+    if (iconBtn(cv, "##zreg", x + 81, y, 24, h, ui::Icon::ScrollTo, false, nSl > 0, i18n::N_("Show the selected region"), nullptr, 0, 12.0f)) fitRegion(k);
+    ctl("##zout", x, y, 24, h), ctl("##zin", x + 27, y, 24, h), ctl("##zall", x + 54, y, 24, h), ctl("##zreg", x + 81, y, 24, h);
+  };
+
+  // ---------------------------------------------------------------- the selected region
+  // Previous | the region (click: the list, wheel: step) | next | play it.
+  auto regionSelector = [&](float x, float y, float sw, float h) {
+    if (iconBtn(cv, "##rpv", x, y, h, h, ui::Icon::ChevronLeft, false, k > 0, i18n::N_("Previous region"), nullptr, 0, 12.0f)) selectRegion(k - 1);
+    ctl("##rpv", x, y, h, h);
+    const std::string lb = nSl > 0 ? regionLabel(k) : std::string(smp ? i18n::tr("No regions") : i18n::tr("No loop loaded"));
+    char cnt[24];
+    std::snprintf(cnt, sizeof cnt, "%d / %d", nSl > 0 ? k + 1 : 0, nSl);
+    const float fx0 = x + h + 3, fw = sw - 3 * h - 9;
+    if (field(cv, "##rsel", fx0, y, fw, h, lb.c_str(), cnt, cv.c.textDim, nSl > 0, true, i18n::N_("Current region: click for the list, mouse wheel to step")) && nSl > 0)
+      ImGui::OpenPopup("##regionlist");
+    if (ImGui::IsItemHovered()) {
+      const float wh = ImGui::GetIO().MouseWheel;
+      if (wh != 0 && nSl > 0) selectRegion(k + (wh > 0 ? -1 : 1));
+    }
+    ctl("##rsel", fx0, y, fw, h);
+    ImGui::SetNextWindowPos(cv.p(fx0, y + h + 2));
+    if (ImGui::BeginPopup("##regionlist")) {
+      const float rowH = ImGui::GetTextLineHeightWithSpacing();
+      ImGui::BeginChild("##rlist", ImVec2(std::max(cv.d(fw), 220.0f), static_cast<float>(std::min(16, std::max(1, nSl))) * rowH + 4), ImGuiChildFlags_None);
+      ImGuiListClipper clip;
+      clip.Begin(nSl, rowH);
+      if (ImGui::IsWindowAppearing()) clip.IncludeItemByIndex(k);
+      while (clip.Step())
+        for (int s = clip.DisplayStart; s < clip.DisplayEnd; ++s) {
+          ImGui::PushID(s);
+          if (ImGui::Selectable(regionLabel(s).c_str(), s == k)) {
+            selectRegion(s);
+            ImGui::CloseCurrentPopup();
+          }
+          if (ImGui::IsWindowAppearing() && s == k) ImGui::SetScrollHereY();
+          ImGui::PopID();
+        }
+      ImGui::EndChild();
+      ImGui::EndPopup();
+    }
+    if (iconBtn(cv, "##rnx", x + sw - 2 * h - 3, y, h, h, ui::Icon::Chevron, false, k + 1 < nSl, i18n::N_("Next region"), nullptr, 0, 12.0f)) selectRegion(k + 1);
+    ctl("##rnx", x + sw - 2 * h - 3, y, h, h);
+    if (iconBtn(cv, "##rplay", x + sw - h, y, h, h, ui::Icon::Play, false, nSl > 0 && sliceKey(k) >= 0, i18n::N_("Play the region"), nullptr, 0, 12.0f)) audition(k);
+    ctl("##rplay", x + sw - h, y, h, h);
+  };
+  auto endFmt = [](double v) {
+    if (v < 0) return std::string("next");
+    char b[16];
+    std::snprintf(b, sizeof b, "%.0f%%", v * 100);
+    return std::string(b);
+  };
+  // The Region card: title, selector; nine knobs (5 + 4, with Reset / Auto key in the tenth cell);
+  // key, choke, envelope set | name, position, reverse, mute.
+  auto regionCard = [&](float x, float y, float rw, float rh) {
+    dusk::card(cv, x, y, rw, rh);
+    dusk::cardStripe(cv, x, y, rw, cSlice);
+    text(x + kIn, y + 6, rw - 2 * kIn, 18, i18n::tr("Region"), cv.c.textHi, 11.0f, 0, app().fontBold);
+    const float ix = x + kIn, iw = rw - 2 * kIn;
+    regionSelector(ix, y + 30, iw, 24);
+    const float cellW = iw / 5, row1 = y + 61, row2 = row1 + 66;
+    if (hasParams || nSl == 0) {
+      struct RK {
+        const char* id;
+        int param;
+        const char* label;
+        bool classicOnly;
+      };
+      const RK rk[9] = {{"##rvol", lParam(kp, SliceGain), i18n::N_("Level"), false},     {"##rpan", lParam(kp, SlicePan), i18n::N_("Pan"), false},
+                        {"##rpitch", lParam(kp, SlicePitch), i18n::N_("Pitch"), false},  {"##rspeed", lParam3(kp, SliceSpeed), i18n::N_("Speed"), true},
+                        {"##rcut", lParam(kp, SliceCutoff), i18n::N_("Cutoff"), true},   {"##rres", lParam2(kp, SliceReso), i18n::N_("Res"), true},
+                        {"##rstart", lParam(kp, SliceStart), i18n::N_("Start"), true},   {"##rend", lParam2(kp, SliceEnd), i18n::N_("End"), false},
+                        {"##rdelay", lParam2(kp, SliceDelay), i18n::N_("Delay"), false}};
+      for (int i = 0; i < 9; ++i) {
+        const float cx = ix + cellW * (static_cast<float>(i % 5) + 0.5f), ky = i < 5 ? row1 : row2;
+        const bool off = rk[i].classicOnly && rv.on;
+        ImGui::BeginDisabled(nSl == 0 || off);
+        knob(rk[i].id, rk[i].param, cx, ky, 32, cellW, rk[i].label, cSlice, i == 7 ? std::function<std::string(double)>(endFmt) : std::function<std::string(double)>());
+        ImGui::EndDisabled();
+        if (off) veil(cx - cellW * 0.5f, ky, cellW, 62);
       }
-      ImGui::BeginDisabled(!kerfmarks::isGrid(snap));
-      if (kerf::iconSwitch(a, sk, "##snapzero", 194, ry, 22, rh, ui::Icon::ZeroCross, "Then the nearest zero crossing", snapZero))
-        a.doc.setParam(t.pid(SlSnapZero), snapZero ? 0 : 1, false);
-      ImGui::EndDisabled();
-      kerf::text(sk, 226, ry, 32, rh, "NAME", Role::Eyebrow, rgb(0x7F8B95), 0);
-      if (field(sk, "##namefld", 260, ry, 140, rh, nSl > 0 ? regionName(k) : std::string(), nSl > 0 ? i18n::N_("Name this region") : "", false, canRename(k),
+      // The tenth cell: this region's settings back to their defaults; back to its automatic key.
+      // Two buttons of the editor's button rows (24 high, 6 apart), the first on the knob row's top; Auto key's
+      // word sits on the knob labels' line (their face, size and top), Reset's 30 above it.
+      const bool on = classic && nSl > 0 && hasParams;
+      const float bx = ix + cellW * 4 + 3, bw = cellW - 6;
+      auto cellBtn = [&](const char* id, float by, const char* lbl, const char* hint) {
+        const ImVec2 b0 = cv.p(bx, by), b1 = cv.p(bx + bw, by + 24);
+        ImGui::SetCursorScreenPos(b0);
+        ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, b1.x - b0.x), std::max(1.0f, b1.y - b0.y)));
+        const bool hv = ImGui::IsItemHovered() && on, ac = ImGui::IsItemActive() && on;
+        duskfree::face(cv, b0, b1, false, hv, ac);
+        ImGui::PushFont(nullptr, cv.font(9.8f));
+        const float tw = ui::TextSizeExact(lbl).x;
+        dl->AddText(ImVec2(std::round((b0.x + b1.x - tw) * 0.5f), cv.p(0, by + 5).y), !on ? cv.c.textFaint : hv ? cv.c.textHi : cv.c.text, lbl);
+        ImGui::PopFont();
+        kerf::auditText(lbl, b0, b1, tw, cv.font(9.8f));
+        if (ImGui::IsItemHovered()) a.setHint(i18n::tr(hint));
+        ctl(id, bx, by, bw, 24);
+        return on && ImGui::IsItemClicked(ImGuiMouseButton_Left);
+      };
+      if (cellBtn("##rreset", row2, i18n::tr("Reset"), i18n::N_("Reset this region's settings"))) resetRegion(kp, false);
+      if (cellBtn("##rauto", row2 + 30, i18n::tr("Auto key"), i18n::N_("Back to its automatic key"))) a.doc.setParam(t.pid(lParam2(kp, SliceKey)), -1, false);
+    } else {  // regions past the 64 slice parameters: their imported settings play as they are
+      text(ix, row1 + 10, iw, 18, i18n::tr("This region plays with its imported settings."), cv.c.textDim, 10.0f, 1);
+      text(ix, row1 + 30, iw, 18, i18n::tr("Regions 1 to 64 can be edited here."), cv.c.textDim, 10.0f, 1);
+    }
+    // Fields: three equal cells in two rows (the last cell of the second row: reverse | mute).
+    const float g = 5, cw = (iw - 2 * g) / 3, fy0 = y + rh - 8 - 24 - 30, fy1 = y + rh - 8 - 24;
+    const bool edit = nSl > 0 && hasParams;
+    ImGui::BeginDisabled(!edit);
+    kd::valueBar(a, t, cv, lParam2(kp, SliceKey), ix, fy0, cw, 24, i18n::N_("Key"), cSlice, [&](double v) {
+      const int n = static_cast<int>(std::lround(v));
+      return n < 0 ? keyName(k) + "*" : ed::noteName(n);  // automatic (*): the key the region gets
+    });
+    ctl("##key", ix, fy0, cw, 24);
+    kd::valueBar(a, t, cv, lParam2(kp, SliceCut), ix + cw + g, fy0, cw, 24, i18n::N_("Choke"), cSlice, [](double v) {
+      const int n = static_cast<int>(std::lround(v));
+      return n <= 0 ? std::string("-") : std::to_string(n);
+    });
+    ctl("##cut", ix + cw + g, fy0, cw, 24);
+    kd::valueBar(a, t, cv, lParam3(kp, SliceEnvSet), ix + 2 * (cw + g), fy0, cw, 24, i18n::N_("Env"), cEnv, [](double v) {
+      const int e = std::clamp(static_cast<int>(std::lround(v)), 0, kEnvSets - 1);
+      return e == 0 ? std::string(i18n::tr("Main")) : std::string(i18n::tr("Set")) + " " + std::to_string(e + 1);
+    });
+    ctl("##envset", ix + 2 * (cw + g), fy0, cw, 24);
+    ImGui::EndDisabled();
+    {
+      const std::string nm = nSl > 0 ? regionName(k) : std::string();
+      if (field(cv, "##namefld", ix, fy1, cw, 24, i18n::tr("Name"), nm.empty() ? "-" : nm.c_str(), nm.empty() ? cv.c.textFaint : cv.c.textHi, canRename(k), false,
                 i18n::N_("Click: name the region (shown on its flag)")))
         beginRename(k);
-      kerf::text(sk, 408, ry, 28, rh, "POS", Role::Eyebrow, rgb(0x7F8B95), 0);
-      if (field(sk, "##posfld", 438, ry, 108, rh, canMove(k) ? posText(static_cast<double>(starts[static_cast<size_t>(k)])) : std::string(),
-                nSl > 0 ? i18n::N_("Fixed at the start") : "", true, canMove(k), i18n::N_("Click: type the marker's exact position")))
+      ctl("##namefld", ix, fy1, cw, 24);
+      traceBox("namefld", ix, fy1, cw, 24);
+      const std::string ps = canMove(k) ? posText(static_cast<double>(starts[static_cast<size_t>(k)])) : std::string(nSl > 0 ? i18n::tr("start") : "-");
+      if (field(cv, "##posfld", ix + cw + g, fy1, cw, 24, i18n::tr("Pos"), ps.c_str(), canMove(k) ? cv.c.text : cv.c.textFaint, canMove(k), false,
+                canMove(k) ? i18n::N_("Click: type the marker's exact position") : i18n::N_("The first region is fixed at the start")))
         beginPosition(k);
-      if (kerf::iconSwitch(a, sk, "##wgrid", 664, ry, 22, rh, ui::Icon::DisplayBars, "Beat grid lines", gridShown))
-        a.doc.setParam(t.pid(SlGridLines), gridShown ? 0 : 1, false);
-      if (kerf::deckButton(a, sk, "##wshow", 688, ry, 22, rh, ui::Icon::ScrollTo, "Show the selected region") && nSl > 0) fitRegion(k);
-      ctl(sk, "##wshow", 688, ry, 22, rh);
+      ctl("##posfld", ix + cw + g, fy1, cw, 24);
+      traceBox("posfld", ix + cw + g, fy1, cw, 24);
     }
-  }
-
-  // ======================================================================= keyboard
-  // Base note (left) and two rows of pads like the reference: black-key pads over white-key pads.
-  if (shown[BKeys]) {
-    const iskin::Skin sk = bandSkin(BKeys);
-    iskin::bevel(sk, 0, 540, kSxW, 54, rgb(0x12191E), 0, 0);
-    sk.dl()->AddLine(sk.at(0, 540), sk.at(kSxW, 540), IM_COL32(0, 0, 0, 160));
-    ImGui::BeginDisabled(rv.on);
-    iskin::digi(a, t, sk, SlBaseNote, 4, 543, 22, 48, [](double v) { return ed::noteName(static_cast<int>(std::lround(v))); }, 9.5f);
+    ImGui::BeginDisabled(!(edit && classic));
+    const float hw = (cw - g) * 0.5f, px = ix + 2 * (cw + g);
+    kd::togglePill(a, t, cv, lParam(kp, SliceReverse), px, fy1, hw, 24, i18n::N_("Rev"), false);
+    ctl("##rrev", px, fy1, hw, 24);
+    kd::togglePill(a, t, cv, lParam(kp, SliceMute), px + hw + g, fy1, hw, 24, i18n::N_("Mute"), false);
+    ctl("##rmute", px + hw + g, fy1, hw, 24);
     ImGui::EndDisabled();
-    ctl(sk, "##basenote", 4, 543, 22, 48);
-    bool litKeys[128] = {};
-    for (int s = 0; s < nSl; ++s) {
-      int kk = sliceKey(s);
-      if (kk >= 0 && kk < 128) litKeys[kk] = true;
+  };
+
+  // ---------------------------------------------------------------- the pages
+  // Each page fills (x, y, w, h = 216). The graph pages share one plan: a graph 108 high, the knob row at y + 122.
+  constexpr float kGraphH = 108, kKnobY = 122;
+  auto pill = [&](const char* id, int param, float x, float y, float pw, float ph, const char* lbl) {
+    kd::togglePill(a, t, cv, param, x, y, pw, ph, lbl);
+    ctl(id, x, y, pw, ph);
+  };
+  auto filterCurve = [&](ImVec2 p0, ImVec2 p1) {  // a sketch of the filter at its cutoff and resonance
+    const int ft = ed::ival(st, SlFilterType);
+    const double fc = ed::val(st, SlCutoff, 20000), q = ed::val(st, SlReso, 0);
+    const double lc = std::log(20.0), hc = std::log(20000.0);
+    const double xc = (std::log(std::clamp(fc, 20.0, 20000.0)) - lc) / (hc - lc);
+    std::vector<ImVec2> pts;
+    for (int i = 0; i <= 72; ++i) {
+      const double u = i / 72.0, r = std::exp((u - xc) * (hc - lc));  // f / fc
+      double g = 1;
+      const double peak = 1 + q * 3.0 / (1 + std::pow((r - 1) * 4.0, 2));
+      if (ft == 1) g = 1 / std::sqrt(1 + std::pow(r, 4)) * peak;
+      else if (ft == 2) g = 1 / std::sqrt(1 + std::pow(1 / std::max(1e-6, r), 4)) * peak;
+      else if (ft == 3) g = 1 / std::sqrt(1 + std::pow((r - 1 / std::max(1e-6, r)) * (1.2 - q), 2)) * (1 + q);
+      const double db = std::clamp(20 * std::log10(std::max(1e-6, g)), -30.0, 12.0);
+      pts.push_back(ImVec2(p0.x + static_cast<float>(u) * (p1.x - p0.x), p0.y + cv.d(2) + static_cast<float>((12 - db) / 42.0) * (p1.y - p0.y - cv.d(4))));
     }
-    // The pads start an octave under the selected region's key (or the base note)
-    // (moved only when that key is out of sight; 35 white pads = 60 keys).
-    const int focus = nSl > 0 && sliceKey(k) >= 0 ? sliceKey(k) : base;
-    if (ui.kbLow < 0 || focus < ui.kbLow || focus >= ui.kbLow + 60) ui.kbLow = std::clamp((focus / 12) * 12 - 12, 0, 60);
-    int hoverNote = -1;
-    float glow[128] = {};  // J-186: the pads of the regions sounding now
+    const ImU32 cc = ft == 0 ? cv.c.textFaint : cGraph;
+    dl->PushClipRect(p0, p1, true);
+    dusk::fillUnder(dl, pts.data(), static_cast<int>(pts.size()), p1.y, cc, 0.18f, 0.0f);
+    dusk::glowPoly(dl, pts.data(), static_cast<int>(pts.size()), cc, 1.5f, dark);
+    dl->PopClipRect();
+  };
+  auto pageSound = [&](float x, float y, float pw) {  // master and filter knobs, the filter's type and curve, playback
+    const float cw = pw / 6;
+    caps(x, y, cw * 4, i18n::tr("MASTER"));
+    caps(x + 4 * cw, y, cw * 2, i18n::tr("FILTER"));
+    knob("##slv", rv.on ? SlMaster : SlVolume, x + cw * 0.5f, y + 16, 34, cw, i18n::N_("Level"), cv.c.hot);
+    ImGui::BeginDisabled(rv.on);
+    knob("##sfn", SlFine, x + cw * 1.5f, y + 16, 34, cw, i18n::N_("Fine"), cv.c.hot);
+    knob("##spn", SlPan, x + cw * 2.5f, y + 16, 34, cw, i18n::N_("Pan"), cv.c.hot);
+    ImGui::EndDisabled();
+    knob("##spt", SlPitch, x + cw * 3.5f, y + 16, 34, cw, i18n::N_("Pitch"), cv.c.hot);
+    ImGui::BeginDisabled(rv.on);
+    knob("##fcut", SlCutoff, x + cw * 4.5f, y + 16, 34, cw, i18n::N_("Cutoff"), cGraph);
+    knob("##fres", SlReso, x + cw * 5.5f, y + 16, 34, cw, i18n::N_("Res"), cGraph);
+    const float fy = y + 88, hw = (pw - 6) * 0.5f;
+    static const char* const types[4] = {i18n::N_("Off"), i18n::N_("Low pass"), i18n::N_("High pass"), i18n::N_("Band pass")};
+    kd::segSwitch(a, t, cv, SlFilterType, x, fy, hw, 24, types, 4);
+    ctl("##ftype", x, fy, hw, 24);
+    const auto fw = dusk::well(cv, x + hw + 6, fy, hw, 24);
+    filterCurve(fw.first, fw.second);
+    const float py = y + 128, g = 6, bw = (pw - 3 * g) / 4, ph = 24;
+    caps(x, py, pw, i18n::tr("PLAYBACK"));
+    pill("##hold", SlHold, x, py + 16, bw, ph, i18n::N_("Hold key"));
+    pill("##toend", SlPlayToEnd, x + (bw + g), py + 16, bw, ph, i18n::N_("Play to end"));
+    pill("##mono", SlMono, x + 2 * (bw + g), py + 16, bw, ph, i18n::N_("Mono"));
+    pill("##declick", SlDeclick, x + 3 * (bw + g), py + 16, bw, ph, i18n::N_("Declick"));
+    pill("##revall", SlReverse, x, py + 46, bw, ph, i18n::N_("Reverse all"));
+    pill("##fittempo", SlFitTempo, x + (bw + g), py + 46, bw, ph, i18n::N_("Fit tempo"));
+    ImGui::BeginDisabled(!ed::bval(st, SlFitTempo));  // K-239: the fit through the stretch (the pitch stays), or by speed
+    pill("##keeppitch", SlFitKeepPitch, x + 2 * (bw + g), py + 46, bw, ph, i18n::N_("Keep pitch"));
+    ImGui::EndDisabled();
+    kd::valueBar(a, t, cv, SlLoopBeats, x + 3 * (bw + g), py + 46, bw, ph, i18n::N_("Beats"), cv.c.hot, [](double v) {
+      char b[16];
+      std::snprintf(b, sizeof b, "%.0f", v);
+      return std::string(b);
+    });
+    ctl("##beats", x + 3 * (bw + g), py + 46, bw, ph);
+    ImGui::EndDisabled();
+    if (rv.on) {  // the loop's own regions play as stored: the classic engine's settings are veiled
+      veil(x + cw, y + 14, cw * 2, 66);
+      veil(x + 4 * cw, y + 14, cw * 2, 66);
+      veil(x, fy - 2, pw, py + 72 - fy);
+    }
+  };
+  auto graphPoly = [&](std::vector<ImVec2>& pts, ImVec2 g1, ImU32 col, bool fill) {
+    if (fill) dusk::fillUnder(dl, pts.data(), static_cast<int>(pts.size()), g1.y, col, 0.22f, 0.0f);
+    dusk::glowPoly(dl, pts.data(), static_cast<int>(pts.size()), col, 1.6f, dark);
+  };
+  auto pageAmp = [&](float x, float y, float pw) {  // the shape of every region (attack, release, fades), velocity, chromatic
+    const auto gw = dusk::well(cv, x, y, pw, kGraphH);
+    const ImVec2 g0(gw.first.x + cv.d(6), gw.first.y + cv.d(16)), g1(gw.second.x - cv.d(6), gw.second.y - cv.d(4));
+    auto X = [&](double u) { return g0.x + static_cast<float>(u) * (g1.x - g0.x); };
+    auto Y = [&](double v) { return g1.y - static_cast<float>(v) * (g1.y - g0.y); };
+    const double at = ed::val(st, SlAttack, 0.001f), re = ed::val(st, SlRelease, 0.01f), fi = ed::val(st, SlFadeIn), fo = ed::val(st, SlFadeOut);
+    // Width shares: attack and release grow with their times (so short ones stay visible).
+    const double fa = 0.06 + 0.22 * std::sqrt(std::clamp(at / 0.5, 0.0, 1.0));
+    const double fr = 0.06 + 0.22 * std::sqrt(std::clamp(re / 1.0, 0.0, 1.0));
+    const double fb = 1.0 - fa - fr;
+    std::vector<ImVec2> pts;
+    for (int i = 0; i <= 120; ++i) {
+      const double u = i / 120.0;
+      double v;
+      if (u < fa) {
+        v = u / fa;
+      } else if (u < fa + fb) {
+        const double rel = (u - fa) / fb;
+        v = 1;
+        if (fi > 0 && rel < fi) v *= rel / fi;
+        if (fo > 0 && rel > 1 - fo) v *= (1 - rel) / fo;
+      } else {
+        v = fo > 0 ? 0.0 : 1.0 - (u - fa - fb) / fr;
+      }
+      pts.push_back(ImVec2(X(u), Y(std::clamp(v, 0.0, 1.0))));
+    }
+    dusk::dashedLine(dl, ImVec2(X(fa), g0.y), ImVec2(X(fa), g1.y), cv.c.gridLine, cv.d(3), cv.d(3));
+    dusk::dashedLine(dl, ImVec2(X(fa + fb), g0.y), ImVec2(X(fa + fb), g1.y), cv.c.gridLine, cv.d(3), cv.d(3));
+    graphPoly(pts, g1, cv.c.hot, true);
+    caps(x + 6, y + 3, 120, i18n::tr("ATTACK"));
+    {
+      const char* rel = i18n::tr("RELEASE");
+      ImGui::PushFont(app().fontMonoBold, cv.font(9.6f));
+      const float rwid = ui::TextSizeExact(rel).x / cv.s;
+      ImGui::PopFont();
+      caps(x + pw - 6 - rwid - 1, y + 3, rwid + 1, rel);
+    }
+    const float cw = pw / 6;
+    const int ps[6] = {SlAttack, SlRelease, SlFadeIn, SlFadeOut, SlVelocity, SlChromatic};
+    static const char* const ids[6] = {"##katt", "##krel", "##kfin", "##kfout", "##kvel", "##kchr"};
+    static const char* const ls[6] = {i18n::N_("Attack"), i18n::N_("Release"), i18n::N_("Fade in"), i18n::N_("Fade out"), i18n::N_("Velocity"), i18n::N_("Chromatic")};
+    for (int i = 0; i < 6; ++i) knob(ids[i], ps[i], x + cw * (static_cast<float>(i) + 0.5f), y + kKnobY, 34, cw, ls[i], i < 4 ? cv.c.hot : cMod);
+    traceBox("part_vel", x + cw * 4, y + kKnobY, cw, 64);
+    text(x, y + 196, pw, 16, i18n::tr("Attack and release shape every region; the fades soften its edges."), cv.c.textFaint, 9.6f, 1);
+  };
+  auto pageDetect = [&](float x, float y, float pw) {  // the loop with its cuts; sensitivity, gap; the grid's options; by hand
+    const auto gw = dusk::well(cv, x, y, pw, kGraphH);
+    const ImVec2 g0(gw.first.x + 1, gw.first.y + 1), g1(gw.second.x - 1, gw.second.y - 1);
+    if (smp) {
+      kerf::WaveStyle ws;
+      ws.peak = theme::withAlpha(cv.c.text, 0.35f), ws.rms = theme::withAlpha(cv.c.text, 0.65f), ws.centre = cv.c.gridSub;
+      kerf::drawWave(dl, smp.get(), g0, g1, 0, frames, ws);
+      if (gridMode && tg.valid()) {  // J-190: the bars of the grid it cuts on
+        for (double bt = std::ceil(tg.beatAt(0) / bpb) * bpb; tg.frameAt(bt) < frames; bt += bpb) {
+          const float gx = std::round(g0.x + static_cast<float>(tg.frameAt(bt) / frames) * (g1.x - g0.x)) + 0.5f;
+          dl->AddLine(ImVec2(gx, g0.y), ImVec2(gx, g1.y), theme::withAlpha(cSlice, 0.3f));
+        }
+      }
+      for (int s = 0; s < nSl; ++s) {
+        const float mx = std::round(g0.x + static_cast<float>(static_cast<double>(starts[static_cast<size_t>(s)]) / frames) * (g1.x - g0.x)) + 0.5f;
+        dl->AddLine(ImVec2(mx, g0.y), ImVec2(mx, g1.y), s == k ? cv.c.hot : theme::withAlpha(cSlice, 0.8f));
+      }
+      if (ImGui::IsMouseHoveringRect(gw.first, gw.second)) {
+        char b[96];
+        std::snprintf(b, sizeof b, "%d %s  \xC2\xB7  %.1f BPM  \xC2\xB7  %s", nSl, i18n::tr("slices"), tempoEst,
+                      lMode(st) == 0 ? i18n::tr("cut at the hits") : manual ? i18n::tr("cut at the markers")
+                      : !gridMode                ? i18n::tr("even slices")
+                      : kg && kg->analysing      ? i18n::tr("finding the beat...")
+                      : detectedGrid             ? i18n::tr("on the detected beat")
+                                                 : i18n::tr("on the loop-length grid"));
+        a.setHint(b);
+      }
+    } else {
+      text(x, y, pw, kGraphH, i18n::tr("Load a loop to see where it is cut"), cv.c.textFaint, 10.0f, 1);
+    }
+    const float cw = 72;
+    const bool detect = lMode(st) == 0;
+    ImGui::BeginDisabled(!detect);
+    knob("##ksens", SlSensitivity, x + cw * 0.5f, y + kKnobY, 34, cw, i18n::N_("Sensitivity"), cSlice);
+    knob("##kgap", SlMinGap, x + cw * 1.5f, y + kKnobY, 34, cw, i18n::N_("Min gap"), cSlice);
+    ImGui::EndDisabled();
+    if (!detect) veil(x, y + kKnobY, 2 * cw, 64);
+    const float bx = x + 2 * cw + 12, bw = (x + pw - bx - 6) * 0.5f, bh = 24;
+    gridField("##gridfield2", bx, y + kKnobY, bw, bh, false);
+    char b[64];
+    std::snprintf(b, sizeof b, "%.1f BPM", tempoEst);
+    field(cv, nullptr, bx + bw + 6, y + kKnobY, bw, bh, detectedGrid ? i18n::tr("Detected") : i18n::tr("Tempo"), smp ? b : "--", cv.c.textDim);
+    const kerfgrid::Settings gs = kerfgrid::settingsOf(st);
+    if (duskfree::toggle(cv, "##ghits", bx, y + kKnobY + 30, bw, bh, i18n::tr("Cuts onto hits"), gs.hits, classic, i18n::N_("Beat grid: move the cuts onto the nearest hits")))
+      a.doc.setParam(t.pid(SlGridHits), gs.hits ? 0 : 1, false);
+    ctl("##ghits", bx, y + kKnobY + 30, bw, bh);
+    if (duskfree::toggle(cv, "##gzero", bx + bw + 6, y + kKnobY + 30, bw, bh, i18n::tr("Then zero crossing"), gs.zero, classic,
+                         i18n::N_("Beat grid: then the nearest zero crossing")))
+      a.doc.setParam(t.pid(SlGridZero), gs.zero ? 0 : 1, false);
+    ctl("##gzero", bx + bw + 6, y + kKnobY + 30, bw, bh);
+    if (textBtn(cv, "##detedit", bx, y + kKnobY + 60, bw, bh, i18n::tr("Edit by hand"), manual, classic && smp, i18n::N_("Edit the cuts by hand on the wave view"), false,
+                10.0f, ui::Icon::ToolDraw))
+      makeManual(a, t, st, starts, smp.get());
+    ctl("##detedit", bx, y + kKnobY + 60, bw, bh);
+    if (textBtn(cv, "##detclear", bx + bw + 6, y + kKnobY + 60, bw, bh, i18n::tr("Clear markers"), false, manual, i18n::N_("Clear the markers"), false, 10.0f,
+                ui::Icon::Trash))
+      clearMarkers();
+    ctl("##detclear", bx + bw + 6, y + kKnobY + 60, bw, bh);
+  };
+  auto pageMod = [&](float x, float y, float pw) {  // the X / Y pad and its knobs; X, Y and velocity: target and amount; the responses
+    constexpr float pad = 120;
+    const auto pw0 = dusk::well(cv, x, y, pad, pad);
+    const ImVec2 p0 = pw0.first, p1 = pw0.second;
+    for (int i = 1; i < 4; ++i) {
+      const float gx = std::round(p0.x + (p1.x - p0.x) * static_cast<float>(i) / 4) + 0.5f, gy = std::round(p0.y + (p1.y - p0.y) * static_cast<float>(i) / 4) + 0.5f;
+      dl->AddLine(ImVec2(gx, p0.y), ImVec2(gx, p1.y), cv.c.gridSub);
+      dl->AddLine(ImVec2(p0.x, gy), ImVec2(p1.x, gy), cv.c.gridSub);
+    }
+    const float mx = ed::val(st, SlModX, 0.5f), my = ed::val(st, SlModY, 0.5f);
+    const ImVec2 c(p0.x + (p1.x - p0.x) * mx, p1.y - (p1.y - p0.y) * my);
+    dl->AddLine(ImVec2(c.x, p0.y), ImVec2(c.x, p1.y), theme::withAlpha(cMod, 0.35f));
+    dl->AddLine(ImVec2(p0.x, c.y), ImVec2(p1.x, c.y), theme::withAlpha(cMod, 0.35f));
+    dusk::glowDot(dl, c, cv.d(4.5f), cMod, dark);
+    dusk::graphDrag(a, t, "##xy", p0, p1, SlModX, SlModY, i18n::tr("Modulation X and Y: drag"));
+    kctl("##xy", x, y, pad, pad);  // (a pad, not a control row)
+    knob("##modx", SlModX, x + pad * 0.25f, y + 128, 30, pad * 0.5f, i18n::N_("Mod X"), cMod);
+    knob("##mody", SlModY, x + pad * 0.75f, y + 128, 30, pad * 0.5f, i18n::N_("Mod Y"), cMod);
+    const float rx = x + pad + 12, rw = x + pw - rx, rh = 24, aw = 84;
+    struct Route {
+      const char* name;
+      int dest, amt;
+    };
+    const Route rows[3] = {{"X", SlModXDest, SlModXAmt}, {"Y", SlModYDest, SlModYAmt}, {i18n::N_("Vel"), SlVelDest, SlVelocity}};
+    const ImU32 rcol[3] = {cMod, cGraph, cv.c.hot};
+    for (int r = 0; r < 3; ++r) {
+      const float ry = y + static_cast<float>(r) * 32;
+      text(rx, ry, 30, rh, i18n::tr(rows[r].name), rcol[r], 10.5f, 0, app().fontBold);
+      ImGui::PushID(r);
+      dusk::comboField(a, t, cv, rows[r].dest, rx + 32, ry, rw - 32 - aw - 6, rh, i18n::N_("To"), rcol[r]);
+      ctl("##moddest", rx + 32, ry, rw - 32 - aw - 6, rh);
+      if (r == 0) traceBox("mod_dest", rx + 32, ry, rw - 32 - aw - 6, rh);
+      kd::valueBar(a, t, cv, rows[r].amt, rx + rw - aw, ry, aw, rh, i18n::N_("Amt"), rcol[r]);
+      ctl("##modamt", rx + rw - aw, ry, aw, rh);
+      ImGui::PopID();
+    }
+    // The responses: the source across, the target's change up (centre line: no change).
+    const auto rwl = dusk::well(cv, rx, y + 96, rw, 92);
+    const ImVec2 g0(rwl.first.x + cv.d(6), rwl.first.y + cv.d(6)), g1(rwl.second.x - cv.d(6), rwl.second.y - cv.d(6));
+    const float cyM = (g0.y + g1.y) * 0.5f;
+    dl->AddLine(ImVec2(g0.x, cyM), ImVec2(g1.x, cyM), cv.c.gridLine);
+    for (int r = 0; r < 3; ++r) {
+      const int dest = std::clamp(ed::ival(st, rows[r].dest), 0, SlDestCount - 1);
+      const double amt = ed::val(st, rows[r].amt, 1);
+      std::vector<ImVec2> pts;
+      for (int i = 0; i <= 60; ++i) {
+        const double u = i / 60.0;
+        double yv = r == 2 ? (dest == SlDestLevel ? (1.0 - amt + amt * u) - 0.5 : (u - 1.0) * 0.5 * amt) : (u - 0.5) * amt;
+        if (dest == SlDestStart) yv = std::max(0.0, yv);
+        if (dest == SlDestOff) yv = 0;
+        pts.push_back(ImVec2(g0.x + static_cast<float>(u) * (g1.x - g0.x), cyM - static_cast<float>(std::clamp(yv, -0.5, 0.5)) * (g1.y - g0.y)));
+      }
+      dusk::glowPoly(dl, pts.data(), static_cast<int>(pts.size()), dest == SlDestOff ? cv.c.textFaint : rcol[r], 1.5f, dark);
+    }
+  };
+  auto pageEnv = [&](float x, float y, float pw) {  // K-217: envelope sets: set, envelope, its shape and knobs
+    static const char* const sets[kEnvSets] = {i18n::N_("Main"), i18n::N_("Set 2"), i18n::N_("Set 3"), i18n::N_("Set 4")};
+    static const char* const kinds[4] = {i18n::N_("Volume"), i18n::N_("Pan"), i18n::N_("Pitch"), i18n::N_("Filter")};
+    static const char* const setHints[kEnvSets] = {i18n::N_("The envelopes every region plays with unless it picks another set (a region's Env field)"),
+                                                   i18n::N_("Envelope set 2"), i18n::N_("Envelope set 3"), i18n::N_("Envelope set 4")};
+    static const char* const kindHints[4] = {i18n::N_("The level of each note"), i18n::N_("Moves the pan by the amount"),
+                                             i18n::N_("Bends the pitch by the amount (semitones)"),
+                                             i18n::N_("Moves the filter cutoff by the amount (octaves; with the filter on)")};
+    const char* sl[kEnvSets];
+    const char* kl[4];
+    for (int i = 0; i < kEnvSets; ++i) sl[i] = i18n::tr(sets[i]);
+    for (int i = 0; i < 4; ++i) kl[i] = i18n::tr(kinds[i]);
+    const float hw = (pw - 6) * 0.5f;
+    const int sc = seg(cv, "##envset", x, y, hw, 24, sl, kEnvSets, std::clamp(ui.envSet, 0, kEnvSets - 1), true, setHints);
+    if (sc >= 0) ui.envSet = sc;
+    ctl("##envsetsel", x, y, hw, 24);
+    const int kc = seg(cv, "##envkind", x + hw + 6, y, hw, 24, kl, 4, std::clamp(ui.envKind, 0, 3), true, kindHints);
+    if (kc >= 0) ui.envKind = kc;
+    ctl("##envkind", x + hw + 6, y, hw, 24);
+    traceBox("env_kind", x + hw + 6, y, hw, 24);
+    const int set = std::clamp(ui.envSet, 0, kEnvSets - 1), kind = std::clamp(ui.envKind, 0, 3);
+    auto pidE = [&](int f) { return kind == 0 ? slVolEnv(set, f) : slModEnv(set, kind - 1, f); };
+    const double at = ed::val(st, pidE(SlEnvA)), de = ed::val(st, pidE(SlEnvD)), su = ed::val(st, pidE(SlEnvS)), re = ed::val(st, pidE(SlEnvR));
+    const bool on = kind == 0 || ed::val(st, pidE(SlEnvAmt)) != 0;
+    // The shape: attack, decay to the sustain level, a held stretch, release (widths grow with the times).
+    const auto gw = dusk::well(cv, x, y + 32, pw, kGraphH - 32);
+    const ImVec2 g0(gw.first.x + cv.d(6), gw.first.y + cv.d(6)), g1(gw.second.x - cv.d(6), gw.second.y - cv.d(4));
+    const double wa = 0.04 + 0.2 * std::sqrt(std::clamp(at / 5.0, 0.0, 1.0)), wd = 0.04 + 0.2 * std::sqrt(std::clamp(de / 10.0, 0.0, 1.0));
+    const double wr = 0.04 + 0.2 * std::sqrt(std::clamp(re / 10.0, 0.0, 1.0)), wsus = std::max(0.1, 1.0 - wa - wd - wr);
+    const double tot = wa + wd + wsus + wr;
+    std::vector<ImVec2> pts;
+    auto P = [&](double u, double v) {
+      pts.push_back(ImVec2(g0.x + static_cast<float>(u / tot) * (g1.x - g0.x), g1.y - static_cast<float>(std::clamp(v, 0.0, 1.0) * 0.92) * (g1.y - g0.y)));
+    };
+    P(0, 0), P(wa, 1);
+    for (int i = 1; i <= 20; ++i) P(wa + wd * i / 20.0, su + (1 - su) * std::exp(-4.0 * i / 20.0));
+    P(wa + wd + wsus, su);
+    for (int i = 1; i <= 20; ++i) P(wa + wd + wsus + wr * i / 20.0, su * std::exp(-4.0 * i / 20.0));
+    graphPoly(pts, g1, on ? cEnv : cv.c.textFaint, true);
+    if (!on) text(x + 6, y + 34, pw - 12, 14, i18n::tr("Off (amount 0)"), cv.c.textFaint, 9.6f, 0, app().fontMonoBold);
+    const float cw = pw / 5;
+    static const char* const ids[5] = {"##enva", "##envd", "##envs", "##envr", "##envamt"};
+    static const char* const ls[5] = {i18n::N_("Attack"), i18n::N_("Decay"), i18n::N_("Sustain"), i18n::N_("Release"), i18n::N_("Amount")};
+    for (int f = 0; f < 5; ++f) {
+      ImGui::BeginDisabled(f == 4 && kind == 0);
+      knob(ids[f], pidE(f), x + cw * (static_cast<float>(f) + 0.5f), y + kKnobY, 34, cw, ls[f], cEnv);
+      ImGui::EndDisabled();
+      if (f == 4 && kind == 0) veil(x + cw * 4, y + kKnobY, cw, 64);
+    }
+  };
+  auto pageLfo = [&](float x, float y, float pw) {  // K-217: the LFO: shape, sync, per note; two cycles; rate, delay, depths
+    static const char* const shapes[SlLfoShapeCount] = {i18n::N_("Sine"), i18n::N_("Tri"), i18n::N_("Saw up"), i18n::N_("Saw dn"), i18n::N_("Square"),
+                                                        i18n::N_("Random")};
+    kd::segSwitch(a, t, cv, SlLfoShape, x, y, pw, 24, shapes, SlLfoShapeCount);
+    ctl("##lfoshape", x, y, pw, 24);
+    const float hw = (pw - 6) * 0.5f;
+    kd::valueBar(a, t, cv, SlLfoSync, x, y + 32, hw, 24, i18n::N_("Sync"), cLfo, [](double v) {
+      static const char* const n[9] = {i18n::N_("Free (rate)"), i18n::N_("4 bars"), i18n::N_("2 bars"), i18n::N_("1 bar"), "1/2", "1/4", "1/8", "1/16", "1/32"};
+      return std::string(i18n::tr(n[std::clamp(static_cast<int>(std::lround(v)), 0, 8)]));
+    });
+    ctl("##lfosync", x, y + 32, hw, 24);
+    pill("##lforetrig", SlLfoRetrig, x + hw + 6, y + 32, hw, 24, i18n::N_("Restart with each note"));
+    // Two cycles of the wave, faded in over the delay (as a share of the view: 2 s).
+    const int shape = std::clamp(ed::ival(st, SlLfoShape), 0, SlLfoShapeCount - 1);
+    const auto gw = dusk::well(cv, x, y + 64, pw, kGraphH - 64);
+    const ImVec2 g0(gw.first.x + cv.d(6), gw.first.y + cv.d(4)), g1(gw.second.x - cv.d(6), gw.second.y - cv.d(4));
+    const double delay = ed::val(st, SlLfoDelay);
+    const bool on = ed::val(st, SlLfoVol) > 0 || ed::val(st, SlLfoPan) > 0 || ed::val(st, SlLfoPitch) > 0 || ed::val(st, SlLfoCut) > 0;
+    std::vector<ImVec2> pts;
+    const float cyM = (g0.y + g1.y) * 0.5f;
+    for (int i = 0; i <= 160; ++i) {
+      const double u = i / 160.0, ph = u * 2.0, f = ph - std::floor(ph);
+      double wv;
+      switch (shape) {
+        case SlLfoTri: wv = f < 0.25 ? 4 * f : f < 0.75 ? 2 - 4 * f : 4 * f - 4; break;
+        case SlLfoSawUp: wv = 2 * f - 1; break;
+        case SlLfoSawDown: wv = 1 - 2 * f; break;
+        case SlLfoSquare: wv = f < 0.5 ? 1.0 : -1.0; break;
+        case SlLfoRandom: wv = std::floor(ph) < 1 ? 0.55 : -0.35; break;
+        default: wv = std::sin(2.0 * 3.14159265358979323846 * f);
+      }
+      if (delay > 0) wv *= std::min(1.0, u * 2.0 / delay);
+      pts.push_back(ImVec2(g0.x + static_cast<float>(u) * (g1.x - g0.x), cyM - static_cast<float>(wv * 0.45) * (g1.y - g0.y)));
+    }
+    dl->AddLine(ImVec2(g0.x, cyM), ImVec2(g1.x, cyM), cv.c.gridLine);
+    graphPoly(pts, g1, on ? cLfo : cv.c.textFaint, false);
+    if (!on) text(x + 6, y + 66, pw - 12, 14, i18n::tr("Off (every depth 0)"), cv.c.textFaint, 9.6f, 0, app().fontMonoBold);
+    const float cw = pw / 6;
+    const int ps[6] = {SlLfoRate, SlLfoDelay, SlLfoVol, SlLfoPan, SlLfoPitch, SlLfoCut};
+    static const char* const ids[6] = {"##lforate", "##lfodelay", "##lfovol", "##lfopan", "##lfopitch", "##lfocut"};
+    static const char* const ls[6] = {i18n::N_("Rate"), i18n::N_("Delay"), i18n::N_("Volume"), i18n::N_("Pan"), i18n::N_("Pitch"), i18n::N_("Cutoff")};
+    for (int i = 0; i < 6; ++i) knob(ids[i], ps[i], x + cw * (static_cast<float>(i) + 0.5f), y + kKnobY, 34, cw, ls[i], cLfo);
+  };
+  // The page card: six tabs (with a loop's own regions only Sound applies) and the page.
+  auto pageCard = [&](float x, float y, float cw, float ch) {
+    dusk::card(cv, x, y, cw, ch);
+    static const char* const tabs[6] = {i18n::N_("Sound"), i18n::N_("Amp"), i18n::N_("Detect"), i18n::N_("Mod"), i18n::N_("Env"), i18n::N_("LFO")};
+    static const char* const tabIds[6] = {"tab_sound", "tab_amp", "tab_detect", "tab_mod", "tab_env", "tab_lfo"};
+    static const char* const tabHints[6] = {i18n::N_("Master level, tune and pan; the filter; how regions play"), i18n::N_("Amp envelope, fades and velocity"),
+                                            i18n::N_("How the loop is sliced"), i18n::N_("Where Mod X, Mod Y and velocity go"),
+                                            i18n::N_("Envelope sets: volume, pan, pitch and filter"), i18n::N_("The LFO: shape, rate and where it goes")};
+    const float tx = x + kIn, ty = y + 8, tw = cw - 2 * kIn, tcw = tw / 6;
+    for (int i = 0; i < 6; ++i) {
+      const bool en = i == 0 || classic;
+      const ImVec2 p0 = cv.p(tx + tcw * static_cast<float>(i), ty), p1 = cv.p(tx + tcw * static_cast<float>(i + 1) - (i < 5 ? 1.0f : 0.0f), ty + 24);
+      ImGui::PushID(i);
+      ImGui::SetCursorScreenPos(p0);
+      if (ImGui::InvisibleButton("##ktab", ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y))) && en) ui.tab = i;
+      const bool hov = ImGui::IsItemHovered() && en;
+      if (ImGui::IsItemHovered())
+        a.setHint(en ? i18n::tr(tabHints[i]) : i18n::tr("The loop brought its own regions: they play as they are stored"));
+      ImGui::PopID();
+      const bool on = ui.tab == i;
+      dusk::segFace(cv, p0, p1, on, hov, "", 10.0f);  // (the label on the row's one baseline, lit or not)
+      ImGui::PushFont(on ? app().fontBold : nullptr, cv.font(10.0f));
+      theme::centreText(dl, ImGui::GetFont(), cv.font(10.0f), p0, p1, !en ? cv.c.textFaint : on ? cv.c.hot : hov ? cv.c.text : cv.c.textDim, i18n::tr(tabs[i]));
+      ImGui::PopFont();
+      traceRect(tabIds[i], p0, p1);
+    }
+    ctl("##tabs", tx, ty, tw, 24);
+    const float px = x + kIn, py = y + 44, pw = cw - 2 * kIn;
+    switch (ui.tab) {
+      case 1: pageAmp(px, py, pw); break;
+      case 2: pageDetect(px, py, pw); break;
+      case 3: pageMod(px, py, pw); break;
+      case 4: pageEnv(px, py, pw); break;
+      case 5: pageLfo(px, py, pw); break;
+      default: pageSound(px, py, pw); break;
+    }
+  };
+
+  // ---------------------------------------------------------------- the keyboard
+  // Base note | a piano of 35 white keys: the keys with a region lit, the selected one marked,
+  // the sounding ones glowing. Held, the key under the pointer sounds (KeyGlide.h).
+  auto keyboardCard = [&](float y) {
+    dusk::card(cv, L, y, R - L, kKeysH);
+    const float iy = y + 6, ih = kKeysH - 12;
+    ImGui::BeginDisabled(rv.on);
+    kd::valueBar(a, t, cv, SlBaseNote, L + kIn, y + (kKeysH - 24) * 0.5f, 84, 24, i18n::N_("Base"), cSlice,
+                   [](double v) { return ed::noteName(static_cast<int>(std::lround(v))); });
+    ImGui::EndDisabled();
+    ctl("##basenote", L + kIn, y + (kKeysH - 24) * 0.5f, 84, 24);
+    bool litKeys[128] = {};
+    float glow[128] = {};  // J-186: the keys of the regions sounding now
     for (int s = 0; s < nSl; ++s) {
       const int kk = sliceKey(s);
-      if (kk >= 0 && kk < 128) glow[kk] = std::max(glow[kk], play.light(s));
+      if (kk < 0 || kk >= 128) continue;
+      litKeys[kk] = true;
+      glow[kk] = std::max(glow[kk], play.light(s));
     }
-    const int clicked = kerf::padKeyboard(a, t, sk, 30, 543, 680, 48, ui.kbLow, 35, litKeys, sliceKey(k), &hoverNote, glow);
-    if (clicked >= 0)
+    // The keys start an octave under the selected region's key (or the base note),
+    // moved only when that key is out of sight (35 whites = 60 keys).
+    const int focus = nSl > 0 && sliceKey(k) >= 0 ? sliceKey(k) : base;
+    if (ui.kbLow < 0 || focus < ui.kbLow || focus >= ui.kbLow + 60) ui.kbLow = std::clamp((focus / 12) * 12 - 12, 0, 60);
+    constexpr int whites = 35;
+    static const int wOff[7] = {0, 2, 4, 5, 7, 9, 11};
+    static const int bAfter[7] = {1, 1, 0, 1, 1, 1, 0};
+    const float kx = L + kIn + 84 + 8, kw = R - kIn - kx;
+    const ImVec2 p = cv.p(kx, iy), q = cv.p(kx + kw, iy + ih);
+    ImGui::SetCursorScreenPos(p);
+    ImGui::InvisibleButton("##kpads", ImVec2(q.x - p.x, q.y - p.y));
+    const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+    ctl("##kpads", kx, iy, kw, ih);
+    const ImVec2 m = ImGui::GetIO().MousePos;
+    const float pitch = (q.x - p.x) / static_cast<float>(whites), blackH = (q.y - p.y) * 0.6f, blackW = pitch * 0.62f;
+    auto whiteNote = [&](int i) { return ui.kbLow + (i / 7) * 12 + wOff[i % 7]; };
+    auto blackX = [&](int i) { return std::round(p.x + pitch * static_cast<float>(i + 1) - blackW * 0.5f); };
+    int hv = -1;
+    if (hov) {
+      if (m.y < p.y + blackH)
+        for (int i = 0; i + 1 < whites && hv < 0; ++i)
+          if (bAfter[i % 7] && m.x >= blackX(i) && m.x < blackX(i) + blackW) hv = whiteNote(i) + 1;
+      if (hv < 0) hv = whiteNote(std::clamp(static_cast<int>((m.x - p.x) / pitch), 0, whites - 1));
+    }
+    if (ImGui::IsItemActivated() && hv >= 0)
       for (int s = 0; s < nSl; ++s)
-        if (sliceKey(s) == clicked) {
+        if (sliceKey(s) == hv) {
           selectRegion(s);
           break;
         }
-    if (hoverNote >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-      ui.kbMenuKey = hoverNote;
+    static keyglide::Held glide;
+    const int playing = keyglide::followItem(a, t.isChannel() ? t.owner : kNoId, hv, glide, 0.85f);
+    keyglide::devNote("kerf", p, q, ui.kbLow, whites, playing);
+    const theme::Palette& tp = theme::pal();
+    const int mark = nSl > 0 ? sliceKey(k) : -1;
+    auto keyCol = [&](int note, bool black) {
+      ImU32 c = black ? tp.keyBlack : tp.keyWhite;
+      if (note >= 0 && note < 128 && litKeys[note]) c = theme::mix(c, cSlice, black ? 0.55f : 0.40f);
+      if (note == mark) c = cv.c.hot;
+      if (act && note == playing) c = theme::mix(cv.c.hot, cv.c.textHi, 0.45f);
+      else if (note == hv) c = theme::mix(c, black ? cv.c.textHi : cv.c.text, 0.18f);
+      const float g = note >= 0 && note < 128 ? glow[note] : 0.0f;
+      if (g > 0.003f) c = theme::mix(c, cLit, 0.75f * g);
+      return c;
+    };
+    const float r = cv.d(2);
+    dl->AddRectFilled(p, q, cv.c.wellBg, r);
+    for (int i = 0; i < whites; ++i) {
+      const int note = whiteNote(i);
+      const ImVec2 a0(std::round(p.x + pitch * static_cast<float>(i)) + 1, p.y + 1), a1(std::round(p.x + pitch * static_cast<float>(i + 1)), q.y - 1);
+      dl->AddRectFilled(a0, a1, keyCol(note, false), r, ImDrawFlags_RoundCornersBottom);
+      if (note % 12 == 0) {  // the octave's name at the foot of its C
+        char nm[8];
+        std::snprintf(nm, sizeof nm, "C%d", note / 12 - 1);
+        const float fs = std::max(kerf::kMinTextPx, cv.d(8.5f));
+        const ImVec2 ts = app().fontMono->CalcTextSizeA(fs, FLT_MAX, 0, nm);
+        if (ts.x <= a1.x - a0.x - 2) {
+          dl->AddText(app().fontMono, fs, ImVec2(std::round((a0.x + a1.x - ts.x) * 0.5f), std::round(a1.y - ts.y - cv.d(2))),
+                      note == mark ? flagInk : theme::withAlpha(tp.keyBlack, 0.75f), nm);
+          kerf::auditText(nm, a0, a1, ts.x, fs);
+        }
+      }
+    }
+    for (int i = 0; i + 1 < whites; ++i) {
+      if (!bAfter[i % 7]) continue;
+      const int note = whiteNote(i) + 1;
+      const float bx = blackX(i);
+      dl->AddRectFilled(ImVec2(bx, p.y + 1), ImVec2(bx + std::round(blackW), p.y + blackH), keyCol(note, true), r, ImDrawFlags_RoundCornersBottom);
+    }
+    dl->AddRect(p, q, cv.c.fieldBorder, r);
+    if (hov && hv >= 0) {
+      static const char* nn[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+      a.setHint(std::string(nn[hv % 12]) + std::to_string(hv / 12 - 1) + "   " + i18n::tr("click: play, right-click: assign"));
+    }
+    if (hov && hv >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+      ui.kbMenuKey = hv;
       ImGui::OpenPopup("##kbmenu");
     }
     if (ImGui::BeginPopup("##kbmenu")) {
@@ -2361,7 +2402,57 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
       if (ImGui::MenuItem(i18n::tr("Select the region on this key"), nullptr, false, owner >= 0)) selectRegion(owner);
       ImGui::EndPopup();
     }
+  };
+
+  // ---------------------------------------------------------------- compact: one row
+  // Level, pitch, cutoff | the region | the slicing | fit tempo, mono.
+  auto compactRow = [&](float y) {
+    dusk::card(cv, L, y, R - L, kCompactH);
+    constexpr float cell = 56;
+    const float ky = y + 8;
+    knob("##clv", rv.on ? SlMaster : SlVolume, L + kIn + cell * 0.5f, ky, 32, cell, i18n::N_("Level"), cv.c.hot);
+    knob("##cpt", SlPitch, L + kIn + cell * 1.5f, ky, 32, cell, i18n::N_("Pitch"), cv.c.hot);
+    ImGui::BeginDisabled(rv.on);
+    knob("##ccut", SlCutoff, L + kIn + cell * 2.5f, ky, 32, cell, i18n::N_("Cutoff"), cGraph);
+    ImGui::EndDisabled();
+    const float rowY = y + (kCompactH - 24) * 0.5f, sx = L + kIn + 3 * cell + 12;
+    regionSelector(sx, rowY, 230, 24);
+    modeSeg(sx + 238, rowY, 294, 24);
+    const float px = sx + 238 + 294 + 8, pw = (R - kIn - px - 6) * 0.5f;
+    ImGui::BeginDisabled(rv.on);
+    pill("##cfit", SlFitTempo, px, rowY, pw, 24, i18n::N_("Fit tempo"));
+    pill("##cmono", SlMono, px + pw + 6, rowY, pw, 24, i18n::N_("Mono"));
+    ImGui::EndDisabled();
+  };
+
+  // ======================================================================= the form, top to bottom
+  float yy = 10;
+  topBar(yy);
+  yy += kTopH + kGap;
+  if (compactOnly) {
+    compactRow(yy);
+    yy += kCompactH + kGap;
+  } else {
+    if (waveOn) {  // the wave card: cutting row, the wave view, the sample row
+      dusk::card(cv, L, yy, R - L, waveH);
+      const float ix = L + kIn, iw = R - L - 2 * kIn, hy = yy + 8;
+      modeSeg(ix, hy, 294, 24);
+      gridField("##gridfield", ix + 300, hy, 110, 24, true);
+      layerSeg(ix + 416, hy, 56, 24);
+      tools(R - kIn - kToolsW, hy, 24);
+      waveView(ix, yy + 40, iw, 182 + (waveH - kWaveMinH));
+      sampleRow(ix, yy + waveH - 8 - 24, iw - kZoomW - 6, 24);
+      zoomBtns(R - kIn - kZoomW, yy + waveH - 8 - 24, 24);
+      yy += waveH + kGap;
+    }
+    if (panelOn) {
+      regionCard(L, yy, kRegionW, kPanelH);
+      pageCard(L + kRegionW + kGap, yy, R - L - kRegionW - kGap, kPanelH);
+      yy += kPanelH + kGap;
+    }
   }
+  if (ui.keys) keyboardCard(yy);
+
   // ======================================================================= J-182: name and position entry
   if (ui.openRename) ImGui::OpenPopup("##kname"), ui.openRename = false;
   if (ui.openPos) ImGui::OpenPopup("##kpos"), ui.openPos = false;
@@ -2372,7 +2463,7 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
     } else {
       ImGui::TextDisabled("%s %d", i18n::tr("Name of region"), s + 1);
       if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-      ImGui::SetNextItemWidth(std::max(220.0f, root.px(240)));
+      ImGui::SetNextItemWidth(std::max(220.0f, cv.d(240)));
       const bool enter = ImGui::InputText("##nm", ui.nameBuf, sizeof ui.nameBuf, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
       traceRect("nameinput", ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
       if (classic && !manual) ImGui::TextDisabled("%s", i18n::tr("Naming keeps the cuts as hand-set markers"));
@@ -2404,11 +2495,11 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
         ImGui::EndDisabled();
       }
       if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-      ImGui::SetNextItemWidth(std::max(220.0f, root.px(240)));
+      ImGui::SetNextItemWidth(std::max(220.0f, cv.d(240)));
       const bool enter = ImGui::InputText("##pos", ui.posBuf, sizeof ui.posBuf, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
       traceRect("posinput", ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
       if (ImGui::IsItemEdited()) ui.posBad = false;
-      if (ui.posBad) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), "%s", i18n::tr("Not a position in this unit"));
+      if (ui.posBad) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(cv.c.danger), "%s", i18n::tr("Not a position in this unit"));
       else ImGui::TextDisabled("%s", unit == kerfmarks::UnitBars ? i18n::tr("e.g. 2:3:048 (bar, beat, tick of 96)") : unit == kerfmarks::UnitSamples ? i18n::tr("e.g. 22050") : i18n::tr("e.g. 1.250"));
       if (enter || ImGui::Button(i18n::tr("Move"))) {
         double f = 0;
@@ -2435,12 +2526,13 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
     if (litList.empty()) litList = "-";
     long long startSum = 0;  // J-182: the markers as a whole (an undone edit brings the sum back)
     for (int64_t f : starts) startSum += static_cast<long long>(f);
+    const ImVec2 fe = cv.p(W, H);
     std::snprintf(b, sizeof b,
                   " form=%.0f,%.0f,%.0f,%.0f tab=%d display=%d regions=%d snap=%d snapzero=%d rulerunit=%d grid=%d fpb=%.3f sel=%d selframe=%lld lastadd=%lld "
                   "startsum=%lld name=[%s] lit=%s",
-                  static_cast<double>(root.o.x), static_cast<double>(root.o.y), static_cast<double>(root.at(kSxW, formH).x),
-                  static_cast<double>(root.at(kSxW, formH).y), ui.tab, ui.display, nSl, snap, snapZero ? 1 : 0, barsRuler ? 1 : 0, gridShown ? 1 : 0, fpb, k,
-                  static_cast<long long>(nSl > 0 ? starts[static_cast<size_t>(k)] : -1), static_cast<long long>(ui.lastAdd), startSum, selName.c_str(), litList.c_str());
+                  static_cast<double>(cv.o.x), static_cast<double>(cv.o.y), static_cast<double>(fe.x), static_cast<double>(fe.y), ui.tab, ui.display, nSl, snap,
+                  snapZero ? 1 : 0, barsRuler ? 1 : 0, gridShown ? 1 : 0, fpb, k, static_cast<long long>(nSl > 0 ? starts[static_cast<size_t>(k)] : -1),
+                  static_cast<long long>(ui.lastAdd), startSum, selName.c_str(), litList.c_str());
     // J-190: the beat grid (mode, source 0 detected / 1 loop length, analysing, tempo, meter) and every slice start.
     char g[160];
     std::snprintf(g, sizeof g, " slmode=%d gridsrc=%d analysing=%d gridbpm=%.3f gridbpb=%d gridcell=%d layer=%d starts=", lMode(st),
@@ -2457,7 +2549,7 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
   if (kerf::auditOn()) {  // J-183 dev check: the layout audit (printed when it changes)
     static std::string last;
     char b[96];
-    std::snprintf(b, sizeof b, " scale=%.3f display=%d keys=%d tab=%d ", static_cast<double>(root.s), ui.display, ui.keys ? 1 : 0, ui.tab);
+    std::snprintf(b, sizeof b, " scale=%.3f display=%d keys=%d tab=%d ", static_cast<double>(cv.s), ui.display, ui.keys ? 1 : 0, ui.tab);
     const std::string line = kerf::auditReport() + b;
     if (line != last) {
       last = line;
@@ -2465,7 +2557,7 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
       std::fflush(stdout);
     }
   }
-  iskin::end(root, formH);
+  dusk::end(cv);
 }
 
 }  // namespace

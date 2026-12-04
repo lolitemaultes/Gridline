@@ -5,12 +5,14 @@
 // the mouse, the keyboard's keys, automation or a DJ controller. The first time
 // the setup opens it asks whether a controller drives it; everything is
 // remappable per deck and for the mixer, and the mapping saves with the
-// project or as a preset file. This file holds the controller question, the top
-// bar, the mapping drawer, the waveform bands and the shared helpers; the decks
-// are in platter_deck_ui.cpp, the mixer in platter_mixer_ui.cpp.
+// project or as a preset file. This file holds the frame (state, dev hooks, the
+// J-160 drop targets), the mapping drawer, the waveform bands and the shared
+// helpers; the console (top strip, decks, mixer, controller picker) is in
+// platter_console_ui.cpp, the waveform lanes and pads in platter_deck_ui.cpp.
 #include "platter_ui.h"
 #include "../../core/ThreadName.h"
 #include "../../app/Keys.h"
+#include "../../third_party/imgui/imgui_internal.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -23,6 +25,7 @@
 #include <unordered_map>
 #include <vector>
 #include "../../app/BrowserUi.h"
+#include "../../app/DuskGridUi.h"
 #include "../../app/DevSignal.h"
 #include "../../app/ExternalDragUi.h"
 #include "../../app/Look.h"
@@ -54,7 +57,7 @@ namespace {
     i18n::N_("Jog platter"),
     i18n::N_("Jog side (nudge)"),
     i18n::N_("Jog search"),
-    i18n::N_("Pitch fader"),
+    i18n::N_("Tempo fader"),
     i18n::N_("Mixer"),
     i18n::N_("Channel fader"),
     i18n::N_("Crossfader"),
@@ -160,19 +163,13 @@ std::string keyName(int key, bool minor) {
 }
 
 void caps(ImDrawList* dl, App& a, ImVec2 p, ImU32 col, const char* s) { dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(std::round(p.x), std::round(p.y)), col, s); }
-void capsRow(ImDrawList* dl, App& a, float x, float y0, float h, ImU32 col, const char* s) {
-  const ImVec2 ts = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, s);
-  dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(std::round(x), std::round(y0 + h * 0.5f - ts.y * 0.5f)), col, s);
-}
-float captionY(float y0, float h) {
-  const float th = ImGui::GetFont()->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, "Ag").y;
-  return std::round(y0 + h * 0.5f - th * 0.5f);
-}
-
 ImVec2 panel(ImDrawList* dl, App& a, ImVec2 p0, ImVec2 p1, const char* title, const char* caption) {
   const auto& P = pal();
-  dl->AddRectFilled(p0, p1, P.surface800, theme::kRadiusLg);
-  dl->AddRect(p0, p1, P.line, theme::kRadiusLg);
+  // the console's card face (dusk palette roles)
+  const dusk::Palette c = dusk::colors();
+  skin::gradientRect(dl, p0, p1, c.cardTop, c.cardBot, 5.0f);
+  dl->AddLine(ImVec2(p0.x + 5, p0.y + 1), ImVec2(p1.x - 5, p0.y + 1), c.cardSheen, 1.0f);
+  dl->AddRect(p0, p1, c.cardBorder, 5.0f);
   if (title && *title) caps(dl, a, ImVec2(p0.x + 12, p0.y + 8), P.textDim, title);
   if (caption && *caption) textR(dl, a.fontMono, theme::kFontLabel, ImVec2(p1.x - 12, p0.y + 8), P.textFaint, caption);
   return ImVec2(p0.x + 12, p0.y + (title && *title ? 28.0f : 12.0f));
@@ -242,19 +239,6 @@ bool pills(App& a, const char* id, ImVec2 p0, float w, float h, const char* cons
   }
   ImGui::PopID();
   return changed;
-}
-
-bool paramPills(App& a, const PluginTarget& t, int param, ImVec2 p0, float w, float h, const char* const* labels, int count,
-                const char* const* hints) {
-  int cur = static_cast<int>(std::lround(pui::paramValue(a, t, param)));
-  (void)t.pid(param);
-  char id[24];
-  std::snprintf(id, sizeof id, "##pp%d", param);
-  if (pills(a, id, p0, w, h, labels, count, cur, hints)) {
-    pui::setParamValue(a, t, param, cur, false);
-    return true;
-  }
-  return false;
 }
 
 void padlock(ImDrawList* dl, ImVec2 c, float s, ImU32 col, bool open) {
@@ -394,6 +378,41 @@ int64_t frameNs() {
   return static_cast<int64_t>(std::min(now, ImGui::GetTime() * 1e9 + off));
 }
 
+FramePointer framePointer() {
+  FramePointer f;
+  const ImGuiIO& io = ImGui::GetIO();
+  const int64_t now = frameNs();
+  f.delay = std::clamp(static_cast<double>(io.DeltaTime), 0.004, 0.034);
+  ImVec2 all[64];
+  int n = 0;
+  if (const ImGuiContext* g = ImGui::GetCurrentContext())
+    for (const ImGuiInputEvent& ev : g->InputEventsTrail) {
+      if (ev.Type != ImGuiInputEventType_MousePos) continue;
+      const ImVec2 q(ev.MousePos.PosX, ev.MousePos.PosY);
+      if (!ImGui::IsMousePosValid(&q)) continue;
+      if (n == 64) {  // (more than 64 in one frame: the newest replace the last)
+        all[63] = q;
+        continue;
+      }
+      all[n++] = q;
+    }
+  f.now = now;
+  if (n == 0) {
+    f.n = 1;
+    f.p[0] = io.MousePos;
+    f.wait[0] = f.delay;
+    return f;
+  }
+  // (more than kMax: evenly picked, the last one always)
+  f.n = std::min(n, FramePointer::kMax);
+  for (int k = 0; k < f.n; ++k) {
+    const int i = n <= FramePointer::kMax ? k : static_cast<int>(static_cast<int64_t>(k + 1) * n / f.n) - 1;
+    f.p[k] = all[i];
+    f.wait[k] = f.delay * (1.0 - static_cast<double>(n - 1 - i) / n);
+  }
+  return f;
+}
+
 void press(App& a, const PluginTarget& t, int deck, int control, bool down) {
   send(a, t, deck, CmdButton, static_cast<uint8_t>(control), down ? 1 : 0);
 }
@@ -444,321 +463,6 @@ void openLoadDialog(App& a, const PluginTarget& t, int deck) {
   a.fileDialog.exts = {".wav", ".wave", ".flac", ".mp3", ".ogg", ".aif", ".aiff", ".wv"};
   const PluginTarget tt = t;
   a.fileDialog.onOk = [&a, tt, deck](const std::string& p) { loadOnDeck(a, tt, deck, p); };
-}
-
-namespace {
-
-std::vector<std::string> midiInputs(App& a) { return a.midi ? a.midi->inputs : std::vector<std::string>{}; }
-
-// ------------------------------------------------------------------ top bar
-void drawTopBar(App& a, const PluginTarget& t, Ed& e, ImVec2 o, float W, const LiveView* lv) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const Model& m = e.m;
-  const float h = 30;
-  float x = o.x;
-  // controller chip: what drives the setup (click: the controller question)
-  {
-    const Profile* pf = findProfile(m.map.profile);
-    std::string chip;
-    if (pf && std::string(pf->id) != "generic") {
-      chip = pf->name;
-      if (pf->sides && m.map.side != kSideBoth) chip += m.map.side ? std::string(" \xC2\xB7 ") + i18n::tr("right") : std::string(" \xC2\xB7 ") + i18n::tr("left");
-    } else if (!m.map.bindings.empty()) {
-      chip = i18n::tr("Own mapping");
-    } else {
-      chip = i18n::tr("No controller");
-    }
-    const float cw = std::min(230.0f, a.fontRegular->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, chip.c_str()).x + 54);
-    const ImVec2 c0(x, o.y), c1(x + cw, o.y + h);
-    ImGui::SetCursorScreenPos(c0);
-    const bool clicked = ImGui::InvisibleButton("##pctl", ImVec2(cw, h));
-    const bool hv = ImGui::IsItemHovered();
-    if (hv) ui::Tooltip(i18n::tr("Choose the DJ controller that drives the setup"));
-    skin::insetField(dl, c0, c1, hv ? P.surface700 : P.field, theme::kRadius);
-    dl->AddRect(c0, c1, P.line, theme::kRadius);
-    // activity lamp: lit briefly when the setup hears its controller
-    static std::unordered_map<uint64_t, std::pair<uint32_t, double>> seen;
-    auto& s = seen[t.key()];
-    const double now = ImGui::GetTime();
-    if (lv[0].rawSeq != s.first) s = {lv[0].rawSeq, now};
-    const bool activity = lv[0].rawSeq != 0 && now - s.second < 0.15;
-    look::led(dl, ImVec2(c0.x + 14, (c0.y + c1.y) * 0.5f), 3.5f, activity, activity ? 1.0f : 0.0f);
-    ui::drawIcon(dl, ui::Icon::CatController, ImVec2(c0.x + 30, (c0.y + c1.y) * 0.5f), 14, P.textDim);
-    theme::textEllipsis(dl, ImGui::GetFont(), theme::kFontCaption, ImVec2(c0.x + 42, captionY(c0.y, c1.y - c0.y)), cw - 48, P.text, chip.c_str());
-    if (clicked) e.setup = true, e.setupInit = false;
-    x = c1.x + 6;
-  }
-  if (button("##pmap", ImVec2(x, o.y), ImVec2(96, h), i18n::N_("Mapping"), e.drawer,
-             i18n::N_("Show every control and the MIDI it answers to, per deck and for the mixer: learn, clear, presets"),
-             static_cast<int>(ui::Icon::Settings)))
-    e.drawer = !e.drawer;
-  x += 96 + 14;
-  // right side: keys mode and layout
-  float rx = o.x + W;
-  {
-    static const char* const kLayouts[2] = {i18n::N_("2 decks"), i18n::N_("1 deck")};
-    static const char* const kLayoutHints[2] = {i18n::N_("Two decks and the mixer (the whole controller)"),
-                                                i18n::N_("One deck and its channel strip (deck B is off)")};
-    int cur = m.twoDecks() ? 0 : 1;
-    rx -= 150;
-    if (pills(a, "##playout", ImVec2(rx, o.y + 2), 150, h - 4, kLayouts, 2, cur, kLayoutHints)) {
-      Model nm = m;
-      nm.layout = cur == 0 ? LayoutTwo : LayoutOne;
-      commit(a, t, e, nm, i18n::N_("Deck layout"));
-    }
-    rx -= 12;
-    static const char* const kModes[2] = {i18n::N_("Gate"), i18n::N_("Trigger")};
-    static const char* const kHints[2] = {i18n::N_("A hot cue key plays while held"), i18n::N_("A hot cue key starts the deck; it keeps playing")};
-    rx -= 140;
-    paramPills(a, t, PNoteMode, ImVec2(rx, o.y + 2), 140, h - 4, kModes, 2, kHints);
-    rx -= 40;
-    capsRow(dl, a, rx, o.y + 2, h - 4, P.textFaint, i18n::tr("KEYS"));
-    rx -= 14;
-  }
-  // recording: arm, record as automation or take, then a chip per take (hold to hear it)
-  const bool capturing = lv[0].capturing || lv[1].capturing;
-  {
-    const bool armed = m.armed;
-    const ImVec2 q0(x, o.y), q1(x + 132, o.y + h);
-    ImGui::SetCursorScreenPos(q0);
-    traceRect("arm", q0, q1);
-    if (ImGui::InvisibleButton("##parm", ImVec2(q1.x - q0.x, h))) {
-      Model nm = m;
-      nm.armed = !nm.armed;
-      commit(a, t, e, nm, nm.armed ? i18n::N_("Arm deck recording") : i18n::N_("Disarm deck recording"));
-    }
-    const bool hv = ImGui::IsItemHovered();
-    if (hv)
-      ui::Tooltip(i18n::tr("While Gridline records, an armed setup records what you play: both decks, scratches, cuts, cues and the mixer. "
-                           "A pattern that already holds a pass of this setup is kept: the new pass goes into a new pattern."));
-    skin::raisedFace(dl, q0, q1, hv ? P.surface700 : P.surface800, theme::kRadius);
-    dl->AddRect(q0, q1, P.line, theme::kRadius);
-    const bool blink = capturing && std::fmod(ImGui::GetTime(), 1.0) < 0.5;
-    const ImU32 lamp = armed ? (blink ? theme::withAlpha(P.danger, 0.35f) : P.danger) : theme::withAlpha(P.textFaint, 0.6f);
-    dl->AddCircleFilled(ImVec2(q0.x + 14, o.y + h * 0.5f), 5, lamp, 16);
-    dl->AddText(ImGui::GetFont(), theme::kFontCaption, ImVec2(q0.x + 26, captionY(o.y, h)), armed ? P.text : P.textDim,
-                capturing ? i18n::tr("Recording") : armed ? i18n::tr("Record armed") : i18n::tr("Record off"));
-    x = q1.x + 6;
-  }
-  {
-    // J-159: what a pass becomes
-    static const char* const kAs[2] = {i18n::N_("Automation"), i18n::N_("Take")};
-    static const char* const kAsHints[2] = {
-        i18n::N_("A pass becomes pattern data you can see and edit: a start note, a note per button press and a lane per control "
-                 "that moved (scratches included). Played back unedited it is exactly the pass."),
-        i18n::N_("A pass becomes one take: a single note in the pattern that replays it as played, with no controller.")};
-    int cur = m.recordAs == RecTake ? 1 : 0;
-    traceRect("recas", ImVec2(x, o.y + 2), ImVec2(x + 168, o.y + h - 2));
-    if (pills(a, "##precas", ImVec2(x, o.y + 2), 168, h - 4, kAs, 2, cur, kAsHints)) {
-      Model nm = m;
-      nm.recordAs = cur == 1 ? RecTake : RecAutomation;
-      commit(a, t, e, nm, cur == 1 ? i18n::N_("Record deck passes as takes") : i18n::N_("Record deck passes as automation"));
-    }
-    x += 168 + 8;
-  }
-  if (m.recordAs != RecTake) {
-    // J-179: what a song-mode pass becomes on the playlist
-    static const char* const kSong[2] = {i18n::N_("Pattern"), i18n::N_("Clips")};
-    static const char* const kSongHints[2] = {
-        i18n::N_("Song mode: a pass becomes one new pattern holding its automation clips, placed on the playlist where you played it. "
-                 "The curves show on the pattern's clip; double-click one to edit it."),
-        i18n::N_("Song mode: a pass becomes one automation clip per control on the playlist, grouped on tracks next to each other.")};
-    const float lw = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, i18n::tr("SONG")).x + 8;
-    capsRow(dl, a, x, o.y + 2, h - 4, P.textFaint, i18n::tr("SONG"));
-    x += lw;
-    int cur = m.songClips ? 1 : 0;
-    traceRect("songas", ImVec2(x, o.y + 2), ImVec2(x + 140, o.y + h - 2));
-    if (pills(a, "##psongas", ImVec2(x, o.y + 2), 140, h - 4, kSong, 2, cur, kSongHints)) {
-      Model nm = m;
-      nm.songClips = cur == 1;
-      commit(a, t, e, nm, cur == 1 ? i18n::N_("Record song passes as playlist clips") : i18n::N_("Record song passes as a pattern"));
-    }
-    x += 140 + 8;
-  }
-  if (m.takes.empty()) {
-    theme::textEllipsis(dl, ImGui::GetFont(), theme::kFontCaption, ImVec2(x + 4, captionY(o.y, h)), std::max(0.0f, rx - x - 8), P.textFaint,
-                        m.recordAs == RecTake ? i18n::tr("No takes yet: record in Gridline and play")
-                                              : i18n::tr("Passes become automation clips you can edit"));
-    return;
-  }
-  static const char* const kNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-  for (size_t i = 0; i < m.takes.size(); ++i) {
-    const Take& tk = m.takes[i];
-    char b[64];
-    std::snprintf(b, sizeof b, "%s%d  %.1fs", kNames[tk.key % 12], tk.key / 12 - 1, tk.seconds());
-    const float tw = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, b).x + 22;
-    if (x + tw > rx - 4) {
-      char more[16];
-      std::snprintf(more, sizeof more, "+%zu", m.takes.size() - i);
-      caps(dl, a, ImVec2(x + 2, o.y + 9), P.textDim, more);
-      break;
-    }
-    const ImVec2 q0(x, o.y + 3), q1(x + tw, o.y + h - 3);
-    ImGui::PushID(static_cast<int>(i));
-    ImGui::SetCursorScreenPos(q0);
-    ImGui::InvisibleButton("##ptake", ImVec2(tw, q1.y - q0.y));
-    const bool hv = ImGui::IsItemHovered(), playing = lv[0].take == tk.key || lv[1].take == tk.key;
-    if (ImGui::IsItemActivated() && t.isChannel()) a.engine.noteOn(t.owner, tk.key, 0.9f);
-    if (ImGui::IsItemDeactivated() && t.isChannel()) a.engine.noteOff(t.owner, tk.key);
-    if (hv) {
-      std::string tip = tk.name.empty() ? i18n::tr("Take") : tk.name;
-      tip += "\n";
-      tip += i18n::tr("Hold to hear the take. Right-click to delete it.");
-      ui::Tooltip(tip.c_str());
-    }
-    if (hv && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##ptakemenu");
-    bool gone = false;
-    if (ImGui::BeginPopup("##ptakemenu")) {
-      if (ImGui::MenuItem(i18n::tr("Delete take"))) {
-        Model nm = m;
-        nm.takes.erase(nm.takes.begin() + static_cast<std::ptrdiff_t>(i));
-        pruneFiles(nm);
-        commit(a, t, e, nm, i18n::N_("Delete take"));
-        gone = true;
-      }
-      ImGui::EndPopup();
-    }
-    ImGui::PopID();
-    if (gone) return;
-    const float rr = (q1.y - q0.y) * 0.5f;
-    dl->AddRectFilled(q0, q1, playing ? theme::mix(P.surface700, hot(), 0.18f) : hv ? P.surface700 : P.surface800, rr);
-    dl->AddRect(q0, q1, playing ? hot() : P.line, rr);
-    dl->AddCircleFilled(ImVec2(q0.x + 9, (q0.y + q1.y) * 0.5f), 2.5f, playing ? hot() : P.textFaint, 8);
-    dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(q0.x + 15, q0.y + 5), playing ? P.text : P.textDim, b);
-    x += tw + 5;
-  }
-}
-
-}  // namespace
-
-// ------------------------------------------------------------------ controller question
-void drawSetup(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const auto& prof = profiles();
-  const auto inputs = midiInputs(a);
-  if (!e.setupInit) {
-    e.setupInit = true;
-    e.setupProfile = 0;
-    e.setupLayout = e.m.layout;
-    e.setupSide = e.m.map.side == 1 ? 1 : 0;
-    e.setupDevice = e.m.map.device;
-    for (size_t i = 0; i < prof.size(); ++i)
-      if (e.m.map.profile == prof[i].id) e.setupProfile = static_cast<int>(i);
-    if (e.m.map.profile.empty())  // first time: a connected controller picks its profile
-      for (const auto& in : inputs)
-        if (const std::string id = profileForDevice(in); !id.empty()) {
-          for (size_t i = 0; i < prof.size(); ++i)
-            if (id == prof[i].id) e.setupProfile = static_cast<int>(i);
-          e.setupDevice = in;
-          break;
-        }
-  }
-  skin::insetField(dl, p0, p1, P.well, theme::kRadiusLg);
-  dl->AddRect(p0, p1, P.line, theme::kRadiusLg);
-  const float cx = std::round((p0.x + p1.x) * 0.5f);
-  const int n = static_cast<int>(prof.size());
-  const float gap = 12;
-  const float cardW = std::min(236.0f, std::floor((p1.x - p0.x - 48 - (n - 1) * gap) / n)), cardH = 104;
-  const float contentH = 70 + 30 + 34 + cardH + 24 + 40 + 52 + 32;
-  float y = std::round(p0.y + std::max(28.0f, (p1.y - p0.y - contentH) * 0.45f));
-  // picture: two small decks and a mixer, drawn
-  {
-    for (int d = 0; d < 2; ++d) {
-      const ImVec2 c(cx + (d == 0 ? -46.0f : 46.0f), y + 28);
-      skin::gradientCircle(dl, c, 26, theme::mix(P.surface600, P.paper, 0.1f), P.surface900);
-      dl->AddCircleFilled(c, 21, theme::rgb(0x111216), 40);
-      for (int k = 0; k < 3; ++k) dl->AddCircle(c, 10.0f + k * 3.5f, theme::withAlpha(P.textFaint, 0.3f), 40, 1);
-      dl->AddCircleFilled(c, 7, deckColor(d), 24);
-    }
-    dl->AddRectFilled(ImVec2(cx - 13, y + 4), ImVec2(cx + 13, y + 52), P.surface900, 3);
-    dl->AddRect(ImVec2(cx - 13, y + 4), ImVec2(cx + 13, y + 52), P.line, 3);
-    for (int k = 0; k < 2; ++k) dl->AddRectFilled(ImVec2(cx - 8 + k * 11, y + 22), ImVec2(cx - 3 + k * 11, y + 30), P.surface600, 1);
-    dl->AddRectFilled(ImVec2(cx - 8, y + 42), ImVec2(cx + 8, y + 46), P.textDim, 1);
-    y += 70;
-  }
-  textC(dl, a.fontBold, 22, ImVec2(cx, y), P.text, i18n::tr("Use a DJ controller?"));
-  y += 30;
-  textC(dl, a.fontRegular, theme::kFontBody, ImVec2(cx, y), P.textDim,
-        i18n::tr("Pick your controller: both of its decks and its mixer are mapped. Every control can be remapped later."));
-  y += 34;
-  // profile cards
-  const float rowW = n * cardW + (n - 1) * gap;
-  float x = std::round(cx - rowW * 0.5f);
-  for (int i = 0; i < n; ++i) {
-    const Profile& p = prof[static_cast<size_t>(i)];
-    const ImVec2 q0(x, y), q1(x + cardW, y + cardH);
-    ImGui::PushID(i);
-    ImGui::SetCursorScreenPos(q0);
-    if (ImGui::InvisibleButton("##card", ImVec2(cardW, cardH))) e.setupProfile = i;
-    const bool hv = ImGui::IsItemHovered(), sel = e.setupProfile == i;
-    ImGui::PopID();
-    skin::raisedFace(dl, q0, q1, sel ? theme::mix(P.surface700, accent(), 0.10f) : hv ? P.surface700 : P.surface800, theme::kRadiusLg);
-    dl->AddRect(q0, q1, sel ? accent() : P.line, theme::kRadiusLg, 0, sel ? 2.0f : 1.0f);
-    const bool generic = std::string(p.id) == "generic";
-    ui::drawIcon(dl, generic ? ui::Icon::CatMidi : ui::Icon::CatController, ImVec2(q0.x + 22, q0.y + 22), 16, sel ? accent() : P.textDim);
-    theme::textEllipsis(dl, a.fontBold, theme::kFontBody, ImVec2(q0.x + 38, q0.y + 13), cardW - 48, P.text,
-                        generic ? i18n::tr("Another controller") : p.name);
-    dl->AddText(a.fontRegular, theme::kFontCaption, ImVec2(q0.x + 14, q0.y + 42), P.textDim, i18n::tr(p.note), nullptr, cardW - 28);
-    x += cardW + gap;
-  }
-  y += cardH + 24;
-  const Profile& pick = prof[static_cast<size_t>(std::clamp(e.setupProfile, 0, n - 1))];
-  // layout (one deck: which side plays it) + MIDI input
-  const float rowX = std::round(cx - 330);
-  capsRow(dl, a, rowX, y, 28, P.textDim, i18n::tr("LAYOUT"));
-  static const char* const kLayouts[2] = {i18n::N_("Two decks"), i18n::N_("One deck")};
-  int lay = e.setupLayout == LayoutOne ? 1 : 0;
-  if (pills(a, "##slay", ImVec2(rowX + 62, y), 190, 28, kLayouts, 2, lay)) e.setupLayout = lay ? LayoutOne : LayoutTwo;
-  if (e.setupLayout == LayoutOne && pick.sides) {
-    static const char* const kSides[2] = {i18n::N_("Left"), i18n::N_("Right")};
-    pills(a, "##sside", ImVec2(rowX + 262, y), 110, 28, kSides, 2, e.setupSide);
-  }
-  capsRow(dl, a, cx + 70, y, 28, P.textDim, i18n::tr("MIDI INPUT"));
-  ImGui::SetCursorScreenPos(ImVec2(cx + 150, y + 2));
-  const std::string preview = e.setupDevice.empty() ? i18n::tr("Any device") : e.setupDevice;
-  if (a.midi) {
-    if (ui::BeginCombo("##pdev", preview.c_str(), 180)) {
-      if (ImGui::Selectable(i18n::tr("Any device"), e.setupDevice.empty())) e.setupDevice.clear();
-      for (const auto& in : inputs)
-        if (ImGui::Selectable(in.c_str(), e.setupDevice == in)) e.setupDevice = in;
-      ImGui::EndCombo();
-    }
-  } else {
-    dl->AddText(a.fontRegular, theme::kFontCaption, ImVec2(cx + 150, y + 7), P.textFaint, i18n::tr("The host's MIDI input"));
-  }
-  y += 52;
-  // answers
-  const float bw = 230, bh = 36;
-  traceRect("none", ImVec2(cx - bw - 8, y), ImVec2(cx - 8, y + bh));
-  traceRect("use", ImVec2(cx + 8, y), ImVec2(cx + 8 + bw, y + bh));
-  if (button("##pnone", ImVec2(cx - bw - 8, y), ImVec2(bw, bh), i18n::N_("No controller"), false,
-             i18n::N_("Play the decks with the mouse, the keys and automation. Map controls yourself any time."))) {
-    Model m = e.m;
-    m.asked = true;
-    m.map = Mapping{};
-    m.layout = e.setupLayout;
-    commit(a, t, e, m, i18n::N_("Setup without a controller"));
-    e.setup = false;
-  }
-  if (button("##puse", ImVec2(cx + 8, y), ImVec2(bw, bh), i18n::N_("Use this controller"), false,
-             i18n::N_("Map the decks and the mixer to the controller's jog wheels, buttons, faders and pads"), static_cast<int>(ui::Icon::Check), true)) {
-    Model m = e.m;
-    m.asked = true;
-    m.layout = e.setupLayout;
-    m.map = profileMapping(pick.id, e.setupLayout == LayoutOne && pick.sides ? e.setupSide : kSideBoth);
-    m.map.device = e.setupDevice;
-    commit(a, t, e, m, i18n::N_("Setup controller"));
-    e.setup = false;
-    if (std::string(pick.id) == "generic") e.drawer = true;  // learn the controls next
-  }
-  if (e.m.asked) {
-    y += bh + 12;
-    ImGui::SetCursorScreenPos(ImVec2(cx - 40, y));
-    if (ImGui::InvisibleButton("##pcancel", ImVec2(80, 20))) e.setup = false;
-    textC(dl, a.fontRegular, theme::kFontCaption, ImVec2(cx, y + 10), ImGui::IsItemHovered() ? P.text : P.textFaint, i18n::tr("Cancel"));
-  }
 }
 
 // ------------------------------------------------------------------ mapping drawer
@@ -1249,63 +953,33 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
     }
 
   // width: the channel window gives the width that fits the screen (J-158: down to editorMinWidth,
-  // narrower windows reflow), the Suite zooms to fit
+  // the console scales with it), the Suite zooms to fit
   const float W = std::floor(std::max(width, 1.0f));
-  // J-158: in a short window the waveforms, the platters and the pads give way (down to the
-  // most compact layout) before the window has to scroll; the Suite zooms instead.
-  {
-    setSqueeze(0);
-    float f = 0;
-    if (!a.embedded) {
-      const float natural = 40 + wavesHeight(two) + 10 + deckPanelHeight() + 6;
-      setSqueeze(1);
-      const float compact = 40 + wavesHeight(two) + 10 + deckPanelHeight() + 6;
-      const ImGuiWindow* win = ImGui::GetCurrentWindow();
-      const float avail = ui::EditorArea().y - ImGui::GetCursorPosY() - win->WindowPadding.y - ImGui::GetStyle().ItemSpacing.y -
-                          (win->ScrollbarX ? ImGui::GetStyle().ScrollbarSize : 0.0f);
-      if (natural > compact) f = std::clamp((natural - avail) / (natural - compact), 0.0f, 1.0f);
-    }
-    setSqueeze(f);
+  // J-158: the height the window has for the console (the waveforms give way in a short one)
+  float avail = 0;
+  if (!a.embedded) {
+    const ImGuiWindow* win = ImGui::GetCurrentWindow();
+    avail = std::max(1.0f, ui::EditorArea().y - ImGui::GetCursorPosY() - win->WindowPadding.y - ImGui::GetStyle().ItemSpacing.y -
+                               (win->ScrollbarX ? ImGui::GetStyle().ScrollbarSize : 0.0f));
   }
-  const ImVec2 o = ImGui::GetCursorScreenPos();
-  drawTopBar(a, t, e, o, W, lv);
-  float y = o.y + 30 + 10;
-  const float gap = 10;
-  const float wavesH = wavesHeight(two);
-  const float mainH = deckPanelHeight();
+  const ConsoleRects cr = drawConsole(a, t, e, W, avail, lv, mv);
+  traceRect("editor", cr.p0, cr.p1);
+  const ImVec2 o = cr.p0;
+  float y = cr.p1.y;
+  const float gap = 8;
   if (e.setup) {
-    const float H = wavesH + gap + mainH;
-    drawSetup(a, t, e, ImVec2(o.x, y), ImVec2(o.x + W, y + H));
-    y += H;
     ImGui::SetCursorScreenPos(ImVec2(o.x, y));
     ImGui::Dummy(ImVec2(W, 1));
     trace(a, t, e, "setup", lv);
     return true;
   }
-  drawWaves(a, t, e, ImVec2(o.x, y), W, lv);
-  const float wavesY = y, laneH = wavesHeight(false);  // one deck's lane (the drop targets)
-  y += wavesH + gap;
-  // decks and the mixer
-  if (two) {
-    const float mixW = std::round(std::clamp(W * 0.235f, 252.0f, 300.0f));
-    const float deckW = std::floor((W - mixW - 2 * gap) * 0.5f);
-    const float bx = o.x + W - deckW;
-    drawDeck(a, t, e, 0, ImVec2(o.x, y), ImVec2(o.x + deckW, y + mainH), lv[0], false);
-    drawMixer(a, t, e, ImVec2(o.x + deckW + gap, y), ImVec2(bx - gap, y + mainH), lv, mv, true);
-    drawDeck(a, t, e, 1, ImVec2(bx, y), ImVec2(o.x + W, y + mainH), lv[1], true);
-    const ImRect a0[2] = {ImRect(o.x, wavesY, o.x + W, wavesY + laneH), ImRect(o.x, y, o.x + deckW, y + mainH)};
-    const ImRect b0[2] = {ImRect(o.x, wavesY + wavesH - laneH, o.x + W, wavesY + wavesH), ImRect(bx, y, o.x + W, y + mainH)};
-    deckDropTarget(a, t, 0, a0, 2);
-    deckDropTarget(a, t, 1, b0, 2);
-  } else {
-    const float mixW = 168;
-    const float deckW = W - mixW - gap;
-    drawDeck(a, t, e, 0, ImVec2(o.x, y), ImVec2(o.x + deckW, y + mainH), lv[0], false);
-    drawMixer(a, t, e, ImVec2(o.x + deckW + gap, y), ImVec2(o.x + W, y + mainH), lv, mv, false);
-    const ImRect a0[2] = {ImRect(o.x, wavesY, o.x + W, wavesY + wavesH), ImRect(o.x, y, o.x + deckW, y + mainH)};
-    deckDropTarget(a, t, 0, a0, 2);
+  // J-160: each deck takes drops on its lane and its panel
+  {
+    const ImRect ra[2] = {ImRect(cr.dropA[0][0], cr.dropA[0][1]), ImRect(cr.dropA[1][0], cr.dropA[1][1])};
+    const ImRect rb[2] = {ImRect(cr.dropB[0][0], cr.dropB[0][1]), ImRect(cr.dropB[1][0], cr.dropB[1][1])};
+    if (cr.dropsA) deckDropTarget(a, t, 0, ra, cr.dropsA);
+    if (cr.dropsB) deckDropTarget(a, t, 1, rb, cr.dropsB);
   }
-  y += mainH;
   if (e.drawer) {
     y += gap;
     const float drawerH = 300;

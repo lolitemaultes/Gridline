@@ -19,6 +19,8 @@
 #include <vector>
 #include "../../packs/dynamics/dynamics.h"
 #include "../../packs/modulation/modulation.h"
+#include "../../engine/NoteFx.h"
+#include "../../packs/modulation/notescript.h"
 #include "../../packs/spacefx/sfx_mbd.h"
 #include "../../packs/spacefx/spacefx.h"
 #include "../../packs/samplers/patchplayer.h"
@@ -852,7 +854,23 @@ Encoder vfxScript() {
   e.write = [](const PluginState& g, Bytes& b, const EncodeContext& c) {
     PluginState cur;
     if (decoded("VFX Script", b, c, cur) && cur == g) return;
-    if (g.data.compare(0, std::strlen(kScriptHead), kScriptHead) != 0) return;  // a Gridline script: no FL source
+    // Note Script 2 (blocks, add, knobs d to h, ...) has no FL counterpart: the export writes the script FL can run
+    // (the imported original, or the pass-through) with a comment saying so, and the report lists it as approximated.
+    mod::ns::Program np;
+    mod::ns::compile(noteFxBody(g.data), np);
+    const bool imported = g.data.compare(0, std::strlen(kScriptHead), kScriptHead) == 0;
+    const bool v2 = np.usesV2 || (!np.legacy && !imported);  // (an imported script's knob d is FL's knob D)
+    const char* const kV2Note = imported ? "# Gridline: the script was changed with Note Script 2 parts that FL does not run; this is the original script."
+                                         : "# Gridline: this script uses Note Script 2, which FL does not run; notes pass through.";
+    if (v2) encodeNotes().push_back("Note Script: the Note Script 2 parts of the script (blocks, added notes, knobs d to h) are not carried");
+    if (!imported) {  // a Gridline script: no FL source
+      if (v2) {
+        std::vector<std::string> src = passThroughSource();
+        src.insert(src.begin(), kV2Note);
+        b = scriptState(src, {});
+      }
+      return;
+    }
     // The comment sections the decoder wrote: parameters, then the source.
     std::vector<std::string> source;
     std::vector<std::pair<std::string, std::string>> params;
@@ -874,14 +892,15 @@ Encoder vfxScript() {
         source.push_back(ln.substr(2));
       }
     }
-    // Knobs A..C from the Gridline values (unchanged text when they still match).
-    const std::pair<const char*, int> knobs[] = {{"Parameters: A", mod::NsA}, {"Parameters: B", mod::NsB}, {"Parameters: C", mod::NsC}};
+    // Knobs A..D from the Gridline values (unchanged text when they still match).
+    const std::pair<const char*, int> knobs[] = {{"Parameters: A", mod::NsA}, {"Parameters: B", mod::NsB}, {"Parameters: C", mod::NsC}, {"Parameters: D", mod::NsD}};
     for (auto& [k, v] : params)
       for (const auto& [name, gl] : knobs) {
         if (k != name) continue;
         const double old = std::clamp(std::strtod(v.c_str(), nullptr) / kVfxKnob, 0.0, 1.0);
         if (static_cast<float>(old) != prm(g, gl)) v = std::to_string(std::lround(prm(g, gl) * kVfxKnob));
       }
+    if (v2) source.insert(source.begin(), kV2Note);
     b = scriptState(source, params);
   };
   return e;

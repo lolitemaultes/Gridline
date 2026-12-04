@@ -158,7 +158,7 @@ PluginInfo membranePad() {
   p.params.resize(PdCount);
   modelParams(p.params, PdModel, "");
   p.params[PdOutput] = pct("Output", 1.0);
-  p.params[PdEngine] = ch("Engine", {"Modal (J-22)", "Reference"}, 1);
+  p.params[PdEngine] = ch("Engine", {"Modal", "Reference"}, 1);
   p.legacyModelParam = PdEngine;
   using V = std::vector<std::pair<int, float>>;
   auto preset = [&](const char* n, V v) { p.presets.push_back({n, std::move(v)}); };
@@ -176,7 +176,8 @@ PluginInfo membranePad() {
   preset("Bright Bell Plate", {{MdMalletAmp, 0.45f}, {MdMalletDecay, 0.7f}, {MdMalletNoise, 0.4f}, {MdMemDecay, 0.97f},
                                {MdMemCutoff, 1.f}, {MdTension, 0.95f}, {MdMaterial, 0.95f}, {MdSize, 0.15f}, {MdLowFreq, 0.85f},
                                {MdHighLevel, 0.9f}, {MdHold, 1.f}});
-  p.editorWidth = 794;
+  p.editorWidth = 1096;
+  p.ownTitleBand = true;
   return p;
 }
 
@@ -229,7 +230,8 @@ PluginInfo membraneKit() {
   lofi.push_back({KmEq1, 0.7f});
   lofi.push_back({KmEq8, 0.3f});
   p.presets.push_back({"Crushed Kit", lofi});
-  p.editorWidth = 762;
+  p.editorWidth = 1096;
+  p.ownTitleBand = true;
   return p;
 }
 
@@ -268,7 +270,8 @@ PluginInfo kickSculpt() {
   p.presets.push_back({"Punch Kick", V{{KsDuration, 0.55f}, {KsDrive, 0.6f}, {KsBase, 0.42f}, {KsPeak, 0.5f}, {KsSlide, 0.25f}, {KsClickFreq, 0.4f}}});
   p.presets.push_back({"Clap Layer Kick", V{{KsNoiseSample, 3.f}, {KsNoiseMix, 0.55f}, {KsNoiseD, 0.4f}, {KsNoiseFilter, 0.8f}}});
   p.presets.push_back({"Long Boom", V{{KsDuration, 0.9f}, {KsBase, 0.2f}, {KsPeak, 0.38f}, {KsSlide, 0.45f}, {KsDrive, 0.3f}}});
-  p.editorWidth = 389 * 1.4f;
+  p.editorWidth = 800;
+  p.ownTitleBand = true;
   return p;
 }
 
@@ -289,7 +292,11 @@ PluginInfo sweepKick() {
   p.presets.push_back({"Boom", V{{SkMaxFreq, -1800}, {SkMinFreq, -900}, {SkFreqDecay, 150}, {SkAmpDecay, 170}, {SkClick, 20}, {SkModel, 0}}});
   p.presets.push_back({"Snap", V{{SkMaxFreq, 900}, {SkMinFreq, -500}, {SkFreqDecay, 40}, {SkAmpDecay, 90}, {SkClick, 60}, {SkModel, 0}}});
   p.presets.push_back({"Dirty", V{{SkMaxFreq, 0}, {SkMinFreq, -700}, {SkFreqDecay, 80}, {SkAmpDecay, 140}, {SkClick, 30}, {SkDist, 90}, {SkModel, 0}}});
-  p.editorWidth = 380 * 1.8f;
+  // Voiced for the reference engine (new instances use it; the three above select the first engine).
+  p.presets.push_back({"Round body", V{{SkMaxFreq, -1200}, {SkMinFreq, -400}, {SkFreqDecay, 90}, {SkAmpDecay, 150}, {SkClick, 16}, {SkModel, 1}}});
+  p.presets.push_back({"Hard knock", V{{SkMaxFreq, 600}, {SkMinFreq, -500}, {SkFreqDecay, 40}, {SkAmpDecay, 100}, {SkClick, 48}, {SkDist, 40}, {SkModel, 1}}});
+  p.editorWidth = 720;
+  p.ownTitleBand = true;
   return p;
 }
 

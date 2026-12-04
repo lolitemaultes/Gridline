@@ -211,6 +211,22 @@ struct AppBridge {
   std::function<bool(const std::string& name, bool open, std::string& err)> showWindow;
   Settings* settings = nullptr;                // the user's settings (nullptr: none)
   std::function<void()> settingsChanged;       // saves them after an assistant changed one
+  // K-483: the layout on screen ("studio", "live", "logic", "tracker") and switching to another one
+  // (as View > Window layout: the user's own setting, never the project; applies on the next frame).
+  std::function<std::string()> layout;
+  std::function<bool(const std::string& id, std::string& err)> setLayout;
+  // K-483: the browser's library: files matching a browser search ("kick bpm:120 type:audio"), and the
+  // folders it indexes (Gridline's own content folders and the ones the user added). Files from these
+  // folders may be loaded into a Sampler channel besides the project and export folders.
+  struct LibraryFile {
+    std::string path, kind;
+    double seconds = 0, bpm = 0;
+    int key = -1;
+    bool minor = false;
+    std::vector<std::string> tags;
+  };
+  std::function<std::vector<LibraryFile>(const std::string& query, size_t limit)> browse;
+  std::function<std::vector<std::string>()> libraryRoots;
   bool available() const { return static_cast<bool>(commands); }
 };
 
@@ -327,6 +343,11 @@ enum class SettingAccess { ReadWrite, ReadOnly, Hidden };
 SettingAccess settingAccess(const std::string& key);
 // The key prefixes (or whole keys) kept for the user, for the coverage tests.
 const std::vector<std::string>& settingAccessRules();
+
+// run_command refuses these (decision 2026-11-15): menu rows and keyboard commands that close, replace
+// or reopen the project (new, open, revert, quit, close, welcome screen, join, load demo, a project
+// import that opens as a new project), in every layout's menu bar.
+bool refusedCommand(const std::string& id);
 
 // Resources: project summary, plugin catalogue, scripting reference.
 struct Resource {

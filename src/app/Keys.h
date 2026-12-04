@@ -33,6 +33,11 @@ bool editorTakes(const Chord& c);
 // K-106 cp18: the Tracker's Sample editor (or Channel frame) has the keyboard: its clipboard, range
 // and play keys and every plain key run no command (Space, the function keys and Ctrl+Alt keep theirs).
 void setSampleEditorKeys(bool on);
+// K-84 phase 6: an editor window that has the keys (the Scribe note canvas) holds the plain keys the same
+// way for this frame and the next (call it every frame it has them).
+// `clipboard`: the editor also takes Ctrl/Cmd + X, C and V this frame (it has something to copy or
+// paste into); false leaves them to the app's own commands.
+void holdEditorKeys(bool clipboard = true);
 
 // True when one of the command's chords was pressed this frame with exactly
 // its modifiers (Ctrl also matches Cmd). Never true while text is typed or
@@ -41,6 +46,9 @@ bool pressed(const char* id);
 // K-297 (round 8): like pressed(), and also while text is typed for a chord with Ctrl or Cmd
 // (Cmd+W closes the window in front even with the cursor in its search field).
 bool pressedOverText(const char* id);
+// c080: a command of a text editor that holds the keyboard (the Notes page, Context::Notes): matched while
+// WantTextInput is set, on key codes, with the set's chords (else the command's defaults).
+bool pressedInText(const char* id);
 // Like pressed(), whatever modifiers are held (Q-3: Esc cancels a drag that
 // started with Shift / Ctrl held). Only for commands bound to plain keys.
 bool pressedHeld(const char* id);

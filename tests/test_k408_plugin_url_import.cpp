@@ -2,12 +2,14 @@
 // Verifies the complete audio-loading plugin audit list, source metadata sidecar round-trip,
 // path extraction for every plugin state encoding, and zero-network fake-tool fetch/convert.
 #include <algorithm>
+#include <cstdlib>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <set>
 #include <string>
 #include <vector>
+#include "core/HeldFeatures.h"
 #include "Check.h"
 #include "core/PluginInfo.h"
 #include "core/UrlImport.h"
@@ -25,7 +27,7 @@ const std::vector<std::string>& kExpectedAudioPlugins() {
       "gl.synth",         "gl.seltmann",      "gl.platter",       "gl.edison",
       "gl.convolver",     "gl.turntablefx",   "gl.turntable",     "gl.grainscan",
       "gl.splinescratch", "gl.multisampler",  "gl.scratch",       "gl.tracker",
-      "gl.plasma",        "gl.harmor",        "gl.additive",
+      "gl.plasma",        "gl.harmor",        "gl.additive",      "gl.scribe",
   };
   return v;
 }
@@ -33,6 +35,7 @@ const std::vector<std::string>& kExpectedAudioPlugins() {
 }  // namespace
 
 int main(int argc, char** argv) {
+  gl::held::offerScribeForDevelopment();  // Scribe is held for 0.8.0: this test checks its engine and editor
   const std::string fakeTool = argc > 1 ? argv[1] : "";
   const fs::path work = fs::temp_directory_path() / "gridline_test_k408_url_import";
   std::error_code ec;
@@ -49,7 +52,7 @@ int main(int argc, char** argv) {
     expect(info != nullptr, ("audio-loading plugin exists in catalogue: " + type).c_str());
     if (info) ++foundCount;
   }
-  expect(foundCount == static_cast<int>(expected.size()), "all 19 audio-loading plugins registered");
+  expect(foundCount == static_cast<int>(expected.size()), "all 20 audio-loading plugins registered");
 
   int uncoveredSamplePlugins = 0;
   for (const PluginInfo& p : pluginCatalog()) {
@@ -84,7 +87,11 @@ int main(int argc, char** argv) {
 
   // 3. Zero-network stand-in fetch & import via fake_media_tool (when supplied).
   if (!fakeTool.empty() && fs::exists(fakeTool, ec)) {
+#if defined(_WIN32)
+    _putenv_s("GL_FAKE_SCENARIO", "ok");
+#else
     setenv("GL_FAKE_SCENARIO", "ok", 1);
+#endif
     const urlimport::Tools tools{{fakeTool}, fakeTool};
     auto fj = urlimport::startFetch(tools, "https://example.com/watch?v=k408test", (work / "info").u8string());
     while (!fj->done.load()) {

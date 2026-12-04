@@ -327,7 +327,8 @@ run(chdrag 1440x900 50 "20 channels
 string(REGEX MATCH "  clip [0-9]+ kind 1 track 4 [^\n]*" onTrack "${out}")
 check("drag handle -> playlist track 5: an audio clip there (${onTrack})" onTrack MATCHES "kind 1")
 # The rack lies under Loupe's window: while the audio is dragged out, Loupe lets the pointer
-# through, so the rack row under it takes the drop (its first row, Kick, becomes a sampler).
+# through, so the rack row under it takes the drop. Its first row, Kick, is a synth: it stays, and a sampler
+# playing the audio goes right below it (0.7.9 rack audio drop, c080-rack-audio-drop).
 run(chrack0 1440x900 30 "26 rack\n")
 string(REGEX MATCH "rowgeom 0 [^\n]* name ([0-9]+)[.0-9]* ([0-9]+)[.0-9]* ([0-9]+)[.0-9]* ([0-9]+)" _ "${out}")
 math(EXPR rackDropX "(${CMAKE_MATCH_1} + ${CMAKE_MATCH_3}) / 2")
@@ -345,9 +346,11 @@ run(chrack 1440x900 50 "20 channels
 36 sdlup 0
 40 channels
 ")
-string(REGEX MATCH "channels frame 40: [^\n]*\n  channel [0-9]+ ([^\n]*)" _ "${out}")
+string(REGEX MATCH "channels frame 40: [^\n]*\n  channel [0-9]+ ([^\n]*)\n  channel [0-9]+ ([^\n]*)" _ "${out}")
 set(row0 "${CMAKE_MATCH_1}")
-check("drag handle -> the rack row under Loupe: Kick becomes a sampler playing the audio (${row0})" row0 MATCHES "type gl.sampler data demo_phrase")
+set(row1 "${CMAKE_MATCH_2}")
+check("drag handle -> the rack row under Loupe: Kick stays (${row0})" row0 MATCHES "^Kick type gl.kick ")
+check("... and a sampler playing the audio goes right below it (${row1})" row1 MATCHES "type gl.sampler data demo_phrase")
 unset(ENV{GRIDLINE_EDISON_STANDALONE})
 
 # ---- 8. a file on its own (the browser's Edit in Loupe), at 1920x1080

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include "PluginIcons.h"
 #include "MacroUi.h"
+#include "LayoutShellUi.h"
 #include "LayoutStyleUi.h"
 #include "EditorZoomUi.h"
 #include "KeyGlide.h"
@@ -16,6 +17,7 @@
 #include <utility>
 #include "../core/ClipWindow.h"
 #include "ClipEditor.h"
+#include "SampleToMidiUi.h"
 #include "../core/Macros.h"
 #include "../core/I18n.h"
 #include "../core/WindowPlacement.h"
@@ -836,6 +838,23 @@ bool pluginWindowDevCommand(App& a, const std::string& cmd, const std::vector<st
     } else if (what == "playing") {  // 0.7.8: the transport
       std::printf("plugwin frame %d: playing %d\n", frame, a.engine.playing() ? 1 : 0);
       std::fflush(stdout);
+    } else if (what == "latency") {  // GitHub #92: the playing program's compensation and each installed plugin's latency
+      std::printf("plugwin frame %d: latency out %d", frame, a.engine.outputLatency());
+      std::vector<PluginTarget> ts;
+      for (const auto& c : s.channels) ts.push_back(PluginTarget{c.id, -1});
+      for (const auto& m : s.mixer)
+        for (size_t k = 0; k < m.slots.size(); ++k) ts.push_back(PluginTarget{m.id, static_cast<int>(k)});
+      for (const PluginTarget& t : ts)
+        if (const PluginState* st = t.state(s); st && isHostedType(st->type))
+          if (host::HostedInstance* hi = hostedInstanceFor(a, t)) std::printf(" [%s %d]", hi->hostedClass().name.c_str(), hi->totalLatency());
+      std::printf("\n");
+      std::fflush(stdout);
+    } else if (what == "hostset" && args.size() > 4) {  // GitHub #92: hostset <mixer index> <slot> <plugin param id> <value>: as its own interface sets it
+      const size_t mi = static_cast<size_t>(std::max(0, std::atoi(args[1].c_str())));
+      host::HostedInstance* hi = mi < s.mixer.size() ? hostedInstanceFor(a, PluginTarget{s.mixer[mi].id, std::atoi(args[2].c_str())}) : nullptr;
+      if (hi) hi->backend()->setParamNormalized(static_cast<uint32_t>(std::strtoul(args[3].c_str(), nullptr, 10)), std::atof(args[4].c_str()));
+      std::printf("plugwin frame %d: hostset %s\n", frame, hi ? "done" : "no plugin");
+      std::fflush(stdout);
     } else if (what == "close") {
       a.closePluginWindows();
     } else if (what == "info") {  // K-9: open plugin windows and their native windows to stdout
@@ -1077,9 +1096,15 @@ void drawChannelSettingsBody(App& a, ObjectId channel, const BodyFrame& f) {
       ui::Hint("Colour, name, instrument and mixer track; show it again from the instrument menu");
       ImGui::EndPopup();
     }
-    ImGui::Dummy(ImVec2(0, theme::kS1));
-    ImGui::Separator();
-    ImGui::Dummy(ImVec2(0, theme::kS1));
+    // c080: the rule under the header with kS2 above and below it, and the tab row straight after (a
+    // Dummy, a Separator and a Dummy left a band of about 35 px between the header and the tabs, the
+    // row spacing counted four times).
+    {
+      const float ruleY = std::floor(ImGui::GetCursorScreenPos().y - ImGui::GetStyle().ItemSpacing.y + theme::kS2);  // (the row's bottom + kS2)
+      const float x0 = ImGui::GetCursorScreenPos().x, x1 = ImGui::GetCurrentWindow()->WorkRect.Max.x;  // the span a Separator draws
+      ImGui::GetWindowDrawList()->AddLine(ImVec2(x0, ruleY + 0.5f), ImVec2(x1, ruleY + 0.5f), ImGui::GetColorU32(ImGuiCol_Separator), 1.0f);
+      ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, ruleY + 1.0f + theme::kS2));
+    }
   }
 
   // Strip: volume / pan / pitch + a two-octave preview keyboard, shown with the
@@ -1119,33 +1144,38 @@ void drawChannelSettingsBody(App& a, ObjectId channel, const BodyFrame& f) {
   sd.belowY = ImGui::GetCursorScreenPos().y;  // where the tabs start (moves with the strip)
   stripDevFrame();
 
-  // Studio channel window: the instrument page and the channel's misc
-  // functions (tuning, polyphony, cut groups, echo, layering) on tabs.
+  // Studio channel window: the instrument page and the channel's misc functions (tuning, polyphony, cut
+  // groups, echo, layering), and the envelope page. B2: the page switch is the plugin header's window item
+  // (its right end), one row for the whole window; its menu reaches the pages too.
   int& tab = a.channelTab;
   // J-72: instruments that run the channel envelopes get the envelope page
   // (tab 2, shown between the instrument and the misc page).
   const bool envPage = info && insSupported(info->type);
   if (!envPage && tab == 2) tab = 0;
-  // K-223: the tab row's start, its width and where its tabs end: the plugin page's header row
-  // (menu, presets, A/B) sits on it, after the tabs, when it fits there (one row less in height).
-  const ImVec2 tabRow = ImGui::GetCursorScreenPos();
-  const float tabRowRight = tabRow.x + ImGui::GetContentRegionAvail().x;
-  {
-    const char* tabs[] = {"Plugin", "Envelope", "Misc"};
-    const char* hints[] = {"The instrument's editor, its sample and note processors",
-                           "Envelopes, LFOs and the filter this channel applies to every note",
-                           "Tuning, timing, polyphony, cut groups, echo, layering and display group of this channel"};
-    if (envPage) {
-      static const int kOf[3] = {0, 2, 1}, kAt[3] = {0, 2, 1};  // visual position <-> tab id
-      int vis = kAt[std::clamp(tab, 0, 2)];
-      if (ui::TabStrip("##chtabs", tabs, 3, &vis, hints)) tab = kOf[vis];
-    } else {
-      const char* two[] = {tabs[0], tabs[2]};
-      const char* twoHints[] = {hints[0], hints[2]};
-      ui::TabStrip("##chtabs", two, 2, &tab, twoHints);
-    }
+  static const char* const kTabs3[] = {"Plugin", "Envelope", "Misc"};
+  static const char* const kHints3[] = {"The instrument's editor, its sample and note processors",
+                                        "Envelopes, LFOs and the filter this channel applies to every note",
+                                        "Tuning, timing, polyphony, cut groups, echo, layering and display group of this channel"};
+  static const char* const kTabs2[] = {kTabs3[0], kTabs3[2]};
+  static const char* const kHints2[] = {kHints3[0], kHints3[2]};
+  static const int kOf[3] = {0, 2, 1}, kAt[3] = {0, 2, 1};  // visual position <-> tab id (with the envelope page)
+  int vis = envPage ? kAt[std::clamp(tab, 0, 2)] : std::clamp(tab, 0, 1);
+  const bool missingHosted = !info && (isHostedType(c->plugin.type) || (!c->plugin.type.empty() && !c->isLayer()));
+  const PluginTarget target{id, -1};
+  if (info || missingHosted) {
+    PluginHeaderOptions ho;
+    ho.menuHint = "Instrument menu: presets, state, channel";
+    ho.menu = [&a, id]() { pluginWindowMenu(a, id, -1); };
+    ho.pages = envPage ? kTabs3 : kTabs2;
+    ho.pageHints = envPage ? kHints3 : kHints2;
+    ho.pageCount = envPage ? 3 : 2;
+    ho.page = &vis;
+    ho.stripTabs = tab == 0;  // the editor's page tabs only on its own page
+    drawPluginHeader(a, target, ho);
+  } else {  // K-169: a layer channel (no plugin of its own): the page tabs alone
+    ui::TabStrip("##chtabs", kTabs2, 2, &vis, kHints2);
   }
-  const float tabsEnd = ImGui::GetItemRectMax().x;  // (the strip ends with a spacer as wide as its tabs)
+  tab = envPage ? kOf[std::clamp(vis, 0, 2)] : std::clamp(vis, 0, 1);
   if (tab == 2) {
     drawChannelEnvelope(a, id);
     return;
@@ -1185,6 +1215,9 @@ void drawChannelSettingsBody(App& a, ObjectId channel, const BodyFrame& f) {
       if (ui::TextButton("Edit in Loupe", false, 0, "Edit this sample in Loupe: every edit comes back to this channel"))
         packs::openAudioEditor(a, c->plugin.data, id);
       ImGui::SameLine();
+      if (ui::TextButton("Convert to MIDI...", false, 0, "Extract melody, chords or rhythm from this sample into Piano Roll MIDI notes"))
+        s2mui::openForChannel(a, id);
+      ImGui::SameLine();
     }
     if (!c->plugin.data.empty()) {
       ImGui::AlignTextToFramePadding();
@@ -1200,24 +1233,9 @@ void drawChannelSettingsBody(App& a, ObjectId channel, const BodyFrame& f) {
     ImGui::Dummy(ImVec2(0, theme::kS1));
   }
 
-  // Instrument editor.
-  const bool missingHosted = !info && isHostedType(c->plugin.type);
+  // Instrument editor (the header row above names it).
+  // (also a built-in type this version does not offer, e.g. a held plugin: its placeholder, never the Layer editor)
   if (info) {
-    PluginTarget target{id, -1};
-    // K-223: the header row goes on the tab row when it fits beside the tabs (the menu button and
-    // the header's own width, known before it is drawn so the window keeps one height from its first
-    // frame; the sampler's sample row comes between them, so it keeps its own row).
-    const float need = ImGui::GetFrameHeight() + 8 + pluginHeaderWidth(a, *info);
-    // K-286: never a two-row header (the Smooth layout's): its second row would lie over the editor
-    const bool onTabs = info->type != "gl.sampler" && !pluginHeaderTwoRows(a) && tabsEnd + theme::kS6 + need <= tabRowRight;
-    const ImVec2 below = ImGui::GetCursorScreenPos();
-    if (onTabs) ImGui::SetCursorScreenPos(ImVec2(tabsEnd + theme::kS6, tabRow.y + std::floor((28.0f - ImGui::GetFrameHeight()) * 0.5f)));
-    ImGui::BeginGroup();
-    menuButton("plmenu", "Instrument menu: presets, state, channel", [&a, id]() { pluginWindowMenu(a, id, -1); });
-    ImGui::SameLine(0, 8);
-    drawPluginHeader(a, target, !onTabs);
-    ImGui::EndGroup();
-    if (onTabs) ImGui::SetCursorScreenPos(below);
     if (logicplug::controlsView(a, info->type)) {  // K-112b: the plain controls list
       logicplug::drawControls(a, target, editorW);
     } else {
@@ -1227,8 +1245,6 @@ void drawChannelSettingsBody(App& a, ObjectId channel, const BodyFrame& f) {
     }
   } else if (missingHosted) {
     // Q-14: missing or unscanned hosted instrument: show its placeholder card, never the Layer editor.
-    PluginTarget target{id, -1};
-    menuButton("plmenu", "Instrument menu: presets, state, channel", [&a, id]() { pluginWindowMenu(a, id, -1); });
     drawPluginBody(a, target, editorW);
   }
   if (!info && !missingHosted) {  // K-169: the layer editor (children, zones, macros, layer presets)
@@ -1297,13 +1313,17 @@ void drawChannelSettings(App& a) {
   bool open = true;
   stripOpened(a, c->id);  // opened (or another channel): the strip starts hidden
   // Wide instrument editors (PluginInfo::editorWidth) widen the window.
-  const bool missingHosted = !info && isHostedType(c->plugin.type);
+  // (also a built-in type this version does not offer, e.g. a held plugin: its placeholder, never the Layer editor)
+  const bool missingHosted = !info && (isHostedType(c->plugin.type) || (!c->plugin.type.empty() && !c->isLayer()));
   float editorW = info && info->editorWidth > 0 ? info->editorWidth : 600.0f;
   if (info && isHostedType(info->type)) editorW = hostedui::dockedWidth(a, PluginTarget{c->id, -1}, editorW);  // 0.7.8: its own interface inside
   if (!info && !missingHosted) editorW = layerui::editorWidth();  // K-169: an instrument-less channel is a layer: the layer editor
-  if (info && info->editorMinWidth > 0) {  // J-151: reflowing editors follow a narrower main window (J-158: as far as they fit)
+  float editorMinW = info ? info->editorMinWidth : 0.0f;
+  // K-467: in the Tracker layout the Tracker Sampler keeps its classic editor at its classic width.
+  if (info && info->type == "gl.tracker" && layoutui::active() == layout::Preset::Tracker) editorW = 860.0f, editorMinW = 660.0f;
+  if (editorMinW > 0) {  // J-151: reflowing editors follow a narrower main window (J-158: as far as they fit)
     const ImVec2 area = ui::EditorArea();
-    editorW = place::fitEditor(editorW, info->editorMinWidth, 24.0f + ImGui::GetStyle().ScrollbarSize, area.x, area.y).content;
+    editorW = place::fitEditor(editorW, editorMinW, 24.0f + ImGui::GetStyle().ScrollbarSize, area.x, area.y).content;
   }
   editorW = std::floor(editorW);
   const float winW = std::max(624.0f, editorW + 24.0f);
@@ -1316,7 +1336,13 @@ void drawChannelSettings(App& a) {
   const float regionW = editorW;
   {
     ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.42f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (ImVec2 r0, r1; ui::EditorRoom(r0, r1)) {  // clips-audit (P6): above Clips' band, never over its title row and window button
+      ImGui::SetNextWindowPos(ImVec2((r0.x + r1.x) * 0.5f, r0.y + 8.0f), ImGuiCond_Appearing, ImVec2(0.5f, 0.0f));
+    } else {
+      ImVec2 at(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.42f);
+      layoutui::smoothFloatCentre(a, &at);  // c080 (L10): in Smooth, over the tracks (not the Library and inspector)
+      ImGui::SetNextWindowPos(at, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    }
     if (devPlaceFrames > 0) {  // (dev) plugwin at <x> <y>: the top-left corner held there for a few frames
       ImGui::SetNextWindowPos(devPlace, ImGuiCond_Always);
       --devPlaceFrames;

@@ -10,6 +10,14 @@ namespace gl::packs::modulation {
 void drawChannelNoteFx(App& a, ObjectId channel, float width = 600.0f);
 // One note processor's editor (channel, index in Channel::noteFx).
 void drawNoteFxEditor(App& a, ObjectId channel, int index, float width);
+// Note processors that also open in their own window (notefx_popout_ui.cpp): which types do, open / close one,
+// keep it on its processor when the chain is reordered, draw the open ones (every frame) and the dev command.
+bool noteFxPopsOut(const std::string& type);
+bool noteFxWindowOpen(ObjectId channel, int index);
+void toggleNoteFxWindow(App& a, ObjectId channel, int index);
+void noteFxMoved(ObjectId channel, int from, int to);
+void drawNoteFxWindows(App& a);
+bool noteFxDevCommand(App& a, const std::string& cmd, const std::vector<std::string>& args);
 
 // The knob context menu's Modulate submenu (0.7.8: every source in one place: the LFO board's LFO,
 // Chaos and Random, macros, controller plugins; the settings of what moves it now). Call inside

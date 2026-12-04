@@ -36,3 +36,11 @@ DEF_CLASS_IID(IUnitInfo)
 DEF_CLASS_IID(IMidiMapping)
 }  // namespace Vst
 }  // namespace Steinberg
+
+// K-91: the ARA companion interfaces of ARAVST3.h (Celemony ARA SDK, Apache-2.0).
+#include "../ara/AraSdk.h"
+namespace ARA {
+DEF_CLASS_IID(IMainFactory)
+DEF_CLASS_IID(IPlugInEntryPoint)
+DEF_CLASS_IID(IPlugInEntryPoint2)
+}  // namespace ARA

@@ -1,37 +1,52 @@
-// Gridline — "creative" pack: Octa Filter editor at the reference geometry
-// (670 x 400 form): unit strip (enable / solo boxes, routing arrows, unit
-// tabs), the unit page (IN, FILTER, SHAPER, OUT boxes), the envelope editor
-// (9 targets x 5 parts, pattern number) and the main panel (title, XY pad,
-// master / LFO / follower sliders, follower box, options, info text).
+// Gridline — "creative" pack: Octa Filter editor (gl.octafilter), 1000 x 712 design.
+//   title band (wordmark, tagline; engine switch and the options menu on the right);
+//   left column: the unit strip (select a unit, its lamp switches it on), the filter response of the units drawn
+//   from the engine's own stage designs (the selected unit bright, the other units that are on faint), then the
+//   selected unit's In / Filter / Shaper / Out cards;
+//   right column: Master (pattern, levels, X / Y, options) and Follower (level, attack, release and its level now);
+//   full width below: Modulation (target x source tabs, the envelope editor and the target's LFO knobs).
+// Grid: cards 12 px from the edges and 8 px apart; in every unit card the first knob row sits 30 px and the second
+// 96 px below the card top, so the four cards read as two rows. The right column ends level with the unit cards.
 #include <algorithm>
 #include <cmath>
+#include <cctype>
+#include <complex>
 #include <cstdio>
 #include <map>
 #include <memory>
 #include <string>
-#include "../../core/I18n.h"
+#include <vector>
 #include "../../app/App.h"
 #include "../../app/EnvEditor.h"
-#include "../../app/PluginEditorsCommon.h"
-#include "../../app/TypeInMenu.h"
-#include "../../app/SkinForms.h"
-#include "../../app/PluginSkin.h"
 #include "../../engine/Program.h"
 #include "../PacksUi.h"
+#include "../dynamics/hb2_parts.h"
+#include "../spacefx/k401fx_ui.h"
 #include "creative.h"
+#include "octafilter_dsp.h"
+#include "octafilter_ref.h"
 
 namespace gl::packs::creative {
 
 namespace {
 
-namespace sk = skin;
-namespace fm = skin::forms;
+using namespace k401fx;
+using cplx = std::complex<double>;
+
+constexpr float kW = 1000.0f, kH = 712.0f;
+constexpr const char* kType = "gl.octafilter";
+constexpr float kLeftW = 700.0f, kRightX = kPad + kLeftW + kGap, kRightW = kW - kPad - kRightX;
+constexpr float kStripY = kBand + 4.0f, kStripH = 28.0f;
+constexpr float kRespY = kStripY + kStripH + kGap, kRespH = 150.0f;
+constexpr float kUnitY = kRespY + kRespH + kGap, kUnitH = 162.0f;
+constexpr float kRow1 = 30.0f, kRow2 = 96.0f;  // knob rows inside a unit card
+constexpr float kModY = kUnitY + kUnitH + kGap, kModH = kH - kPad - kModY;
 
 struct OfUi {
   int unit = 0;
-  int target = 2;  // 0..7 targets, 8 = shaper curve
+  int target = 2;  // 0..7 targets (7 = shaper mix), 8 = shaper curve
   int part = 0;    // 0 pattern, 1 LFO, 2 X map, 3 Y map, 4 follower map
-  bool hideLeft = false, snap = true, step = false, slide = false, freeze = false;
+  bool snap = true, step = false, slide = false, freeze = false, notes = false;
   envui::State env;
   std::string clip;
   char info[1024] = {};
@@ -54,227 +69,442 @@ const OctaBank& bankFor(uint64_t key, const std::string& data) {
   return *c.bank;
 }
 
-const char* kTypeNames[FilterTypeCount] = {"Multimode (L / B / H)", "Low pass 12", "High pass 12", "Low pass", "Band pass", "Band stop",
-                                           "High pass", "All pass", "Low shelf", "Peak", "High shelf", "Low pass 24 drive"};
-
 void setState(App& a, const PluginTarget& t, const PluginState& st, const std::string& data, const char* what, uint64_t merge = 0) {
   PluginState ns = st;
   ns.data = data;
   setPluginState(a, t, ns, what, merge);
 }
 
+ImU32 unitColour(int u) { return theme::litRole(theme::role::kLfo[u & 7]); }
+
+// ---------------------------------------------------------------- filter response
+// Magnitude (linear) of one unit's filter stages at `hz`, at its knob values (no articulation), worked out from
+// the engine's own stage designs: the legacy stages (octafilter_dsp.h octaStage / runStage) at 44.1 kHz, the
+// reference stages (octafilter_ref.h design / runStage) at 44.1 kHz times the oversampling factor. The
+// recursions are linear for small signals (the saturating ladders have unit slope at rest), so each stage's
+// transfer function follows from its update equations with z^-1 = e^-jw.
+double unitMag(const PluginState& st, int u, bool ref, double hz) {
+  const int order = std::clamp(iv(st, unitParam(u, UOrder), 1), 0, 5);
+  const int type = std::clamp(iv(st, unitParam(u, UType)), 0, FilterTypeCount - 1);
+  const double c = pv(st, unitParam(u, UCut), 0.5f), r = pv(st, unitParam(u, URes), 0.5f);
+  const bool alt = bv(st, unitParam(u, UAlt));
+  const double low = pv(st, unitParam(u, ULow), 1.0f), band = pv(st, unitParam(u, UBand)), high = pv(st, unitParam(u, UHigh));
+  cplx H(1.0, 0.0);
+  if (!ref) {
+    const int stages = order == 0 ? 0 : order <= 3 ? order : order - 2;
+    const double w = 2.0 * 3.14159265358979323846 * hz / 44100.0;
+    const cplx z1 = std::polar(1.0, -w), a = 1.0 - z1;
+    const double lowT = type == FtSvf ? volCurve(low) : std::clamp(low, 0.0, 1.0);
+    double fcn = octaFcn(type, c);
+    for (int k = 0; k < stages; ++k) {
+      const StageCoef s = octaStage(type, fcn, r, alt, lowT, volCurve(band), volCurve(high), stages, 44100.0);
+      if (s.kind == 0) {
+        const cplx h = 1.0 / (1.0 + z1 * s.f * s.f / (a * a) + s.q * z1 * s.f / a), b = s.f * h / a, l = s.f * b / a;
+        H *= s.gl * l + s.gb * b + s.gh * h;
+      } else if (s.kind == 1) {
+        H *= (s.b0 + s.b1 * z1 + s.b2 * z1 * z1) / (1.0 + s.a1 * z1 + s.a2 * z1 * z1);
+      } else if (s.kind == 2) {
+        const cplx p = s.g / (1.0 - (1.0 - s.g) * z1), p4 = p * p * p * p;
+        H *= p4 / (1.0 + s.k * s.comp * z1 * p4);
+      }
+      if (order == 4) fcn = std::sqrt(fcn);
+      else if (order == 5) fcn = std::pow(fcn, 0.75);
+    }
+    return std::abs(H);
+  }
+  const int fac = 1 << std::clamp(iv(st, OfOversample), 0, 4);
+  ref::DesignIn di;
+  di.type = type, di.mode = order, di.alt = alt, di.c = c, di.r = r;
+  di.lowRaw = low * 128.0;
+  di.gLow = volCurve(low), di.gBand = volCurve(band), di.gHigh = volCurve(high);
+  di.K = 1.0 / fac;
+  const ref::Design d = ref::design(di);
+  const double w = 2.0 * 3.14159265358979323846 * hz / (44100.0 * fac);
+  const cplx z1 = std::polar(1.0, -w), a = 1.0 - z1;
+  const double q0 = d.n > 0 ? d.st[0].v[1] : 1.0;
+  for (int k = 0; k < d.n; ++k) {
+    const ref::StageP& p = d.st[k];
+    switch (d.kind) {
+      case ref::KSvf: {
+        const double f = std::max(p.v[0], 1e-9);
+        double q = p.v[1];
+        if (alt) q = std::min((k == 0 ? q0 : 1.0) * di.K / f, std::max(0.0, 1.98 - f));  // the engine's ALT damping
+        const cplx s1 = 1.0 / (a / f + f * z1 / a + q * z1), s0 = f * z1 * s1 / a, hp = s1 * a / f;
+        H *= p.v[2] * s0 + p.v[3] * s1 + p.v[4] * hp;
+        break;
+      }
+      case ref::KLime: {
+        const cplx P = p.v[0] / (a * (1.0 - p.v[1] * z1) + p.v[0] * z1);
+        H *= d.type == FtLp2 ? P : 1.0 - P;
+        break;
+      }
+      case ref::KBiquad: H *= (p.b0 + p.b1 * z1 + p.b2 * z1 * z1) / (1.0 + p.a1 * z1 + p.a2 * z1 * z1); break;
+      case ref::KMango: {
+        const double g = p.v[0], fb = p.v[1], G = p.v[2];
+        const cplx pp = g / (1.0 - (1.0 - g) * z1), p4 = pp * pp * pp * pp;
+        H *= G * (1.0 + z1) * p4 / (1.0 - fb * z1 * (1.0 + z1) * p4);
+        break;
+      }
+      default: break;
+    }
+  }
+  return std::abs(H);
+}
+
+const char* kTypeShort[FilterTypeCount] = {"Multimode", "LP 12", "HP 12", "LP", "BP", "Band stop", "HP", "All pass", "Low shelf", "Peak", "High shelf", "LP 24 drive"};
+
+// A small view-state button (segment face), true when clicked.
+bool viewButton(const Canvas& cv, const char* id, float x, float y, float w, float h, bool on, const char* label, App& a, const char* hint) {
+  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
+  ImGui::SetCursorScreenPos(p0);
+  const bool clicked = ImGui::InvisibleButton(id, ImVec2(p1.x - p0.x, p1.y - p0.y));
+  const bool hov = ImGui::IsItemHovered();
+  dusk::segFace(cv, p0, p1, on, hov, i18n::tr(label), 10.0f);
+  if (hov && hint) a.setHint(i18n::tr(hint));
+  return clicked;
+}
+
+// The options: copy / paste the unit shown, the notes saved with the plugin (the band's "..." menu, or the
+// plugin header's menu).
+void optionsItems(App& a, const PluginTarget& t, const PluginState& st, OfUi& ui, int u) {
+  if (ImGui::MenuItem(i18n::tr("Copy unit"))) {
+    ui.clip.clear();
+    for (int f = 0; f < UFields; ++f) ui.clip += std::to_string(pv(st, unitParam(u, f))) + " ";
+  }
+  if (ImGui::MenuItem(i18n::tr("Paste unit"), nullptr, false, !ui.clip.empty() && ui.clip.find('|') == std::string::npos)) {
+    PluginState ns = st;
+    const char* p = ui.clip.c_str();
+    char* end = nullptr;
+    for (int f = 0; f < UFields; ++f) {
+      const double x = std::strtod(p, &end);
+      if (end == p) break;
+      if (static_cast<size_t>(unitParam(u, f)) < ns.params.size()) ns.params[static_cast<size_t>(unitParam(u, f))] = static_cast<float>(x);
+      p = end;
+    }
+    setPluginState(a, t, ns, "paste unit");
+  }
+  ImGui::Separator();
+  if (ImGui::MenuItem(i18n::tr("Notes..."))) ui.notes = true;
+}
+
+// B2: the engine switch on the plugin header row, the options in its menu.
+pui::HeaderParts octaHeader(App& a, const PluginTarget& t) {
+  pui::HeaderParts p;
+  if (const PluginInfo* info = t.info(a.doc.song())) p.switchesW = pui::choiceSwitchWidth(*info, OfModel, "Engine");
+  p.switches = [](App& a2, const PluginTarget& t2) { pui::choiceSwitch(a2, t2, OfModel, "Engine"); };
+  p.menuItems = [](App& a2, const PluginTarget& t2) {
+    const PluginState* sp = t2.state(a2.doc.song());
+    if (!sp || sp->type != kType) return;
+    OfUi& ui = ofUi[t2.key()];
+    ImGui::Separator();
+    optionsItems(a2, t2, *sp, ui, std::clamp(ui.unit, 0, kUnits - 1));
+  };
+  return p;
+}
+const pui::HeaderPartsReg kOctaHeader(kType, octaHeader);
+
 }  // namespace
 
 bool drawEditor(App& a, const PluginTarget& t, float width) {
   const PluginState* sp = t.state(a.doc.song());
-  if (!sp || sp->type != "gl.octafilter") return false;
+  if (!sp || sp->type != kType) return false;
   const PluginState st = *sp;
   OfUi& ui = ofUi[t.key()];
   const OctaBank& bank = bankFor(t.key(), st.data);
   const int u = std::clamp(ui.unit, 0, kUnits - 1);
-  auto P = [&](int k) { return ed::val(st, k); };
-  sk::Palette pal = sk::paletteFrom(fm::kLovephilter);
-  pal.fill = sk::col(0xFDA73F);
-  pal.text = IM_COL32(0xEC, 0xEF, 0xF2, 255);
-  pal.textDim = IM_COL32(0x9A, 0xA4, 0xAE, 255);
-  // Hidden left panel: only the main panel is shown (form shifted left).
-  const float fullW = static_cast<float>(fm::kLovephilter.w);
-  const float shownW = ui.hideLeft ? 227.f : fullW;
-  const float scale = std::max(0.5f, std::min(2.0f, width / shownW));
-  sk::View v;
-  v.f = &fm::kLovephilter;
-  v.s = scale;
-  ImVec2 cur = ImGui::GetCursorScreenPos();
-  v.o = ImVec2(cur.x - (ui.hideLeft ? 443.f * scale : 0.f), cur.y);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  dl->PushClipRect(cur, ImVec2(cur.x + shownW * scale, cur.y + 400 * scale), true);
-  dl->AddRectFilled(cur, ImVec2(cur.x + shownW * scale, cur.y + 400 * scale), pal.panel, v.px(3));
-  const float fs = std::clamp(v.px(8.f), 9.f, 13.f);
-  auto lbl = [&](const char* ctl, const char* text) {
-    const sk::FormCtl& c = v.c(ctl);
-    sk::textAt(dl, v.p(static_cast<float>(c.x - 4), static_cast<float>(c.y - 1)), v.p(static_cast<float>(c.x + c.w + 4), static_cast<float>(c.y + c.h + 2)),
-               pal.text, text, fs);
-  };
+  const bool ref = iv(st, OfModel, 1) == 1;
+  ImGui::PushID(kType);
+  // B2: under the plugin header the engine switch is on its row and the options in its menu (octaHeader), and the
+  // band is left out; drawn alone (a device chain card) the band keeps them.
+  const bool hdr = pui::headerDrawn(t);
+  const Canvas cv = dusk::begin(width, kW, kH, hdr ? 40.0f : 0.0f);
+  const auto& C = cv.c;
+  const ImU32 fam = familyColour(kType), uc = unitColour(u);
 
-  if (!ui.hideLeft) {
-    // ------------------------------------------------------------ unit strip
-    {
-      const sk::FormCtl& g = v.c("VectorGradient1");
-      dl->AddRectFilledMultiColor(v.p0(g), v.p1(g), sk::col(0x7A848E), sk::col(0x7A848E), sk::col(0x5C656E), sk::col(0x5C656E));
+  // ---- title band: engine switch, options menu
+  if (!hdr) {
+    titleBand(a, cv, kType, kW, 184 + 8 + 30);
+    dusk::segSwitch(a, t, cv, OfModel, kW - kPad - 30 - 8 - 184, 9, 184, kRowH);
+    if (viewButton(cv, "##ofopts", kW - kPad - 30, 9, 30, kRowH, false, "...", a, "Options: copy / paste the unit, notes")) ImGui::OpenPopup("##ofoptsm");
+    if (ImGui::BeginPopup("##ofoptsm")) {
+      optionsItems(a, t, st, ui, u);
+      ImGui::EndPopup();
     }
+  }
+  if (ui.notes) ImGui::OpenPopup("##ofnotes"), ui.notes = false;
+  if (ImGui::BeginPopup("##ofnotes")) {
+    const size_t hh = std::hash<std::string>{}(st.data);
+    if (hh != ui.infoHash && !ImGui::IsAnyItemActive()) {
+      std::snprintf(ui.info, sizeof ui.info, "%s", infoText(st.data).c_str());
+      ui.infoHash = hh;
+    }
+    ImGui::TextDisabled("%s", i18n::tr("Notes saved with the plugin"));
+    if (ImGui::InputTextMultiline("##ofinfo", ui.info, sizeof ui.info, ImVec2(cv.d(360.0f), cv.d(140.0f))))
+      setState(a, t, st, withInfo(st.data, ui.info), "edit info", 0x4F49000000000000ull ^ t.key());
+    if (ImGui::IsItemDeactivatedAfterEdit()) a.doc.endGesture();
+    ImGui::EndPopup();
+  }
+
+  // ---- unit strip
+  {
+    const float tw = (kLeftW - 7 * 6.0f) / 8.0f;
+    const int solo = iv(st, OfSolo);
     for (int k = 0; k < kUnits; ++k) {
-      char nm[16];
-      std::snprintf(nm, sizeof nm, "EnableBank%d", k + 1);
-      const sk::FormCtl& c = v.c(nm);
-      ImVec2 p0 = v.p0(c), p1 = v.p1(c);
+      const float x = kPad + k * (tw + 6.0f);
+      const ImVec2 p0 = cv.p(x, kStripY), p1 = cv.p(x + tw, kStripY + kStripH);
+      ImGui::PushID(800 + k);
       ImGui::SetCursorScreenPos(p0);
-      ImGui::PushID(700 + k);
-      bool on = ed::bval(st, unitParam(k, UEnabled), k == 0);
-      bool solo = ed::ival(st, OfSolo) == k + 1;
-      ImGui::InvisibleButton("##en", ImVec2(p1.x - p0.x, p1.y - p0.y), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
-      if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) a.doc.setParam(t.pid(unitParam(k, UEnabled)), on ? 0 : 1, false);
-      if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) a.doc.setParam(t.pid(OfSolo), solo ? 0 : k + 1, false);
-      if (ImGui::IsItemHovered()) a.setHint("Unit " + std::to_string(k + 1) + ": click to enable · right-click to solo");
+      if (ImGui::InvisibleButton("##ut", cv.sz(tw - 24.0f, kStripH))) ui.unit = k;
+      const bool hov = ImGui::IsItemHovered(), sel = k == u, on = bv(st, unitParam(k, UEnabled), k == 0);
+      if (hov) a.setHint(i18n::tr("Unit") + std::string(" ") + std::to_string(k + 1) + ": " + i18n::tr("click to edit it; its lamp switches it on"));
+      char b[24];
+      std::snprintf(b, sizeof b, "%s %d", i18n::tr("Unit"), k + 1);
+      dusk::segFace(cv, p0, p1, sel, hov, "", 11.0f);
+      if (sel) cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(4.0f), p1.y - cv.d(3.0f)), ImVec2(p1.x - cv.d(4.0f), p1.y - cv.d(1.0f)), unitColour(k), 1.0f);
+      ImGui::PushFont(sel ? app().fontBold : nullptr, cv.font(11.0f));
+      theme::centreText(cv.dl, ImGui::GetFont(), cv.font(11.0f), p0, ImVec2(p1.x - cv.d(14.0f), p1.y), sel ? C.text : on ? C.text : C.textDim, b);
+      ImGui::PopFont();
+      if (solo == k + 1) tag(cv, x + 5.0f, kStripY + 2.0f, "S", C.hot, -1, true);
       ImGui::PopID();
-      ImU32 box = on ? sk::col(0xFFA830) : sk::col(0x464E56);
-      dl->AddRectFilled(ImVec2(p0.x + v.px(3), p0.y + v.px(3)), ImVec2(p1.x - v.px(3), p1.y - v.px(3)), box, v.px(2));
-      dl->AddRect(ImVec2(p0.x + v.px(3), p0.y + v.px(3)), ImVec2(p1.x - v.px(3), p1.y - v.px(3)), IM_COL32(0, 0, 0, 150), v.px(2));
-      if (solo) dl->AddRect(p0, p1, IM_COL32(255, 255, 255, 220), v.px(3), 0, 1.5f);
-      // Routing arrow to the next unit when its to-next level is not zero.
-      if (k + 1 < kUnits && std::fabs(P(unitParam(k, UNext))) > 1e-4) {
-        float x0 = p1.x - v.px(1), x1 = v.p(static_cast<float>(c.x + 30 + 1), 0).x, y = (p0.y + p1.y) * 0.5f;
-        dl->AddLine(ImVec2(x0, y), ImVec2(x1 - v.px(3), y), pal.text, std::max(1.f, v.px(1.5f)));
-        dl->AddTriangleFilled(ImVec2(x1, y), ImVec2(x1 - v.px(5), y - v.px(3.5f)), ImVec2(x1 - v.px(5), y + v.px(3.5f)), pal.text);
+      lamp(a, t, cv, unitParam(k, UEnabled), x + tw - 13.0f, kStripY + kStripH * 0.5f, C.led, "Unit on");
+      if (k + 1 < kUnits && std::fabs(pv(st, unitParam(k, UNext))) > 1e-4) {  // routed to the next unit
+        const ImVec2 c = cv.p(x + tw + 3.0f, kStripY + kStripH * 0.5f);
+        cv.dl->AddTriangleFilled(ImVec2(c.x + cv.d(2.5f), c.y), ImVec2(c.x - cv.d(2.0f), c.y - cv.d(3.5f)), ImVec2(c.x - cv.d(2.0f), c.y + cv.d(3.5f)), C.text);
       }
     }
-    {  // unit tabs
-      const sk::FormCtl& c = v.c("TabSelect");
-      ImVec2 p0 = v.p0(c), p1 = v.p1(c);
-      float cw = (p1.x - p0.x) / kUnits;
-      for (int k = 0; k < kUnits; ++k) {
-        ImVec2 a0(p0.x + k * cw, p0.y), a1(a0.x + cw - v.px(2), p1.y);
-        ImGui::SetCursorScreenPos(a0);
-        ImGui::PushID(720 + k);
-        if (ImGui::InvisibleButton("##tab", ImVec2(cw, p1.y - p0.y)) || (ImGui::IsItemHovered() && ImGui::IsMouseDown(ImGuiMouseButton_Left))) ui.unit = k;
-        ImGui::PopID();
-        bool sel = ui.unit == k, on = ed::bval(st, unitParam(k, UEnabled), k == 0);
-        dl->AddRectFilled(a0, a1, sel ? sk::col(0x8A949E) : sk::col(0x56606A), v.px(3), ImDrawFlags_RoundCornersTop);
-        char b[4];
-        std::snprintf(b, sizeof b, "%d", k + 1);
-        sk::textAt(dl, a0, a1, sel ? IM_COL32(0x16, 0x1A, 0x1E, 255) : (on ? pal.text : pal.textDim), b, v.px(13), 0);
-      }
-    }
-    sk::bevel(v, "LineBevel", pal);
-    // ------------------------------------------------------------ unit page
-    for (const char* b : {"InBevel", "FiltBevel", "WSBevel", "OutBevel"}) sk::bevel(v, b, pal);
-    sk::label(v, "InBevelLabel", pal, "IN", 0, true);
-    sk::label(v, "FiltBevelLabel", pal, "FILTER", 0, true);
-    sk::label(v, "WsBevelLabel", pal, "SHAPER", 0, true);
-    sk::label(v, "OutBevelLabel", pal, "OUT", 0, true);
-    sk::check(a, t, v, "FFlatBtn", unitParam(u, UAlt), pal, "ALT");
-    sk::wheel(a, t, v, "InVolWheel", unitParam(u, UIn), pal);
-    lbl("InVolWheelLabel", "VOL");
-    sk::bevel(v, "FilterSelectorBevel", pal);
-    const int type = ed::ival(st, unitParam(u, UType));
-    sk::digi(a, t, v, "FTypeSelect", unitParam(u, UType), pal, [](double x) {
-      char b[8];
-      std::snprintf(b, sizeof b, "%d", static_cast<int>(std::lround(x)));
-      return std::string(b);
-    });
-    {
-      const sk::FormCtl& c = v.c("FTypeSelect");
-      if (ImGui::IsMouseHoveringRect(v.p0(c), v.p1(c)) && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##ftype");
-      if (ImGui::BeginPopup("##ftype")) {
-        for (int k = 0; k < FilterTypeCount; ++k) {
-          if (k == 1 || k == 3 || k == 11) ImGui::Separator();
-          if (ImGui::MenuItem(kTypeNames[k], nullptr, type == k)) a.doc.setParam(t.pid(unitParam(u, UType)), k, false);
-        }
-        // One menu per right-click: this list replaces the box's own menu (opened the same frame),
-        // so it carries that menu's Reset and Type a value items.
-        ImGui::Separator();
-        typein::menuItems(a, {t.pid(unitParam(u, UType))});  // K-311
-        ImGui::EndPopup();
-      }
-      sk::textAt(dl, v.p(70, 82), v.p(102, 94), pal.textDim, "TYPE", std::clamp(v.px(6.5f), 8.f, 11.f));
-      static const char* shortNames[FilterTypeCount] = {"MULTI", "LP 12", "HP 12", "LP", "BP", "STOP", "HP", "AP", "LSHF", "PEAK", "HSHF", "LP 24"};
-      sk::textAt(dl, v.p(68, 117), v.p(104, 131), pal.text, shortNames[std::clamp(type, 0, FilterTypeCount - 1)], std::clamp(v.px(7.f), 9.f, 12.f));
-    }
-    static const char* orders[6] = {"OFF", "SINGLE", "DUAL", "TRIPLE", "STG DUAL", "STG TRIPLE"};
-    sk::textSelector(a, t, v, "FOrderSelect", unitParam(u, UOrder), pal, orders, 6);
-    sk::wheel(a, t, v, "FEnvWheel", unitParam(u, UEnv), pal);
-    sk::wheel(a, t, v, "FCutWheel", unitParam(u, UCut), pal);
-    sk::wheel(a, t, v, "FResWheel", unitParam(u, URes), pal);
-    lbl("FEnvWheelLabel", "ENV");
-    lbl("FCutWheelLabel", "CUT");
-    lbl("FResWheelLabel", "RES");
-    if (filterUsesGain(type)) {
-      sk::wheel(a, t, v, "FGainWheel", unitParam(u, ULow), pal);
-      lbl("FGainWheelLabel", type == FtLadder ? "DRIVE" : "GAIN");
-    } else {
-      sk::slider(a, t, v, "FLowSlider", unitParam(u, ULow), pal);
-      sk::slider(a, t, v, "FBandSlider", unitParam(u, UBand), pal);
-      sk::slider(a, t, v, "FHighSlider", unitParam(u, UHigh), pal);
-      lbl("FLowSliderLabel", "L");
-      lbl("FBandSliderLabel", "B");
-      lbl("FHighSliderLabel", "H");
-      if (type != FtSvf) {  // only the multimode type mixes L / B / H
-        const sk::FormCtl& c0 = v.c("FLowSlider");
-        const sk::FormCtl& c1 = v.c("FHighSlider");
-        dl->AddRectFilled(v.p0(c0), v.p1(c1), IM_COL32(0x40, 0x48, 0x50, 150), v.px(2));
-      }
-    }
-    {  // shaper ON (tall toggle)
-      bool on = ed::bval(st, unitParam(u, UWsOn));
-      if (sk::button(v, "WSEnableBtn", pal, on, "ON", {}, "Enable the shaper")) a.doc.setParam(t.pid(unitParam(u, UWsOn)), on ? 0 : 1, false);
-      bool bip = ed::bval(st, unitParam(u, UWsBipolar));
-      if (sk::button(v, "WSBipolarBtn", pal, bip, nullptr,
-                     [bip](ImDrawList* d, ImVec2 p0, ImVec2 p1, ImU32 c) {
-                       float m = (p0.y + p1.y) * 0.5f;
-                       if (bip) d->AddLine(ImVec2(p0.x, p1.y), ImVec2(p1.x, p0.y), c, 1.5f);
-                       else d->AddLine(ImVec2(p0.x, m), ImVec2(p1.x, p0.y), c, 1.5f), d->AddLine(ImVec2(p0.x, m), ImVec2(p1.x, p1.y), c, 1.0f);
-                     },
-                     "Unipolar / bipolar shaper"))
-        a.doc.setParam(t.pid(unitParam(u, UWsBipolar)), bip ? 0 : 1, false);
-    }
-    sk::wheel(a, t, v, "WSPreAmpWheel", unitParam(u, UWsPre), pal);
-    sk::wheel(a, t, v, "WSMixWheel", unitParam(u, UWsMix), pal);
-    lbl("WSPreAmpWheelLabel", "AMP");
-    lbl("WSMixWheelLabel", "MIX");
-    lbl("QuickLabel9", "MODE");
-    sk::wheel(a, t, v, "OutPanWheel", unitParam(u, UPan), pal);
-    sk::wheel(a, t, v, "OutVolWheel", unitParam(u, UOut), pal);
-    sk::slider(a, t, v, "ToNextFWheel", unitParam(u, UNext), pal);
-    lbl("OutPanWheelLabel", "PAN");
-    lbl("OutVolWheelLabel", "VOL");
-    lbl("ToNextFWheelLabel", "NEXT");
+  }
 
-    // ------------------------------------------------------------ envelope editor
-    sk::bevel(v, "LeftPanelBottomBevel", pal);
-    sk::bevel(v, "MEnvEditorBevel", pal);
+  // ---- response
+  {
+    auto [w0, w1] = dusk::well(cv, kPad, kRespY, kLeftW, kRespH);
+    char right[96];
+    const int order = std::clamp(iv(st, unitParam(u, UOrder), 1), 0, 5);
+    static const char* kOrders[6] = {"off", "single", "dual", "triple", "staggered dual", "staggered triple"};
+    std::snprintf(right, sizeof right, "%s %d \xC2\xB7 %s \xC2\xB7 %s", i18n::tr("unit"), u + 1, kTypeShort[std::clamp(iv(st, unitParam(u, UType)), 0, FilterTypeCount - 1)],
+                  kOrders[order]);
+    heading(cv, kPad + 10, kRespY + 8, kLeftW - 20, "RESPONSE \xC2\xB7 SELECTED UNIT BRIGHT, OTHER UNITS ON FAINT", right, uc);
+    const ImVec2 g0(w0.x + cv.d(34.0f), w0.y + cv.d(26.0f)), g1(w1.x - cv.d(10.0f), w1.y - cv.d(16.0f));
+    constexpr double dbTop = 18, dbBot = -36;
+    freqGrid(cv, g0, g1, dbTop, dbBot, 18);
+    auto Y = [&](double mag) {
+      const double db = 20.0 * std::log10(std::max(mag, 1e-9));
+      return g0.y + (g1.y - g0.y) * static_cast<float>(std::clamp((dbTop - db) / (dbTop - dbBot), 0.0, 1.0));
+    };
+    constexpr int kN = 240;
+    std::vector<ImVec2> pts(kN + 1);
+    cv.dl->PushClipRect(g0, g1, true);
+    for (int pass = 0; pass < 2; ++pass)
+      for (int k = 0; k < kUnits; ++k) {
+        const bool sel = k == u, on = bv(st, unitParam(k, UEnabled), k == 0);
+        if ((pass == 1) != sel || (!sel && !on)) continue;
+        for (int i = 0; i <= kN; ++i) {
+          const float x = g0.x + (g1.x - g0.x) * static_cast<float>(i) / kN;
+          pts[static_cast<size_t>(i)] = ImVec2(x, Y(unitMag(st, k, ref, xHz(x, g0.x, g1.x))));
+        }
+        if (sel) curve(cv, pts, g1.y, on ? uc : theme::withAlpha(uc, 0.55f), 1.8f, on);
+        else cv.dl->AddPolyline(pts.data(), kN + 1, theme::withAlpha(unitColour(k), 0.55f), 0, cv.d(1.2f));
+      }
+    cv.dl->PopClipRect();
+    if (!bv(st, unitParam(u, UEnabled), u == 0)) tag(cv, kPad + kLeftW - 10, kRespY + kRespH - 14, "this unit is off", C.textDim, 1);
+    ImGui::SetCursorScreenPos(g0);
+    ImGui::InvisibleButton("##resp", ImVec2(g1.x - g0.x, g1.y - g0.y));
+    if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Filter response of the units at their knob values (modulation not included)"));
+  }
+
+  // ---- unit cards
+  const int type = std::clamp(iv(st, unitParam(u, UType)), 0, FilterTypeCount - 1);
+  const bool filterOff = iv(st, unitParam(u, UOrder), 1) == 0;
+  {
+    const float y = kUnitY;
+    constexpr float wIn = 88, wF = 300, wS = 144, wO = 144;
+    const float xIn = kPad, xF = xIn + wIn + kGap, xS = xF + wF + kGap, xO = xS + wS + kGap;
+    // In
+    section(cv, xIn, y, wIn, kUnitH, "IN", uc);
+    knobRow(a, t, cv, {{unitParam(u, UIn), "Input"}, {unitParam(u, UEnv), "Env"}}, xIn + 8, y + kRow1, wIn - 16, uc);
+    cellToggle(a, t, cv, unitParam(u, UEnabled), xIn + wIn * 0.5f, y + kRow2, wIn - 20, "On");
+    // Filter
+    section(cv, xF, y, wF, kUnitH, "FILTER", uc);
     {
-      static const char* targets[9] = {"PAN", "VOL", "CUT", "RES", "LOW", "BAND", "HIGH", "SHAPE", "SH MIX"};
-      const sk::FormCtl& c = v.c("EnvTargetSelect");
-      ImVec2 p0 = v.p0(c), p1 = v.p1(c);
-      float cw = (p1.x - p0.x) / 9;
+      const float fx = xF + 8, fw = wF - 16;
+      comboCell(a, t, cv, unitParam(u, UOrder), cellX(fx, fw, 0, 3), y + kRow1, fw / 3 - 8, "Mode");
+      ImGui::BeginDisabled(filterOff);
+      comboCell(a, t, cv, unitParam(u, UType), cellX(fx, fw, 1, 3), y + kRow1, fw / 3 - 8, "Type");
+      cellToggle(a, t, cv, unitParam(u, UAlt), cellX(fx, fw, 2, 3), y + kRow1, fw / 3 - 8, "Alt res");
+      const bool gainType = filterUsesGain(type), svf = type == FtSvf;
+      const char* lowLbl = type == FtLadder ? "Drive" : gainType ? "Gain" : "Low";
+      knobRow(a, t, cv, {{unitParam(u, UCut), "Cutoff"}, {unitParam(u, URes), type == FtBp || type == FtNotch ? "Width" : "Res"}, {unitParam(u, ULow), lowLbl},
+                         {unitParam(u, UBand), "Band"}, {unitParam(u, UHigh), "High"}},
+              fx, y + kRow2, fw, uc);
+      ImGui::EndDisabled();
+      const float cw = fw / 5;
+      if (filterOff) {
+        veil(cv, xF + 4, y + kRow1 - 4, wF - 8, kUnitH - kRow1, "filter off");
+      } else if (gainType) {
+        veil(cv, fx + 3 * cw, y + kRow2 - 4, 2 * cw, kKnobCell + 6, "multimode only");
+      } else if (!svf) {
+        veil(cv, fx + 2 * cw, y + kRow2 - 4, 3 * cw, kKnobCell + 6, "multimode, shelves, peak, drive");
+      }
+    }
+    // Shaper
+    {
+      const bool wsOn = bv(st, unitParam(u, UWsOn));
+      // cleanup-079: "off" in the card's heading (as the other cards' state tags), not a note over the controls
+      section(cv, xS, y, wS, kUnitH, "SHAPER", uc, wsOn ? nullptr : "off");
+      const float sx = xS + 8, sw = wS - 16;
+      cellToggle(a, t, cv, unitParam(u, UWsOn), cellX(sx, sw, 0, 2), y + kRow1, sw / 2 - 6, "On");
+      ImGui::BeginDisabled(!wsOn);
+      cellToggle(a, t, cv, unitParam(u, UWsBipolar), cellX(sx, sw, 1, 2), y + kRow1, sw / 2 - 6, "Bipolar");
+      knobRow(a, t, cv, {{unitParam(u, UWsPre), "Pre amp"}, {unitParam(u, UWsMix), "Mix"}}, sx, y + kRow2, sw, uc);
+      ImGui::EndDisabled();
+      // Off: a plain veil over Bipolar and the two knobs; the state reads in the heading (a note on the switch row
+      // hid Bipolar's label, centred over the knobs it covered the Mix label).
+      if (!wsOn) {
+        const float bx = cellX(sx, sw, 1, 2) - (sw / 2 - 6) * 0.5f, by = y + kRow1 + kKnob * 0.5f - kRowH * 0.5f;
+        veil(cv, bx - 2, by - 2, sw / 2 - 2, kRowH + 4, "");
+        veil(cv, xS + 4, y + kRow2 - 4, wS - 8, kKnobCell + 6, "");
+      }
+    }
+    // Out
+    section(cv, xO, y, wO, kUnitH, "OUT", uc);
+    {
+      const float ox = xO + 8, ow = wO - 16;
+      const bool last = u == kUnits - 1;
+      knobRow(a, t, cv, {{unitParam(u, UPan), "Pan"}, {unitParam(u, UOut), "Volume"}}, ox, y + kRow1, ow * 2 / 3, uc);
+      ImGui::BeginDisabled(last);
+      knob(a, t, cv, unitParam(u, UNext), cellX(ox, ow, 2, 3), y + kRow1, "To next", uc, ow / 3);
+      ImGui::EndDisabled();
+      if (last) veil(cv, ox + ow * 2 / 3, y + kRow1 - 4, ow / 3 + 4, kKnobCell + 6, "");
+      // Solo (one unit at a time: the Solo unit choice)
+      const Song& s = a.doc.song();
+      const ParamId pid = t.pid(OfSolo);
+      if (auto desc = describeParam(s, pid)) {
+        const int solo = iv(st, OfSolo);
+        const bool on = solo == u + 1;
+        const float bw = ow - 12, bx = xO + (wO - bw) * 0.5f, by = y + kRow2 + kKnob * 0.5f - kRowH * 0.5f;
+        const ImVec2 p0 = cv.p(bx, by), p1 = cv.p(bx + bw, by + kRowH);
+        ImGui::SetCursorScreenPos(p0);
+        if (ImGui::InvisibleButton("##solo", ImVec2(p1.x - p0.x, p1.y - p0.y))) a.doc.setParam(pid, on ? 0.0 : static_cast<double>(u + 1), false);
+        const bool hov = ImGui::IsItemHovered();
+        pui::devItemHere(pid);
+        pui::paramMenuItem(a, pid, *desc);
+        char b[32];
+        if (solo > 0 && !on) std::snprintf(b, sizeof b, "%s %d %s", i18n::tr("Unit"), solo, i18n::tr("solo"));
+        else std::snprintf(b, sizeof b, "%s", i18n::tr("Solo"));
+        dusk::segFace(cv, p0, p1, on, hov, b, 10.0f);
+        if (hov) a.setHint(i18n::tr("Solo this unit (hear only it); click again for all units"));
+      }
+    }
+  }
+
+  // ---- right column: Master, Follower (natural heights; the column ends level with the unit cards)
+  {
+    constexpr float folH = 124.0f, mY = kStripY, mH = kUnitY + kUnitH - kStripY - kGap - folH, fY = mY + mH + kGap;
+    const float x = kRightX + 10, w = kRightW - 20, half = (w - 8) * 0.5f;
+    section(cv, kRightX, mY, kRightW, mH, "MASTER", fam);
+    combo(a, t, cv, OfPattern, x, mY + 26, half, kRowH, 0, i18n::tr("Pattern"));
+    ImGui::BeginDisabled(ref);
+    dusk::togglePill(a, t, cv, OfSyncPatterns, x + half + 8, mY + 26, half, kRowH, i18n::tr("Sync changes"));
+    ImGui::EndDisabled();
+    if (ref) veil(cv, x + half + 6, mY + 24, half + 4, kRowH + 4, "");
+    knobRow(a, t, cv, {{OfMaster, "Level"}, {OfMasterLfo, "LFO level"}, {OfModX, "X"}, {OfModY, "Y"}}, kRightX + 8, mY + 64, kRightW - 16, fam);
+    const float ty = mY + 64 + kKnobCell + 10;
+    struct Tg {
+      int p;
+      const char* l;
+    };
+    const Tg tg[5] = {{OfSmooth, "Smooth X / Y"}, {OfCenter, "Remove DC"}, {OfHqEnvelopes, "HQ envelopes"}, {OfHqShaper, "HQ shaper"}, {OfIefUse1, "Follow unit 1"}};
+    for (int i = 0; i < 5; ++i)
+      dusk::togglePill(a, t, cv, tg[i].p, x + (i % 2) * (half + 8), ty + (i / 2) * (kRowH + 8), half, kRowH, i18n::tr(tg[i].l));
+    {
+      const float ox = x + half + 8, oy = ty + 2 * (kRowH + 8);
+      ImGui::BeginDisabled(!ref);
+      combo(a, t, cv, OfOversample, ox, oy, half, kRowH, 0, i18n::tr("Oversample"));
+      ImGui::EndDisabled();
+      if (!ref) veil(cv, ox - 2, oy - 2, half + 4, kRowH + 4, "");
+    }
+    // Follower
+    section(cv, kRightX, fY, kRightW, folH, "FOLLOWER", fam, "drives the follower maps");
+    knobRow(a, t, cv, {{OfIefLevel, "Level"}, {OfIefAttack, "Attack"}, {OfIefRelease, "Release"}}, kRightX + 8, fY + kRow1, kRightW - 16, fam);
+    {
+      float f = 0.0f;
+      if (!t.isChannel())
+        if (auto rt = a.builder.effectRuntime(t.owner, t.slot)) f = std::clamp(rt->bands[0].load(), 0.0f, 1.0f);
+      const float by = fY + kRow1 + kKnobCell + 14;
+      tag(cv, x, by - 1, "NOW", C.textDim, -1, true);
+      const ImVec2 b0 = cv.p(x + 32, by), b1 = cv.p(x + w, by + 8);
+      cv.dl->AddRectFilled(b0, b1, C.fieldBg, cv.d(2.0f));
+      cv.dl->AddRect(b0, b1, C.fieldBorder, cv.d(2.0f));
+      if (f > 0) cv.dl->AddRectFilled(b0, ImVec2(b0.x + (b1.x - b0.x) * f, b1.y), fam, cv.d(2.0f));
+      ImGui::SetCursorScreenPos(b0);
+      ImGui::InvisibleButton("##folnow", ImVec2(b1.x - b0.x, b1.y - b0.y));
+      if (ImGui::IsItemHovered()) a.setHint(i18n::tr("The follower's level now (the input level that the follower maps read)"));
+    }
+  }
+
+  // ---- modulation (full width)
+  {
+    static const char* kTargetsUi[9] = {"Pan", "Volume", "Cutoff", "Res", "Low", "Band", "High", "Shaper mix", "Shaper curve"};
+    static const char* kParts[5] = {"Pattern", "LFO", "X map", "Y map", "Follower map"};
+    const int tsel = std::clamp(ui.target, 0, 8);
+    const bool wsPage = tsel == 8;
+    const int tgt = std::min(tsel, 7);  // Target enum order matches tabs 0..7 (7 = shaper mix)
+    const int kind = wsPage ? -1 : ui.part == 0 ? KPattern0 + std::clamp(iv(st, OfPattern), 0, kPatterns - 1) : ui.part == 1 ? KLfo : KMapX + (ui.part - 2);
+    char title[96];
+    std::snprintf(title, sizeof title, "MODULATION \xC2\xB7 UNIT %d \xC2\xB7 %s", u + 1, kTargetsUi[tsel]);
+    for (char* c = title; *c; ++c) *c = static_cast<char>(std::toupper(static_cast<unsigned char>(*c)));
+    section(cv, kPad, kModY, kW - 2 * kPad, kModH, title, uc);
+    // toolbar (view state) on the caption line
+    {
+      float bx = kW - kPad - 10;
+      auto tb = [&](const char* id, float bw, bool on, const char* l, const char* hint) {
+        bx -= bw;
+        const bool r = viewButton(cv, id, bx, kModY + 5, bw, 20, on, l, a, hint);
+        bx -= 6;
+        return r;
+      };
+      if (tb("##ofslide", 52, ui.slide, "Slide", "Moving a point moves the points after it")) ui.slide = !ui.slide;
+      if (tb("##ofsnap", 52, ui.snap, "Snap", "Snap points to the grid")) ui.snap = !ui.snap;
+      if (!wsPage && tb("##ofstep", 52, ui.step, "Step", "Step editing")) ui.step = !ui.step;
+      if (tb("##offreeze", 60, ui.freeze, "Freeze", "Freeze editing")) ui.freeze = !ui.freeze;
+      if (tb("##ofenvm", 30, false, "...", "Envelope: copy, paste, reset, length")) ImGui::OpenPopup("##ofenvmenu");
+    }
+    // target tabs and source tabs
+    const float tabY = kModY + 30, tabsW = 600, srcX = kPad + 10 + tabsW + 16, srcW = kW - kPad - 10 - srcX;
+    {
+      const float cw = tabsW / 9;
       for (int k = 0; k < 9; ++k) {
-        ImVec2 a0(p0.x + k * cw, p0.y), a1(a0.x + cw - 1, p1.y);
-        ImGui::SetCursorScreenPos(a0);
-        ImGui::PushID(760 + k);
-        if (ImGui::InvisibleButton("##tg", ImVec2(cw, p1.y - p0.y))) ui.target = k;
+        const ImVec2 p0 = cv.p(kPad + 10 + k * cw, tabY), p1 = cv.p(kPad + 10 + (k + 1) * cw - 1, tabY + kRowH);
+        ImGui::PushID(820 + k);
+        ImGui::SetCursorScreenPos(p0);
+        if (ImGui::InvisibleButton("##tg", ImVec2(p1.x - p0.x, p1.y - p0.y))) ui.target = k;
+        const bool hov = ImGui::IsItemHovered();
+        dusk::segFace(cv, p0, p1, tsel == k, hov, i18n::tr(kTargetsUi[k]), 10.0f);
+        bool used = false;
+        if (k == 8) used = bank.wsCurve(u) != nullptr;
+        else
+          for (int e = 0; e < EnvKinds && !used; ++e) used = bank.env(u, k, e) != nullptr;
+        if (used) cv.dl->AddCircleFilled(ImVec2(p1.x - cv.d(5.0f), p0.y + cv.d(5.0f)), cv.d(2.0f), uc, 10);
+        if (hov) a.setHint(std::string(i18n::tr(kTargetsUi[k])) + (used ? i18n::tr(": has drawn curves") : i18n::tr(": no curves drawn yet")));
         ImGui::PopID();
-        int tgt = k == 8 ? TWsMix : k;
-        bool used = k == 7 ? bank.wsCurve(u) != nullptr : [&] {
-          for (int e = 0; e < EnvKinds; ++e)
-            if (bank.env(u, tgt, e)) return true;
-          return false;
-        }();
-        bool sel = ui.target == k;
-        dl->AddRectFilled(a0, a1, sel ? sk::col(0xFDA73F) : sk::col(0x3A444C), v.px(2));
-        sk::textAt(dl, a0, a1, sel ? IM_COL32(0x20, 0x16, 0x08, 255) : (used ? pal.text : pal.textDim), targets[k], fs);
+      }
+      if (!wsPage) {
+        const float sw = srcW / 5;
+        for (int k = 0; k < 5; ++k) {
+          const ImVec2 p0 = cv.p(srcX + k * sw, tabY), p1 = cv.p(srcX + (k + 1) * sw - 1, tabY + kRowH);
+          ImGui::PushID(840 + k);
+          ImGui::SetCursorScreenPos(p0);
+          if (ImGui::InvisibleButton("##src", ImVec2(p1.x - p0.x, p1.y - p0.y))) ui.part = k;
+          const bool hov = ImGui::IsItemHovered();
+          dusk::segFace(cv, p0, p1, ui.part == k, hov, i18n::tr(kParts[k]), 10.0f);
+          const int kk = k == 0 ? KPattern0 + std::clamp(iv(st, OfPattern), 0, kPatterns - 1) : k == 1 ? KLfo : KMapX + (k - 2);
+          if (bank.env(u, tgt, kk)) cv.dl->AddCircleFilled(ImVec2(p1.x - cv.d(5.0f), p0.y + cv.d(5.0f)), cv.d(2.0f), uc, 10);
+          ImGui::PopID();
+        }
+      } else {
+        tag(cv, srcX, tabY + 6, "the shaper's curve: input across, output up", C.textDim);
       }
     }
-    const bool wsPage = ui.target == 7;
-    const int tgt = ui.target == 8 ? TWsMix : std::min(ui.target, 7);
-    if (!wsPage) {
-      static const char* parts[5] = {"PATTERN", "LFO", "X MAP", "Y MAP", "FOLLOWER MAP"};
-      const sk::FormCtl& c = v.c("EnvSelect");
-      ImVec2 p0 = v.p0(c), p1 = v.p1(c);
-      float cw = (p1.x - p0.x) / 5;
-      for (int k = 0; k < 5; ++k) {
-        ImVec2 a0(p0.x + k * cw, p0.y), a1(a0.x + cw - 1, p1.y);
-        ImGui::SetCursorScreenPos(a0);
-        ImGui::PushID(780 + k);
-        if (ImGui::InvisibleButton("##pt", ImVec2(cw, p1.y - p0.y))) ui.part = k;
-        ImGui::PopID();
-        int kind = k == 0 ? KPattern0 + ed::ival(st, OfPattern) : k == 1 ? KLfo : KMapX + (k - 2);
-        bool used = bank.env(u, tgt, kind) != nullptr, sel = ui.part == k;
-        dl->AddRectFilled(a0, a1, sel ? sk::col(0x8A949E) : sk::col(0x3A444C), v.px(2));
-        sk::textAt(dl, a0, a1, sel ? IM_COL32(0x16, 0x1A, 0x1E, 255) : (used ? pal.text : pal.textDim), parts[k], fs);
-      }
-      sk::digi(a, t, v, "PatNumSelect", OfPattern, pal, [](double x) { return std::to_string(static_cast<int>(std::lround(x)) + 1); });
-    }
-    // The edited envelope (a copy; committed on change).
-    const int kind = wsPage ? -1 : ui.part == 0 ? KPattern0 + ed::ival(st, OfPattern) : ui.part == 1 ? KLfo : KMapX + (ui.part - 2);
+    // the edited envelope (a copy; committed on change)
     const bool add = additiveTarget(tgt);
     OEnv e;
     int ls = -1, le = -1;
@@ -286,26 +516,26 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
       e = *src, exists = true;
       if (kind < kPatterns) ls = bank.loopS[u][tgt][kind], le = bank.loopE[u][tgt][kind];
     } else {
-      float neutral = add || kind >= KMapX ? 0.5f : 1.0f;
-      if (kind == KLfo) neutral = 0.5f;
-      if (!add && kind >= KMapX) neutral = 1.0f;
-      double len = kind < kPatterns ? 4.0 : 1.0;
+      double neutral = add || kind >= KMapX ? 0.5 : 1.0;
+      if (kind == KLfo) neutral = 0.5;
+      if (!add && kind >= KMapX) neutral = 1.0;
+      const double len = kind < kPatterns ? 4.0 : 1.0;
       e.add(0, neutral), e.add(len, neutral, 0, menv::SingleCurve);
       e.prepare();
       if (kind < kPatterns) ls = 0, le = 1;
     }
     const bool beats = !wsPage && kind < kPatterns;
-    double xMax = beats ? std::max(4.0, std::ceil(e.length() / 4.0 - 1e-9) * 4.0) : 1.0;
+    const double xMax = beats ? std::max(4.0, std::ceil(e.length() / 4.0 - 1e-9) * 4.0) : 1.0;
     envui::Style es;
-    es.bg = sk::col(0x232A2E);
-    es.grid = IM_COL32(255, 255, 255, 14);
-    es.gridStrong = IM_COL32(255, 255, 255, 34);
-    es.line = sk::col(0xFDA73F);
-    es.fill = theme::withAlpha(es.line, 0.12f);
-    es.point = IM_COL32(0xF0, 0xF0, 0xF0, 255);
-    es.pointHot = sk::col(0xFDA73F);
-    es.handle = IM_COL32(0xF0, 0xF0, 0xF0, 170);
-    es.text = es.point;
+    es.bg = C.wellBg;
+    es.grid = C.gridSub;
+    es.gridStrong = C.gridLine;
+    es.line = uc;
+    es.fill = theme::withAlpha(uc, C.dark ? 0.16f : 0.14f);
+    es.point = C.text;
+    es.pointHot = C.hot;
+    es.handle = theme::withAlpha(C.text, 0.65f);
+    es.text = C.text;
     envui::Opts o;
     o.xMax = xMax;
     o.gridDiv = beats ? 4 : 8;
@@ -325,209 +555,68 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
         ImGui::Separator();
         return ch;
       };
-    ImVec2 e0 = v.p(4, 235), e1 = v.p(439, 364);
-    int r = envui::edit("##ofenv", e0, e1, e, ui.env, o, es);
-    if (beats && ls >= 0 && le > ls && le < e.n) {  // loop markers
-      float xs = e0.x + static_cast<float>(e.x[ls] / xMax) * (e1.x - e0.x), xe = e0.x + static_cast<float>(e.x[le] / xMax) * (e1.x - e0.x);
-      dl->AddRectFilled(ImVec2(xs, e0.y), ImVec2(xe, e0.y + v.px(3)), theme::withAlpha(es.line, 0.6f));
+    constexpr float envY = 60, envH = 150;
+    const ImVec2 e0 = cv.p(kPad + 10, kModY + envY), e1 = cv.p(kW - kPad - 10, kModY + envY + envH);
+    cv.dl->AddRect(ImVec2(e0.x - 1, e0.y - 1), ImVec2(e1.x + 1, e1.y + 1), C.wellBorder, cv.d(3.0f));
+    const int r = envui::edit("##ofenv", e0, e1, e, ui.env, o, es);
+    if (beats && ls >= 0 && le > ls && le < e.n) {  // loop span
+      const float xs = e0.x + static_cast<float>(e.x[ls] / xMax) * (e1.x - e0.x), xe = e0.x + static_cast<float>(e.x[le] / xMax) * (e1.x - e0.x);
+      cv.dl->AddRectFilled(ImVec2(xs, e0.y), ImVec2(xe, e0.y + cv.d(3.0f)), theme::withAlpha(uc, 0.6f));
     }
-    if (!exists) sk::textAt(dl, ImVec2(e0.x, e0.y), ImVec2(e1.x, e0.y + v.px(16)), theme::withAlpha(pal.text, 0.4f), "(unused: edit to enable)", fs, 0);
+    {
+      char lb[96];
+      const char* span = beats ? nullptr : wsPage ? "input across, output up" : kind == KLfo ? "one cycle" : "source 0 .. 1 across";
+      if (beats) std::snprintf(lb, sizeof lb, "%s %d \xC2\xB7 %g %s%s", i18n::tr("Pattern"), iv(st, OfPattern) + 1, xMax, i18n::tr("beats"), exists ? "" : i18n::tr(" \xC2\xB7 not drawn yet: edit to use it"));
+      else std::snprintf(lb, sizeof lb, "%s%s", i18n::tr(span), exists ? "" : i18n::tr(" \xC2\xB7 not drawn yet: edit to use it"));
+      tag(cv, kPad + 16, kModY + envY + 4, lb, C.textDim);
+    }
     if (r & envui::Changed) {
       ls = std::min(ls, e.n - 1), le = std::min(le, e.n - 1);
-      std::string data = wsPage ? replaceLine(st.data, wsKey(u), wsLine(u, e)) : replaceLine(st.data, envKey(u, tgt, kind), envLine(u, tgt, kind, e, ls, le));
+      const std::string data = wsPage ? replaceLine(st.data, wsKey(u), wsLine(u, e)) : replaceLine(st.data, envKey(u, tgt, kind), envLine(u, tgt, kind, e, ls, le));
       setState(a, t, st, data, "edit envelope", 0x4F46000000000000ull ^ t.key() ^ static_cast<uint64_t>(u * 1000 + tgt * 20 + (kind + 1)));
     }
     if (r & envui::Released) a.doc.endGesture();
-    // Time scroller + toolbar.
-    {
-      ImVec2 s0 = v.p(4, 365), s1 = v.p(285, 379);
-      dl->AddRectFilled(s0, s1, sk::col(0x1C2226), v.px(2));
-      dl->AddRectFilled(ImVec2(s0.x + 2, s0.y + 2), ImVec2(s1.x - 2, s1.y - 2), theme::withAlpha(es.line, 0.3f), v.px(2));
-      char lb[40];
-      if (beats) std::snprintf(lb, sizeof lb, "%g beats", xMax);
-      else std::snprintf(lb, sizeof lb, "%s", wsPage ? "input -> output" : kind == KLfo ? "one cycle" : "source 0..1");
-      sk::textAt(dl, s0, s1, pal.text, lb, fs, 0, true);
-      auto tbtn = [&](const char* id, float x, bool on, void (*g)(ImDrawList*, ImVec2, ImVec2, ImU32), const char* hint) {
-        return sk::buttonAt(v, id, x, 381, 22, 16, pal, on, nullptr, g, hint);
-      };
-      if (tbtn("ofmenu", 4, false, sk::glyphMenu, "Envelope options")) ImGui::OpenPopup("##ofenvm");
-      if (tbtn("offreeze", 96, ui.freeze, sk::glyphSnow, "Freeze editing")) ui.freeze = !ui.freeze;
-      if (tbtn("ofstep", 120, ui.step, sk::glyphSteps, "Step editing")) ui.step = !ui.step;
-      if (tbtn("ofsnap", 144, ui.snap, sk::glyphMagnet, "Snap to grid")) ui.snap = !ui.snap;
-      if (tbtn("ofslide", 168, ui.slide, sk::glyphSlide, "Slide remaining points")) ui.slide = !ui.slide;
-      if (ImGui::BeginPopup("##ofenvm")) {
-        std::string key = wsPage ? wsKey(u) : envKey(u, tgt, kind);
-        if (ImGui::MenuItem(i18n::tr("Copy"))) ui.clip = pointsText(e);
-        if (ImGui::MenuItem(i18n::tr("Paste"), nullptr, false, !ui.clip.empty())) {
-          std::string line = (wsPage ? wsKey(u) + "|" : envKey(u, tgt, kind) + " 0 -1|") + ui.clip;
-          setState(a, t, st, replaceLine(st.data, key, line), "paste envelope");
-        }
-        if (ImGui::MenuItem(i18n::tr("Reset (unused)"), nullptr, false, exists)) setState(a, t, st, replaceLine(st.data, key, ""), "reset envelope");
-        if (beats && ImGui::BeginMenu(i18n::tr("Length"))) {
-          for (double len : {1.0, 2.0, 4.0, 8.0, 16.0}) {
-            char b[48];
-            std::snprintf(b, sizeof b, "%g beats", len);
-            if (ImGui::MenuItem(b)) {
-              double sc = len / std::max(1e-6, e.length());
-              for (int i = 0; i < e.n; ++i) e.x[i] *= sc;
-              setState(a, t, st, replaceLine(st.data, key, envLine(u, tgt, kind, e, ls, le)), "envelope length");
-            }
+    if (ImGui::BeginPopup("##ofenvmenu")) {
+      const std::string key = wsPage ? wsKey(u) : envKey(u, tgt, kind);
+      if (ImGui::MenuItem(i18n::tr("Copy"))) ui.clip = pointsText(e);
+      if (ImGui::MenuItem(i18n::tr("Paste"), nullptr, false, !ui.clip.empty())) {
+        const std::string line = (wsPage ? wsKey(u) + "|" : envKey(u, tgt, kind) + " 0 -1|") + ui.clip;
+        setState(a, t, st, replaceLine(st.data, key, line), "paste envelope");
+      }
+      if (ImGui::MenuItem(i18n::tr("Reset (not drawn)"), nullptr, false, exists)) setState(a, t, st, replaceLine(st.data, key, ""), "reset envelope");
+      if (beats && ImGui::BeginMenu(i18n::tr("Length"))) {
+        for (double len : {1.0, 2.0, 4.0, 8.0, 16.0}) {
+          char b[48];
+          std::snprintf(b, sizeof b, "%g %s", len, i18n::tr("beats"));
+          if (ImGui::MenuItem(b)) {
+            const double sc = len / std::max(1e-6, e.length());
+            for (int i = 0; i < e.n; ++i) e.x[i] *= sc;
+            setState(a, t, st, replaceLine(st.data, key, envLine(u, tgt, kind, e, ls, le)), "envelope length");
           }
-          ImGui::EndMenu();
         }
-        ImGui::EndPopup();
+        ImGui::EndMenu();
       }
-      if (ui.part == 1 && !wsPage) {  // LFO panel knobs
-        static const char* nm[LfoFields] = {"SPD", "TNS", "SKW", "PW", "PHS"};
-        for (int k = 0; k < LfoFields; ++k) {
-          float x = 292 + k * 29.f;
-          sk::wheelAt(a, t, v, "FEnvWheel", x, 364, 20, 20, lfoParam(u, tgt, k), pal);
-          sk::textAt(dl, v.p(x - 4, 384), v.p(x + 24, 396), pal.textDim, nm[k], std::clamp(v.px(6.5f), 8.f, 11.f));
-        }
-      }
+      ImGui::EndPopup();
+    }
+    // the target's LFO (its curve is drawn on the LFO tab)
+    const float ly = kModY + envY + envH + 10;
+    if (!wsPage) {
+      char lt[48];
+      std::snprintf(lt, sizeof lt, "LFO \xC2\xB7 %s", i18n::tr(kTargetsUi[tsel]));
+      tag(cv, kPad + 16, ly + kKnob * 0.5f - 6, lt, C.textDim, -1, true);
+      knobRow(a, t, cv,
+              {{lfoParam(u, tgt, LSpeed), "Speed"}, {lfoParam(u, tgt, LTension), "Tension"}, {lfoParam(u, tgt, LSkew), "Skew"},
+               {lfoParam(u, tgt, LPulse), "Pulse w"}, {lfoParam(u, tgt, LPhase), "Phase"}},
+              kPad + 160, ly, kW - 2 * kPad - 320, uc);
+      if (!bank.env(u, tgt, KLfo)) tag(cv, kW - kPad - 16, ly + kKnob * 0.5f - 6, "runs once its curve is drawn", C.textDim, 1);
+    } else {
+      tag(cv, kPad + 16, ly + kKnob * 0.5f - 6, "The curve applies when the unit's shaper is on.", C.textDim);
     }
   }
 
-  // ------------------------------------------------------------ main panel
-  {
-    ImVec2 m0 = v.p(443, 0), m1 = v.p(670, 400);
-    dl->AddRectFilled(m0, m1, sk::col(0x30383D));
-    sk::textAt(dl, v.p(448, 2), v.p(510, 28), sk::col(0xB6C0C7), "OCTA", v.px(17), -1);
-    sk::textAt(dl, v.p(448, 26), v.p(530, 52), sk::col(0xFDA73F), "FILTER", v.px(17), -1);
-    {  // decorative octagon (stands where the reference shows its logo wheel)
-      ImVec2 c = v.p(531, 20);
-      ImVec2 pts[8];
-      for (int k = 0; k < 8; ++k) {
-        float an = 3.14159265f * (0.125f + k * 0.25f);
-        pts[k] = ImVec2(c.x + std::cos(an) * v.px(14), c.y + std::sin(an) * v.px(14));
-      }
-      dl->AddPolyline(pts, 8, sk::col(0xFDA73F), ImDrawFlags_Closed, std::max(1.f, v.px(2)));
-      int en = 0;
-      for (int k = 0; k < kUnits; ++k) en += ed::bval(st, unitParam(k, UEnabled), k == 0) ? 1 : 0;
-      char b[12];
-      std::snprintf(b, sizeof b, "%d", en);
-      sk::textAt(dl, ImVec2(c.x - v.px(10), c.y - v.px(10)), ImVec2(c.x + v.px(10), c.y + v.px(10)), pal.text, b, v.px(11), 0, true);
-    }
-    if (sk::button(v, "KbBtn", pal, !ui.hideLeft, nullptr,
-                   [](ImDrawList* d, ImVec2 p0, ImVec2 p1, ImU32 c) {
-                     d->AddRect(p0, p1, c, 1.f, 0, 1.2f);
-                     d->AddRectFilled(p0, ImVec2((p0.x + p1.x) * 0.5f, p1.y), c);
-                   },
-                   "Show / hide the unit panel"))
-      ui.hideLeft = !ui.hideLeft;
-    if (sk::button(v, "MenuBtn", pal, false, nullptr, sk::glyphMenu, "Options")) ImGui::OpenPopup("##ofopts");
-    if (ImGui::BeginPopup("##ofopts")) {
-      if (ImGui::MenuItem(i18n::tr("Copy unit"))) {
-        ui.clip.clear();
-        for (int f = 0; f < UFields; ++f) ui.clip += std::to_string(P(unitParam(u, f))) + " ";
-      }
-      if (ImGui::MenuItem(i18n::tr("Paste unit"), nullptr, false, !ui.clip.empty() && ui.clip.find('|') == std::string::npos)) {
-        PluginState ns = st;
-        const char* p = ui.clip.c_str();
-        char* end = nullptr;
-        for (int f = 0; f < UFields; ++f) {
-          double x = std::strtod(p, &end);
-          if (end == p) break;
-          ns.params[static_cast<size_t>(unitParam(u, f))] = static_cast<float>(x);
-          p = end;
-        }
-        setPluginState(a, t, ns, "paste unit");
-      }
-      ImGui::Separator();
-      auto tog = [&](const char* label, int k) {
-        bool on = ed::bval(st, k);
-        if (ImGui::MenuItem(label, nullptr, on)) a.doc.setParam(t.pid(k), on ? 0 : 1, false);
-      };
-      tog("Sync pattern changes", OfSyncPatterns);
-      tog("HQ shaper", OfHqShaper);
-      tog("Reference engine", OfModel);
-      ImGui::EndPopup();
-    }
-    if (sk::button(v, "InfoBtn", pal, false, GL_ICON_LABEL("info", "i"), {}, "About")) ImGui::OpenPopup("##ofinfo");
-    if (ImGui::BeginPopup("##ofinfo")) {
-      ImGui::TextUnformatted(i18n::tr("Octa Filter: eight filter units with envelopes, LFOs and X / Y / follower maps."));
-      ImGui::EndPopup();
-    }
-    sk::bevel(v, "FeedbackBevel", pal);
-    {  // XY pad
-      const sk::FormCtl& c = v.c("ModVisual");
-      ImVec2 p0 = v.p0(c), p1 = v.p1(c);
-      dl->AddRectFilled(p0, p1, sk::col(0x232A2E), v.px(2));
-      for (int k = 1; k < 4; ++k) {
-        float x = p0.x + (p1.x - p0.x) * k / 4, y = p0.y + (p1.y - p0.y) * k / 4;
-        dl->AddLine(ImVec2(x, p0.y), ImVec2(x, p1.y), IM_COL32(255, 255, 255, 18));
-        dl->AddLine(ImVec2(p0.x, y), ImVec2(p1.x, y), IM_COL32(255, 255, 255, 18));
-      }
-      ImGui::SetCursorScreenPos(p0);
-      ImGui::PushID("xy");
-      ImGui::InvisibleButton("##xy", ImVec2(p1.x - p0.x, p1.y - p0.y));
-      if (ImGui::IsItemActive()) {
-        ImVec2 m = ImGui::GetIO().MousePos;
-        double x = std::clamp((m.x - p0.x) / (p1.x - p0.x), 0.f, 1.f), y = std::clamp((p1.y - m.y) / (p1.y - p0.y), 0.f, 1.f);
-        a.doc.setParam(t.pid(OfModX), x, true);
-        a.doc.setParam(t.pid(OfModY), y, true);
-      }
-      if (ImGui::IsItemDeactivated()) a.doc.endGesture();
-      if (ImGui::IsItemHovered()) a.setHint("Modulation X / Y: drag");
-      ImGui::PopID();
-      float x = p0.x + static_cast<float>(P(OfModX)) * (p1.x - p0.x), y = p1.y - static_cast<float>(P(OfModY)) * (p1.y - p0.y);
-      dl->AddLine(ImVec2(x, p0.y), ImVec2(x, p1.y), theme::withAlpha(pal.fill, 0.4f));
-      dl->AddLine(ImVec2(p0.x, y), ImVec2(p1.x, y), theme::withAlpha(pal.fill, 0.4f));
-      dl->AddCircleFilled(ImVec2(x, y), v.px(5), pal.fill);
-      dl->AddCircle(ImVec2(x, y), v.px(5), IM_COL32(0, 0, 0, 180));
-      if (!t.isChannel())
-        if (auto rt = a.builder.effectRuntime(t.owner, t.slot)) {  // follower level
-          float f = std::clamp(rt->bands[0].load(), 0.f, 1.f);
-          dl->AddRectFilled(ImVec2(p1.x - v.px(4), p1.y - f * (p1.y - p0.y)), p1, theme::withAlpha(pal.text, 0.5f));
-        }
-    }
-    sk::check(a, t, v, "ModSmoothBtn", OfSmooth, pal, "SMOOTH");
-    sk::wheel(a, t, v, "ModXWheel", OfModX, pal);
-    sk::wheel(a, t, v, "ModYWheel", OfModY, pal);
-    lbl("ModXWheelLabel", "X");
-    lbl("ModYWheelLabel", "Y");
-    lbl("ModulationLabel", "MOD");
-    sk::slider(a, t, v, "MainVolSlider", OfMaster, pal);
-    sk::slider(a, t, v, "MainLFOVolSlider", OfMasterLfo, pal);
-    sk::slider(a, t, v, "IEFVolSlider", OfIefLevel, pal);
-    lbl("MainVolSliderLabel", "VOL");
-    lbl("MainLFOVolSliderLabel", "LFO");
-    lbl("IEFVolSliderLabel", "FOL");
-    sk::label(v, "IEFBevelLabel", pal, "FOLLOW", 0, true);
-    sk::bevel(v, "IEFBevel", pal);
-    sk::check(a, t, v, "IEFUseF1Btn", OfIefUse1, pal, "USE1");
-    sk::wheel(a, t, v, "IEFAttWheel", OfIefAttack, pal);
-    sk::wheel(a, t, v, "IEFRelWheel", OfIefRelease, pal);
-    lbl("IEFAttWheelLabel", "ATT");
-    lbl("IEFRelWheelLabel", "REL");
-    sk::check(a, t, v, "GlobalCenterBtn", OfCenter, pal, "CENTER");
-    sk::check(a, t, v, "DQEnvBtn", OfHqEnvelopes, pal, "HQ ENVELOPES");
-    sk::digi(a, t, v, "DQOverSelect", OfOversample, pal, [](double x) {
-      return std::to_string(1 << std::clamp(static_cast<int>(std::lround(x)), 0, 4)) + "x";
-    });
-    lbl("DQOverSelectLabel", "OVERSAMPLING");
-    {  // info text
-      sk::bevel(v, "InfoEditBevel", pal);
-      const sk::FormCtl& c = v.c("InfoEdit");
-      ImVec2 p0 = v.p0(c), p1 = v.p1(c);
-      size_t hh = std::hash<std::string>{}(st.data);
-      if (hh != ui.infoHash && !ImGui::IsAnyItemActive()) {
-        std::snprintf(ui.info, sizeof ui.info, "%s", infoText(st.data).c_str());
-        ui.infoHash = hh;
-      }
-      ImGui::SetCursorScreenPos(p0);
-      ImGui::PushStyleColor(ImGuiCol_FrameBg, ImGui::ColorConvertU32ToFloat4(sk::col(0x374146)));
-      ImGui::PushFont(nullptr, std::clamp(v.px(8.f), 10.f, 13.f));
-      if (ImGui::InputTextMultiline("##ofinfo", ui.info, sizeof ui.info, ImVec2(p1.x - p0.x, p1.y - p0.y)))
-        setState(a, t, st, withInfo(st.data, ui.info), "edit info", 0x4F49000000000000ull ^ t.key());
-      if (ImGui::IsItemDeactivatedAfterEdit()) a.doc.endGesture();
-      ImGui::PopFont();
-      ImGui::PopStyleColor();
-    }
-  }
-  dl->PopClipRect();
-  ImGui::SetCursorScreenPos(cur);
-  ImGui::Dummy(ImVec2(shownW * scale, 400 * scale));
+  hb2::trace(t, kType, cv.p(0, hdr ? 40.0f : 0.0f).y, cv.p(0, kH).y);
+  dusk::end(cv);
+  ImGui::PopID();
   return true;
 }
 

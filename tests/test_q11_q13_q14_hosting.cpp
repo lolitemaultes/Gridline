@@ -54,22 +54,30 @@ struct AllocGuard {
 };
 }  // namespace
 
-void* operator new(std::size_t n) {
+// The replaced operators allocate with malloc and release with free, a matched pair. They are kept
+// out of line so the compiler pairs each `operator new` with an `operator delete` call at the call
+// site (GCC otherwise inlines the delete and reports free() on a pointer from operator new).
+#if defined(_MSC_VER)
+#define GL_ALLOC_FN __declspec(noinline)
+#else
+#define GL_ALLOC_FN __attribute__((noinline))
+#endif
+GL_ALLOC_FN void* operator new(std::size_t n) {
   if (gCountAllocs) ++gAllocCount;
   void* p = std::malloc(n ? n : 1);
   if (!p) throw std::bad_alloc();
   return p;
 }
-void* operator new[](std::size_t n) {
+GL_ALLOC_FN void* operator new[](std::size_t n) {
   if (gCountAllocs) ++gAllocCount;
   void* p = std::malloc(n ? n : 1);
   if (!p) throw std::bad_alloc();
   return p;
 }
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete[](void* p) noexcept { std::free(p); }
-void operator delete(void* p, std::size_t) noexcept { std::free(p); }
-void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+GL_ALLOC_FN void operator delete(void* p) noexcept { std::free(p); }
+GL_ALLOC_FN void operator delete[](void* p) noexcept { std::free(p); }
+GL_ALLOC_FN void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+GL_ALLOC_FN void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 
 namespace fs = std::filesystem;
 using namespace gl;

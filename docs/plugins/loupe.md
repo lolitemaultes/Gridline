@@ -21,10 +21,25 @@ Loupe is Gridline's audio editor. It opens in three ways:
 - Each edge of a selection has a small grip: drag an edge to move only that edge.
 - Shift-click extends the selection to where you click (or selects from the play position when there is none yet).
 - Double-click selects the region under the pointer, or the span between two markers.
+- Double-click a marker to select from it up to the next marker (or the end); **Select to next
+  marker** on its right-click menu does the same.
+
+## Warp markers of a playlist clip
+
+An audio clip sent to Loupe from the playlist brings its warp markers along: they show in Loupe as
+markers you can move, add and remove, and every change goes back to the clip on the playlist, as one
+undo step. Changes made to the clip's warp markers on the playlist (or undone there) show in Loupe
+too.
 
 ## Scrubbing
 
 Turn on **Scrub** (or hold Alt) and drag in the waveform, or drag along the ruler at any time: you hear the audio at the speed and in the direction you move, up to four times normal speed, and silence while the pointer rests. When you let go, the play position stays where the scrub ended, so you can find a spot by ear and then play, mark or cut from there.
+
+## Window size
+
+Loupe's window can be resized freely, and the editor's own size is set from 75 % to 200 % (the size
+field at the top right, or **View > Editor size**), remembered across sessions. **Reset window
+size** in the same list puts the window back to the size that suits the editor size.
 
 ## Following the playhead
 

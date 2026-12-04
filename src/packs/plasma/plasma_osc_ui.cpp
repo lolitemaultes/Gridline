@@ -14,6 +14,7 @@
 #include "../../core/I18n.h"
 #include "plasma_dsp.h"
 #include "plasma_ui.h"
+#include "plasma_vital.h"
 
 namespace gl::packs::plasma::ui {
 
@@ -133,7 +134,10 @@ const TableCatalog& tableCatalogUi(const Ctx& c, bool rescan) {
   static TableCatalog cat;
   static bool built = false;
   if (!built || rescan) {
-    cat = buildTableCatalog({userTableDir(c.a.configDir())}, libraryTableDirs(defaultSerumRoots()));
+    auto libDirs = libraryTableDirs(defaultSerumRoots());
+    const auto vDirs = vital::vitalTableDirs(defaultVitalRoots());
+    libDirs.insert(libDirs.end(), vDirs.begin(), vDirs.end());
+    cat = buildTableCatalog({userTableDir(c.a.configDir())}, libDirs);
     built = true;
   }
   return cat;
@@ -415,7 +419,10 @@ void sampleDisplay(Ctx& c, int o, const OscAux* oa, float x, float y, float w, f
   if (type == OscMultisample) {
     const auto& zones = oa ? oa->zones : std::vector<Zone>{};
     if (zones.empty()) {
-      if (marks) textC(c, x + w * 0.5f, y + h * 0.5f - 6, "Load a multisample (.sfz) with the field above", c.P.textDim, 10.0f, false);
+      if (marks) {
+        const char* msg = textW(c, "Load a multisample (.sfz) with the field above", 10.0f, false) <= w - 12.f ? "Load a multisample (.sfz) with the field above" : "Load .sfz above";
+        if (textW(c, msg, 10.0f, false) <= w - 8.f) textC(c, x + w * 0.5f, y + h * 0.5f - 6, msg, c.P.textDim, 10.0f, false);
+      }
       return;
     }
     for (const auto& z : zones) {
@@ -1709,5 +1716,158 @@ void sourceMini(Ctx& c, int i, float x, float y, float w, float h) {
 }
 bool routeFeeds(const Ctx& c, int r, int f) { return feeds(c, r, f); }
 void routeToggleFeed(Ctx& c, int r, int f) { toggleFeed(c, r, f); }
+
+int tableFramesCount(const Ctx& c, int o) {
+  const auto aux = auxOf(c);
+  const OscAux* oa = oscAux(aux.get(), o);
+  const MipTable* mip = showsTable(c, oa, o) ? mipOf(c, oa, o) : nullptr;
+  return mip ? mip->frames : 0;
+}
+bool layerUsesTable(const Ctx& c, int o) {
+  const auto aux = auxOf(c);
+  return showsTable(c, oscAux(aux.get(), o), o);
+}
+float layerLivePos(const Ctx& c, int o) { return livePos(c, o); }
+
+void drawLayerSample(Ctx& c, int o, float x, float y, float w, float h, bool marks) {
+  const auto aux = auxOf(c);
+  sampleDisplay(c, o, oscAux(aux.get(), o), x, y, w, h, marks);
+}
+
+void drawLayerCycle(Ctx& c, int o, float x, float y, float w, float h, ImU32 col, bool withRaw, bool withFill) {
+  const auto aux = auxOf(c);
+  const OscAux* oa = oscAux(aux.get(), o);
+  if (!showsTable(c, oa, o)) {
+    sampleDisplay(c, o, oa, x, y, w, h, false);
+    return;
+  }
+  if (!aux) return;
+  const float lp = livePos(c, o);
+  const float at = lp >= 0 ? lp : valf(c, oscP(o, O_WtPos));
+  const float cy0 = y + h * 0.5f, amp = h * 0.42f;
+  const int n = std::clamp(static_cast<int>(w * 0.85f), 40, 128);
+  std::vector<ImVec2> pts(static_cast<size_t>(n + 1));
+  if (withRaw) {
+    const auto& raw = cycleOf(c, *aux, o, at, false);
+    for (int i = 0; i <= n; ++i) {
+      const size_t k = std::min(raw.size() - 1, raw.size() * static_cast<size_t>(i) / static_cast<size_t>(n));
+      pts[static_cast<size_t>(i)] = c.p(x + w * i / static_cast<float>(n), cy0 - std::clamp(raw[k], -1.f, 1.f) * amp);
+    }
+    c.dl->AddPolyline(pts.data(), n + 1, theme::withAlpha(c.P.knob, 0.30f), 0, std::max(1.0f, c.s(1.0f)));
+  }
+  const auto& mor = cycleOf(c, *aux, o, at, true, liveMorph(c, o, 0), liveMorph(c, o, 1));
+  for (int i = 0; i <= n; ++i) {
+    const size_t k = std::min(mor.size() - 1, mor.size() * static_cast<size_t>(i) / static_cast<size_t>(n));
+    pts[static_cast<size_t>(i)] = c.p(x + w * i / static_cast<float>(n), cy0 - std::clamp(mor[k], -1.f, 1.f) * amp);
+  }
+  if (withFill) fillUnder(c, pts, c.p(0, cy0).y, col, 0.22f, 0.0f, c.p(0, y).y);
+  c.dl->AddPolyline(pts.data(), n + 1, col, 0, std::max(1.2f, c.s(1.6f)));
+}
+
+void drawLayerTable3D(Ctx& c, int o, float x, float y, float w, float h, bool compact) {
+  const auto aux = auxOf(c);
+  const OscAux* oa = oscAux(aux.get(), o);
+  const MipTable* mip = mipOf(c, oa, o);
+  if (!mip || mip->frames < 1) return;
+  const bool on = val(c, oscP(o, O_Enable)) >= 0.5;
+  const int lv = 4, len = mip->len[static_cast<size_t>(lv)], frames = mip->frames;
+  const float fx0 = x + (compact ? w * 0.07f : w * 0.058f);
+  const float fy0 = y + h * 0.70f;
+  const float dxp = compact ? w * 0.24f : w * 0.22f;
+  const float dyp = -h * 0.45f;
+  const float ww = compact ? w * 0.58f : w * 0.65f;
+  const float hh = h * 0.17f;
+  const int F = std::clamp(frames, 2, compact ? 28 : 38);
+  const int N = compact ? 64 : 96;
+  const float setK = valf(c, oscP(o, O_WtPos));
+  const float lp = livePos(c, o), playK = lp >= 0 ? lp : setK;
+  const ImU32 grid2 = theme::withAlpha(c.P.text, c.P.dark ? 0.08f : 0.10f);
+  {
+    const ImVec2 fl[4] = {c.p(fx0, fy0 + hh + 5), c.p(fx0 + ww, fy0 + hh + 5), c.p(fx0 + ww + dxp, fy0 + hh + 5 + dyp), c.p(fx0 + dxp, fy0 + hh + 5 + dyp)};
+    c.dl->AddQuadFilled(fl[0], fl[1], fl[2], fl[3], IM_COL32(0, 0, 0, c.P.dark ? 28 : 12));
+    c.dl->AddQuad(fl[0], fl[1], fl[2], fl[3], grid2, 1.0f);
+  }
+  const int setF = static_cast<int>(std::lround(setK * (F - 1)));
+  const int playF = static_cast<int>(std::lround(playK * (F - 1)));
+  std::vector<ImVec2> pts(static_cast<size_t>(N + 1));
+  for (int f = F - 1; f >= 0; --f) {
+    const float k = f / static_cast<float>(F - 1);
+    const float X0 = fx0 + k * dxp, Y0 = fy0 + k * dyp;
+    const int fi = std::clamp(static_cast<int>(std::lround(k * (frames - 1))), 0, frames - 1);
+    const float* data = mip->frame(lv, fi);
+    for (int j = 0; j <= N; ++j) {
+      const float t = j / static_cast<float>(N);
+      const float s = std::clamp(data[std::min(len - 1, static_cast<int>(t * len))], -1.f, 1.f);
+      pts[static_cast<size_t>(j)] = c.p(X0 + t * ww, Y0 - s * hh);
+    }
+    // Hidden-line occlusion band under each slice so front waves cleanly mask rear ones
+    fillUnder(c, pts, c.p(0, Y0 + hh + 5).y, c.P.well, 0.90f, 0.90f, c.p(0, Y0 - hh).y);
+    const bool isPlay = (f == playF), isSet = (f == setF);
+    const float dp = k - playK;
+    const bool trail = lp >= 0 && dp < 0.f && dp > -0.09f;
+    if (isPlay && on) {
+      fillUnder(c, pts, c.p(0, Y0 + hh + 5).y, c.P.hot, 0.28f, 0.0f, c.p(0, Y0 - hh).y);
+      glowLine(c, pts, c.P.hot, 1.9f, 1.1f);
+    } else if (isSet && on) {
+      c.dl->AddPolyline(pts.data(), N + 1, c.P.title, 0, std::max(1.3f, c.s(1.6f)));
+    } else {
+      const float al = trail ? (0.28f + (0.09f + dp) * 5.f) : (0.16f + 0.45f * (1.f - k));
+      c.dl->AddPolyline(pts.data(), N + 1, theme::withAlpha(trail ? c.P.hot : c.P.textDim, std::clamp(al, 0.08f, 0.85f)), 0, std::max(0.9f, c.s(1.0f)));
+    }
+  }
+  // Angled depth rail at right: set diamond + blue modulation span + live dot
+  const float rx0 = fx0 + ww + (compact ? 12.f : 22.f), ry0 = fy0 + hh + 5.f;
+  const float rx1 = rx0 + dxp, ry1 = ry0 + dyp;
+  auto RP = [&](float u) { return c.p(rx0 + (rx1 - rx0) * u, ry0 + (ry1 - ry0) * u); };
+  c.dl->AddLine(RP(0), RP(1), c.P.rail, std::max(2.5f, c.s(3.5f)));
+  if (std::fabs(playK - setK) > 0.005f) c.dl->AddLine(RP(setK), RP(playK), c.P.mod, std::max(1.5f, c.s(2.0f)));
+  const ImVec2 pd = RP(setK);
+  const float e = c.s(compact ? 3.5f : 4.5f);
+  c.dl->AddQuadFilled(ImVec2(pd.x, pd.y - e), ImVec2(pd.x + e * 0.85f, pd.y), ImVec2(pd.x, pd.y + e), ImVec2(pd.x - e * 0.85f, pd.y), c.P.title);
+  c.dl->AddQuad(ImVec2(pd.x, pd.y - e), ImVec2(pd.x + e * 0.85f, pd.y), ImVec2(pd.x, pd.y + e), ImVec2(pd.x - e * 0.85f, pd.y), c.P.lineHi, 1.0f);
+  const ImVec2 pl = RP(playK);
+  c.dl->AddCircleFilled(pl, c.s(compact ? 3.0f : 3.5f), c.P.lineHi, 12);
+  c.dl->AddCircleFilled(pl, c.s(compact ? 2.2f : 2.6f), on ? c.P.mod : c.P.textFaint, 12);
+}
+
+void drawLayerFrameMap(Ctx& c, int o, float x, float y, float w, float h) {
+  const auto aux = auxOf(c);
+  const OscAux* oa = oscAux(aux.get(), o);
+  const MipTable* mip = mipOf(c, oa, o);
+  sgFieldBox(c, x, y, w, h, false, 3.0f);
+  const int n = std::max(8, static_cast<int>((w - 8.f) / 5.f));
+  const float bw = (w - 8.f) / static_cast<float>(n);
+  if (mip && mip->frames > 0) {
+    const int lv = 4, len = mip->len[static_cast<size_t>(lv)];
+    for (int i = 0; i < n; ++i) {
+      const int f = std::clamp(i * mip->frames / n, 0, mip->frames - 1);
+      const float* d = mip->frame(lv, f);
+      float acc = 0;
+      for (int j = 0; j < len; j += 8) acc += std::fabs(d[j]);
+      const float lv0 = std::clamp((acc / std::max(1, len / 8)) * 1.4f, 0.08f, 0.58f);
+      c.dl->AddRectFilled(c.p(x + 4 + i * bw + 0.5f, y + 4), c.p(x + 4 + (i + 1) * bw - 0.8f, y + h - 4), theme::withAlpha(c.P.knob, lv0), c.s(0.8f));
+    }
+  }
+  const int kPos = vali(c, oscP(o, O_Type)) == OscGranular || vali(c, oscP(o, O_Type)) == OscSpectral ? oscP(o, O_Position) : oscP(o, O_WtPos);
+  const float setK = std::clamp(valf(c, kPos), 0.f, 1.f);
+  const float lp = livePos(c, o), playK = lp >= 0 ? std::clamp(lp, 0.f, 1.f) : setK;
+  const float px = x + 4.f + (w - 8.f) * setK, pm = x + 4.f + (w - 8.f) * playK;
+  if (std::fabs(pm - px) > 1.0f)
+    c.dl->AddRectFilled(c.p(std::min(px, pm), y + h - 3.0f), c.p(std::max(px, pm), y + h - 1.0f), c.P.mod, c.s(1.0f));
+  c.dl->AddLine(c.p(px, y + 1), c.p(px, y + h - 1), c.P.title, std::max(1.5f, c.s(2.0f)));
+  c.dl->AddTriangleFilled(c.p(px - 3.5f, y), c.p(px + 3.5f, y), c.p(px, y + 4.5f), c.P.hot);
+  if (lp >= 0) c.dl->AddLine(c.p(pm, y + 3), c.p(pm, y + h - 3), c.P.mod, std::max(1.2f, c.s(1.5f)));
+
+  ImGui::PushID(o + 9420);
+  ImGui::SetCursorScreenPos(c.p(x, y));
+  ImGui::InvisibleButton("##fmap", c.F.sz(w, h));
+  if (ImGui::IsItemActive()) {
+    const float u = (ImGui::GetIO().MousePos.x - c.p(x + 4, 0).x) / c.s(std::max(1.f, w - 8));
+    setv(c, kPos, std::clamp(static_cast<double>(u), 0.0, 1.0), true);
+  }
+  if (ImGui::IsItemDeactivated()) c.a.doc.endGesture();
+  if (ImGui::IsItemHovered()) c.a.setHint("Frame map: click or drag to scrub through frames");
+  ImGui::PopID();
+}
 
 }  // namespace gl::packs::plasma::ui

@@ -20,7 +20,10 @@ namespace gl::packs::modulation {
 
 namespace {
 
-constexpr int kFrames = 256;
+constexpr int kFrames = 1024;  // K-405: a whole engine block in one step where no feedback cable needs 256-frame steps
+// K-405 (S2): the mixer's rest thresholds (AudioEngine::kRestFaint, kRestHoldFaint).
+constexpr float kRestFaint = 3.1622776e-5f;  // -90 dBFS
+constexpr double kRestHoldFaint = 4.0;         // seconds
 
 uint64_t typeHash(const std::string& s) {
   uint64_t h = 1469598103934665603ull;
@@ -100,6 +103,14 @@ struct RunNode {
   int outs = 1;       // output buffers (main + extra)
   int noteBuf = -1;   // note processors: first out-buffer index (one per note output)
   bool wantsNotes = false;
+  // K-405 (S2): resting inside the graph. A module may rest when it makes no sound of its own
+  // (a built-in that rests by the engine's rules); it rests after `restHold` frames of exact silence
+  // in and out (an instrument: no voice, no event, its smoothing settled). `drives`: its outputs
+  // move other modules' parameters, so it keeps running.
+  bool mayRest = false;
+  bool drives = false;
+  bool restStopped = false;  // rests only with the transport stopped (the mixer's doze rule)
+  int restHold = 0;
   std::vector<int> audioIn, ctlIn, noteIn;
   ChannelAux aux;
   NoteFxAux naux;
@@ -148,6 +159,7 @@ thread_local const std::string* tHostedData = nullptr;
 thread_local JRuntime* tOwner = nullptr;  // the host prepareHost just ran on; taken by the next prepare
 std::atomic<double> gSampleRate{44100.0};
 std::atomic<bool> gCompensate{true};  // off only in tests
+std::atomic<bool> gRestOn{true};      // K-405: off only in tests
 
 int nodeLatency(const JNode& n, double sr, const std::map<uint32_t, int>* hosted) {
   if (!gCompensate.load()) return 0;
@@ -260,6 +272,15 @@ void prepareJunction(const PluginState& state, const JGraph& gIn, ChannelAux& au
     n.mix = gn.mix;
     n.firstOut = nOut;
     const PluginInfo* info = findPlugin(gn.plugin.type);
+    {  // K-405 (S2)
+      const double sr = gSampleRate.load();
+      const double sec = n.kind == KFx ? effectRestSeconds(gn.plugin) : 0.0;
+      n.mayRest = !n.hosted && (n.kind == KGen || (n.kind == KFx && (sec > 0.0 || effectRestsWhenStopped(gn.plugin.type))));
+      // The mixer's two rules: K-64 (its tail known: exact silence for that long, also while
+      // playing) and GitHub #66's doze (the transport stopped, its output faint for 4 s).
+      n.restStopped = n.kind == KFx && sec <= 0.0;
+      n.restHold = static_cast<int>((n.restStopped ? kRestHoldFaint : std::max(sec, 0.5)) * sr);
+    }
     if (n.kind == KFx && info) n.outs = 1 + std::min<int>(static_cast<int>(info->sendParams.size()), kMaxSendOutputs);
     nOut += n.outs;
     if (n.kind == KGen) {
@@ -277,13 +298,10 @@ void prepareJunction(const PluginState& state, const JGraph& gIn, ChannelAux& au
         a->fxs[i] = gl::createEffect(gn.plugin.type);
         if (a->fxs[i]) {
           a->fxs[i]->prepareHost(gn.plugin, gSampleRate.load());
-          // Built-in effects size their buffers on their first block: that block runs here,
-          // on the preparing thread, so an instance the audio path adopts is ready.
-          ProcessContext warm;
-          warm.sampleRate = gSampleRate.load();
-          float wl[32] = {}, wr[32] = {};
-          a->fxs[i]->processAux(gn.plugin, n.aux, warm, wl, wr, 32);
-          a->fxs[i]->reset();
+          // Built-in effects that size their buffers on their first block run it here, on the
+          // preparing thread, so an instance the audio path adopts is ready. K-405: the mixer's
+          // own warm-up, so a device sounds the same in a Junction as in a mixer slot.
+          warmUpBuiltin(*a->fxs[i], gn.plugin.type, gn.plugin, n.aux, gSampleRate.load());
         }
       }
     } else if (n.kind == KNote) {
@@ -354,6 +372,7 @@ void prepareJunction(const PluginState& state, const JGraph& gIn, ChannelAux& au
       if (info && c.param >= 0 && static_cast<size_t>(c.param) < info->params.size()) c.desc = &info->params[static_cast<size_t>(c.param)];
       const int ci = static_cast<int>(a->ctls.size());
       a->ctls.push_back(c);
+      if (src >= 0) a->nodes[static_cast<size_t>(src)].drives = true;  // K-405 (S2)
       if (src == -1) {
         a->hostCtls.push_back(ci);
       } else {
@@ -416,6 +435,7 @@ void prepareJunction(const PluginState& state, const JGraph& gIn, ChannelAux& au
 }
 
 void junctionCompensationForTests(bool on) { gCompensate.store(on); }
+void junctionRestForTests(bool on) { gRestOn.store(on, std::memory_order_relaxed); }
 
 int junctionUnevenCables(const JGraph& g, double sr) {
   const std::vector<char> fb = jFeedbackLinks(g);
@@ -488,6 +508,12 @@ struct JRuntime::Impl {
   int blockPos = 0;
   SideIo io;
   JStats stats;
+  // K-405 (S2): per node (index of the synced graph): frames of exact silence in and out, and
+  // whether it rested in the latest step; `touched`: a parameter cable moved it this step (it wakes).
+  std::array<int64_t, kJMaxNodes> quiet{};
+  std::array<uint8_t, kJMaxNodes> resting{};
+  std::array<uint8_t, kJMaxNodes> touched{};
+  bool sleeping = false;  // every module rested in the latest step
   // Installed plugins.
   std::vector<std::shared_ptr<HostedSet>> retired;  // UI thread: sets the audio thread may still read
   std::shared_ptr<HostedSet> current;               // UI thread's newest
@@ -578,6 +604,10 @@ bool JRuntime::sync(const AuxData* aux) {
     d_->oldHashes[k] = 0;
   }
   d_->hostedFor = nullptr;
+  d_->quiet.fill(0);  // K-405 (S2): a new graph runs a while before anything rests again
+  d_->resting.fill(0);
+  d_->touched.fill(0);
+  d_->sleeping = false;
   d_->adopted.store(a, std::memory_order_release);
   return true;
 }
@@ -710,6 +740,18 @@ inline void applyCtl(const Ctl& c, const Prepared& a, float v) {
   }
 }
 
+inline bool faint(const float* x, int n) {
+  for (int k = 0; k < n; ++k)
+    if (std::fabs(x[k]) > kRestFaint) return false;
+  return true;
+}
+
+inline bool allZero(const float* x, int n) {
+  for (int k = 0; k < n; ++k)
+    if (x[k] != 0.0f) return false;
+  return true;
+}
+
 inline void deliver(Generator* g, const NoteMsg& m) {
   if (m.kind == NoteMsg::On) {
     NoteProps p;
@@ -730,7 +772,7 @@ void JRuntime::run(const PluginState& host, const ProcessContext& ctx, float* L,
   const Prepared* ap = d_->synced;
   if (!ap) return;
   const Prepared& a = *ap;
-  n = std::min(n, kFrames);
+  n = std::min(n, a.rings > 0 ? kJFeedbackFrames : kFrames);
   d_->refreshHosted(a);
   {  // Values edited since the last block.
     uint32_t r = a.valueRead.load(std::memory_order_relaxed);
@@ -754,6 +796,8 @@ void JRuntime::run(const PluginState& host, const ProcessContext& ctx, float* L,
   std::memcpy(tmpL, L, bytes(n));  // the host's input, for the whole call
   std::memcpy(tmpR, R, bytes(n));
   const bool measure = d_->stats.measure.load(std::memory_order_relaxed);
+  int awake = 0;  // K-405 (S2): modules that ran in this call
+  const bool restOn = gRestOn.load(std::memory_order_relaxed);
   for (int done = 0; done < n;) {
     const int m = n - done;
     // ---- Host parameters.
@@ -763,6 +807,7 @@ void JRuntime::run(const PluginState& host, const ProcessContext& ctx, float* L,
       if (v == a.lastCtl[static_cast<size_t>(ci)]) continue;
       a.lastCtl[static_cast<size_t>(ci)] = v;
       applyCtl(c, a, v);
+      if (c.dst >= 0 && c.dst < kJMaxNodes) d_->touched[static_cast<size_t>(c.dst)] = 1;  // K-405 (S2): it wakes
     }
     // ---- Notes.
     if (a.anyNotes || d_->hostNotes.count > 0) {
@@ -895,6 +940,7 @@ void JRuntime::run(const PluginState& host, const ProcessContext& ctx, float* L,
         if (v == a.lastCtl[static_cast<size_t>(ci)]) continue;
         a.lastCtl[static_cast<size_t>(ci)] = v;
         applyCtl(c, a, v);
+        d_->touched[ui] = 1;  // K-405 (S2): a parameter cable moved it: it wakes
       }
       const size_t base = static_cast<size_t>(rn.firstOut) * kFrames;
       float* bl = a.bufL.data() + base;
@@ -904,10 +950,22 @@ void JRuntime::run(const PluginState& host, const ProcessContext& ctx, float* L,
         std::memset(br + static_cast<size_t>(p) * kFrames, 0, bytes(m));
       }
       const auto t0 = measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+      bool rested = false;  // K-405 (S2)
       if (rn.kind == KGen) {
         Generator* g = d_->gen(ui);
         if (g) {
-          if (rn.mode == JMode::On) g->process(a.live[ui], rn.aux, ctx, bl, br, m);
+          if (rn.mode == JMode::On) {
+            // At rest: no voice, no event, nothing held, its smoothing settled, silent for a while.
+            const bool calm = rn.mayRest && restOn && !ctx.offline && !ctx.jumped && !rn.drives && !d_->touched[ui] && g->mayRest() && g->tailKnown() &&
+                              !g->hasEvents() && !g->notesHeld() && !g->ownPlayback() && !g->active() && g->smoothersSettled();
+            if (calm && d_->quiet[ui] >= rn.restHold) {
+              g->rested(m);
+              rested = true;
+            } else {
+              g->process(a.live[ui], rn.aux, ctx, bl, br, m);
+              d_->quiet[ui] = calm && allZero(bl, m) && allZero(br, m) ? d_->quiet[ui] + m : 0;
+            }
+          }
           g->controlOutputs(d_->outs.data() + ui * kJMaxOutputs, kJMaxOutputs);
         }
       } else if (rn.kind == KFx || rn.kind == KNone) {
@@ -916,6 +974,9 @@ void JRuntime::run(const PluginState& host, const ProcessContext& ctx, float* L,
         for (int ei : rn.audioIn) {
           const Edge& e = a.edges[static_cast<size_t>(ei)];
           if (e.dp == 1) {
+            // K-405: the host's sidechain when it has none: no side input at all (as the mixer
+            // gives an effect on a track without one), not a silent one.
+            if (e.src == -2 && e.ring < 0 && (instrument || !d_->io.scL || !d_->io.scR)) continue;
             if (!sl) {
               sl = a.sideL.data(), sr = a.sideR.data();
               std::memset(sl, 0, bytes(m));
@@ -932,7 +993,15 @@ void JRuntime::run(const PluginState& host, const ProcessContext& ctx, float* L,
         } else if (rn.mode == JMode::Mute || rn.kind == KNone || (!f && rn.mode == JMode::On)) {
           std::memset(bl, 0, bytes(m));
           std::memset(br, 0, bytes(m));
+        } else if (rn.mode == JMode::On && f && rn.mayRest && restOn && !rn.drives && !ctx.offline && !(rn.restStopped && ctx.playing) && !d_->touched[ui] && allZero(bl, m) && allZero(br, m) &&
+                   (!sl || (allZero(sl, m) && allZero(sr, m))) && d_->quiet[ui] >= std::max(rn.restHold, f->faintGap())) {
+          // K-405 (S2): exact silence in, and its own output stayed exact silence longer than its
+          // tail: it rests. Its clocks move on as if it had run (Effect::rested); its outputs stay
+          // the silence they were cleared to.
+          f->rested(a.live[ui], rn.aux, ctx, m);
+          rested = true;
         } else if (rn.mode == JMode::On && f) {
+          const bool silentIn = rn.mayRest && !ctx.offline && allZero(bl, m) && allZero(br, m) && (!sl || (allZero(sl, m) && allZero(sr, m)));
           const bool blend = rn.mix < 1.0f;
           if (blend) {
             std::memcpy(a.dryL.data(), bl, bytes(m));
@@ -952,11 +1021,22 @@ void JRuntime::run(const PluginState& host, const ProcessContext& ctx, float* L,
               bl[k] = a.dryL[static_cast<size_t>(k)] + (bl[k] - a.dryL[static_cast<size_t>(k)]) * rn.mix;
               br[k] = a.dryR[static_cast<size_t>(k)] + (br[k] - a.dryR[static_cast<size_t>(k)]) * rn.mix;
             }
+          bool outZero = silentIn;
+          for (int p = 0; p < rn.outs && outZero; ++p)
+            outZero = rn.restStopped ? faint(bl + static_cast<size_t>(p) * kFrames, m) && faint(br + static_cast<size_t>(p) * kFrames, m)
+                                     : allZero(bl + static_cast<size_t>(p) * kFrames, m) && allZero(br + static_cast<size_t>(p) * kFrames, m);
+          d_->quiet[ui] = outZero ? d_->quiet[ui] + m : 0;
         }
         if (f) f->controlOutputs(d_->outs.data() + ui * kJMaxOutputs, kJMaxOutputs);
       }
       float peak = 0;
-      for (int k = 0; k < m; ++k) peak = std::max(peak, std::max(std::fabs(bl[k]), std::fabs(br[k])));
+      if (!rested)
+        for (int k = 0; k < m; ++k) peak = std::max(peak, std::max(std::fabs(bl[k]), std::fabs(br[k])));
+      // K-405 (S2): what rested this step (the board shows "rests"; the island sleeps when all do).
+      d_->resting[ui] = rested ? 1 : 0;
+      d_->touched[ui] = 0;
+      if (!rested && rn.mode == JMode::On && (rn.kind == KGen ? d_->gen(ui) != nullptr : rn.kind == KFx && d_->fx(ui) != nullptr)) ++awake;
+      d_->stats.rest[ui].store(rested ? 1 : 0, std::memory_order_relaxed);
       d_->stats.id[ui].store(rn.id, std::memory_order_relaxed);
       d_->stats.level[ui].store(peak, std::memory_order_relaxed);
       if (measure) {
@@ -990,6 +1070,8 @@ void JRuntime::run(const PluginState& host, const ProcessContext& ctx, float* L,
     d_->frames += m;
     d_->blockPos += m;
   }
+  d_->sleeping = awake == 0 && d_->hostNotes.count == 0 && !ctx.offline;
+  d_->stats.awake.store(awake, std::memory_order_relaxed);
   if (instrument) {
     for (int k = 0; k < n; ++k) L[k] += oLb[k], R[k] += oRb[k];
   } else {
@@ -1003,6 +1085,31 @@ void JRuntime::run(const PluginState& host, const ProcessContext& ctx, float* L,
       for (int k = 0; k < n; ++k) d_->io.multiL[p - 1][at + k] += ol[k], d_->io.multiR[p - 1][at + k] += orr[k];
     }
   }
+}
+
+int JRuntime::maxRun() const { return d_->synced && d_->synced->rings == 0 ? kFrames : kJFeedbackFrames; }
+
+bool JRuntime::sleeping() const { return d_->synced && d_->sleeping; }
+
+void JRuntime::rested(const PluginState& host, const ProcessContext& ctx, int n) {
+  (void)host;
+  const Prepared* ap = d_->synced;
+  if (!ap) return;
+  const Prepared& a = *ap;
+  const size_t N = std::min(a.nodes.size(), static_cast<size_t>(kJMaxNodes));
+  for (size_t i = 0; i < N; ++i) {  // every module's clocks move on as if it had heard n frames of silence
+    const RunNode& rn = a.nodes[i];
+    if (rn.mode != JMode::On) continue;
+    if (rn.kind == KGen) {
+      if (Generator* g = d_->gen(i)) g->rested(n);
+    } else if (rn.kind == KFx) {
+      if (Effect* f = d_->fx(i)) f->rested(a.live[i], rn.aux, ctx, n);
+    }
+    d_->resting[i] = 1;
+    d_->stats.rest[i].store(1, std::memory_order_relaxed);
+  }
+  d_->frames += n;
+  d_->blockPos += n;
 }
 
 // ------------------------------------------------- installed plugins (UI thread)

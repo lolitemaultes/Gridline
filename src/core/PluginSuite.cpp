@@ -1,5 +1,6 @@
 // Gridline — plugin suites (J-131): membership and plugin identities.
 #include "PluginSuite.h"
+#include "GridlineVersion.h"
 #include <set>
 #include <algorithm>
 #include <cctype>
@@ -13,8 +14,8 @@ namespace {
 
 // ---- suites: one line each (the bundle: cmake/GridlinePlugins.cmake gridline_suite()) ----
 const std::vector<Suite> kSuites = {
-    {"gridline", "Gridline Suite", "org.gridline.GridlineSuite"},
-    {"mini", "Gridline Suite Mini", "org.gridline.GridlineSuiteMini"},
+    {"gridline", "Gridline Suite", "org.gridline.GridlineSuite", kVendor, "Gridline Suite"},
+    {"mini", "Gridline Suite Mini", "org.gridline.GridlineSuiteMini", kVendor, "Gridline Suite Mini"},
 };
 
 // ---- members of other suites than "gridline": one line per plugin ----
@@ -126,6 +127,7 @@ void categorize(Member& m) {
       {"gl.timegate", {"Fx|Modulation", "glitch", "Modulation"}},
       {"gl.pitch", {"Fx|Pitch Shift", "pitch-shifter", "Pitch"}},
       {"gl.pitcher", {"Fx|Pitch Shift", "pitch-correction", "Pitch"}},
+      {"gl.autox", {"Fx|Pitch Shift", "pitch-correction", "Pitch"}},
       {"gl.vocoder", {"Fx|Modulation", "vocoder", "Modulation"}},
       {"gl.spread", {"Fx|Spatial", "utility", "Imaging"}},
       {"gl.stereo", {"Fx|Spatial", "utility", "Imaging"}},
@@ -213,7 +215,12 @@ const Tables& tables() {
       m.suite = "gridline";
       for (const Assignment& a : kAssignments)
         if (a.type && info.type == a.type) m.suite = a.suite;
-      if (!findSuite(m.suite)) continue;
+      const Suite* su = findSuite(m.suite);
+      if (!su) continue;
+      m.brand = su->brand ? su->brand : su->name;
+      m.category = info.category;
+      m.version = GRIDLINE_VERSION;
+      m.vendor = su->vendor ? su->vendor : kVendor;
       m.instrument = info.kind == PluginKind::Generator;
       m.midiInput = !m.instrument && info.midiInput;
       for (const char* s : kSidechain)

@@ -46,6 +46,18 @@ void end(App& a, const char* key);
 // K-147: the zoom of the editor being drawn between begin() and end() (1 elsewhere):
 // screen pixels per design pixel, for controls that measure drags on screen.
 float currentZoom();
+// cleanup-079: the zoom window `key` draws its editor at this frame (1 when it is not drawn).
+float zoomOf(const char* key);
+// cleanup-079: for an editor with a surface that stretches (Scribe's note canvas), drawn in a plugin window's
+// editor region: the height (design px) it can still take below the cursor so the window fills the room it may
+// have (the work area left by the window's own rows, or a docked window's height). 0 elsewhere.
+float roomBelow();
+// ... and how much of the height it drew this frame was that stretch, beyond its smallest size (the editor's zoom is
+// fitted to it at its smallest, so the stretch never shrinks the zoom).
+void stretched(float h);
+// cleanup-079 round 2: true while a zoomed plugin window's editor is being drawn (roomBelow() may then be 0 in a
+// cramped dock, where the surface keeps its smallest size and the window scrolls).
+bool inEditorWindow();
 // K-164: a point of the editor being drawn (design coordinates) where it shows on screen (dev /
 // test hooks that post pointer positions; the point itself elsewhere).
 ImVec2 toScreenHere(ImVec2 p);

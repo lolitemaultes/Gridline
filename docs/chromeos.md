@@ -44,6 +44,11 @@ It prints `amd64` or `arm64`. Download the `.deb` with that word in its name fro
 (with your version and `arm64` on an ARM Chromebook). Gridline then appears in the launcher, in
 the **Linux apps** folder. To remove it: `sudo apt remove gridline`.
 
+To update, Gridline installs a new `.deb` on the start screen by itself where the system can ask
+for permission (it uses `pkexec`: `sudo apt install pkexec` adds it, or `policykit-1` on
+Debian 11); see [Automatic updates on the start screen](updates.md#automatic-updates-on-the-start-screen).
+Otherwise it tells you about the new version, and you install the newer `.deb` the same way as above.
+
 The AppImage works too. ChromeOS does not include the library AppImages use to mount themselves, so
 either install it once with `sudo apt install libfuse2`, or start the AppImage with
 `--appimage-extract-and-run`.

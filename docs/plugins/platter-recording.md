@@ -60,7 +60,7 @@ Where it goes:
 | Nudged with the jog rim | "A nudge" |
 | A loop | "A loop" (on or off), "A loop in" and "A loop out" |
 | Reverse, pitch bend | "A reverse", "A pitch bend" |
-| Moved a fader, knob or EQ, the crossfader, the pitch fader, the filter | A clip on that control, for example "A EQ low" |
+| Moved a fader, knob or EQ, the crossfader, the tempo fader, the filter | A clip on that control, for example "A EQ low" |
 
 Deck B has the same set with a "B" in front. A pass only writes the clips for what it used, and
 the state ones (play, touch, hand, loop, reverse, bend) also when they were on at the start.

@@ -448,6 +448,11 @@ class Generator {
   // feeds playlist audio clips (no notes in any pattern), so instruments can
   // skip per-note resources (the sampler's stretch voices).
   virtual void setClipOnly(bool clipOnly) { (void)clipOnly; }
+  // The channel this instance plays (its ObjectId), told once when the program builder makes the
+  // instance, on the builder's thread, before the runtime is shared. Instruments that draw random
+  // numbers start their generator from it: renders repeat (the same channel, the same draws) while
+  // two channels of one instrument do not play the same random choices in lockstep.
+  virtual void setInstanceKey(uint32_t key) { (void)key; }
   // J-170: notes due soon in song and pattern playback (never live input).
   // Audio thread, before process(): while wantsNoteLookahead() is true the
   // engine announces each sequenced note up to kNoteLookaheadSec ahead, again

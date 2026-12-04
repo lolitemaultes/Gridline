@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <vector>
 #include "../ui/NativeView.h"
+#include "../ui/ObjcClass.h"
 #include "../ui/QuietWindows.h"
 #include "Sandbox.h"
 
@@ -14,6 +16,28 @@ NSWindow* gWindow = nil;
 void* gContainer = nullptr;  // the view the editor attaches to (keys pass through it, J-66)
 bool gOpen = false;
 id gCloseObserver = nil;
+std::vector<id> gStateObservers;
+NSTrackingArea* gTrackArea = nil;
+id gTrackOwner = nil;
+std::atomic<uint32_t>* gInUseFlag = nullptr;  // 0.7.9 E3: shared-memory in-use flag
+
+void publishInUse() {
+  if (!gInUseFlag) return;
+  if (!gWindow || !gOpen) {
+    gInUseFlag->store(gl::host::kSandboxInUseUnknown, std::memory_order_release);
+    return;
+  }
+  const uint32_t v = gl::host::sandboxWindowInUse() ? gl::host::kSandboxInUseActive : gl::host::kSandboxInUseIdle;
+  gInUseFlag->store(v, std::memory_order_release);
+}
+
+Class trackOwnerClass() {
+  static gl::objc::RuntimeClass rc("GridlineSandboxTrackOwner", [NSObject class]);
+  static Class c = rc.method(@selector(mouseEntered:), +[](id, SEL, NSEvent*) { publishInUse(); })
+                       .method(@selector(mouseExited:), +[](id, SEL, NSEvent*) { publishInUse(); })
+                       .done();
+  return c;
+}
 
 void ensureApp() {
   static bool started = false;
@@ -58,7 +82,24 @@ void* sandboxOpenWindow(const std::string& title, int w, int h, bool resizable, 
   gCloseObserver = [[[NSNotificationCenter defaultCenter] addObserverForName:NSWindowWillCloseNotification
                                                                       object:gWindow
                                                                        queue:nil
-                                                                  usingBlock:^(NSNotification*) { gOpen = false; }] retain];
+                                                                  usingBlock:^(NSNotification*) {
+                                                                    gOpen = false;
+                                                                    publishInUse();
+                                                                  }] retain];
+  auto watch = [](NSNotificationName name, id obj) {
+    id obs = [[[NSNotificationCenter defaultCenter] addObserverForName:name
+                                                                object:obj
+                                                                 queue:nil
+                                                            usingBlock:^(NSNotification*) { publishInUse(); }] retain];
+    if (obs) gStateObservers.push_back(obs);
+  };
+  watch(NSWindowDidBecomeKeyNotification, gWindow);
+  watch(NSWindowDidResignKeyNotification, gWindow);
+  watch(NSWindowDidMiniaturizeNotification, gWindow);
+  watch(NSWindowDidDeminiaturizeNotification, gWindow);
+  watch(NSWindowDidChangeOcclusionStateNotification, gWindow);
+  watch(NSApplicationDidBecomeActiveNotification, NSApp);
+  watch(NSApplicationDidResignActiveNotification, NSApp);
   if (x == gl::host::Editor::kNoPlace || y == gl::host::Editor::kNoPlace) {
     [gWindow center];
   } else {  // frame top-left at (x, y), top-left based
@@ -70,9 +111,18 @@ void* sandboxOpenWindow(const std::string& title, int w, int h, bool resizable, 
   nw.handle = gWindow;
   gContainer = native::createContainer(nw, layout::Rect{0, 0, w, h});
   if (gContainer) [(NSView*)gContainer setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+  if (NSView* content = [gWindow contentView]) {
+    gTrackOwner = [[trackOwnerClass() alloc] init];
+    gTrackArea = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                              options:(NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect)
+                                                owner:gTrackOwner
+                                             userInfo:nil];
+    [content addTrackingArea:gTrackArea];
+  }
   [gWindow makeKeyAndOrderFront:nil];
   [NSApp activateIgnoringOtherApps:YES];
   gOpen = true;
+  publishInUse();
   return gContainer ? gContainer : [gWindow contentView];
 }
 
@@ -150,6 +200,21 @@ void sandboxResizeWindow(int w, int h) {
 bool sandboxWindowOpen() { return gWindow != nil && gOpen; }
 
 void sandboxCloseWindow() {
+  for (id obs : gStateObservers) {
+    [[NSNotificationCenter defaultCenter] removeObserver:obs];
+    [obs release];
+  }
+  gStateObservers.clear();
+  if (gTrackArea) {
+    if (gWindow)
+      if (NSView* content = [gWindow contentView]) [content removeTrackingArea:gTrackArea];
+    [gTrackArea release];
+    gTrackArea = nil;
+  }
+  if (gTrackOwner) {
+    [gTrackOwner release];
+    gTrackOwner = nil;
+  }
   if (gCloseObserver) {
     [[NSNotificationCenter defaultCenter] removeObserver:gCloseObserver];
     [gCloseObserver release];
@@ -167,6 +232,20 @@ void sandboxCloseWindow() {
     gWindow = nil;
   }
   gOpen = false;
+  publishInUse();
+}
+
+void sandboxSetInUseFlag(std::atomic<uint32_t>* flag) {
+  gInUseFlag = flag;
+  publishInUse();
+}
+
+bool sandboxWindowInUse() {
+  if (!gWindow || !gOpen || [gWindow isMiniaturized]) return false;
+  if (!gl::quiet::on() && (([gWindow occlusionState] & NSWindowOcclusionStateVisible) == 0)) return false;
+  if ([NSApp isActive] && ([gWindow isKeyWindow] || [gWindow isMainWindow])) return true;
+  const NSPoint pt = [NSEvent mouseLocation];
+  return NSPointInRect(pt, [gWindow frame]);
 }
 
 // Plugin checks: a window that never appears on screen (far off any
@@ -224,6 +303,7 @@ void sandboxPumpEvents() {
       [NSApp sendEvent:ev];
     }
   }
+  publishInUse();
 }
 
 }  // namespace gl::host

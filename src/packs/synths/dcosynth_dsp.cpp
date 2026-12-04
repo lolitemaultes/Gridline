@@ -39,6 +39,7 @@
 // (1.08–5.23 ms) / I+II 8 Hz (2.85–3.37 ms), EQ ±16 dB with Q 0.28·13^(x^1.28).
 #include <algorithm>
 #include <array>
+#include <complex>
 #include <cmath>
 #include <memory>
 #include "../Packs.h"
@@ -1254,3 +1255,37 @@ class DcoSynth final : public Generator {
 std::unique_ptr<Generator> makeDcoSynth() { return std::make_unique<DcoSynth>(); }
 
 }  // namespace gl::packs::synths
+
+namespace gl::packs::synths::dco {
+
+double filterCutoffHz(double cutoff01, double keyFollow01, double note, bool ref, double sr) {
+  if (ref) return std::clamp(std::exp2(tab(kTCut, cutoff01) + keyFollow01 * (note - 24.0) / 12.0), 5.0, std::min(30000.0, sr * 0.49));
+  return std::clamp(std::exp2(std::log2(expMap(cutoff01, 20, 1000)) + keyFollow01 * (note - 60.0) / 12.0), 15.0, sr * 0.45);
+}
+
+double filterMagDb(double hz, double fc, double reso01, int slope, bool ref, double sr) {
+  using C = std::complex<double>;
+  const double w = dsp::kTwoPi * std::clamp(hz, 1.0, sr * 0.499) / sr;
+  const C zi = std::polar(1.0, -w);  // z^-1
+  const double reso = std::clamp(reso01, 0.0, 1.0);
+  const int tap = std::clamp(slope, 0, 3) + 1;
+  C h1, y;
+  if (ref) {  // TPT one-pole stages, the feedback solved without delay, input gain 1 + reso
+    const double g = std::tan(M_PI * fc / sr);
+    h1 = g * (1.0 + zi) / ((1.0 + g) - (1.0 - g) * zi);
+    y = (1.0 + reso) * std::pow(h1, tap) / (1.0 + 4.2 * reso * std::pow(h1, 4));
+  } else {  // one-pole stages y += g (x - y), the feedback from the last stage one sample late, output x (1 + reso / 2)
+    const double g = 1.0 - std::exp(-dsp::kTwoPi * fc / sr);
+    h1 = g / (1.0 - (1.0 - g) * zi);
+    y = (1.0 + 0.5 * reso) * std::pow(h1, tap) / (1.0 + 4.1 * reso * zi * std::pow(h1, 4));
+  }
+  return 20.0 * std::log10(std::max(1e-9, std::abs(y)));
+}
+
+double satCurve(double x, double amount01, bool ref) {
+  if (ref) return dcofx::RefSaturation::curve(x, amount01);
+  const double drive = 1.0 + std::clamp(amount01, 0.0, 1.0) * 15.0;
+  return softClip(x * drive) * (1.0 / softClip(drive * 0.5) * 0.5);
+}
+
+}  // namespace gl::packs::synths::dco

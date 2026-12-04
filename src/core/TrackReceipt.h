@@ -129,6 +129,19 @@ bool writeOrigin(const std::string& file, const Origin& o);
 bool readOrigin(const std::string& file, Origin& o);
 
 // ---- what the user typed (saved in Song::trackReceipt) ----------------------------
+// What the song's public page on the store says (TracklibLookup.h fills it while Calculate runs).
+struct OnlineInfo {
+  std::string state;     // "found", "missing" (no page for the song) or "" (not looked up)
+  std::string url;       // the song page ("https://www.tracklib.com/songs/artists/<artist>/<title>")
+  std::string licence;   // the licence category on the page ("C")
+  std::string year, genres, key, label, region;  // as shown (genres joined with ", ")
+  std::string date;      // when it was read (YYYY-MM-DD)
+  std::string note;      // "missing": why, in a few words ("no song page", "the page looks different")
+  bool operator==(const OnlineInfo& o) const {
+    return state == o.state && url == o.url && licence == o.licence && year == o.year && genres == o.genres && key == o.key &&
+           label == o.label && region == o.region && date == o.date && note == o.note;
+  }
+};
 struct SongFields {
   std::string artist, title;   // empty = from the file name
   std::string category;        // "A", "B", "C" or ""
@@ -138,9 +151,12 @@ struct SongFields {
   std::string holders;         // rights holders (master / publishing), free text
   // K-321: what the licence of this song is counted on: "" = what is read, "heard" = what is heard.
   std::string basis;
+  // "online": `category` was filled from the song page (not typed); choosing a category clears it.
+  std::string categoryFrom;
+  OnlineInfo online;  // what the song page says (never typed)
   bool operator==(const SongFields& o) const {
     return artist == o.artist && title == o.title && category == o.category && share == o.share && fee == o.fee && tier == o.tier &&
-           holders == o.holders && basis == o.basis;
+           holders == o.holders && basis == o.basis && categoryFrom == o.categoryFrom && online == o.online;
   }
 };
 struct FileFields {

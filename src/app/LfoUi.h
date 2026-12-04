@@ -11,6 +11,8 @@
 //   dotted arc and the live value as a dot; Alt-drag sets the amount; the drop target of an LFO's
 //   drag handle (a ring on every control that can take it, "Drop: LFO 1 moves Resonance").
 #pragma once
+#include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 #include "../../third_party/imgui/imgui.h"
@@ -25,6 +27,8 @@ class App;
 namespace gl::lfoui {
 
 void drawBoard(App& a);
+// c080: selects an LFO on the board (and in its window), e.g. from a note reference.
+void select(App& a, ObjectId id);
 void drawDetail(App& a);
 // The knob menu's Modulate submenu (packs/modulation drawLinkMenu) draws these:
 // True when a board source (LFO, Chaos, Random) can move `pid`.
@@ -78,5 +82,19 @@ void askSavePreset(ObjectId id);
 // presetsave <n> <name> | presets | asksave <n> | menu card|inspector|presets|new|board [n] | editshape <n> |
 // tool <0|1> [grid] | selpoint <n> <k> | points <n> | editor.
 void devCommand(App& a, const std::vector<std::string>& args, int frame);
+
+// 0.7.9: the board's point editor for a drawn mapping curve (CurveUi): `pts` x and y 0..1, sorted;
+// `key` names the curve (its gesture and selected point); `input` the source now, a dot on the curve
+// (< 0: none). A finished gesture calls commit once (one undo step). Points: a click adds one, a drag
+// moves one, a drag on a line's middle bends it, a right-click removes one; the curve runs from the
+// first point to the last (flat before and after).
+using PointsCommit = std::function<void(const char* label, std::vector<LfoPoint> pts)>;
+void curvePointEditor(App& a, uint64_t key, const std::vector<LfoPoint>& pts, ImU32 colour, ImVec2 mn, ImVec2 mx, double input,
+                      const PointsCommit& commit);
+// Its tools across [x0, x1] at y: Line, Smooth or Step after the selected point; Invert; Reset (a
+// straight line). The height used.
+float curvePointTools(App& a, uint64_t key, const std::vector<LfoPoint>& pts, float x0, float x1, float y, const PointsCommit& commit);
+// Dev: the last curve editor's place on screen and its selected point.
+void curveEditorRect(ImVec2& mn, ImVec2& mx, int& selected);
 
 }  // namespace gl::lfoui

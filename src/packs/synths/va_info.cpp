@@ -118,7 +118,8 @@ PluginInfo twinVaInfo() {
   preset("Arp Pluck", {{TwAShape, 1}, {TwAPw, 0.7f}, {TwEgAmt, 0.7f}, {TwEgD, 0.4f}, {TwEgS, 0}, {TwCutoff, 0.2f}, {TwReso, 0.4f},
                        {TwAmpD, 0.45f}, {TwAmpS, 0}, {TwAmpR, 0.3f}, {TwArpMode, TaUpDown}, {TwArpRange, 1}, {TwArpSync, 0},
                        {TwDlyOn, 1}, {TwDlyWet, 0.35f}});
-  p.editorWidth = 855;
+  p.editorWidth = 1000;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   return p;
 }
 
@@ -227,7 +228,7 @@ PluginInfo sawSwarmInfo() {
   preset("Wide Pad", {{SwUnison, 3}, {SwUniDetune, 0.35f}, {SwUniPan, 1}, {SwAmpA, 0.3f}, {SwAmpR, 0.6f}, {SwCutoff, 0.45f},
                       {SwLfoAmt, 0.12f}, {SwLfoSpeed, 0.3f}, {SwChoOn, 1}, {SwRevOn, 1}, {SwRevMix, 0.45f}, {SwRevDecay, 0.75f},
                       {SwModSrc1, 5}, {SwModDest1, SwCutoff}, {SwModAmt1, 0.5f}});
-  p.editorWidth = 897;
+  p.editorWidth = 1040;
   return p;
 }
 
@@ -241,7 +242,8 @@ PluginInfo fingerBassInfo() {
   p.presets.push_back({"Deep Round", {{BbBass, 0.8f}, {BbMid, 0.4f}, {BbTreble, 0.25f}}});
   p.presets.push_back({"Punchy Mid", {{BbBass, 0.55f}, {BbMid, 0.8f}, {BbTreble, 0.6f}}});
   p.presets.push_back({"Bright Slap", {{BbBass, 0.6f}, {BbMid, 0.3f}, {BbTreble, 0.95f}}});
-  p.editorWidth = 340;
+  p.editorWidth = 600;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   return p;
 }
 

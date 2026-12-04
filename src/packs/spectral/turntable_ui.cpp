@@ -1,88 +1,67 @@
-// Gridline — "spectral" pack: Turntable editor (J-206; K-23: the effect
-// gl.turntablefx in a mixer slot, and the 0.7.1 instrument gl.turntable). Laid
-// out on the reference deck's panel (247 x 303 reference px, scaled to the
-// window): the four hand-spring wheels, pan and volume, Hold and Mute on the
-// left; the platter in the middle with the motor selector under it; Turns,
-// Speed, Acceleration and Sensitivity on the right; the load button, the
-// sample name, the options and zoom buttons; the waveform scope at the bottom.
-//
-// Scratching: grab the platter (inside the record) or the scope. The hand
-// takes the record (Hold on, Turns 0, Position = where it plays now) and the
-// mouse moves it by 0.25 % of the sample per reference pixel at full
-// Sensitivity (Ctrl: a quarter of that): up and down on the platter, sideways
-// on the scope. Passing the end of the sample adds a turn (up to 9 either
-// way). Letting go hands the record back to the motor (Hold off).
-//
-// Dropping an audio file anywhere on the editor (browser, desktop, a playlist
-// clip, a channel row) loads it onto the record, like the load button.
+// Gridline - "spectral" pack: Turntable editor, round 22 option B: one editor for the effect (gl.turntablefx, in
+// a mixer slot) and the 0.7.1 instrument (gl.turntable), 880 design px wide on the Dusk grid.
+//   title band: wordmark and tagline, Mute, Volume and Pan;
+//   Platter: the record turning with the play position (drag up / down to scratch, scroll to nudge, double-click:
+//     back to the start; Shift or Ctrl: fine);
+//   Deck: the sample's waveform with the play position (drag sideways to scratch; on the instrument the cue line,
+//     Shift+click sets it), Load..., From URL... and the sample's name;
+//   Motor: Reverse / Pause / Forward, the spin-up the Accel gives (the engine's motor law), Speed and Accel;
+//   Hand: Hold, Turns and Sense;
+//   Hand spring: Settle, Momentum, Stiffness and Carry (the four smoothing parameters) over the hand's response to a
+//     one-turn drag (the engine's spring law);
+//   Sample and timecode: the timecode input settings kept for FL projects, Empty deck and Large scope;
+//   Notes (the instrument only): Off / Motor / Cue + motor, Key track and Cue.
+// Scratching: the hand takes the record (Hold on, Turns 0, Position = where it plays now) and the pointer moves it
+// by 0.25 % of the sample per design pixel at full Sense; passing the end adds a turn (up to 9 either way); letting
+// go hands the record back to the motor. Dropping an audio file anywhere on the editor loads it onto the record.
+// Every parameter has a control; ids, ranges and defaults are unchanged. Colours come from the theme.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <vector>
 #include "../../third_party/imgui/imgui_internal.h"
 #include "../../app/App.h"
 #include "../../app/BrowserUi.h"
 #include "../../app/ExternalDragUi.h"
-#include "../../app/PluginSkin.h"
 #include "../../app/PluginUI.h"
 #include "../../app/Theme.h"
 #include "../../app/UrlImportUi.h"
 #include "../../app/Widgets.h"
 #include "../../core/I18n.h"
 #include "../../engine/Program.h"
+#include "../models/b21_ui.h"
 #include "../models/metal_widgets.h"
-#include "../spacefx/sfx_skin.h"
+#include "../spacefx/hb2_row.h"
 #include "turntable.h"
 
 namespace gl::packs::spectral {
 
+void editorTurntable(App& a, const PluginTarget& t, float width);
+// The hand spring's response to a one-turn drag (the engine's law in turntable_dsp.cpp, Hold on, 44.1 kHz): the
+// platter position every `every` samples for `n` points. Shared with the tests.
+void turntableSpringResponse(const float smooth[4], int n, int every, float* out);
+// The motor's speed from rest (Forward at `onAt` s, Pause at `offAt` s) toward `target` with Accel `accel`: `n`
+// points over `span` seconds at 44.1 kHz (the engine's motor law). Shared with the tests.
+void turntableSpinUp(double accel, double target, double span, double onAt, double offAt, int n, float* out);
+
 namespace {
 
+using dusk::Canvas;
+namespace lg = dusk::lg;
+namespace b21 = models::b21;
 using models::metal::ui::openSampleDialog;
 using models::metal::ui::waveform;
 
 constexpr float kTau = 6.2831853f;
-// The reference panel (px) and its parts.
-constexpr float kW = 247, kH = 303;
-constexpr float kPlX = 51, kPlY = 12, kPlD = 150;  // platter box
-constexpr float kScX = 3, kScY = 229, kScW = 241, kScH = 71;
-constexpr float kZoomGrow = 50;  // the large editor: a taller scope (the reference's zoom grows it 1.7 x)
-// Mouse travel per reference px at full sensitivity (share of the sample).
+constexpr float kW = 880.0f, kM = 14.0f, kG = 10.0f, kIn = 14.0f;
+constexpr float kZoomGrow = 60.0f;  // Large scope: the deck row grows this much
+// Pointer travel per design px at full sensitivity (share of the sample).
 constexpr double kPerPx = 0.0025;
 
-// Colour roles of the reference panel.
-constexpr int kPanel = 0x31373B, kRail = 0x5F696D, kFill = 0xEDEFF1, kCap = 0x667279, kOrange = 0xFFA830, kLed = 0xF8895A,
-              kButton = 0x6A7579, kPathBg = 0x354651, kPathText = 0xB9BFC3, kOverlay = 0x404040, kWell = 0x22272A, kCaption = 0x9AA3A7;
-
-const skin::Skin& deckSkin() {
-  static const skin::Skin k = [] {
-    skin::Skin s = skin::Skin::fl(kPanel, 0x2A3033, kRail, kFill, kCap, kPathText);
-    s.fillPressed = skin::hex(kOrange);
-    s.select = skin::hex(kLed);
-    s.lcdBg = skin::hex(kWell);
-    s.graphBg = skin::hex(kWell);
-    s.graphGrid = skin::hex(0x30373A);
-    s.handle = skin::hex(kButton);
-    s.accent2 = skin::hex(kOrange);
-    return s;
-  }();
-  return k;
-}
-
-skin::WheelLook wheelLook(bool centred) {
-  skin::WheelLook w;
-  w.rail = skin::hex(kRail);
-  w.fill = skin::hex(kFill);
-  w.fillPressed = skin::hex(kOrange);
-  w.cap = skin::hex(kCap);
-  w.pointer = skin::hex(0xE4ECEE);
-  w.centred = centred;
-  return w;
-}
-
-// The parameter layout of the state's type (K-23: the effect or the 0.7.1 instrument).
+// The parameter layout of the state's type (the effect or the 0.7.1 instrument).
 const TurntableLayout& layoutOf(const PluginState& s) {
   const TurntableLayout* L = turntableLayout(s.type);
   return L ? *L : kTtFxLayout;
@@ -95,13 +74,6 @@ float prm(const PluginState& s, int k) {
   return info && static_cast<size_t>(k) < info->params.size() ? static_cast<float>(info->params[static_cast<size_t>(k)].def) : 0.f;
 }
 void setP(App& a, const PluginTarget& t, int k, double v, bool merge) { a.doc.setParam(t.pid(k), v, merge); }
-
-// Font size for a reference text height of `px` (readable at 100 %).
-float fontPx(const skin::Form& F, float px) { return std::max(9.0f, std::round(px * F.s)); }
-
-void text(ImDrawList* dl, const skin::Form& F, float x, float y, float w, float h, const char* s, ImU32 col, float px, int align = 0) {
-  skin::textAt(dl, F.p(x, y), F.p(x + w, y + h), col, s, fontPx(F, px), align);
-}
 
 // Loads a file onto the record (the load button, a drop): the file plays, the
 // "empty deck" mark of an FL import without a sample goes.
@@ -121,6 +93,7 @@ struct Hand {
   int where = 0;  // 0 none, 1 platter, 2 scope
   double pos = 0;
   int turns = 0;
+  double wheelAt = -1;  // the last wheel nudge (a run of nudges is one undo step)
 };
 Hand& hand() {
   static Hand h;
@@ -136,11 +109,12 @@ void grab(App& a, const PluginTarget& t, int where, double livePos) {
   setP(a, t, TtTurns, 0, true);
   setP(a, t, TtHold, 1, true);
 }
-// Moves the hand by `px` reference pixels of mouse travel (positive = forward).
+// Moves the hand by `px` design pixels of pointer travel (positive = forward). Ctrl or Shift: a quarter.
 void move(App& a, const PluginTarget& t, const PluginState& st, double px) {
   Hand& h = hand();
   if (px == 0 || !std::isfinite(px)) return;
-  const double fine = ImGui::GetIO().KeyCtrl ? 0.25 : 1.0;
+  const ImGuiIO& io = ImGui::GetIO();
+  const double fine = io.KeyCtrl || io.KeyShift ? 0.25 : 1.0;
   const double sens = std::clamp(static_cast<double>(prm(st, TtSense)), 0.0, 1.0);
   h.pos += px * kPerPx * sens * fine;
   while (h.pos > 1.0 && h.turns < 9) h.pos -= 1.0, ++h.turns;
@@ -153,6 +127,19 @@ void release(App& a, const PluginTarget& t) {
   setP(a, t, TtHold, 0, true);
   hand().where = 0;
   a.doc.endGesture();
+}
+// The wheel over the platter or the scope nudges Position (a run of nudges is one undo step).
+void wheelNudge(App& a, const PluginTarget& t, const PluginState& st, bool hov) {
+  Hand& h = hand();
+  const ImGuiIO& io = ImGui::GetIO();
+  if (hov && !ImGui::IsItemActive() && io.MouseWheel != 0.0f) {
+    const double step = io.KeyShift || io.KeyCtrl ? 0.002 : 0.01;
+    setP(a, t, TtPosition, std::clamp(static_cast<double>(prm(st, TtPosition)) + io.MouseWheel * step, 0.0, 1.0), true);
+    h.wheelAt = a.now;
+  } else if (h.wheelAt >= 0 && a.now - h.wheelAt > 0.4) {
+    a.doc.endGesture();
+    h.wheelAt = -1;
+  }
 }
 
 // What the name field shows.
@@ -175,180 +162,33 @@ std::string fitText(const std::string& s, float w, float size) {
   return out;
 }
 
-void drawPlatter(ImDrawList* dl, const skin::Form& F, float pos, bool held, bool playing) {
-  const ImU32 orange = skin::hex(kOrange);
-  const ImVec2 c = F.p(kPlX + kPlD * 0.5f, kPlY + kPlD * 0.5f);
-  const float R = F.u(kPlD * 0.5f);
-  dl->AddCircleFilled(ImVec2(c.x, c.y + F.u(1)), R, skin::darken(skin::hex(kPanel), 0.45f), 128);
-  dl->AddCircleFilled(c, R, skin::hex(0x4A5357), 128);  // rim
-  const float Rv = R - F.u(3);
-  dl->AddCircleFilled(c, Rv, skin::hex(0x141718), 128);  // vinyl
-  for (float r = Rv * 0.42f; r < Rv - F.u(3); r += F.u(2.5f)) dl->AddCircle(c, r, IM_COL32(255, 255, 255, 12), 128, 1.0f);
-  const float ang = pos * kTau - kTau * 0.25f;  // one turn = the whole sample, the start at the top
-  // Strobe dots on the rim turn with the record.
-  for (int i = 0; i < 40; ++i) {
-    const float a = ang + kTau * static_cast<float>(i) / 40.0f;
-    const ImVec2 d(c.x + std::cos(a) * (R - F.u(1.5f)), c.y + std::sin(a) * (R - F.u(1.5f)));
-    dl->AddCircleFilled(d, std::max(1.0f, F.u(0.6f)), i == 0 ? orange : IM_COL32(220, 226, 228, 80), 8);
-  }
-  // Label with the marker line (the platter angle at a glance).
-  const float rl = Rv * 0.34f;
-  dl->AddCircleFilled(c, rl, playing ? orange : skin::darken(orange, 0.5f), 64);
-  dl->AddCircle(c, rl * 0.70f, IM_COL32(20, 23, 24, 90), 64, 1.0f);
-  const ImVec2 m0(c.x + std::cos(ang) * rl * 0.2f, c.y + std::sin(ang) * rl * 0.2f);
-  const ImVec2 m1(c.x + std::cos(ang) * (Rv - F.u(3)), c.y + std::sin(ang) * (Rv - F.u(3)));
-  dl->AddLine(m0, m1, IM_COL32(236, 239, 241, 220), std::max(2.0f, F.u(1.2f)));
-  dl->AddCircleFilled(c, std::max(2.0f, F.u(2.2f)), skin::hex(0xD8DCDE), 16);  // spindle
-  if (held) dl->AddCircle(c, R + F.u(1), orange, 128, std::max(1.5f, F.u(1)));
+std::string pctText(double v) { return b21::fmt("%.0f%%", v * 100.0); }
+std::string panText(double v) {
+  if (std::fabs(v) < 0.005) return "C";
+  return b21::fmt(v < 0 ? "L %.0f" : "R %.0f", std::fabs(v) * 100.0);
 }
 
-// A box with an LED strip and a caption, bound to a toggle.
-void ledBox(App& a, const PluginTarget& t, const PluginState& st, const skin::Form& F, int k, float x, float y, float w, float h,
-            const char* cap, const char* tip) {
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const bool on = prm(st, k) >= 0.5f;
-  ImGui::SetCursorScreenPos(F.p(x, y));
-  ImGui::PushID(k);
-  const bool click = ImGui::InvisibleButton("##led", F.sz(w, h));
-  const bool hov = ImGui::IsItemHovered();
-  ImGui::PopID();
-  if (click) setP(a, t, k, on ? 0 : 1, false);
-  if (hov) a.setHint(tip);
-  skin::insetField(dl, F.p(x, y), F.p(x + w, y + h), hov ? skin::hex(0x2A3134) : skin::hex(0x262C2F), F.u(1.5f));
-  const ImU32 led = on ? skin::hex(kLed) : skin::hex(0x4B5357);
-  dl->AddRectFilled(F.p(x + 4, y + 3), F.p(x + w - 4, y + 5.5f), led, F.u(1));
-  if (on) dl->AddRect(F.p(x + 3.5f, y + 2.5f), F.p(x + w - 3.5f, y + 6), theme::withAlpha(skin::hex(kLed), 0.35f), F.u(1), 0, 1.0f);
-  text(dl, F, x, y + 7, w, h - 8, cap, on ? skin::hex(0xE4ECEE) : skin::hex(kCaption), 5.5f);
-}
-
-void glyphTransport(ImDrawList* dl, int i, ImVec2 c, float r, ImU32 col) {
-  if (i == 0) {  // reverse
-    dl->AddTriangleFilled(ImVec2(c.x - r, c.y), ImVec2(c.x + r * 0.8f, c.y - r), ImVec2(c.x + r * 0.8f, c.y + r), col);
-  } else if (i == 1) {  // pause
-    dl->AddRectFilled(ImVec2(c.x - r * 0.8f, c.y - r), ImVec2(c.x - r * 0.25f, c.y + r), col);
-    dl->AddRectFilled(ImVec2(c.x + r * 0.25f, c.y - r), ImVec2(c.x + r * 0.8f, c.y + r), col);
-  } else {  // forward
-    dl->AddTriangleFilled(ImVec2(c.x + r, c.y), ImVec2(c.x - r * 0.8f, c.y - r), ImVec2(c.x - r * 0.8f, c.y + r), col);
-  }
-}
-
-void transportSelector(App& a, const PluginTarget& t, const PluginState& st, const skin::Form& F) {
-  constexpr float x = 46, y = 171, w = 156, h = 25;
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::insetField(dl, F.p(x, y), F.p(x + w, y + h), skin::hex(0x262C2F), F.u(2));
-  const int cur = std::clamp(static_cast<int>(std::lround(prm(st, TtTransport))), 0, 2);
-  static const char* tips[3] = {i18n::N_("Motor: reverse"), i18n::N_("Motor: pause (the platter coasts to a stop)"), i18n::N_("Motor: forward")};
-  for (int i = 0; i < 3; ++i) {
-    const float cx0 = x + w * static_cast<float>(i) / 3.0f, cx1 = x + w * static_cast<float>(i + 1) / 3.0f;
-    ImGui::SetCursorScreenPos(F.p(cx0, y));
-    ImGui::PushID(i);
-    if (ImGui::InvisibleButton("##tr", F.sz(cx1 - cx0, h)) && i != cur) setP(a, t, TtTransport, i, false);
-    const bool hov = ImGui::IsItemHovered();
-    ImGui::PopID();
-    if (hov) a.setHint(i18n::tr(tips[i]));
-    if (i == cur) dl->AddRectFilled(F.p(cx0 + 2, y + 2), F.p(cx1 - 2, y + h - 2), skin::hex(0x3A4246), F.u(1.5f));
-    if (i > 0) dl->AddLine(F.p(cx0, y + 4), F.p(cx0, y + h - 4), skin::hex(0x1C2022), 1.0f);
-    const ImU32 col = i == cur ? skin::hex(kOrange) : hov ? skin::hex(0xC9CFD2) : skin::hex(0x7D878B);
-    glyphTransport(dl, i, F.p((cx0 + cx1) * 0.5f, y + h * 0.5f), F.u(5), col);
-  }
-}
-
-void drawScope(ImDrawList* dl, const skin::Form& F, float sh, const Sample* smp, const std::string& msg, float pos, bool showCue, float cue) {
-  const ImVec2 w0 = F.p(kScX, kScY), w1 = F.p(kScX + kScW, kScY + sh);
-  skin::insetField(dl, w0, w1, skin::hex(kWell), F.u(2));
-  const ImVec2 q0(w0.x + F.u(2), w0.y + F.u(3)), q1(w1.x - F.u(2), w1.y - F.u(3));
-  if (!smp || smp->frames() < 2) {
-    skin::textAt(dl, w0, w1, skin::hex(kCaption), msg.c_str(), fontPx(F, 6.0f));
-    return;
-  }
-  for (int i = 1; i < 8; ++i) {
-    const float x = q0.x + (q1.x - q0.x) * static_cast<float>(i) / 8.0f;
-    dl->AddLine(ImVec2(x, q0.y), ImVec2(x, q1.y), skin::hex(0x2D3437), 1.0f);
-  }
-  dl->AddLine(ImVec2(q0.x, (q0.y + q1.y) * 0.5f), ImVec2(q1.x, (q0.y + q1.y) * 0.5f), skin::hex(0x2D3437), 1.0f);
-  waveform(dl, smp, q0, q1, theme::withAlpha(skin::hex(kFill), 0.55f));
-  if (showCue) {
-    const float x = q0.x + (q1.x - q0.x) * std::clamp(cue, 0.0f, 1.0f);
-    dl->AddLine(ImVec2(x, q0.y), ImVec2(x, q1.y), theme::withAlpha(skin::hex(kLed), 0.8f), 1.0f);
-    dl->AddTriangleFilled(ImVec2(x - F.u(2.5f), q0.y), ImVec2(x + F.u(2.5f), q0.y), ImVec2(x, q0.y + F.u(3)), skin::hex(kLed));
-  }
-  const float x = std::round(q0.x + (q1.x - q0.x) * std::clamp(pos, 0.0f, 1.0f));
-  dl->AddLine(ImVec2(x, w0.y + 1), ImVec2(x, w1.y - 1), skin::hex(kOrange), std::max(1.5f, F.u(0.8f)));
-}
-
-// The options page (the reference's overlay over the controls): the timecode
-// input settings (kept for FL projects) and Gridline's note settings.
-void optionsPage(App& a, const PluginTarget& t, const PluginState& st, const skin::Form& F, const skin::Skin& K) {
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  dl->AddRectFilled(F.p(0, 0), F.p(kW, 204), skin::hex(kOverlay), F.u(2), ImDrawFlags_RoundCornersTop);
-  const ImU32 cap = skin::hex(kCaption), bright = skin::hex(0xE4ECEE);
-  const TurntableLayout& L = layoutOf(st);
-  text(dl, F, 4, 7, 150, 12, i18n::tr("TIMECODE INPUT"), cap, 5.5f, -1);
-  flskin::menu(a, t, L.timecode, F, 3, 22, 155, 20, K);
-  if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Timecode record format (kept with the project; the deck plays its own sample)"));
-  ledBox(a, t, st, F, L.riaa, 192, 22, 50, 20, i18n::tr("PHONO"), i18n::tr("Phono preamp for the timecode input (kept with the project)"));
-
-  skin::insetField(dl, F.p(3, 50), F.p(244, 201), skin::hex(0x353B3E), F.u(2));
-  if (L.notes < 0) {
-    // K-23: the effect. How the deck meets the insert's audio.
-    text(dl, F, 10, 54, 120, 12, i18n::tr("SIGNAL"), cap, 5.5f, -1);
-    const float y0 = 70;
-    const char* lines[4] = {i18n::tr("The insert's audio passes through unchanged."), i18n::tr("The deck plays on top of it."),
-                            i18n::tr("Mute, Volume and Pan set the deck only."), i18n::tr("The motor runs on its own, not with the song.")};
-    for (int i = 0; i < 4; ++i) {
-      const float y = y0 + 16.0f * static_cast<float>(i);
-      dl->AddCircleFilled(F.p(14, y + 6), std::max(1.5f, F.u(1.2f)), skin::hex(kOrange), 8);
-      text(dl, F, 20, y, 217, 12, lines[i], bright, 5.6f, -1);
-    }
-    text(dl, F, 10, 146, 227, 12, i18n::tr("Timecode settings are kept for FL projects."), cap, 5.5f, -1);
-    text(dl, F, 10, 160, 227, 12, i18n::tr("The deck plays its sample; the timecode input is not read."), cap, 5.5f, -1);
-    return;
-  }
-  text(dl, F, 10, 54, 120, 12, i18n::tr("NOTES"), cap, 5.5f, -1);
-  {
-    static const char* labels[3] = {i18n::N_("Off"), i18n::N_("Motor"), i18n::N_("Cue + motor")};
-    static const char* tips[3] = {i18n::N_("Notes do nothing: the motor selector runs the platter"),
-                                  i18n::N_("A held key runs the motor forward"),
-                                  i18n::N_("Each note starts the record at the cue point at full speed")};
-    constexpr float x = 10, y = 68, w = 227, h = 20;
-    skin::insetField(dl, F.p(x, y), F.p(x + w, y + h), skin::hex(0x262C2F), F.u(2));
-    const int cur = std::clamp(static_cast<int>(std::lround(prm(st, TtNotes))), 0, 2);
-    for (int i = 0; i < 3; ++i) {
-      const float c0 = x + w * static_cast<float>(i) / 3.0f, c1 = x + w * static_cast<float>(i + 1) / 3.0f;
-      ImGui::SetCursorScreenPos(F.p(c0, y));
-      ImGui::PushID(100 + i);
-      if (ImGui::InvisibleButton("##nm", F.sz(c1 - c0, h)) && i != cur) setP(a, t, TtNotes, i, false);
-      const bool hov = ImGui::IsItemHovered();
-      ImGui::PopID();
-      if (hov) a.setHint(i18n::tr(tips[i]));
-      if (i == cur) dl->AddRectFilled(F.p(c0 + 2, y + 2), F.p(c1 - 2, y + h - 2), skin::hex(0x4A5357), F.u(1.5f));
-      text(dl, F, c0, y, c1 - c0, h, i18n::tr(labels[i]), i == cur ? skin::hex(kOrange) : hov ? bright : cap, 5.8f);
-    }
-  }
-  ledBox(a, t, st, F, TtKeyTrack, 10, 100, 64, 22, i18n::tr("KEY TRACK"), i18n::tr("The key sets the motor speed (C5 plays at Speed)"));
-  skin::wheel(a, t, TtCue, F, 92, 98, 26, 26, wheelLook(false));
-  if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Cue point: where Cue + motor notes start (Shift+click the scope to set it)"));
-  text(dl, F, 82, 125, 46, 10, i18n::tr("CUE"), cap, 5.5f);
-  text(dl, F, 10, 146, 227, 12, i18n::tr("Timecode settings are kept for FL projects."), cap, 5.5f, -1);
-  text(dl, F, 10, 160, 227, 12, i18n::tr("The deck plays its sample; the timecode input is not read."), cap, 5.5f, -1);
-}
-
-struct EdState {
-  bool options = false;
-};
-EdState& edState(const PluginTarget& t) {
-  static std::vector<std::pair<std::pair<ObjectId, int>, EdState>> v;
-  for (auto& e : v)
-    if (e.first.first == t.owner && e.first.second == t.slot) return e.second;
-  v.push_back({{t.owner, t.slot}, EdState{}});
-  // dev hook (screenshots): GRIDLINE_TURNTABLE_OPTIONS=1 opens the options page
-  if (const char* o = std::getenv("GRIDLINE_TURNTABLE_OPTIONS"); o && *o == '1') v.back().second.options = true;
-  return v.back().second;
+// The record: a disc turning with the play position (one turn = the whole sample, the start at the top).
+void drawPlatter(const Canvas& cv, ImVec2 c, float R, float pos, bool held, bool playing, ImU32 fam) {
+  const auto& C = cv.c;
+  ImDrawList* dl = cv.dl;
+  dl->AddCircleFilled(ImVec2(c.x, c.y + cv.d(2)), R + cv.d(2), C.knobShadow, 96);
+  dl->AddCircleFilled(c, R, C.dark ? C.wellBg : theme::mix(C.wellBg, C.text, 0.45f), 96);
+  for (float r = R * 0.42f; r < R - cv.d(5); r += cv.d(5)) dl->AddCircle(c, r, theme::withAlpha(C.dark ? C.text : C.wellBg, 0.07f), 96, 1.0f);
+  const float rl = R * 0.33f;
+  dl->AddCircleFilled(c, rl, playing ? fam : theme::mix(fam, C.wellBg, 0.45f), 64);
+  dl->AddCircle(c, rl, theme::withAlpha(fam, 0.7f), 64, cv.d(1.2f));
+  const float ang = pos * kTau - kTau * 0.25f;
+  const ImU32 ink = C.dark ? C.textHi : C.wellBg;
+  dl->AddLine(ImVec2(c.x + std::cos(ang) * rl * 1.08f, c.y + std::sin(ang) * rl * 1.08f), ImVec2(c.x + std::cos(ang) * (R - cv.d(3)), c.y + std::sin(ang) * (R - cv.d(3))), ink,
+              cv.d(2.2f));
+  dl->AddCircleFilled(c, cv.d(3), ink, 16);
+  if (held) dl->AddCircle(c, R + cv.d(3), fam, 96, cv.d(1.6f));
 }
 
 // The whole editor takes dragged audio files (it is smaller than the plugin
 // window's own drop zone, so it wins over it).
-void dropTarget(App& a, const PluginTarget& t, ImVec2 p0, ImVec2 p1) {
+void dropTarget(App& a, const PluginTarget& t, ImVec2 p0, ImVec2 p1, ImU32 col) {
   const ImGuiPayload* pl = ImGui::GetDragDropPayload();
   if (!pl) return;
   std::string why;
@@ -366,8 +206,8 @@ void dropTarget(App& a, const PluginTarget& t, ImVec2 p0, ImVec2 p1) {
       loadSample(a, t, path);
     } else {
       ImDrawList* fg = ImGui::GetForegroundDrawList();
-      fg->AddRectFilled(p0, p1, theme::withAlpha(skin::hex(kOrange), 0.10f), 4);
-      fg->AddRect(p0, p1, skin::hex(kOrange), 4, 0, 2.5f);
+      fg->AddRectFilled(p0, p1, theme::withAlpha(col, 0.10f), 4);
+      fg->AddRect(p0, p1, col, 4, 0, 2.5f);
       char tip[512];
       std::snprintf(tip, sizeof tip, i18n::tr("Load %s onto the record"), std::filesystem::u8path(path).filename().u8string().c_str());
       ImGui::SetTooltip("%s", tip);
@@ -380,19 +220,80 @@ void dropTarget(App& a, const PluginTarget& t, ImVec2 p0, ImVec2 p1) {
 
 }  // namespace
 
+void turntableSpringResponse(const float smooth[4], int n, int every, float* out) {
+  const float s1 = std::clamp(smooth[0], 0.f, 1.f), s2 = std::clamp(smooth[1], 0.f, 1.f), s3 = std::clamp(smooth[2], 0.f, 1.f),
+              s4 = std::clamp(smooth[3], 0.f, 1.f);
+  const int ns = static_cast<int>(std::lround(s1 * 2500.0f)) + 250;
+  const float a2 = static_cast<float>(static_cast<double>(s2) * 0.0099 + 0.99);
+  const float a3 = static_cast<float>(static_cast<double>(s3) * 0.00999 + 0.99);
+  const float k = (1.0f - a2) / static_cast<float>(ns);
+  const float c = (1.0f - a3) * (1.0f - s4);
+  float pos = 0, vel = 0;
+  for (int i = 0; i < n; ++i) {
+    out[i] = pos;
+    for (int j = 0; j < every; ++j) {
+      const float err = 1.0f - pos;
+      vel = k * err + a2 * vel;
+      pos = pos + err * c + s4 * vel;
+    }
+  }
+}
+
+void turntableSpinUp(double accel, double target, double span, double onAt, double offAt, int n, float* out) {
+  const double a = 0.99999 - std::clamp(accel, 0.0, 1.0) * 0.0005;
+  const double sr = 44100.0;
+  // Closed form of v = (v - vt) * a + vt over k samples: vt + (v0 - vt) * a^k.
+  const double vOff = target + (0.0 - target) * std::pow(a, std::max(0.0, (offAt - onAt) * sr));
+  for (int i = 0; i < n; ++i) {
+    const double tt = span * i / std::max(1, n - 1);
+    double v = 0;
+    if (tt >= onAt && tt < offAt) v = target + (0.0 - target) * std::pow(a, (tt - onAt) * sr);
+    else if (tt >= offAt) v = vOff * std::pow(a, (tt - offAt) * sr);
+    out[i] = static_cast<float>(v);
+  }
+}
+
+namespace {
+// The band's right slot: Mute, Volume, Pan (design y 8, 24 tall, ending at the right margin). Under the B2 header
+// they are on its row (turntableHeader); drawn alone (a device chain card) the editor keeps them in its band.
+constexpr float kTtPw = 110, kTtVw = 130, kTtMw = 74, kTtSlotW = kTtPw + kTtVw + kTtMw + 2 * kG;
+void turntableSlot(App& a, const PluginTarget& t, const Canvas& cv, const char* type) {
+  const ImU32 fam = k401fx::familyColour(type);
+  const float r = kW - kM;
+  lg::valueBar(a, t, cv, TtPan, r - kTtPw, 8, kTtPw, 24, "Pan", fam, [](double v) { return panText(v); });
+  lg::valueBar(a, t, cv, TtVolume, r - kTtPw - kG - kTtVw, 8, kTtVw, 24, "Volume", fam, [](double v) { return pctText(v); });
+  lg::toggle(a, t, cv, TtMute, r - kTtPw - kTtVw - 2 * kG - kTtMw, 8, kTtMw, 24, "Mute", cv.c.led, false, "mute");
+}
+pui::HeaderParts turntableHeader(App& a, const PluginTarget& t) {
+  pui::HeaderParts p;
+  const PluginState* sp = t.state(a.doc.song());
+  if (!sp) return p;
+  const char* type = layoutOf(*sp).type;
+  hb2::Row().slot(kW - kM - kTtSlotW, kW - kM, 8, 24, [type](App& a2, const PluginTarget& t2, const Canvas& cv) { turntableSlot(a2, t2, cv, type); }).into(p);
+  return p;
+}
+const pui::HeaderPartsReg kTurntableHeader(kTurntableInst, turntableHeader);
+const pui::HeaderPartsReg kTurntableFxHeader(kTurntableFx, turntableHeader);
+}  // namespace
+
 void editorTurntable(App& a, const PluginTarget& t, float width) {
   const PluginState* sp = t.state(a.doc.song());
   if (!sp) return;
   const PluginState st = *sp;
-  const skin::Skin& K = deckSkin();
   const TurntableLayout& L = layoutOf(st);
+  const bool inst = L.notes >= 0;
+  const char* type = L.type;
   const bool zoom = prm(st, L.zoom) >= 0.5f;
   const float grow = zoom ? kZoomGrow : 0.0f;
-  const float formH = kH + grow, scopeH = kScH + grow;
-  skin::Form F = skin::Form::fit(width, kW);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::panel(dl, F.o, F.p(kW, formH), K, 4);
-  EdState& es = edState(t);
+  const float kH = 588.0f + grow;
+  ImGui::PushID(type);
+  const bool hdr = pui::headerDrawn(t);
+  hb2::trace(t, type, !hdr);
+  const Canvas cv = dusk::begin(width, kW, kH, hdr ? 40.0f : 0.0f);
+  lg::traceCanvas(cv);
+  const auto& C = cv.c;
+  const ImU32 fam = k401fx::familyColour(type);
+  const ImU32 handCol = theme::litRole(theme::role::kPlay), springCol = theme::litRole(theme::role::kSnap), noteCol = theme::litRole(theme::role::kDraw);
 
   // Live platter (this slot's or channel's runtime; the parameters when none runs).
   const TurntableTelemetry* tel = nullptr;
@@ -411,129 +312,243 @@ void editorTurntable(App& a, const PluginTarget& t, float width) {
   if (!std::isfinite(pos)) pos = 0.0f;
   const bool held = tel ? tel->held.load(std::memory_order_relaxed) : prm(st, TtHold) >= 0.5f;
   const float speed = tel ? tel->speed.load(std::memory_order_relaxed) : 0.0f;
-  const ImU32 cap = skin::hex(kCaption);
 
-  if (es.options) {
-    optionsPage(a, t, st, F, K);
-  } else {
-    // ---- left: hand spring 2 x 2, pan, volume, hold, mute
-    static const char* smoothTips[4] = {i18n::N_("Smooth 1: how long the hand takes to settle"), i18n::N_("Smooth 2: momentum of the hand"),
-                                        i18n::N_("Smooth 3: stiffness of the hand"), i18n::N_("Smooth 4: carry (momentum share of each step)")};
-    const float sx[4] = {6, 27, 6, 27}, sy[4] = {9, 9, 30, 30};
-    for (int i = 0; i < 4; ++i) {
-      skin::wheel(a, t, TtSmooth1 + i, F, sx[i], sy[i], 20, 20, wheelLook(false));
-      if (ImGui::IsItemHovered()) a.setHint(i18n::tr(smoothTips[i]));
+  // ---- title band: Mute, Volume, Pan
+  k401fx::titleBand(a, cv, type, kW, hdr ? 0 : kTtSlotW);
+  if (!hdr) turntableSlot(a, t, cv, type);
+  const float W = kW - 2 * kM;
+  auto caption = [&](float x, float y, const char* s) { lg::text(cv, app().fontBold, lg::kFCap, x, y, C.textDim, lg::upper(i18n::tr(s)).c_str()); };
+
+  // ---- Platter
+  float y = 54;
+  const float h1 = 230 + grow, pw = 230;
+  {
+    lg::card(cv, "platter", kM, y, pw, h1, "Platter", 0, i18n::tr("drag to scratch"));
+    const float cx = kM + pw / 2, cy = y + 34 + (h1 - 48) / 2, R = 88;
+    drawPlatter(cv, cv.p(cx, cy), cv.d(R), pos, held, smp != nullptr && std::fabs(speed) > 1e-4f, fam);
+    const ImVec2 b0 = cv.p(cx - R, cy - R), b1 = cv.p(cx + R, cy + R);
+    ImGui::SetCursorScreenPos(b0);
+    ImGui::InvisibleButton("##platter", ImVec2(b1.x - b0.x, b1.y - b0.y));
+    pui::devItemHere(t.pid(TtPosition), b0, b1);
+    const ImVec2 c = cv.p(cx, cy), m = ImGui::GetIO().MousePos;
+    const float dx = m.x - c.x, dy = m.y - c.y;
+    const bool inside = dx * dx + dy * dy <= cv.d(R) * cv.d(R);
+    Hand& h = hand();
+    if (ImGui::IsItemActivated() && inside) grab(a, t, 1, pos);
+    if (ImGui::IsItemActive() && h.where == 1) {
+      ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+      move(a, t, st, static_cast<double>(ImGui::GetIO().MouseDelta.y / cv.s));
     }
-    text(dl, F, 2, 51, 49, 10, i18n::tr("SMOOTH"), cap, 5.5f);
-    skin::wheel(a, t, TtPan, F, 7, 67, 28, 28, wheelLook(true));
-    text(dl, F, 1, 96, 40, 9, i18n::tr("PAN"), cap, 5.5f);
-    skin::wheel(a, t, TtVolume, F, 7, 106, 28, 28, wheelLook(false));
-    text(dl, F, 1, 136, 40, 13, i18n::tr("VOLUME"), cap, 5.5f);
-    ledBox(a, t, st, F, TtHold, 8, 151, 28, 20, i18n::tr("HOLD"), i18n::tr("The hand holds the record: the platter follows Position"));
-    ledBox(a, t, st, F, TtMute, 8, 177, 28, 20, i18n::tr("MUTE"), i18n::tr("Cut the output (a crossfader cut)"));
+    if (ImGui::IsItemDeactivated() && h.where == 1) release(a, t);
+    const bool hov = ImGui::IsItemHovered() && inside;
+    if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+      setP(a, t, TtPosition, 0, true);
+      setP(a, t, TtTurns, 0, true);
+      a.doc.endGesture();
+    }
+    wheelNudge(a, t, st, hov);
+    if (hov || ImGui::IsItemActive()) {
+      const std::string r = b21::fmt("position %.1f%%", prm(*t.state(a.doc.song()), TtPosition) * 100.0) +
+                            b21::fmt("  turn %+.0f", std::lround(prm(*t.state(a.doc.song()), TtTurns))) + b21::fmt("  speed %+.0f%%", speed * 100.0);
+      dusk::graphReadout(r);
+      a.setHint(r + "   (" +
+                (ImGui::IsItemActive() ? std::string(i18n::tr("down plays forward, up pulls the record back; Shift or Ctrl: fine"))
+                                       : std::string(i18n::tr("drag up or down to scratch, scroll to nudge, double-click: back to the start"))) +
+                ")");
+    }
+  }
 
-    // ---- right: turns, speed, acceleration, sensitivity
-    text(dl, F, 203, 9, 36, 10, i18n::tr("TURNS"), cap, 5.5f);
+  // ---- Deck: scope, cue, sample row
+  {
+    const float dx = kM + pw + kG, dw = W - pw - kG, ix = dx + kIn, iw = dw - 2 * kIn;
+    const std::string name = sampleName(st, missing);
+    lg::card(cv, "deck", dx, y, dw, h1, "Deck", 0, (name + "  \xC2\xB7  " + i18n::tr("one turn = the whole sample")).c_str());
+    const float sh = h1 - 34 - kIn - lg::kCtl - kG;
+    const auto pw2 = dusk::well(cv, ix, y + 34, iw, sh);
+    const ImVec2 w0 = pw2.first, w1 = pw2.second;
+    const ImVec2 q0(w0.x + cv.d(4), w0.y + cv.d(6)), q1(w1.x - cv.d(4), w1.y - cv.d(6));
+    for (int i = 1; i < 8; ++i) {
+      const float x = q0.x + (q1.x - q0.x) * static_cast<float>(i) / 8.0f;
+      cv.dl->AddLine(ImVec2(x, w0.y + 1), ImVec2(x, w1.y - 1), C.gridSub, 1.0f);
+    }
+    cv.dl->AddLine(ImVec2(w0.x + 1, (q0.y + q1.y) * 0.5f), ImVec2(w1.x - 1, (q0.y + q1.y) * 0.5f), C.gridSub, 1.0f);
+    if (smp && smp->frames() >= 2) {
+      waveform(cv.dl, smp.get(), q0, q1, theme::withAlpha(theme::mix(C.textDim, C.text, 0.3f), 0.85f));
+    } else {
+      const std::string msg = missing ? std::string(i18n::tr("Sample not found: load it again")) : name;
+      ImGui::PushFont(nullptr, cv.font(lg::kFBody));
+      const ImVec2 ts = ui::TextSizeExact(msg.c_str());
+      cv.dl->AddText(ImVec2(std::round((w0.x + w1.x - ts.x) * 0.5f), std::round((w0.y + w1.y - ts.y) * 0.5f)), C.textDim, msg.c_str());
+      ImGui::PopFont();
+    }
+    const bool cueOn = inst && std::lround(prm(st, L.notes)) == TnCue;
+    if (inst) {
+      const float x = q0.x + (q1.x - q0.x) * std::clamp(prm(st, L.cue), 0.0f, 1.0f);
+      const ImU32 cc = cueOn ? noteCol : theme::withAlpha(noteCol, 0.45f);
+      dusk::dashedLine(cv.dl, ImVec2(x, w0.y + cv.d(16)), ImVec2(x, w1.y - cv.d(2)), cc, cv.d(3), cv.d(3), cv.d(1.2f));
+      ImGui::PushFont(app().fontMono, cv.font(9.5f));
+      cv.dl->AddText(ImVec2(x + cv.d(4), w0.y + cv.d(3)), cc, i18n::tr("cue"));
+      ImGui::PopFont();
+    }
     {
-      char b[16];
-      std::snprintf(b, sizeof b, "%+d", static_cast<int>(std::lround(std::clamp(prm(st, TtTurns), -9.0f, 9.0f))));
-      skin::DigiLook dlook;
-      dlook.bg = skin::hex(kWell);
-      dlook.text = skin::hex(kOrange);
-      skin::digi(a, t, TtTurns, F, 207, 21, 28, 16, dlook, b);
-      if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Whole turns added to Position while the hand holds the record"));
+      const float x = std::round(q0.x + (q1.x - q0.x) * std::clamp(pos, 0.0f, 1.0f));
+      cv.dl->AddLine(ImVec2(x, w0.y + cv.d(2)), ImVec2(x, w1.y - cv.d(2)), fam, cv.d(1.6f));
     }
-    skin::wheel(a, t, TtSpeed, F, 211, 84, 28, 28, wheelLook(false));
-    if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Motor speed (100 % = the sample's own speed)"));
-    text(dl, F, 203, 113, 44, 9, i18n::tr("SPEED"), cap, 5.5f);
-    skin::wheel(a, t, TtAccel, F, 211, 123, 28, 28, wheelLook(false));
-    if (ImGui::IsItemHovered()) a.setHint(i18n::tr("How quickly the platter reaches the motor speed"));
-    text(dl, F, 203, 152, 44, 9, i18n::tr("ACCEL"), cap, 5.5f);
-    skin::wheel(a, t, TtSense, F, 211, 162, 28, 28, wheelLook(false));
-    if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Mouse travel when scratching the platter or the scope"));
-    text(dl, F, 203, 191, 44, 12, i18n::tr("SENSE"), cap, 5.5f);
-
-    // ---- platter: grab inside the record, drag up / down
-    drawPlatter(dl, F, pos, held, smp != nullptr && std::fabs(speed) > 1e-4f);
-    {
-      const ImVec2 c = F.p(kPlX + kPlD * 0.5f, kPlY + kPlD * 0.5f);
-      const float R = F.u(kPlD * 0.5f);
-      ImGui::SetCursorScreenPos(F.p(kPlX, kPlY));
-      ImGui::InvisibleButton("##platter", F.sz(kPlD, kPlD));
-      const ImVec2 m = ImGui::GetIO().MousePos;
-      const float dx = m.x - c.x, dy = m.y - c.y;
-      const bool inside = dx * dx + dy * dy <= R * R;
-      Hand& h = hand();
-      if (ImGui::IsItemActivated() && inside) grab(a, t, 1, pos);
-      if (ImGui::IsItemActive() && h.where == 1) {
-        ImGui::SetMouseCursor(ImGuiMouseCursor_None);
-        move(a, t, st, static_cast<double>(ImGui::GetIO().MouseDelta.y / F.s));
-        a.setHint(i18n::tr("Scratching: down plays forward, up pulls the record back (Ctrl: fine)"));
-      }
-      if (ImGui::IsItemDeactivated() && h.where == 1) release(a, t);
-      if (ImGui::IsItemHovered() && !ImGui::IsItemActive() && inside) a.setHint(i18n::tr("Grab the record and move it up or down to scratch"));
-    }
-    transportSelector(a, t, st, F);
-  }
-
-  // ---- bottom row: load, sample name, options, zoom
-  const ImU32 glyph = skin::hex(0xE4ECEE);  // (the load and URL buttons' glyphs)
-  if (skin::button(F, "##ttload", 2, 205, 21, 20, "", skin::hex(kButton), glyph, i18n::tr("Load a sample (or drop one on the deck)"))) {
-    const PluginTarget tt = t;
-    openSampleDialog(a, i18n::tr("Load sample"), [&a, tt](const std::string& p) { loadSample(a, tt, p); });
-  }
-  ui::drawIconFitC(dl, ui::Icon::Folder, F.p(12.5f, 215), F.sz(12, 9), glyph);
-  if (skin::button(F, "##tturl", 24, 205, 21, 20, "", skin::hex(kButton), glyph, i18n::tr("Import from URL: a web link's audio onto the deck")))
-    urlimportui::openForPlugin(a, t, 0);
-  ui::drawIconFitC(dl, ui::Icon::Download, F.p(34.5f, 215), F.sz(11, 10), glyph);
-  {
-    const ImVec2 p0 = F.p(48, 207), p1 = F.p(206, 223);
-    dl->AddRectFilled(p0, p1, skin::hex(kPathBg), F.u(1.5f));
-    const float fs = fontPx(F, 5.8f);
-    const std::string name = fitText(sampleName(st, missing), p1.x - p0.x - F.u(6), fs);
-    skin::textAt(dl, ImVec2(p0.x + F.u(2), p0.y), p1, missing ? skin::hex(kLed) : skin::hex(kPathText), name.c_str(), fs, -1);
-    ImGui::SetCursorScreenPos(p0);
-    ImGui::InvisibleButton("##ttname", ImVec2(p1.x - p0.x, p1.y - p0.y));
-    if (ImGui::IsItemHovered()) a.setHint(st.data.empty() ? sampleName(st, false) : st.data);
-  }
-  if (skin::menuButton(F, "##ttopt", 207, 205, 19, 20, es.options ? skin::hex(kOrange) : skin::hex(0xC9CFD2))) es.options = !es.options;
-  {
-    bool z = zoom;
-    ImGui::SetCursorScreenPos(F.p(226, 205));
-    if (ImGui::InvisibleButton("##ttzoom", F.sz(19, 20))) setP(a, t, L.zoom, z ? 0 : 1, false);
-    const bool hov = ImGui::IsItemHovered();
-    if (hov) a.setHint(i18n::tr("Large scope"));
-    ui::drawIconFitC(dl, ui::Icon::Zoom, F.p(235.5f, 215), F.sz(10, 10), z ? skin::hex(kOrange) : hov ? skin::hex(0xFFFFFF) : skin::hex(0xC9CFD2));
-  }
-
-  // ---- scope: play position, cue, drag sideways to scratch
-  {
-    const bool hasCue = L.notes >= 0;  // the instrument's cue point (notes start there)
-    const bool showCue = hasCue && std::lround(prm(st, L.notes)) == TnCue;
-    const std::string msg = missing ? std::string(i18n::tr("Sample not found: load it again")) : sampleName(st, false);
-    drawScope(dl, F, scopeH, smp.get(), msg, pos, showCue, prm(st, L.cue));
-    const ImVec2 w0 = F.p(kScX, kScY), w1 = F.p(kScX + kScW, kScY + scopeH);
     ImGui::SetCursorScreenPos(w0);
     ImGui::InvisibleButton("##ttscope", ImVec2(w1.x - w0.x, w1.y - w0.y));
     Hand& h = hand();
     if (ImGui::IsItemActivated()) {
-      if (ImGui::GetIO().KeyShift && hasCue) {
-        const float q0 = w0.x + F.u(2), q1 = w1.x - F.u(2);
-        setP(a, t, L.cue, std::clamp((ImGui::GetIO().MousePos.x - q0) / std::max(1.0f, q1 - q0), 0.0f, 1.0f), false);
+      if (ImGui::GetIO().KeyShift && inst) {
+        setP(a, t, L.cue, std::clamp((ImGui::GetIO().MousePos.x - q0.x) / std::max(1.0f, q1.x - q0.x), 0.0f, 1.0f), false);
       } else if (smp) {
         grab(a, t, 2, pos);
       }
     }
-    if (ImGui::IsItemActive() && h.where == 2) {
-      move(a, t, st, static_cast<double>(ImGui::GetIO().MouseDelta.x / F.s));
-      a.setHint(i18n::tr("Scratching: drag right plays forward, left pulls back (Ctrl: fine)"));
-    }
+    if (ImGui::IsItemActive() && h.where == 2) move(a, t, st, static_cast<double>(ImGui::GetIO().MouseDelta.x / cv.s));
     if (ImGui::IsItemDeactivated() && h.where == 2) release(a, t);
-    if (ImGui::IsItemHovered() && !ImGui::IsItemActive())
-      a.setHint(hasCue ? i18n::tr("Drag sideways to scratch; Shift+click sets the cue point") : i18n::tr("Drag sideways to scratch"));
+    const bool shov = ImGui::IsItemHovered();
+    wheelNudge(a, t, st, shov);
+    if (shov || ImGui::IsItemActive()) {
+      const float fx = std::clamp((ImGui::GetIO().MousePos.x - q0.x) / std::max(1.0f, q1.x - q0.x), 0.0f, 1.0f);
+      dusk::graphReadout(b21::fmt("at %.1f%%", fx * 100.0) + b21::fmt("  playing %.1f%%", pos * 100.0));
+      a.setHint(ImGui::IsItemActive() ? i18n::tr("Scratching: drag right plays forward, left pulls back (Shift or Ctrl: fine)")
+                : inst                ? i18n::tr("Drag sideways to scratch, scroll to nudge; Shift+click sets the cue point")
+                                      : i18n::tr("Drag sideways to scratch, scroll to nudge"));
+    }
+    // sample row
+    const float ry = y + h1 - kIn - lg::kCtl;
+    if (lg::button(cv, "##ttload", ix, ry, 70, lg::kCtl, "Load...", false, "Load a sample (or drop one on the deck)")) {
+      const PluginTarget tt = t;
+      openSampleDialog(a, i18n::tr("Load sample"), [&a, tt](const std::string& p) { loadSample(a, tt, p); });
+    }
+    if (lg::button(cv, "##tturl", ix + 76, ry, 86, lg::kCtl, "From URL...", false, "Import from URL: a web link's audio onto the deck"))
+      urlimportui::openForPlugin(a, t, 0);
+    {
+      const float fx = ix + 168, fw = iw - 168;
+      const ImVec2 p0 = cv.p(fx, ry), p1 = cv.p(fx + fw, ry + lg::kCtl);
+      cv.dl->AddRectFilled(p0, p1, C.fieldBg, cv.d(4));
+      cv.dl->AddRect(p0, p1, C.fieldBorder, cv.d(4), 0, 1.0f);
+      const float fs = cv.font(lg::kFBody);
+      const std::string shown = fitText(name, p1.x - p0.x - cv.d(20), fs);
+      ImGui::PushFont(nullptr, fs);
+      const float ty = theme::textTop(ImGui::GetFont(), fs, p0.y, p1.y - p0.y);
+      cv.dl->AddText(ImVec2(p0.x + cv.d(10), ty), missing ? theme::litRole(theme::role::kPaint) : C.text, shown.c_str());
+      ImGui::PopFont();
+      ImGui::SetCursorScreenPos(p0);
+      ImGui::InvisibleButton("##ttname", ImVec2(p1.x - p0.x, p1.y - p0.y));
+      if (ImGui::IsItemHovered()) a.setHint(st.data.empty() ? name : st.data);
+      lg::geo("field", "sample", fx, ry, fw, lg::kCtl);
+    }
   }
-  dropTarget(a, t, F.o, F.p(kW, formH));
-  F.end(kW, formH);
+  y += h1 + kG;
+
+  // ---- Motor, Hand, Hand spring
+  const float h2 = 178, mw = 300, hw = 200, sw = W - mw - hw - 2 * kG;
+  {
+    const float ix = kM + kIn, iw = mw - 2 * kIn;
+    lg::card(cv, "motor", kM, y, mw, h2, "Motor", fam);
+    static const char* tr3[3] = {"Reverse", "Pause", "Forward"};
+    lg::seg(a, t, cv, TtTransport, ix, y + 34, iw, lg::kCtl, tr3, 3, false, fam, false, "motor");
+    const float gy = y + 34 + lg::kCtl + kG, gw = 120, gh = h2 - (34 + lg::kCtl + kG) - kIn;
+    const auto pw2 = dusk::well(cv, ix, gy, gw, gh);
+    const ImVec2 p0 = pw2.first, p1 = pw2.second;
+    const double accel = std::clamp(static_cast<double>(prm(st, TtAccel)), 0.0, 1.0), sp = std::clamp(static_cast<double>(prm(st, TtSpeed)), 0.0, 2.0);
+    const double tau = 1.0 / ((1.0 - (0.99999 - accel * 0.0005)) * 44100.0);
+    const double span = b21::niceCeil(std::max(0.2, tau * 10.0));
+    constexpr int kN = 120;
+    float v[kN];
+    turntableSpinUp(accel, sp, span, span * 0.04, span * 0.54, kN, v);
+    const double top = std::max(1.0, sp) * 1.1;
+    const float ix0 = p0.x + cv.d(3), ix1 = p1.x - cv.d(3), iy0 = p0.y + cv.d(16), iy1 = p1.y - cv.d(4);
+    for (int k = 1; k < 4; ++k) {
+      const float xx = p0.x + (p1.x - p0.x) * static_cast<float>(k) / 4.0f;
+      cv.dl->AddLine(ImVec2(xx, p0.y + 1), ImVec2(xx, p1.y - 1), C.gridSub, 1.0f);
+    }
+    cv.dl->AddLine(ImVec2(p0.x + 1, (p0.y + p1.y) * 0.5f), ImVec2(p1.x - 1, (p0.y + p1.y) * 0.5f), C.gridSub, 1.0f);
+    ImVec2 pts[kN];
+    for (int i = 0; i < kN; ++i)
+      pts[i] = ImVec2(ix0 + (ix1 - ix0) * static_cast<float>(i) / static_cast<float>(kN - 1), iy1 - static_cast<float>(v[i] / top) * (iy1 - iy0));
+    dusk::fillUnder(cv.dl, pts, kN, iy1, fam, 0.16f, 0.02f, iy0);
+    dusk::glowPoly(cv.dl, pts, kN, fam, cv.d(1.6f), C.dark);
+    b21::axisText(cv, ImVec2(p0.x + cv.d(5), p0.y + cv.d(3)), i18n::tr("spin-up"), -1);
+    b21::axisText(cv, ImVec2(p1.x - cv.d(5), p0.y + cv.d(3)), b21::fmt(span < 1 ? "%.1f s" : "%.0f s", span).c_str(), 1);
+    b21::hintOver(a, cv, ix, gy, gw, gh,
+                  "The platter from rest to the motor's speed and back to rest after Pause, with this Accel (" + b21::fmt("%.2f s", span) + " across)");
+    const float kx = ix + gw + 8, cell = (iw - gw - 8) / 2.0f, ky = gy + 4;
+    lg::knob(a, t, cv, TtSpeed, kx + cell * 0.5f, ky, 36, "Speed", cell, fam, [](double s) { return pctText(s); });
+    lg::knob(a, t, cv, TtAccel, kx + cell * 1.5f, ky, 36, "Accel", cell, fam, [](double s) { return pctText(s); });
+  }
+  {
+    const float x = kM + mw + kG, ix = x + kIn, iw = hw - 2 * kIn;
+    lg::card(cv, "hand", x, y, hw, h2, "Hand", handCol);
+    lg::toggle(a, t, cv, TtHold, ix, y + 34, iw, lg::kCtl, "Hold", handCol, false, "hold");
+    caption(ix, y + 34 + lg::kCtl + 12, "Turns");
+    const float ty = y + 34 + lg::kCtl + 30;
+    const int turns = static_cast<int>(std::lround(std::clamp(prm(st, TtTurns), -9.0f, 9.0f)));
+    if (lg::button(cv, "##tless", ix, ty, lg::kCtl, lg::kCtl, "-", false, "One turn fewer") && turns > -9) setP(a, t, TtTurns, turns - 1, false);
+    lg::valueBar(a, t, cv, TtTurns, ix + lg::kCtl + 6, ty, iw - 2 * lg::kCtl - 12, lg::kCtl, "", handCol, [](double v) { return b21::fmt("%+.0f", v); });
+    if (lg::button(cv, "##tmore", ix + iw - lg::kCtl, ty, lg::kCtl, lg::kCtl, "+", false, "One turn more") && turns < 9) setP(a, t, TtTurns, turns + 1, false);
+    lg::valueBar(a, t, cv, TtSense, ix, y + h2 - kIn - lg::kCtl, iw, lg::kCtl, "Sense", handCol, [](double v) { return pctText(v); });
+  }
+  {
+    const float x = kM + mw + hw + 2 * kG, ix = x + kIn, iw = sw - 2 * kIn;
+    lg::card(cv, "spring", x, y, sw, h2, "Hand spring", springCol, i18n::tr("a one-turn drag"));
+    const float cell = iw / 4.0f;
+    static const char* nm[4] = {"Settle", "Momentum", "Stiffness", "Carry"};
+    for (int k = 0; k < 4; ++k)
+      lg::knob(a, t, cv, TtSmooth1 + k, ix + cell * (static_cast<float>(k) + 0.5f), y + 34, 32, nm[k], cell, springCol, [](double v) { return pctText(v); });
+    const float gy = y + 34 + 66 + 6, gh = h2 - (34 + 66 + 6) - kIn;
+    const auto pw2 = dusk::well(cv, ix, gy, iw, gh);
+    const ImVec2 p0 = pw2.first, p1 = pw2.second;
+    float sm[4];
+    for (int k = 0; k < 4; ++k) sm[k] = prm(st, TtSmooth1 + k);
+    constexpr int kN = 400, kEvery = 220;  // 2 s at 44.1 kHz
+    float r[kN];
+    turntableSpringResponse(sm, kN, kEvery, r);
+    int settle = kN - 1;
+    while (settle > 0 && std::fabs(1.0f - r[settle - 1]) < 0.01f) --settle;
+    const int n = std::clamp(static_cast<int>(std::ceil(settle * 1.35)) + 2, 8, kN);
+    float top = 1.15f;
+    for (int i = 0; i < n; ++i) top = std::max(top, r[i] * 1.05f);
+    const float ix0 = p0.x + cv.d(3), ix1 = p1.x - cv.d(3), iy0 = p0.y + cv.d(4), iy1 = p1.y - cv.d(4);
+    auto Y = [&](float v) { return iy1 - std::clamp(v / top, -0.1f, 1.0f) * (iy1 - iy0); };
+    for (int k = 1; k < 6; ++k) {
+      const float xx = p0.x + (p1.x - p0.x) * static_cast<float>(k) / 6.0f;
+      cv.dl->AddLine(ImVec2(xx, p0.y + 1), ImVec2(xx, p1.y - 1), C.gridSub, 1.0f);
+    }
+    dusk::dashedLine(cv.dl, ImVec2(ix0, Y(1.0f)), ImVec2(ix1, Y(1.0f)), C.gridLine, cv.d(3), cv.d(3), 1.0f);
+    std::vector<ImVec2> pts(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) pts[static_cast<size_t>(i)] = ImVec2(ix0 + (ix1 - ix0) * static_cast<float>(i) / static_cast<float>(n - 1), Y(r[i]));
+    dusk::glowPoly(cv.dl, pts.data(), n, springCol, cv.d(1.6f), C.dark);
+    const double secs = static_cast<double>(n - 1) * kEvery / 44100.0;
+    b21::axisText(cv, ImVec2(p1.x - cv.d(5), p1.y - cv.d(16)), b21::fmt(secs < 1 ? "%.0f ms" : "%.2f s", secs < 1 ? secs * 1000.0 : secs).c_str(), 1);
+    b21::hintOver(a, cv, ix, gy, iw, gh, "How the hand's platter follows a one-turn drag with this spring (" + b21::fmt("%.0f ms", secs * 1000.0) + " across)");
+  }
+  y += h2 + kG;
+
+  // ---- Sample and timecode; Notes (the instrument)
+  {
+    const float h3 = kH - kM - y, nw = inst ? 330.0f : 0.0f, tw = inst ? W - nw - kG : W, ix = kM + kIn;
+    lg::card(cv, "timecode", kM, y, tw, h3, "Sample and timecode", 0, i18n::tr("timecode is kept for FL projects"));
+    const float q = (tw - 2 * kIn - 3 * kG) / 4.0f, ry = y + 52;
+    caption(ix, y + 34, "Timecode");
+    lg::combo(a, t, cv, L.timecode, ix, ry, q, lg::kCtl, "");
+    lg::toggle(a, t, cv, L.riaa, ix + q + kG, ry, q, lg::kCtl, "Phono preamp", C.led, false, "phono");
+    lg::toggle(a, t, cv, L.empty, ix + 2 * (q + kG), ry, q, lg::kCtl, "Empty deck", C.led, false, "empty deck");
+    lg::toggle(a, t, cv, L.zoom, ix + 3 * (q + kG), ry, q, lg::kCtl, "Large scope", C.led, false, "large scope");
+    b21::hintOver(a, cv, ix, ry, q, lg::kCtl, "Timecode record format (kept with the project; the deck plays its own sample)");
+    if (inst) {
+      const float nx = kM + tw + kG, nix = nx + kIn, cueW = 70, sw2 = nw - 2 * kIn - cueW - kG;
+      lg::card(cv, "notes", nx, y, nw, h3, "Notes", noteCol, i18n::tr("this instrument only"));
+      static const char* nm3[3] = {"Off", "Motor", "Cue + motor"};
+      lg::seg(a, t, cv, L.notes, nix, y + 34, sw2, lg::kCtl, nm3, 3, false, noteCol, false, "notes", 10.5f);
+      lg::toggle(a, t, cv, L.keyTrack, nix, y + 34 + lg::kCtl + 6, sw2, 22, "Key track (C5 = Speed)", noteCol, false, "key track");
+      lg::knob(a, t, cv, L.cue, nx + nw - kIn - cueW * 0.5f, y + 30, 26, "Cue", cueW, noteCol, [](double v) { return pctText(v); });
+    }
+  }
+  dropTarget(a, t, cv.p(0, 0), cv.p(kW, kH), fam);
+  dusk::end(cv);
+  ImGui::PopID();
 }
 
 bool loadAudioIntoPlugin(App& a, const PluginTarget& t, const std::string& path) {

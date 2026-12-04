@@ -83,7 +83,7 @@ std::string formatBbtPos(const Song& s, Tick t, const Pattern* pat) {
   const Tick remBeat = remBar % beatT;
   const Tick div = remBeat / divT;
   const Tick tick = remBeat % divT;
-  char buf[64];
+  char buf[88];  // four 64-bit fields of up to 20 characters, three dots and the NUL
   std::snprintf(buf, sizeof buf, "%lld.%lld.%lld.%lld", static_cast<long long>(bar + 1), static_cast<long long>(beat + 1),
                 static_cast<long long>(div + 1), static_cast<long long>(tick + 1));
   return buf;
@@ -99,7 +99,7 @@ std::string formatBbtLen(const Song& s, Tick len, const Pattern* pat) {
   const Tick remBeat = remBar % beatT;
   const Tick divs = remBeat / divT;
   const Tick ticks = remBeat % divT;
-  char buf[64];
+  char buf[88];  // four 64-bit fields of up to 20 characters, three dots and the NUL
   std::snprintf(buf, sizeof buf, "%lld.%lld.%lld.%lld", static_cast<long long>(bars), static_cast<long long>(beats),
                 static_cast<long long>(divs), static_cast<long long>(ticks));
   return buf;

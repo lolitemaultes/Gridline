@@ -53,6 +53,8 @@ enum class Icon {
   SkipBack, Rewind, FastForward, InspectorSwitches, LibraryStack, ZoomVertical, ChevronsUpDown,
   MetroBeatRight, MetroBeatLeft, RecordArmed, SessionRecordFrame, CircleCaretRight, CircleCaretDown, FollowAction,
   Globe, GlobeOff,  // K-437: a plugin's internet access (allowed / blocked)
+  ClipTiles, ArrangementLanes,  // c080-clips-c: the Clips view switch (Grid / Arrangement)
+  ViewPitchGraph, ViewTunerNeedle,  // Autox's view switch (Graph / Needle)
   Count  // number of icons (not an icon)
 };
 // Q-12: true for the tool family (playlist / piano roll / automation editor strips).
@@ -108,6 +110,16 @@ void installGlyphHook();
 // `onPress`: acts when the button goes down (transport, J-91), not on release.
 bool IconButton(const char* id, Icon icon, bool active = false, float size = 26.0f, const char* hint = nullptr,
                 ImU32 activeCol = 0, ImU32 idleCol = 0, bool onPress = false);
+// K-452: Studio's icon button as parts, for bars that place and draw their own buttons (Smooth's and Clips'
+// control bars): the face (nothing at rest, a lift on hover, a tinted inset while on) and the glyph colour
+// (lit while on, the text on hover, dim at rest; `idleCol` tints it at rest). The same drawing as IconButton.
+void IconFace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, bool hovered, bool held, bool on, ImU32 activeCol = 0);
+ImU32 IconInk(bool hovered, bool on, ImU32 activeCol = 0, ImU32 idleCol = 0);
+// K-452: Studio's segmented control as parts (the PAT / SONG / LIVE switch): its well, a segment's face
+// (lit while chosen) and a segment's text colour.
+void SegmentWell(ImDrawList* dl, ImVec2 p0, ImVec2 p1);
+void SegmentFace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, bool on, bool hovered);
+ImU32 SegmentInk(bool on, bool hovered);
 // Icon toggle for "show/enable" states: quiet when off, bright icon + accent
 // underline when on (window toggles, metronome, typing keyboard).
 // `mirror` scales the glyph horizontally about its centre (-1 .. 1: the
@@ -316,6 +328,10 @@ void setFaderPointer(bool on);
 void setFaderTicks(const float* norms, int count);
 // R05-04: the next ParamFader calls only show (the Tracks layout's Read mode: the curve drives it).
 void setFaderLocked(bool on);
+// c080 (Smooth's channel card): the next ParamFader call (that one only) lies horizontally: dragged left and
+// right, its travel the width less 12 px, drawn by `face` (the same value, gesture, reset and menu rules).
+using FaderFace = void (*)(ImDrawList* dl, ImVec2 p, ImVec2 size, float norm, float defNorm, bool hov, bool act);
+void SetNextFaderHorizontal(FaderFace face);
 // R05-15: while set (> 0), ParamFader reads its value in dB (the volume curve with that unity position).
 void setFaderDb(double unity);
 // R09-03: the cap's centre y for a value (0..1) of a fader drawn at p with this size, in the style in use
@@ -342,6 +358,14 @@ bool HintHovered();
 void Label(const char* text);
 // Delayed tooltip for the last item (design-system tooltip style).
 void Tooltip(const char* text);
+// The Beta tag of a layout still being finished (layout::isBeta: Clips, Smooth): a small calm pill in
+// theme roles (an accent tint, its outline, the label in the label face), the one drawing every place
+// uses (chooser cards, the setup cards, the layout settings, the layouts' own bars). Its top-left at `p`,
+// `h` tall (16 in a card or a list; a bar passes its own row's). Pointing at it puts its plain words in
+// the hint bar and, after the usual delay, a tooltip; it takes no click. Returns its width.
+// BetaBadgeWidth measures it without drawing. Local interface only (nothing synced or saved).
+float BetaBadgeWidth(float h = 16.0f);
+float BetaBadge(ImDrawList* dl, ImVec2 p, float h = 16.0f);
 // 1.5 px accent focus ring around the last item while it is active/focused.
 void FocusRing();
 
@@ -440,6 +464,10 @@ void StepPlayOutline(ImDrawList* dl, ImVec2 a, ImVec2 b);
 void Lcd(ImDrawList* dl, ImVec2 pos, ImVec2 size, const char* text, bool hovered, bool active);
 // The x of the left edge of character `index` of `text` as Lcd centres it (monospace; index = length: the right end).
 float LcdCharX(ImVec2 pos, ImVec2 size, const char* text, int index);
+// K-452: the LCD's well and digit colours as Lcd draws them (the control style's, or the classic field
+// and text), for a display that sets several numbers in one well.
+ImU32 LcdWell();
+ImU32 LcdInk();
 
 const uint32_t* contentPalette(int* count);  // colours offered for channels/patterns/clips
 

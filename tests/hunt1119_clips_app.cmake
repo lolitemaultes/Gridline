@@ -39,8 +39,10 @@ function(run tag script)
   set(cfg "${OUT}/cfg_${tag}")
   file(REMOVE_RECURSE "${cfg}")
   file(MAKE_DIRECTORY "${cfg}/gridline" "${cfg}/home")
-  file(WRITE "${cfg}/gridline/settings.json"
-       "{\"format\": \"gridline-settings\", \"values\": {\"ui.layoutChosen\": true, \"ui.layout\": \"live\", \"keys.profile\": \"live\", \"ui.menuStyle\": \"live\"}}\n")
+  # c080-clips-c: the checks below are placed on the Clips layout they were written for: the browser open and
+  # a 236 px detail band (a person's saved Clips layout, kept as saved).
+  file(WRITE "${cfg}/gridline/settings.json" [=[{"format": "gridline-settings", "values": {"ui.layoutChosen": true, "ui.layout": "live", "keys.profile": "live", "ui.menuStyle": "live", "ui.layoutVersion.live.shell": 3, "layout.live.state": "{\"shown\":[\"live.browser\"],\"region\":{\"live.device\":236,\"live.clip\":236}}"}}
+]=])
   set(ENV{GRIDLINE_CONFIG_HOME} "${cfg}")
   set(ENV{HOME} "${cfg}/home")
   file(WRITE "${OUT}/${tag}.txt" "${script}")
@@ -261,7 +263,11 @@ key(m ${cmd} shift)
 wait(10)
 drag(${e0} ${body0} ${e1} ${body0} ${cmd})
 check(looped)
-click(443 775)  # the clip band's Loop (a new set's layout at 1440 x 900)
+# the clip band's Loop, found where the band draws it (c080-clips-c: the band's columns moved)
+at("atitem \"Loop\"")
+wait(1)
+at("down 0")
+at("up 0")
 check(loopclick)
 finish(loop)
 dumpAt(${at_looped})
@@ -364,7 +370,7 @@ drag(199 278 ${ix} ${mid0})  # Instruments > Analog Synth onto track 1
 wait(8)
 click(73 259)                # Audio effects
 wait(8)
-drag(191 598 960 750)       # Chime onto the device band's "Drop effects here"
+drag(191 618 960 750)       # Chime onto the device band's "Drop effects here"
 wait(8)
 math(EXPR mainY "${gridBottom} - 10")
 math(EXPR mainX "${headX} + 30")

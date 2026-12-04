@@ -64,7 +64,9 @@ message.
   **Notes only** or **Automation only**.
 - **In the channel rack.** A pattern's clips are rows below the channels, set apart from them by
   a thin line with a small "Automation" caption, with the curve drawn across the step area. Click a row's name or its curve to open the clip; right-click it for
-  the clip menu.
+  the clip menu. A row stays in the rack when you switch to another pattern: in a pattern
+  without points for that control it is empty, and a click on it starts drawing there (its menu
+  has **Create & edit in this pattern**).
 - **In the browser.** Current project > Automation lists the pattern clips as "in <pattern>";
   double-click one to edit it.
 - **In the piano roll.** The lane at the bottom of the piano roll shows and edits a pattern
@@ -74,8 +76,9 @@ message.
 The editor's title shows "in <pattern>" for a pattern's clip. Its side panel renames the clip
 and has **Show the pattern**. A clip's menu (rack row, pattern menu) has **Edit in the
 automation editor**, **Show in the piano roll**, **Rename**, **Colour**, **Move to the
-playlist** (one playlist automation clip under every clip of the pattern, sounding the same) and
-**Delete**. Every edit is one undo step; dragging a point is one step however long the drag is.
+playlist** (one playlist automation clip under every clip of the pattern, sounding the same),
+**Clear in this pattern** (removes the points in this pattern and keeps the row in the rack) and
+**Remove lane from rack**. Every edit is one undo step; dragging a point is one step however long the drag is.
 
 ### The automation lane in the piano roll
 

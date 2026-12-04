@@ -34,6 +34,7 @@
 #include "../core/Presets.h"
 #include "../core/Timeline.h"
 #include "../core/TrackModes.h"
+#include "../core/XmCompat.h"
 #include "App.h"
 #include "PluginUI.h"
 #include "Theme.h"
@@ -567,12 +568,12 @@ void sidePanel(App& a, const AutomationClip& ac, float width) {
       }
       ui::Hint("Name of the clip (empty: the control's name)");
       const Pattern* inPat = s.pattern(E.pattern);
-      if (ImGui::Button(i18n::tr("Show the pattern"), ImVec2(w, 0)) && inPat) {
+      if (!livelook::active(a) && ImGui::Button(i18n::tr("Show the pattern"), ImVec2(w, 0)) && inPat) {  // clips-audit (F1): no rack in Clips
         a.selectPattern(E.pattern);
         a.showRack = true;
         a.focusWindow = "Channel rack";
       }
-      ui::Hint("Selects the pattern this clip belongs to (its row is in the channel rack)");
+      if (!livelook::active(a)) ui::Hint("Selects the pattern this clip belongs to (its row is in the channel rack)");
     } else if (ImGui::Button(i18n::tr("Select in playlist"), ImVec2(w, 0))) {
       a.playlist.selected.clear();
       for (const auto& c : s.playlist)
@@ -592,7 +593,7 @@ void sidePanel(App& a, const AutomationClip& ac, float width) {
     std::string f = E.shapeFilter;
     for (auto& ch : f) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     std::string lastFolder = "\x01";
-    if (E.shapes.empty()) ImGui::TextWrapped("%s", i18n::tr("No shapes yet: save one below, or import FL Studio's (Tools > Import FL Studio presets)."));
+    if (E.shapes.empty()) ImGui::TextWrapped("%s", i18n::tr("No shapes yet: save one below."));
     for (size_t i = 0; i < E.shapes.size(); ++i) {
       const auto& e = E.shapes[i];
       std::string low = e.folder + "/" + e.name;
@@ -2136,6 +2137,11 @@ void drawAutomationEditor(App& a) {
 
 ObjectId createAutomationClip(App& a, ParamId pid, bool newLane) {
   const Song& s = a.doc.song();
+  std::string xmWhy;
+  if (!xm::canCreateAutomation(s, &xmWhy)) {
+    a.notify(xmWhy, true);
+    return kNoId;
+  }
   auto d = describeParam(s, pid);
   auto v = getParam(s, pid);
   if (!d || !v) return kNoId;

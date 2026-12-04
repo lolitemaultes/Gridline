@@ -25,6 +25,8 @@
 #include "core/ProjectArchive.h"
 #include "core/ProjectFiles.h"
 #include "core/TrackerImport.h"
+#include "core/XmCompat.h"
+#include "core/XmExport.h"
 #include <algorithm>
 #include "core/Automation.h"
 #include "core/Demo.h"
@@ -38,6 +40,7 @@
 #include "core/Platform.h"
 #include "core/Settings.h"
 #include "host/HostedPlugins.h"
+#include "host/ara/AraSession.h"
 #include "host/net/Http.h"
 #include "host/CrossFormat.h"
 #include "host/PluginCheck.h"
@@ -168,6 +171,7 @@ void usage() {
       "        [--normalize] [--normalize-lufs L] [--ceiling DB] [--stems] [--stems-master-fx] [--tracks] [--names PATTERN] [--midi] [--bitrate K]\n"
       "        [--interp 0-7] [--oversample 1|2|4] [--no-master-fx] [--no-insert-fx] [--no-poly-limit]\n"
       "  gridline export-midi <project.gridline> -o <out.mid> [--pattern N]\n"
+      "  gridline export-xm <project.gridline> -o <out.xm> [--channels N] [--bounce] [--amiga]\n"
       "  gridline import-midi <file.mid> -o <out.gridline>   new project from a MIDI file\n"
       "  gridline collect|bones <project.gridline> -o <folder>   copy the project + its samples (bones: + MIDI, presets)\n"
       "  gridline zip <project.gridline> -o <out.gridlinez>    zipped project with its samples\n"
@@ -371,6 +375,7 @@ int main(int argc, char** argv) {
   // plugins (e.g. Serum 2) as the app does instead of as missing ones.
   if (argc >= 2 && std::string(argv[1]) != "scan-plugins")
     gl::host::initHosting(std::filesystem::path(gl::Settings::defaultPath()).parent_path().string());
+  gl::host::ara::Session::instance().install();  // K-91: renders play ARA-edited clips through their plug-ins
   if (int r = flpToolsMain(argc, argv); r >= 0) return r;  // export-flp, flp-roundtrip, flp-encode-check (FlpTools.cpp)
   if (argc >= 2 && std::string(argv[1]) == "plugin-check") return gl::host::pluginCheckMain(argc, argv);
   if (argc >= 2 && std::string(argv[1]) == "plugin-xformat") return gl::host::crossFormatCheckMain(argc, argv);  // K-78
@@ -936,6 +941,27 @@ int main(int argc, char** argv) {
       return 1;
     }
     std::printf("wrote %s (%zu tracks)\n", out.c_str(), m.tracks.size());
+    return 0;
+  }
+
+  if (cmd == "export-xm") {
+    std::string out;
+    gl::xm::ExportOptions opt;
+    for (int i = 3; i < argc; ++i) {
+      if (!std::strcmp(argv[i], "-o") && i + 1 < argc) out = argv[++i];
+      else if (!std::strcmp(argv[i], "--channels") && i + 1 < argc) opt.forceChannels = std::atoi(argv[++i]);
+      else if (!std::strcmp(argv[i], "--bounce")) opt.bounceUnsupported = true;
+      else if (!std::strcmp(argv[i], "--amiga")) opt.linearFreq = false;
+    }
+    if (out.empty()) { usage(); return 2; }
+    gl::xm::ExportReport rep;
+    if (!gl::xm::exportXmFile(song, out, rep, opt, &err)) {
+      std::fprintf(stderr, "error: %s\n", err.c_str());
+      return 1;
+    }
+    for (const auto& wv : rep.warnings) std::fprintf(stderr, "warning: %s\n", wv.c_str());
+    for (const auto& nv : rep.notes) std::fprintf(stderr, "note: %s\n", nv.c_str());
+    std::printf("%s\n", gl::xm::exportSummary(rep, std::filesystem::u8path(out).filename().u8string()).c_str());
     return 0;
   }
 

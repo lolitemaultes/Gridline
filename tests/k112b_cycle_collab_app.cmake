@@ -57,15 +57,16 @@ function(sharedJson file out)
   set(${out} "${j}" PARENT_SCOPE)
 endfunction()
 
-# Drags across the bar numbers (1920x1080, the demo's default zoom: bar 1 at x 880, 65.28 px a bar, the
-# ruler at y 128 to 154: cp54 made it one 26 px tier, the numbers on top); the ruler snaps. Sam's drag is a new range, Alex's makes bars 6 to 8.
-set(RULER_Y 145)
-set(SAM_X0 1012)
-set(SAM_XM 1080)
-set(SAM_X1 1143)
-set(ALEX_X0 1208)
-set(ALEX_XM 1270)
-set(ALEX_X1 1339)
+# Drags across the bar numbers (1920x1080, the demo's default zoom: bar 1 at x 889, 65.28 px a bar, the
+# ruler at y 116 to 142: cp54 made it one 26 px tier, the numbers on top; K-452 moved it with Studio's margins
+# and bar); the ruler snaps. Sam's drag is a new range, Alex's makes bars 6 to 8.
+set(RULER_Y 133)
+set(SAM_X0 1021)
+set(SAM_XM 1089)
+set(SAM_X1 1152)
+set(ALEX_X0 1217)
+set(ALEX_XM 1279)
+set(ALEX_X1 1348)
 set(ALEX_CYCLE "1920 2688")
 set(D "${OUT}/logic-logic")
 set(A "5 collab profile Alex

@@ -296,7 +296,13 @@ struct WarpSlot {
 // 0.7.9: focused sub-span of `s` starting at `fromBeat` for `winBeats` beats, clamped to `s.region()`.
 Span focusWindowFor(const WarpSlot& s, double fromBeat, double winBeats) {
   const double b0 = std::clamp(fromBeat, s.beatA, s.beatB);
-  const double b1 = std::clamp(fromBeat + winBeats, b0, s.beatB);
+  double end = fromBeat + winBeats;
+  // A voice plays a render only when it covers its whole slice: the window ends where a slice of
+  // the playing sequence ends (counted from the playing slice's start), not part way into one,
+  // which a render that took a little longer than the ones before left on the plain source.
+  const double act = s.activeBeat.load(std::memory_order_relaxed), slice = s.activeSliceBeats.load(std::memory_order_relaxed);
+  if (slice > 1e-3 && end > act) end = act + std::ceil((end - act) / slice - 1e-6) * slice;
+  const double b1 = std::clamp(end, b0, s.beatB);
   Span sp;
   sp.a = std::clamp<int64_t>(static_cast<int64_t>(std::floor(frameAt(s.grid, b0))), s.a, std::max(s.a, s.b - 1));
   sp.b = std::clamp<int64_t>(static_cast<int64_t>(std::ceil(frameAt(s.grid, b1))), sp.a + 1, s.b);
@@ -525,7 +531,7 @@ class WarpService {
     gWarpRenders.fetch_add(1, std::memory_order_relaxed);
     if (gWarpLogOn.load(std::memory_order_relaxed)) {
       std::lock_guard<std::mutex> g(gWarpLogMu);
-      gWarpLog.push_back({std::chrono::duration<double>(now.time_since_epoch()).count(), r->tempo});
+      gWarpLog.push_back({std::chrono::duration<double>(now.time_since_epoch()).count(), r->tempo, r->beatA, r->beatB});
     }
     const Render* p = r.get();
     f.owned.push_back(std::move(r));
@@ -549,7 +555,11 @@ class WarpService {
     };
     const double bps = w / 60.0;
     const double focusSecs = s.movingRenderSecs > 0.0 ? s.movingRenderSecs : s.renderSecs * 0.20;
-    const double need = slice + 2.0 * (secs + focusSecs + kActivePollMs * 0.001) * bps;
+    // (from the playing slice's start: a voice may be at its end, so the next slice can start at
+    // once and must be covered whole, as must every slice that starts while the next piece and a
+    // focused render are made. Two slices, as the focused renders' reach: with one, a quick worker
+    // (little time to cover) left the end of the next slice out, and it played the plain source.)
+    const double need = 2.0 * slice + 2.0 * (secs + focusSecs + kActivePollMs * 0.001) * bps;
     const double more = (secs + focusSecs) * bps;  // (the voices move on while it is made)
     const double winBeats = std::max(kFocusWindowBeats, slice + 0.75);
     const double a = std::clamp(act, s.beatA, s.beatB);

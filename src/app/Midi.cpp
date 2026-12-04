@@ -420,7 +420,7 @@ void MidiManager::publish(const std::vector<uint32_t>& rack) {
   }
   engine_.setPedals(routing.sostenuto, routing.soft, routing.softFactor);
   engine_.setSustainHolds(routing.sustain);
-  engine_.setMpeInput(routing.mpe, routing.mpeBendRange);  // K-144
+  engine_.setMpeConfig(routing.mpeConfig());  // K-144 / K-99
   engine_.setSyncOut(syncOut);
 }
 
@@ -476,8 +476,12 @@ void MidiManager::load(const std::string& file) {
   r.sostenuto = j.num("sostenuto", 1) != 0;
   r.soft = j.num("soft", 1) != 0;
   r.softFactor = static_cast<float>(std::clamp(j.num("softFactor", 0.6), 0.1, 1.0));
-  r.mpe = j.num("mpe", 0) != 0;  // K-144
+  r.mpe = j.num("mpe", 0) != 0;  // K-144 / K-99
+  r.mpeZone = mpeZoneModeFromId(j.text("mpeZone", "lower"));
+  r.mpeLowerMembers = std::clamp(jsonInt<int>(j.num("mpeLowerMembers", r.mpeZone == MpeZoneMode::Upper ? 0 : 15)), 0, 15);
+  r.mpeUpperMembers = std::clamp(jsonInt<int>(j.num("mpeUpperMembers", r.mpeZone == MpeZoneMode::Upper ? 15 : 0)), 0, 15);
   r.mpeBendRange = static_cast<float>(std::clamp(j.num("mpeBendRange", 48), 1.0, 96.0));
+  r.mpeRawPassthrough = j.num("mpeRawPassthrough", 1) != 0;
   if (const Json* a = j.find("route"); a && a->is(Json::Type::Array))
     for (size_t i = 0; i < a->array.size() && i < 16; ++i) r.route[i] = static_cast<int>(a->array[i].number);
   if (const Json* a = j.find("bendRange"); a && a->is(Json::Type::Array))
@@ -516,8 +520,12 @@ void MidiManager::save(const std::string& file) const {
   j.object["sostenuto"] = Json::makeNumber(r.sostenuto ? 1 : 0);
   j.object["soft"] = Json::makeNumber(r.soft ? 1 : 0);
   j.object["softFactor"] = Json::makeNumber(r.softFactor);
-  j.object["mpe"] = Json::makeNumber(r.mpe ? 1 : 0);  // K-144
+  j.object["mpe"] = Json::makeNumber(r.mpe ? 1 : 0);  // K-144 / K-99
+  j.object["mpeZone"] = Json::makeString(mpeZoneModeId(r.mpeZone));
+  j.object["mpeLowerMembers"] = Json::makeNumber(r.mpeLowerMembers);
+  j.object["mpeUpperMembers"] = Json::makeNumber(r.mpeUpperMembers);
   j.object["mpeBendRange"] = Json::makeNumber(r.mpeBendRange);
+  j.object["mpeRawPassthrough"] = Json::makeNumber(r.mpeRawPassthrough ? 1 : 0);
   Json route = Json::makeArray(), bend = Json::makeArray();
   for (int i = 0; i < 16; ++i) {
     route.array.push_back(Json::makeNumber(r.route[i]));
@@ -635,6 +643,39 @@ void MidiManager::onMessage(const std::string& port, int portNumber, const std::
     if (pending_.size() < 4096) pending_.push_back({s, a, b, port, portNumber, t});
   }
   uiwake::poke();  // K-142 (follow-up)
+}
+
+void MidiManager::onUmpPacket(const std::string& port, int portNumber, const midi2::UmpPacket& pkt) {
+  const double t = nowSec();
+  midi2::HighResMidiEvent ev;
+  if (!midi2::decodePacket(pkt, ev)) return;
+  if (ev.kind == midi2::HighResMidiEvent::Kind::UtilityNoop ||
+      ev.kind == midi2::HighResMidiEvent::Kind::UtilityJrClock ||
+      ev.kind == midi2::HighResMidiEvent::Kind::UtilityJrTimestamp) {
+    return;
+  }
+  // Forward directly to the audio engine at full 16-bit / 32-bit resolution (no 7-bit quantization loss).
+  if (portNumber >= 0) {
+    while (engineLock_.test_and_set(std::memory_order_acquire)) {
+    }
+    engine_.midi2Event(pkt);
+    engineLock_.clear(std::memory_order_release);
+  }
+  lastActivity_.store(t);
+  {
+    MidiEvent me;
+    me.status = ev.status7;
+    me.data1 = ev.data1_7;
+    me.data2 = ev.data2_7;
+    me.port = port;
+    me.portNumber = portNumber >= 0 ? portNumber : -(portNumber + 2);
+    me.time = t;
+    me.hasHighRes = ev.isMidi2;
+    me.highResValue = ev.normalized;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (pending_.size() < 4096) pending_.push_back(std::move(me));
+  }
+  uiwake::poke();
 }
 
 std::vector<MidiEvent> MidiManager::poll() {

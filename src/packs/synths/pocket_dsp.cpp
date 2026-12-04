@@ -311,34 +311,10 @@ class PocketSynthGen final : public Generator {
     // Oscillator kind.
     const int kind = std::min(9, static_cast<int>(9 * x_[PkOscKind]));
     double m = x_[PkOscMod] + (lfoDest == 2 ? 12 * lam : 0.0);
-    const double mu = std::fabs(m);
-    const double r = std::exp2(std::trunc((2 * m - 1) * 12) / 12.0 + 0.00625);
-    double fr[8] = {f, f, f, f, f, f, f, f};
-    float lv[8] = {1, 1, 1, 1, 1, 1, 1, 1};
-    double off[8] = {0};  // phase offsets relative to oscillator 0 (cycles), < 0 = free
-    for (double& o : off) o = -1;
-    int n = 1;
-    switch (kind) {
-      case 0: n = 3, lv[1] = -1, off[1] = 1 - mu, off[2] = 0; break;
-      case 1: n = 2, fr[1] = r * f; break;
-      case 2: n = 2, lv[1] = -1, off[1] = 1 - mu; break;
-      case 3: n = 3, lv[1] = -1, off[1] = 0.5, fr[2] = r * f; break;
-      case 4: n = 4, lv[1] = -1, lv[3] = -1, off[1] = 0.5625, fr[2] = fr[3] = r * f; break;
-      case 5: {
-        n = 8;
-        static const double d[8] = {-0.05, -0.0375, -0.025, -0.0125, 0, 0.0125, 0.025, 0.0375};
-        for (int k = 0; k < 8; ++k) fr[k] = f * (1 + m * d[k]), lv[k] = 0.5f;
-        break;
-      }
-      case 6:
-        n = 6;
-        for (int k = 0; k < 6; ++k) lv[k] = 0.5f, off[k] = k == 0 ? -1 : k * mu / 2;
-        break;
-      case 7: n = 2, off[1] = 1 - mu; break;
-      case 8: n = 3, fr[0] = (0.5 - 0.005 * m) * f, fr[2] = (2 + 0.02 * m) * f; break;
-      case 9: n = 3, fr[0] = (1.5 - 0.015 * m) * f, fr[2] = (2 + 0.02 * m) * f; break;
-      default: break;
-    }
+    double fr[8];
+    float lv[8];
+    double off[8];  // phase offsets relative to oscillator 0 (cycles), < 0 = free
+    const int n = pocket::oscStack(kind, m, f, fr, lv, off);
     v.nOsc = n;
     for (int k = 0; k < n; ++k) {
       v.inc[k] = static_cast<uint32_t>(std::max(0.0, fr[k]) * 4294967295.0 / sr_);
@@ -603,3 +579,36 @@ bool pocketReferenceTables() {
 }
 
 }  // namespace gl::packs::synths
+
+namespace gl::packs::synths::pocket {
+
+int oscStack(int kind, double m, double f, double* fr, float* lv, double* off) {
+  const double mu = std::fabs(m);
+  const double r = std::exp2(std::trunc((2 * m - 1) * 12) / 12.0 + 0.00625);
+  for (int k = 0; k < 8; ++k) fr[k] = f, lv[k] = 1, off[k] = -1;
+  int n = 1;
+  switch (kind) {
+    case 0: n = 3, lv[1] = -1, off[1] = 1 - mu, off[2] = 0; break;
+    case 1: n = 2, fr[1] = r * f; break;
+    case 2: n = 2, lv[1] = -1, off[1] = 1 - mu; break;
+    case 3: n = 3, lv[1] = -1, off[1] = 0.5, fr[2] = r * f; break;
+    case 4: n = 4, lv[1] = -1, lv[3] = -1, off[1] = 0.5625, fr[2] = fr[3] = r * f; break;
+    case 5: {
+      n = 8;
+      static const double d[8] = {-0.05, -0.0375, -0.025, -0.0125, 0, 0.0125, 0.025, 0.0375};
+      for (int k = 0; k < 8; ++k) fr[k] = f * (1 + m * d[k]), lv[k] = 0.5f;
+      break;
+    }
+    case 6:
+      n = 6;
+      for (int k = 0; k < 6; ++k) lv[k] = 0.5f, off[k] = k == 0 ? -1 : k * mu / 2;
+      break;
+    case 7: n = 2, off[1] = 1 - mu; break;
+    case 8: n = 3, fr[0] = (0.5 - 0.005 * m) * f, fr[2] = (2 + 0.02 * m) * f; break;
+    case 9: n = 3, fr[0] = (1.5 - 0.015 * m) * f, fr[2] = (2 + 0.02 * m) * f; break;
+    default: break;
+  }
+  return n;
+}
+
+}  // namespace gl::packs::synths::pocket

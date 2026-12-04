@@ -1,6 +1,7 @@
 // Gridline — the guide to the built-in instruments: see InstrumentGuide.h. Keep the order and the
 // words in step with docs/instruments.md (the test "instrument_guide" compares them).
 #include "InstrumentGuide.h"
+#include "HeldFeatures.h"
 #include "I18n.h"
 
 namespace gl::guide {
@@ -95,6 +96,8 @@ const std::vector<InstrumentEntry>& instruments() {
       {"gl.splinescratch", kSamp, N_("Each key plays its own drawn position and volume curves over the sample"), N_("tempo-synced scratch patterns")},
       {"gl.tracker", kSamp, N_("The Tracker's sample instrument: samples, loops and envelopes as a tracker keeps them"),
        N_("module-style songs and chip sounds")},
+      {"gl.scribe", kSamp, N_("Plays a recording as notes you can move, retune, stretch and reshape one by one"),
+       N_("correcting and rewriting sung or played melodies")},
       // Drums.
       {"gl.pads", kDrum, N_("32 sample pads with velocity layers, choke groups and envelopes"), N_("drum kits from your own samples")},
       {"gl.drumkit", kDrum, N_("16 pads of modal drums struck by a mallet, with a noise layer"), N_("synthesized acoustic and electronic kits")},
@@ -117,7 +120,14 @@ const std::vector<InstrumentEntry>& instruments() {
       {"gl.flex", kUtil, N_("A stand-in for a preset player: one of Gridline's engines, chosen by the preset's kind of sound, with its macros"),
        N_("playing imported projects that used a preset player")},
   };
-  return v;
+  // Held for 0.8.0 (HeldFeatures.h): Scribe has no entry while it is not offered.
+  static const std::vector<InstrumentEntry> offered = [] {
+    std::vector<InstrumentEntry> o;
+    for (const InstrumentEntry& e : v)
+      if (held::scribe() || std::string(e.type) != "gl.scribe") o.push_back(e);
+    return o;
+  }();
+  return offered;
 }
 
 const InstrumentEntry* find(const std::string& type) {

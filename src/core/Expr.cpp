@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 
 namespace gl {
 
@@ -11,7 +12,8 @@ namespace {
 
 enum Code : uint8_t {
   OConst, OVar, ONeg, ONot, OAdd, OSub, OMul, ODiv, OMod, OPow,
-  OLt, OLe, OGt, OGe, OEq, ONe, OAnd, OOr, OSelect, OFunc
+  OLt, OLe, OGt, OGe, OEq, ONe, OAnd, OOr, OSelect, OFunc,
+  OHost  // a host function (Options::fns): index = its id, value = the call site
 };
 
 enum Fn : int {
@@ -45,10 +47,71 @@ std::string lower(std::string s) {
   return s;
 }
 
+bool isWordChar(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
+
+// Note Script 2 literals at s[p]: a note name (C4, F#3, Bb-1: a MIDI number), a note length (two whole
+// numbers N/M: 4 N / M beats, then "." dotted x 1.5 or "t" triplet x 2/3) or "<n> bar(s)". Returns the length
+// read (0: none) and the value.
+size_t musicLiteral(const std::string& s, size_t p, double beatsPerBar, double* v) {
+  const size_t n = s.size();
+  if (p >= n) return 0;
+  if (p > 0 && isWordChar(s[p - 1])) return 0;
+  const char c = s[p];
+  if (c >= 'A' && c <= 'G') {
+    static const int pcs[7] = {9, 11, 0, 2, 4, 5, 7};  // A B C D E F G
+    size_t q = p + 1;
+    int acc = 0;
+    if (q < n && s[q] == '#') acc = 1, ++q;
+    else if (q < n && s[q] == 'b' && q + 1 < n && (std::isdigit(static_cast<unsigned char>(s[q + 1])) || s[q + 1] == '-')) acc = -1, ++q;
+    bool neg = false;
+    if (q < n && s[q] == '-') neg = true, ++q;
+    const size_t d0 = q;
+    while (q < n && std::isdigit(static_cast<unsigned char>(s[q]))) ++q;
+    if (q == d0 || q - d0 > 2 || (q < n && isWordChar(s[q]))) return 0;
+    const int oct = std::atoi(s.substr(d0, q - d0).c_str()) * (neg ? -1 : 1);
+    *v = (oct + 1) * 12 + pcs[c - 'A'] + acc;
+    return q - p;
+  }
+  if (!std::isdigit(static_cast<unsigned char>(c))) return 0;
+  size_t q = p;
+  while (q < n && std::isdigit(static_cast<unsigned char>(s[q]))) ++q;
+  if (q < n && s[q] == '/' && q + 1 < n && std::isdigit(static_cast<unsigned char>(s[q + 1]))) {
+    const double num = std::atof(s.substr(p, q - p).c_str());
+    size_t r = q + 1;
+    while (r < n && std::isdigit(static_cast<unsigned char>(s[r]))) ++r;
+    const double den = std::atof(s.substr(q + 1, r - q - 1).c_str());
+    if (den <= 0) return 0;
+    double beats = 4.0 * num / den;
+    if (r < n && s[r] == '.' && !(r + 1 < n && std::isdigit(static_cast<unsigned char>(s[r + 1])))) beats *= 1.5, ++r;
+    else if (r < n && s[r] == 't' && !(r + 1 < n && isWordChar(s[r + 1]))) beats *= 2.0 / 3.0, ++r;
+    if (r < n && isWordChar(s[r])) return 0;
+    *v = beats;
+    return r - p;
+  }
+  // "<n> bars"
+  size_t r = q;
+  if (r < n && s[r] == '.') {
+    ++r;
+    while (r < n && std::isdigit(static_cast<unsigned char>(s[r]))) ++r;
+  }
+  size_t w = r;
+  while (w < n && s[w] == ' ') ++w;
+  for (const char* word : {"bars", "bar"}) {
+    const size_t len = std::char_traits<char>::length(word);
+    if (w > r && s.compare(w, len, word) == 0 && (w + len >= n || !isWordChar(s[w + len]))) {
+      *v = platform::parseDouble(s.substr(p, r - p).c_str(), nullptr) * beatsPerBar;
+      return w + len - p;
+    }
+  }
+  return 0;
+}
+
 class Parser {
  public:
-  Parser(const std::string& s, const std::vector<std::string>& vars, std::vector<Expr::Op>& out)
-      : s_(s), vars_(vars), out_(out) {}
+  Parser(const std::string& s, const std::vector<std::string>& vars, std::vector<Expr::Op>& out, const Expr::Options* opt = nullptr)
+      : s_(s), vars_(vars), out_(out), opt_(opt) {}
+  size_t errPos() const { return errPos_; }
+  size_t errLen() const { return errLen_; }
 
   bool run(std::string& err) {
     skip();
@@ -64,10 +127,11 @@ class Parser {
     err = m + " (at " + std::to_string(errPos_ ? errPos_ : pos_ + 1) + ")";
     return false;
   }
-  bool error(const std::string& m) {
+  bool error(const std::string& m, size_t len = 1) {
     if (msg_.empty()) {
       msg_ = m;
       errPos_ = pos_ + 1;
+      errLen_ = len;
     }
     return false;
   }
@@ -208,6 +272,15 @@ class Parser {
     skip();
     if (pos_ >= s_.size()) return error("unexpected end of formula");
     char c = s_[pos_];
+    if (opt_ && opt_->music) {  // note names and note lengths
+      double v = 0;
+      size_t n = musicLiteral(s_, pos_, opt_->beatsPerBar, &v);
+      if (n > 0) {
+        pos_ += n;
+        emit(OConst, 0, v);
+        return true;
+      }
+    }
     if (std::isdigit(static_cast<unsigned char>(c)) || c == '.') {
       const char* start = s_.c_str() + pos_;
       char* end = nullptr;
@@ -227,14 +300,51 @@ class Parser {
       size_t st = pos_;
       while (pos_ < s_.size() && (std::isalnum(static_cast<unsigned char>(s_[pos_])) || s_[pos_] == '_')) ++pos_;
       std::string name = lower(s_.substr(st, pos_ - st));
+      if (opt_ && pos_ + 1 < s_.size() && s_[pos_] == '.' && std::isalpha(static_cast<unsigned char>(s_[pos_ + 1]))) {  // "last.pitch"
+        size_t q = pos_ + 1;
+        while (q < s_.size() && (std::isalnum(static_cast<unsigned char>(s_[q])) || s_[q] == '_')) ++q;
+        const std::string dotted = lower(s_.substr(st, q - st));
+        for (const auto& v : vars_)
+          if (lower(v) == dotted) {
+            pos_ = q;
+            name = dotted;
+            break;
+          }
+      }
       if (peek("(")) {
         ++pos_;
         const FnInfo* fi = nullptr;
-        for (const auto& f : kFns)
-          if (name == f.name) fi = &f;
-        if (!fi) {
+        const Expr::HostFn* hf = nullptr;
+        if (opt_ && opt_->fns)
+          for (const auto& f : *opt_->fns)
+            if (name == f.name) hf = &f;
+        if (!hf)
+          for (const auto& f : kFns)
+            if (name == f.name) fi = &f;
+        if (opt_ && opt_->randId >= 0 && name == "rand" && opt_->fns)
+          for (const auto& f : *opt_->fns)
+            if (f.id == opt_->randId) hf = &f, fi = nullptr;
+        if (!fi && !hf) {
           pos_ = st;
-          return error("unknown function '" + name + "'");
+          return error("unknown function '" + name + "'", name.size());
+        }
+        if (hf) {
+          int argc = 0;
+          if (!take(")")) {
+            for (;;) {
+              if (!ternary()) return false;
+              ++argc;
+              if (take(")")) break;
+              if (!take(",")) return error("expected ',' or ')'");
+            }
+          }
+          if (argc < hf->minArgs || (hf->maxArgs >= 0 && argc > hf->maxArgs)) {
+            pos_ = st;
+            return error("wrong number of arguments for '" + name + "'", name.size());
+          }
+          const int site = opt_->nextSite ? (*opt_->nextSite)++ : 0;
+          emit(OHost, hf->id, static_cast<double>(site), static_cast<uint8_t>(argc));
+          return true;
         }
         int argc = 0;
         if (!take(")")) {
@@ -269,8 +379,11 @@ class Parser {
       if (name == "e") return emit(OConst, 0, 2.71828182845904523536), true;
       if (name == "true") return emit(OConst, 0, 1), true;
       if (name == "false") return emit(OConst, 0, 0), true;
+      if (opt_ && opt_->consts)
+        for (const auto& [cn, cv] : *opt_->consts)
+          if (cn == name) return emit(OConst, 0, cv), true;
       pos_ = st;
-      return error("unknown name '" + name + "'");
+      return error("unknown name '" + name + "'", name.size());
     }
     return error("unexpected '" + std::string(1, c) + "'");
   }
@@ -281,7 +394,8 @@ class Parser {
   size_t pos_ = 0;
   int depth_ = 0;
   std::string msg_;
-  size_t errPos_ = 0;
+  size_t errPos_ = 0, errLen_ = 1;
+  const Expr::Options* opt_ = nullptr;
 };
 
 inline double frac(double x) { return x - std::floor(x); }
@@ -299,14 +413,35 @@ inline double finite(double v) { return std::isfinite(v) ? v : 0.0; }
 
 }  // namespace
 
+static bool compileImpl(const std::string& text, const std::vector<std::string>& vars, const Expr::Options* opt, std::string* err, int* errCol,
+                        int* errLen, std::vector<Expr::Op>& out);
+
 bool Expr::compile(const std::string& text, const std::vector<std::string>& vars, std::string* err) {
   ops_.clear();
   nvars_ = vars.size();
   std::vector<Op> out;
+  if (!compileImpl(text, vars, nullptr, err, nullptr, nullptr, out)) return false;
+  ops_ = std::move(out);
+  return true;
+}
+
+bool Expr::compile(const std::string& text, const std::vector<std::string>& vars, const Options& opt, std::string* err, int* errCol, int* errLen) {
+  ops_.clear();
+  nvars_ = vars.size();
+  std::vector<Op> out;
+  if (!compileImpl(text, vars, &opt, err, errCol, errLen, out)) return false;
+  ops_ = std::move(out);
+  return true;
+}
+
+static bool compileImpl(const std::string& text, const std::vector<std::string>& vars, const Expr::Options* opt, std::string* err, int* errCol,
+                        int* errLen, std::vector<Expr::Op>& out) {
   std::string e;
-  Parser p(text, vars, out);
+  Parser p(text, vars, out, opt);
   if (!p.run(e)) {
     if (err) *err = e;
+    if (errCol) *errCol = static_cast<int>(p.errPos() ? p.errPos() : text.size() + 1);
+    if (errLen) *errLen = static_cast<int>(p.errLen());
     return false;
   }
   // Verify the stack depth so evaluation can use a fixed array.
@@ -318,16 +453,19 @@ bool Expr::compile(const std::string& text, const std::vector<std::string>& vars
       case ONeg:
       case ONot: break;
       case OSelect: depth -= 2; break;
-      case OFunc: depth += 1 - o.argc; break;
+      case OFunc:
+      case OHost: depth += 1 - o.argc; break;
       default: depth -= 1; break;
     }
     maxDepth = std::max(maxDepth, depth);
   }
-  if (depth != 1 || maxDepth > kMaxStack) {
+  if (depth != 1 || maxDepth > Expr::kMaxStack) {
     if (err) *err = depth != 1 ? "malformed formula" : "formula too complex";
+    if (errCol) *errCol = 1;
+    if (errLen) *errLen = static_cast<int>(text.size());
+    out.clear();
     return false;
   }
-  ops_ = std::move(out);
   if (err) err->clear();
   return true;
 }
@@ -338,7 +476,9 @@ bool Expr::uses(size_t var) const {
   return false;
 }
 
-double Expr::eval(const double* vars, uint32_t* rng) const {
+double Expr::eval(const double* vars, uint32_t* rng) const { return eval(vars, rng, nullptr, nullptr); }
+
+double Expr::eval(const double* vars, uint32_t* rng, HostCall host, void* ctx) const {
   if (ops_.empty()) return 0.0;
   double st[kMaxStack + 2];
   int sp = 0;
@@ -351,6 +491,14 @@ double Expr::eval(const double* vars, uint32_t* rng) const {
       case OSelect: {
         double b = st[--sp], a = st[--sp];
         st[sp - 1] = st[sp - 1] != 0.0 ? a : b;
+        break;
+      }
+      case OHost: {
+        const int argc = o.argc;
+        double* a = st + sp - argc;
+        const double r = host ? host(ctx, o.index, static_cast<int>(o.value), a, argc) : 0.0;
+        sp -= argc;
+        st[sp++] = finite(r);
         break;
       }
       case OFunc: {
@@ -444,6 +592,80 @@ double Expr::eval(const double* vars, uint32_t* rng) const {
     }
   }
   return finite(st[0]);
+}
+
+std::vector<Expr::Token> Expr::tokenize(const std::string& s, bool music) {
+  std::vector<Token> out;
+  const size_t n = s.size();
+  size_t p = 0;
+  auto push = [&](TokKind k, size_t a, size_t b) { out.push_back({k, static_cast<int>(a), static_cast<int>(b)}); };
+  while (p < n) {
+    const char c = s[p];
+    if (c == ' ' || c == '\t' || c == '\r') {
+      size_t q = p;
+      while (q < n && (s[q] == ' ' || s[q] == '\t' || s[q] == '\r')) ++q;
+      push(TkSpace, p, q);
+      p = q;
+      continue;
+    }
+    double v = 0;
+    if (music) {
+      const size_t m = musicLiteral(s, p, 4.0, &v);
+      if (m > 0) {
+        push(c >= 'A' && c <= 'G' ? TkNote : TkTime, p, p + m);
+        p += m;
+        continue;
+      }
+    }
+    if (c == '#') {
+      push(TkComment, p, n);
+      break;
+    }
+    if (c == '"') {
+      size_t q = p + 1;
+      while (q < n && s[q] != '"') ++q;
+      q = std::min(n, q + 1);
+      push(TkString, p, q);
+      p = q;
+      continue;
+    }
+    if (std::isdigit(static_cast<unsigned char>(c)) || (c == '.' && p + 1 < n && std::isdigit(static_cast<unsigned char>(s[p + 1])))) {
+      size_t q = p;
+      while (q < n && (std::isdigit(static_cast<unsigned char>(s[q])) || s[q] == '.')) ++q;
+      if (q + 1 < n && (s[q] == 'e' || s[q] == 'E') && (std::isdigit(static_cast<unsigned char>(s[q + 1])) || s[q + 1] == '-')) {
+        q += 2;
+        while (q < n && std::isdigit(static_cast<unsigned char>(s[q]))) ++q;
+      }
+      push(TkNumber, p, q);
+      p = q;
+      continue;
+    }
+    if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
+      size_t q = p;
+      while (q < n && (isWordChar(s[q]) || (s[q] == '.' && q + 1 < n && std::isalpha(static_cast<unsigned char>(s[q + 1]))))) ++q;
+      size_t r = q;
+      while (r < n && s[r] == ' ') ++r;
+      push(r < n && s[r] == '(' ? TkFunction : TkName, p, q);
+      p = q;
+      continue;
+    }
+    if (std::strchr("+-*/%^<>=!&|?:,()", c)) {
+      size_t q = p + 1;
+      if (q < n && std::strchr("=&|", s[q]) && std::strchr("<>=!&|", c)) ++q;
+      push(TkOperator, p, q);
+      p = q;
+      continue;
+    }
+    push(TkOther, p, p + 1);
+    ++p;
+  }
+  return out;
+}
+
+std::vector<std::string> Expr::builtinFunctions() {
+  std::vector<std::string> v;
+  for (const auto& f : kFns) v.push_back(f.name);
+  return v;
 }
 
 }  // namespace gl

@@ -93,8 +93,9 @@ bool dialogButton(App& a, const char* label, float w, bool on = false, const cha
 // -1 from an arrow or the wheel, more while the value is dragged (right or up: more). `fill`: the
 // value's field runs from the label column to the arrows. `typed` (optional, K-297 round 7): a click
 // on the value (no drag) opens it for typing; Enter or a click elsewhere stores the number typed there
-// (Esc keeps the old value). While it is open, keys (Space too) go to the field.
+// (Esc keeps the old value). While it is open, keys (Space too) go to the field. `endless` (GitHub #93):
+// a drag of the value has no edge (the pointer hidden and held, EndlessDragUi.h).
 int stepper(App& a, const char* id, const char* label, const std::string& value, ImVec2 p0, float w, float h, const char* hint, float labelW = -1,
-            bool fill = false, double* typed = nullptr);
+            bool fill = false, double* typed = nullptr, bool endless = false);
 
 }  // namespace gl::trackerview

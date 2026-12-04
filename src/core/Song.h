@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 #include "CollabChat.h"
+#include "Harmony.h"
 #include "PluginInfo.h"
 #include "Types.h"
 
@@ -216,6 +218,9 @@ struct Channel {
   std::vector<ChannelAutoLane> automationLanes;
   // K-128: per-track notes shown in the Notes panel's Track tab (omitted from JSON when empty).
   std::string notes;
+  // K-405 Braid: the channel part's board record (Front panel knobs, card positions, snapshots), compact
+  // JSON (packs/modulation/braid.h); empty = none. Layout only: the sound lives in the plugins.
+  std::string braid;
   bool fullKeyRange() const { return keyLo <= 0 && keyHi >= 127; }
 
   bool isLayer() const { return !layer.empty(); }
@@ -229,7 +234,7 @@ struct Channel {
            auxOuts == o.auxOuts && midiOutPort == o.midiOutPort && midiInPort == o.midiInPort && keyLo == o.keyLo &&
            keyHi == o.keyHi && swingTruncate == o.swingTruncate && audioClip == o.audioClip && flIcon == o.flIcon && icon == o.icon &&
            freeze == o.freeze && hibernate == o.hibernate && keepRunning == o.keepRunning && rackHidden == o.rackHidden &&
-           automationLanes == o.automationLanes && notes == o.notes;
+           automationLanes == o.automationLanes && notes == o.notes && braid == o.braid;
   }
 };
 
@@ -486,8 +491,13 @@ struct PlaylistTrack {
   // (written as an empty track), kept here when a collaborator's change comes in, dropped when its
   // channel goes or a shared track takes its place (collab/LocalState.cpp keepSessionState).
   bool shownHere = false;
+  // c080: a stable id for note references ("gl:track/<id>"); given when a note first refers to the
+  // track (kNoId until then), moves with the track, saved as "noteId".
+  ObjectId id = kNoId;
+  // K-100: the track's crossfader side in the Pads view (0 none, 1 A, 2 B). Song data; written only when set.
+  uint8_t xfade = 0;
   bool operator==(const PlaylistTrack& o) const {
-    return name == o.name && color == o.color && muted == o.muted && height == o.height && launch == o.launch &&
+    return xfade == o.xfade && id == o.id && name == o.name && color == o.color && muted == o.muted && height == o.height && launch == o.launch &&
            pad == o.pad && follow == o.follow && syncStart == o.syncStart && groupSize == o.groupSize && folded == o.folded && gridFolded == o.gridFolded &&
            locked == o.locked && takeLanes == o.takeLanes && flIcon == o.flIcon && icon == o.icon && mode == o.mode && mixer == o.mixer && channel == o.channel &&
            laneShown == o.laneShown && laneSet == o.laneSet && laneOwner == o.laneOwner && laneIndex == o.laneIndex &&
@@ -508,9 +518,12 @@ struct SceneInfo {
   double tempo = 0;  // BPM (0: the scene leaves the tempo alone; a name such as "Verse 120 BPM" says it too)
   int sigNum = 0, sigDen = 0;  // time signature (0: none; a name such as "Bridge 3/4" says it too)
   FollowSpec follow;
-  bool empty() const { return name.empty() && color == 0 && tempo <= 0 && sigNum <= 0 && follow.isDefault(); }
+  // c080: a stable id for note references ("gl:scene/<id>"); given when a note first refers to the
+  // scene (kNoId until then), moves with the scene, saved as "noteId".
+  ObjectId id = kNoId;
+  bool empty() const { return id == kNoId && name.empty() && color == 0 && tempo <= 0 && sigNum <= 0 && follow.isDefault(); }
   bool operator==(const SceneInfo& o) const {
-    return name == o.name && color == o.color && tempo == o.tempo && sigNum == o.sigNum && sigDen == o.sigDen && follow == o.follow;
+    return id == o.id && name == o.name && color == o.color && tempo == o.tempo && sigNum == o.sigNum && sigDen == o.sigDen && follow == o.follow;
   }
 };
 
@@ -576,10 +589,13 @@ struct Marker {
   int keyRoot = -1, keyScale = 0;
   // K-179: patterns made while the song position is in this meter section get its meter.
   bool meterForPatterns = true;
+  // c080: a stable id for note references ("gl:marker/<id>"); given when a note first refers to the
+  // marker (kNoId until then), saved as "noteId".
+  ObjectId id = kNoId;
   bool isKey() const { return keyRoot >= 0; }
   bool isMeter() const { return timeSigNum > 0 && timeSigDen > 0; }
   bool operator==(const Marker& o) const {
-    return pos == o.pos && name == o.name && timeSigNum == o.timeSigNum && timeSigDen == o.timeSigDen && action == o.action &&
+    return id == o.id && pos == o.pos && name == o.name && timeSigNum == o.timeSigNum && timeSigDen == o.timeSigDen && action == o.action &&
            keyRoot == o.keyRoot && keyScale == o.keyScale && meterForPatterns == o.meterForPatterns;
   }
 };
@@ -740,6 +756,8 @@ struct MixerTrack {
   ObjectId room = kNoId;
   // K-245: the track's macro knobs (shown in its effect windows; see LayerMacro).
   std::array<LayerMacro, kLayerMacros> macros{};
+  // K-405 Braid: the mixer track part's board record (as Channel::braid); empty = none.
+  std::string braid;
   bool hasInput() const { return input >= 0; }
   // J-31: an armed track records (its input, or its output after the effects).
   bool records() const { return armed && (input >= 0 || recPoint != 0); }
@@ -754,7 +772,7 @@ struct MixerTrack {
            inputStereo == o.inputStereo && monitor == o.monitor && armed == o.armed && recordSafe == o.recordSafe && recPoint == o.recPoint &&
            inputTrim == o.inputTrim && inputInvert == o.inputInvert &&
            soloAlone == o.soloAlone && separator == o.separator && locked == o.locked && flIcon == o.flIcon &&
-           freeze == o.freeze && hibernate == o.hibernate && room == o.room && macros == o.macros;
+           freeze == o.freeze && hibernate == o.hibernate && room == o.room && macros == o.macros && braid == o.braid;
   }
 };
 
@@ -762,8 +780,35 @@ struct MixerTrack {
 // X-Y pad, formula, envelope, …) drives any parameter. Evaluated on the audio
 // thread every control block (64 samples); the source output (0..1) goes
 // through the mapping curve, then the normalized range [min, max] of the target.
+// 0.7.9: Exp, SCurve and Drawn come after Formula so older files keep their numbers. Steps snaps to
+// CurveShape::steps even values (8 in files from before); Exp and SCurve bend by CurveShape::bend;
+// Drawn follows CurveShape::points.
 enum class ModCurve : int {
-  Linear = 0, Inverted, Log, InvLog, Switch, Steps, FirstHalf, LastHalf, DeadZone, Formula, Count
+  Linear = 0, Inverted, Log, InvLog, Switch, Steps, FirstHalf, LastHalf, DeadZone, Formula, Exp, SCurve, Drawn, Count
+};
+// 0.7.9: how the line after a drawn point runs to the next one (LFO board shapes and drawn curves).
+inline constexpr uint8_t kLfoPointCurve = 0;   // straight, bent by `curve`
+inline constexpr uint8_t kLfoPointSmooth = 1;  // an S curve (flat at both points: a sine between two peaks)
+inline constexpr uint8_t kLfoPointStep = 2;    // holds the point's value until the next point
+struct LfoPoint {
+  float x = 0, y = 0, curve = 0;  // x 0..1, y -1..1 (a drawn mapping curve: 0..1), curve -1..1 (the line after the point)
+  uint8_t kind = kLfoPointCurve;
+  bool operator==(const LfoPoint& o) const { return x == o.x && y == o.y && curve == o.curve && kind == o.kind; }
+};
+// 0.7.9: a mapping curve's own settings (ModLink, ControllerLink). The defaults are what every link
+// had before, so an older project plays the same.
+inline constexpr int kCurveMinSteps = 2, kCurveMaxSteps = 32, kCurveDefaultSteps = 8;
+inline constexpr float kCurveDefaultBend = 0.5f;  // -1..1
+inline constexpr int kCurveMaxPoints = 32;        // a drawn curve's points
+inline constexpr int kCurveTableSize = 256;       // a drawn curve baked for the audio thread: 257 values, x = i / 256
+using CurveTable = std::array<float, kCurveTableSize + 1>;
+struct CurveShape {
+  int steps = kCurveDefaultSteps;   // Steps: the number of even output values (2..32)
+  float bend = kCurveDefaultBend;   // Exp, SCurve: -1..1 (0 = a straight line)
+  std::vector<LfoPoint> points;     // Drawn: x 0..1 input, y 0..1 output, sorted by x (empty: a straight line)
+  bool isDefault() const { return steps == kCurveDefaultSteps && bend == kCurveDefaultBend && points.empty(); }
+  bool operator==(const CurveShape& o) const { return steps == o.steps && bend == o.bend && points == o.points; }
+  bool operator!=(const CurveShape& o) const { return !(*this == o); }
 };
 inline constexpr int kMaxControllerOutputs = 16;
 
@@ -799,8 +844,16 @@ enum class RemoteButton : uint8_t {
 // Global actions a link can trigger instead of a parameter.
 enum class RemoteAction : uint8_t {
   None = 0, PlayPause, Stop, Record, SongMode, Metronome, CountIn, StepRecord, LoopRecord,
-  NextPattern, PrevPattern, Undo, Redo, TapTempo, Count
+  NextPattern, PrevPattern, Undo, Redo, TapTempo,
+  // K-100: the Pads view. The Ring* slot actions take their place in the controller ring from the
+  // link's `index` (LaunchRingSlot: column + 8 x row; LaunchRingScene: the row; StopRingTrack: the column).
+  LaunchRingSlot, LaunchRingScene, StopRingTrack, StopAllClips, RingUp, RingDown, RingLeft, RingRight,
+  NextScene, PrevScene, LayerRecord, LayerUndo, BackToArrangement, Count
 };
+// K-100: the actions whose link carries an argument in ControllerLink::index.
+inline bool remoteActionHasArg(RemoteAction a) {
+  return a == RemoteAction::LaunchRingSlot || a == RemoteAction::LaunchRingScene || a == RemoteAction::StopRingTrack;
+}
 
 struct ControllerLink {
   int cc = 1;            // controller / note / program number 0..127 (NRPN / RPN: parameter 0..16383)
@@ -821,11 +874,12 @@ struct ControllerLink {
   RemoteAction action = RemoteAction::None;  // != None: triggers the action, (owner, index) unused
   std::string oscAddress;              // RemoteSource::Osc: the address (or address pattern) it listens to
   bool hiRes = false;                  // CC 0..31: a 14-bit control (its fine part on CC + 32)
+  CurveShape curveShape;               // 0.7.9: steps, bend, drawn points of `curve`
   bool operator==(const ControllerLink& o) const {
     return cc == o.cc && midiChannel == o.midiChannel && owner == o.owner && index == o.index && min == o.min &&
            max == o.max && source == o.source && port == o.port && curve == o.curve && formula == o.formula &&
            invert == o.invert && takeover == o.takeover && encoder == o.encoder && sensitivity == o.sensitivity &&
-           button == o.button && action == o.action && oscAddress == o.oscAddress && hiRes == o.hiRes;
+           button == o.button && action == o.action && oscAddress == o.oscAddress && hiRes == o.hiRes && curveShape == o.curveShape;
   }
 };
 
@@ -847,15 +901,6 @@ enum class LfoKind : uint8_t { Lfo = 0, Chaos, Random, Count };
 // Random: what draws the next value. Tempo: every rate note (locked to the song while it plays); Hz:
 // its own clock; Note: each note of a channel; Roll: only the Roll button (a song edit, so it syncs).
 enum class RandomTrigger : uint8_t { Tempo = 0, Hz, Note, Roll, Count };
-// 0.7.9: how the line after a drawn point runs to the next one.
-inline constexpr uint8_t kLfoPointCurve = 0;   // straight, bent by `curve`
-inline constexpr uint8_t kLfoPointSmooth = 1;  // an S curve (flat at both points: a sine between two peaks)
-inline constexpr uint8_t kLfoPointStep = 2;    // holds the point's value until the next point
-struct LfoPoint {
-  float x = 0, y = 0, curve = 0;  // x 0..1, y -1..1, curve -1..1 (the line after the point)
-  uint8_t kind = kLfoPointCurve;
-  bool operator==(const LfoPoint& o) const { return x == o.x && y == o.y && curve == o.curve && kind == o.kind; }
-};
 struct SongLfo {
   ObjectId id = kNoId;
   std::string name;            // empty = "LFO n" (its place on the board)
@@ -918,12 +963,13 @@ struct ModLink {
   uint8_t mode = kModAbsolute;
   uint8_t direction = kModBothWays;
   bool invert = false;
+  CurveShape curveShape;         // 0.7.9: steps, bend, drawn points of `curve`
   bool isLfo() const { return sourceSlot == kSongLfoSlot; }
   bool operator==(const ModLink& o) const {
     return sourceOwner == o.sourceOwner && sourceSlot == o.sourceSlot && sourceOutput == o.sourceOutput &&
            owner == o.owner && index == o.index && min == o.min && max == o.max && curve == o.curve &&
            formula == o.formula && smoothMs == o.smoothMs && enabled == o.enabled && amount == o.amount && mode == o.mode &&
-           direction == o.direction && invert == o.invert;
+           direction == o.direction && invert == o.invert && curveShape == o.curveShape;
   }
 };
 
@@ -1019,6 +1065,72 @@ struct StageSettings {
   }
 };
 
+// K-91: an audio clip edited in an ARA 2 plug-in (host/ara/AraSession.h): the clip and its ARA audio
+// modification (persistent id), which holds the plug-in's edits of that clip.
+struct AraLink {
+  ObjectId clip = kNoId;
+  std::string modification;
+  bool operator==(const AraLink& o) const { return clip == o.clip && modification == o.modification; }
+};
+// K-91: the project's ARA document for one ARA plug-in: which clips it edits and its archive (the
+// plug-in's own state of their sources and modifications). Kept untouched where the plug-in is not
+// installed, so a computer that has it edits the clips again.
+struct AraDoc {
+  std::string type;  // hosted plugin type ("vst3:<class id>", "clap:<id>")
+  std::string name, vendor;  // the plug-in's name and maker when saved (shown where it is missing)
+  std::string factoryId, archiveId;  // the ARA factory and the archive format it wrote
+  // The archive as the plug-in stored it, kept as PluginState::data is: "ara1:<base64>", or a state still
+  // arriving from a collaborator ("collab-state:..."); empty: nothing stored yet.
+  std::string archive;
+  std::vector<AraLink> links;
+  const AraLink* link(ObjectId clip) const {
+    for (const auto& l : links)
+      if (l.clip == clip) return &l;
+    return nullptr;
+  }
+  bool operator==(const AraDoc& o) const {
+    return type == o.type && name == o.name && vendor == o.vendor && factoryId == o.factoryId && archiveId == o.archiveId &&
+           archive == o.archive && links == o.links;
+  }
+};
+
+// K-98: a named project checkpoint stored in the project file (omitted when empty).
+struct HistoryCheckpoint {
+  std::string id;
+  std::string name;
+  std::string timestampIso;
+  std::string summary;
+  int channelCount = 0;
+  int patternCount = 0;
+  int clipCount = 0;
+  int noteCount = 0;
+  // The project as it was (project JSON without checkpoints). Shared and never changed once made,
+  // so the many copies of a Song (undo, the engine's program, collaboration) do not copy it.
+  std::shared_ptr<const std::string> snapshot;
+  const std::string& snapshotJson() const {
+    static const std::string kEmpty;
+    return snapshot ? *snapshot : kEmpty;
+  }
+  bool operator==(const HistoryCheckpoint& o) const {
+    return id == o.id && name == o.name && timestampIso == o.timestampIso && summary == o.summary &&
+           channelCount == o.channelCount && patternCount == o.patternCount && clipCount == o.clipCount &&
+           noteCount == o.noteCount && (snapshot == o.snapshot || snapshotJson() == o.snapshotJson());
+  }
+};
+
+// K-100: the Pads view's song-wide performance controls: the crossfader (its position and curve; each
+// track picks a side, PlaylistTrack::xfade) and eight performance macros. Both are parameters of the
+// song (core/Perform.h: perform::xfadeParam, perform::macroParam), so automation, controller links and
+// collaboration treat them as any knob. Written as "perform" only when not the defaults.
+inline constexpr int kPerfMacros = 8;
+struct PerformSettings {
+  float xfade = 0.5f;      // 0 = all A .. 1 = all B
+  uint8_t xfadeCurve = 0;  // 0 smooth (equal power), 1 sharp cut, 2 linear
+  std::array<LayerMacro, kPerfMacros> macros{};
+  bool isDefault() const { return *this == PerformSettings{}; }
+  bool operator==(const PerformSettings& o) const { return xfade == o.xfade && xfadeCurve == o.xfadeCurve && macros == o.macros; }
+};
+
 struct Song {
   SongInfo info;
   int ppq = kDefaultPpq;   // ticks per quarter note (CORE-01)
@@ -1060,6 +1172,7 @@ struct Song {
   // current one, named "Arrangement"); its entry at `currentArrangement` only
   // carries the name, the others keep their content (core/Arrangements.h).
   LiveSettings live;
+  PerformSettings perform;  // K-100: song-wide (not per arrangement)
   std::vector<KeptSend> keptSends;  // K-112c checkpoint 57 (N56-01): Clips' sends kept aside (song-wide, not per arrangement)
   SmoothView smooth;  // K-112D (not compared)
   std::vector<Arrangement> arrangements;
@@ -1085,6 +1198,12 @@ struct Song {
   // "suite+fallback"; core/flp/FlpExport.h GridlinePlugins). Empty = the app's default.
   std::string flExportGridline;
   FlOrigin flOrigin;  // FL Studio import data for the FL exporter (see FlOrigin)
+  // K-433 (GitHub #81): Strict FastTracker II (.xm) compatibility mode. When on, the Tracker
+  // enforces FT2 limits (4..32 even channels, 128 instruments, 16 samples/instrument, C-0..B-7,
+  // <= 256 rows/pattern, <= 256 orders, 12-point envelopes, FT2 effect set) and guards unsupported
+  // DAW features. Written to JSON only when enabled/non-zero so normal projects are byte-identical.
+  bool strictXm = false;
+  int xmChannels = 0;  // 0 = auto (default 8 or current even count in 4..32); else even 4..32
   // K-297 (round 9): the plugin windows open when the project was last saved, in the order they
   // opened (slot -1: a channel's instrument; else a mixer track's effect slot). Opened again with the
   // project, as the reference does. View state: not compared (no undo step); written only when some
@@ -1115,6 +1234,17 @@ struct Song {
     bool operator!=(const PortLink& o) const { return !(*this == o); }
   };
   std::vector<PortLink> portLinks;
+  // K-98: named project history checkpoints (written only when non-empty so untouched projects stay byte-identical).
+  std::vector<HistoryCheckpoint> historyCheckpoints;
+  // K-91: the clips edited in ARA 2 plug-ins, one document per plug-in (written only when non-empty).
+  std::vector<AraDoc> ara;
+  // K-102: the song-wide key track and chord track (core/Harmony.h; written only when it has an item).
+  Harmony harmony;
+  const AraDoc* araDocOf(ObjectId clip) const {
+    for (const auto& d : ara)
+      if (d.link(clip)) return &d;
+    return nullptr;
+  }
 
   // J-111 (collaboration): object ids are partitioned between collaborators so
   // two computers never hand out the same id: with idStride > 1 every id this
@@ -1186,10 +1316,11 @@ struct Song {
            channels == o.channels && patterns == o.patterns && playlist == o.playlist && tracks == o.tracks &&
            mixer == o.mixer && links == o.links && modLinks == o.modLinks && lfos == o.lfos && automations == o.automations &&
            rackAutoLanes == o.rackAutoLanes &&
-           markers == o.markers && channelGroups == o.channelGroups && patternGroups == o.patternGroups && live == o.live && keptSends == o.keptSends &&
+           markers == o.markers && channelGroups == o.channelGroups && patternGroups == o.patternGroups && live == o.live && perform == o.perform && keptSends == o.keptSends &&
            arrangements == o.arrangements && cycleStart == o.cycleStart && cycleEnd == o.cycleEnd && cycleOn == o.cycleOn && projectEnd == o.projectEnd &&
            currentArrangement == o.currentArrangement && autoCrossfades == o.autoCrossfades && panLaw == o.panLaw && stage == o.stage && stageRooms == o.stageRooms && trackReceipt == o.trackReceipt && flExportGridline == o.flExportGridline && flOrigin == o.flOrigin &&
-           smooth.controls == o.smooth.controls;  // K-112D D6: Smart Control mappings (not the Library pane: view state)
+           strictXm == o.strictXm && xmChannels == o.xmChannels &&
+           smooth.controls == o.smooth.controls && historyCheckpoints == o.historyCheckpoints && ara == o.ara && harmony == o.harmony;  // K-112D D6: Smart Control mappings; K-98: checkpoints
   }
   bool operator!=(const Song& o) const { return !(*this == o); }
 };
@@ -1237,9 +1368,32 @@ bool isControllerSource(const Song& song, ObjectId owner, int slot);
 // Removes links whose source or target no longer exists; returns how many.
 int pruneModLinks(Song& song);
 // Maps a controller value (0..1) through a link's curve (not its range or
-// formula; ModCurve::Formula returns x unchanged here).
+// formula; ModCurve::Formula returns x unchanged here). Pure, allocation-free (the audio thread uses it).
+// The one-argument form is a curve with its default settings (Steps: 8 values, Drawn: a straight line).
 double applyModCurve(ModCurve c, double x);
+// 0.7.9: with the curve's own settings. Drawn reads `table` when given (the audio thread: baked by
+// buildCurveTable on the UI thread), else the shape's points directly (sorted, as normalizeCurveShape
+// leaves them).
+double applyModCurve(ModCurve c, double x, const CurveShape& shape, const CurveTable* table = nullptr);
+// The same with the settings passed one by one (the engine's compiled links; `points` may be null).
+double applyModCurve(ModCurve c, double x, int steps, float bend, const LfoPoint* points, int pointCount, const CurveTable* table);
+// A drawn curve's value at x (0..1) from its sorted points: before the first point its value, after the
+// last the last one's; between two points the first one's kind (Line bent by `curve`, Smooth, Step) runs
+// to the next, as on the LFO board. No points: x.
+double drawnCurveAt(const LfoPoint* points, int count, double x);
+// The drawn curve baked into a table (UI thread): out[i] = drawnCurveAt(i / kCurveTableSize).
+void buildCurveTable(const std::vector<LfoPoint>& points, CurveTable& out);
+// A baked table's value at x (linear between entries).
+double curveTableAt(const CurveTable& t, double x);
+// Clamps the settings (steps 2..32, bend -1..1, at most kCurveMaxPoints points inside 0..1, sorted, one
+// point per place).
+void normalizeCurveShape(CurveShape& s);
+// The points a new drawn curve starts from: the curve `c` (with `shape`) as Line points that follow it
+// (a straight line from (0, 0) to (1, 1) for Linear).
+std::vector<LfoPoint> curvePointsFrom(ModCurve c, const CurveShape& shape);
 const char* modCurveName(ModCurve c);
+// "Steps (12)", "Exponential", ... (the name with its setting where it has one, untranslated words).
+std::string modCurveLabel(ModCurve c, const CurveShape& shape);
 
 // The MIDI port a channel sends on to other channels (-1 = none): a MIDI Out channel's Port
 // parameter, else Channel::midiOutPort (hosted plugins' MIDI output).

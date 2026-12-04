@@ -1,14 +1,15 @@
 // Gridline — "seltmann" pack: editor internals shared by the editor's parts.
 // 0.7.8 Ribbon: the waveform, its lettered regions and the sequence share one time axis (the
-// ribbon); the layouts run in a strip of cards under it (Standard) or a library list beside it
-// (Full); a region's or a step's settings open as a card where it was clicked; Sound, Grid, Loops
-// and the chop modes open as cards from the header and the action row. Three heights: Compact (a
-// device band), Standard, Full (with the key map), picked by the room the host gives.
-//   seltmann_ui.cpp        frame, empty / analysing state, header, action row, compact row, shared
+// ribbon); 0.8.0 the Library column form: the layout library in a column beside it (Standard and
+// Full); a region's or a step's settings open as a card where it was clicked; Sound, Grid, Loops
+// and the chop modes open as cards from the tempo card and the transport. Three heights: Compact (a
+// device band), Standard, Full (with the pattern keys and the pads), picked by the room the host gives.
+//   seltmann_ui.cpp        frame, empty / analysing state, tempo field, compact row, hint, shared
 //                          helpers, auditions, renders, linked "send to project", editor keys
+//   seltmann_column_ui.cpp the Library column form (Standard, Full)
 //   seltmann_wave_ui.cpp   the waveform (bar grid, regions, tools), the whole-song strip, chop settings
 //   seltmann_seq_ui.cpp    the sequence blocks under the waveform, the region menu
-//   seltmann_parts_ui.cpp  the layout cards, the library list, the compact picker, previews, the keys strip
+//   seltmann_parts_ui.cpp  the layout groups, stars, gestures and previews, the compact picker
 //   seltmann_cards_ui.cpp  the cards: region / step, sound, grid, loops, chop, steps
 //   seltmann_rec_ui.cpp    the recorder (an empty instance, or a new take into a loaded one)
 //   seltmann_pane_ui.cpp   Smooth's lower-pane tab
@@ -258,12 +259,10 @@ void drawWave(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, const 
 void drawChopSettings(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, float w);                  // chop card: chop modes
 void drawGridTools(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1);                   // grid card
 void drawSequence(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, const LiveView& lv);  // J-149: the sequence blocks
-// Layouts: the strip of cards (Standard), the library list (Full), the picker button (Compact).
-void drawLayoutStrip(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, float w);
-void drawLibrary(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1);
+// Layouts: the picker button (Compact); the library list is part of the Library column form.
 void drawLayoutPicker(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, float w, float h);
-// The keys strip (Full): the pattern octave and a key per region (play, pitch, drag onto a step).
-void drawKeys(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, const LiveView& lv);
+// Right-click in [p0, p1]: the "Play on hover" setting of the layouts (for you).
+void layoutsMenu(App& a, ImVec2 p0, ImVec2 p1);
 // Layout previews: started by a held card (or a hovered one, setting), stopped when let go.
 void previewStart(App& a, const PluginTarget& t, Ed& e, const Preset& p);
 void previewStop(App& a, const PluginTarget& t, Ed& e);
@@ -376,6 +375,27 @@ bool deleteUserLayout(App& a, Ed& e, const std::string& name);
 const char* chopSummaryText(const Model& m);
 // Loads an audio file dropped on [p0, p1] (the browser, the desktop): one undo step.
 void wellDropTarget(App& a, const PluginTarget& t, ImVec2 p0, ImVec2 p1);
+
+// ---- 0.8.0 the Library column form (seltmann_column_ui.cpp): Standard and Full
+struct ColumnForm {
+  float waveH = 178, seqH = 40;
+  bool strip = false;     // songs: the whole-song strip over the waveform
+  bool sections = false;  // songs: the section buttons under the sequence
+  bool pads = true;       // Full: the pattern keys and the pads
+};
+struct ColumnResult {
+  float bottom = 0;
+  bool recorder = false;  // the recorder was drawn in place of the work area
+};
+// The form's height without the waveform.
+float columnFixedHeight(const ColumnForm& f);
+// Draws the form at o, W wide; appends each row to `rows` (trace).
+ColumnResult drawColumnForm(App& a, const PluginTarget& t, Ed& e, const LiveView& lv, ImVec2 o, float W, const ColumnForm& f, std::string& rows);
+// Shared with the form (seltmann_ui.cpp): the tempo field (fixes: /2 and x2 beside it), the hint
+// line, the crowded-row trace.
+void drawBpm(App& a, const PluginTarget& t, Ed& e, ImVec2 f0, bool fixes);
+void drawHint(App& a, Ed& e, ImVec2 o, float W, float H);
+void crowded(Ed& e, const char* row, float left);
 
 // Merge key of a drag gesture on an item.
 inline uint64_t gestureKey(uint64_t base, const Ed& e, int item) {

@@ -56,11 +56,6 @@ void writeFile(const fs::path& p, const std::string& s) {
   std::ofstream out(p, std::ios::binary | std::ios::trunc);
   out << s;
 }
-bool have(const char* tool) {
-  for (const char* d : {"/usr/bin/", "/usr/local/bin/", "/opt/homebrew/bin/", "/bin/"})
-    if (fs::exists(std::string(d) + tool)) return true;
-  return false;
-}
 std::string tool(const char* t) {
   for (const char* d : {"/opt/homebrew/bin/", "/usr/local/bin/", "/usr/bin/", "/bin/"})
     if (fs::exists(std::string(d) + t)) return std::string(d) + t;
@@ -228,6 +223,5 @@ int main() {
     std::error_code ec;
     fs::remove_all(dir, ec);
   }
-  (void)have;
   return finish();
 }

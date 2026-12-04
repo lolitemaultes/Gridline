@@ -9,6 +9,7 @@
 #include <set>
 #include <string>
 #include "../src/app/icons/Wordmark.h"
+#include "../src/core/HeldFeatures.h"
 #include "../src/core/PluginInfo.h"
 #include "Check.h"
 
@@ -27,6 +28,9 @@ uint8_t at(const wm::Raster& r, const std::vector<uint8_t>& a, int x, int y) {
 }  // namespace
 
 int main() {
+  // A plugin held back from this release (Scribe, core/HeldFeatures.h) keeps its wordmark for the release
+  // that offers it: offer it here so its wordmark is checked like every other one.
+  held::offerScribeForDevelopment();
   const auto& cat = pluginCatalog();
   expect(cat.size() > 100, "catalogue has the built-in plugins");
   std::set<std::string> types;

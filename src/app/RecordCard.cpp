@@ -592,6 +592,7 @@ void drawFull(App& a, State& S, const Live& Lv) {
       static const char* kOver[] = {"Merge", "Replace"};
       static const char* kQ[] = {"Off", "Starts", "Starts and lengths"};
       static const char* kT[] = {"Automatic", "Pattern events", "Automation clips"};
+      static const char* kTClips[] = {"Automatic", "Clip envelopes", "Automation clips"};  // clips-audit (F11): no patterns in Clips
       const float segW = 0;  // fitted, as Settings
       reclook::rlLabel("Loop passes");
       int ov = o.overdub ? 0 : 1;
@@ -605,7 +606,9 @@ void drawFull(App& a, State& S, const Live& Lv) {
       reclook::rlLabel("Controller moves into");
       int t = static_cast<int>(o.autoTarget);
       ImGui::BeginDisabled(recording);
-      if (reclook::rlChoice(a, "##target", kT, 3, &t, segW, "Automatic: pattern events in pattern mode, automation clips in song mode")) o.autoTarget = static_cast<AutoRecordTarget>(t);
+      if (reclook::rlChoice(a, "##target", livelook::active(a) ? kTClips : kT, 3, &t, segW,
+                               livelook::active(a) ? "Automatic: envelopes in the clip in the clip grid, automation clips in the arrangement"
+                                                   : "Automatic: pattern events in pattern mode, automation clips in song mode")) o.autoTarget = static_cast<AutoRecordTarget>(t);
       ImGui::EndDisabled();
       reclook::rlSection("PLAYED WHILE NOT RECORDING");  // K-123 (4.2)
       reclook::rlLabel("Kept");

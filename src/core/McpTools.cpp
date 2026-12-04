@@ -13,8 +13,10 @@
 #include "Automation.h"
 #include "Arrangements.h"
 #include "Groove.h"
+#include "Harmony.h"
 #include "Lanes.h"
 #include "StageRoomOps.h"
+#include "TrackModes.h"
 #include "Mcp.h"
 #include "McpInternal.h"
 #include "MidiFile.h"
@@ -538,6 +540,13 @@ Json projectSummary(const Environment& env) {
     Json t = jobj({{"playing", jbool(env.host.playing())}, {"position", beatsJ(s, env.host.position())}});
     if (const int p = s.patternIndex(env.host.currentPattern()); p >= 0) t.object["pattern"] = jnum(p + 1);
     j.object["transport"] = t;
+    // K-483: the chord lane and song key, the LFO board, the Pads view and the notes
+    Json h = jobj({{"chords", jnum(static_cast<double>(s.harmony.chords.size()))}, {"keyChanges", jnum(static_cast<double>(s.harmony.keys.size()))}});
+    if (const HarmonyKey* k = harmony::keyAt(s.harmony, 0)) h.object["key"] = jstr(harmony::keyName(*k));
+    j.object["chordLane"] = h;
+    j.object["lfos"] = jnum(static_cast<double>(s.lfos.size()));
+    j.object["pads"] = jobj({{"crossfader", jnum(round4(s.perform.xfade))}, {"scenes", jnum(trackmodes::sceneCount(s))}});
+    j.object["projectNotes"] = jnum(static_cast<double>(s.info.comments.size()));
     j.object["appConnected"] = jbool(env.app.available());
     j.object["help"] = jstr("call help for the tool families, paths and examples");
   }
@@ -949,11 +958,14 @@ bool applyChannelEdits(Environment& env, ObjectId id, const Json& a, std::string
 ToolResult tAddChannel(Environment& env, const Json& a) {
   Document& d = env.doc;
   if (d.song().channels.size() >= kMaxChannels) return fail("too many channels");
-  const std::string type = argStr(a, "plugin", "gl.synth");
-  std::string err;
+  std::string err, sample;
+  // K-483: an audio file becomes a Sampler channel, as a file dropped on the rack does.
+  if (has(a, "sample") && !readableAudio(env, argStr(a, "sample"), sample, err)) return fail(err);
+  const std::string type = argStr(a, "plugin", sample.empty() ? "gl.synth" : "gl.sampler");
   const PluginInfo* p = pluginOfKind(type, PluginKind::Generator, err);
   if (!p) return fail(err);
-  const std::string name = clipName(argStr(a, "name", p->name));
+  if (!sample.empty() && !p->usesSample) return fail(type + " plays no sample: leave plugin out (a Sampler) or pick one that loads audio");
+  const std::string name = clipName(argStr(a, "name", sample.empty() ? p->name : fs::path(sample).stem().string()));
   int at = -1;
   if (has(a, "position")) {
     const long long pos = argInt(a, "position");
@@ -962,9 +974,11 @@ ToolResult tAddChannel(Environment& env, const Json& a) {
   }
   const ObjectId id = d.addChannel(name, type, at);
   if (id == kNoId) return fail("could not add the channel");
+  if (!sample.empty()) d.editChannel(id, "", [&](Channel& c) { c.plugin.data = sample; });
   Json rest = a;
   rest.object.erase("plugin");
   rest.object.erase("name");
+  rest.object.erase("sample");
   if (!applyChannelEdits(env, id, rest, err)) return fail(err);
   const int n = channelNumber(d.song(), id);
   return ok(channelJson(d.song(), static_cast<size_t>(n - 1)), "added channel " + std::to_string(n) + " \"" + name + "\" (" + type + ")");
@@ -1724,7 +1738,10 @@ std::vector<Tool> buildTools() {
   {
     auto p = channelEdits;
     p.push_back({"position", intP("Place it at this rack position (default: last)", 1, 1000)});
-    add("add_channel", "add channel", "Adds a channel with an instrument (default gl.synth), optionally with a preset, volume, routing. One undo step.",
+    p.push_back({"sample", strP("An audio file for a Sampler channel (as a file dropped on the rack): inside the project folder, the export folder or the browser's library (browse finds files)", 1024)});
+    add("add_channel", "add channel",
+        "Adds a channel with an instrument (default gl.synth), optionally with a preset, volume, routing; with sample, a Sampler "
+        "playing that audio file, named after it. One undo step.",
         objSchema(p), false, tAddChannel);
     p = channelEdits;
     p.insert(p.begin(), {"channel", intP(kChannelD, 1, 999)});
@@ -1905,6 +1922,7 @@ std::vector<Tool> buildTools() {
       objSchema({{"path", strP("Save as this file (relative to the project folder)", 1024)}}), false, tSave)
       .writesFiles = true;
   addMoreTools(v);  // K-281: McpMore.cpp
+  addSongTools(v);  // K-483: McpSong.cpp
   for (auto& t : v) {
     if (t.writesFiles || t.prepare) t.grouped = false;
     if (t.prepare && !t.run)  // the same work inside the call (no worker)

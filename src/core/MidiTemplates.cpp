@@ -19,7 +19,11 @@ std::string lower(std::string s) {
 
 const char* kActionKeys[] = {"",           "play",        "stop",        "record", "songmode",
                              "metronome",  "countin",     "steprecord",  "looprecord",
-                             "nextpattern", "prevpattern", "undo",       "redo",   "taptempo"};
+                             "nextpattern", "prevpattern", "undo",       "redo",   "taptempo",
+                             "launchpad",  "launchscene", "stoptrack",   "stopall", "ringup",
+                             "ringdown",   "ringleft",    "ringright",   "nextscene", "prevscene",
+                             "layerrecord", "layerundo",  "backtoarrangement"};
+static_assert(sizeof kActionKeys / sizeof kActionKeys[0] == static_cast<size_t>(RemoteAction::Count), "a key per action");
 
 RemoteAction actionFromKey(const std::string& k) {
   for (int i = 1; i < static_cast<int>(RemoteAction::Count); ++i)

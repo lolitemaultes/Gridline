@@ -5,6 +5,7 @@
 // clip from Wikimedia Commons (a direct link to an audio file).
 // Skipped (exit code 77) without a network, when GitHub limits requests, or with
 // GRIDLINE_NO_NETWORK=1. Requests carry Gridline's generic User-Agent and nothing else.
+#include <cctype>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -74,7 +75,9 @@ int main() {
   const mt::InstallResult f = mt::installFfmpeg(net, tools.u8string(), nullptr, nullptr, target);
   if (!f.ok && f.error.find("limiting") != std::string::npos) return skip("GitHub is limiting requests");
   check(f.ok, "ffmpeg installed from Gridline's newest release: " + f.error);
-  check(!f.ok || f.version.find("ffmpeg version") == 0, "ffmpeg runs: " + f.version);
+  // (since the daily update check the result carries the version number, e.g. "9.0.2", not ffmpeg's banner line)
+  check(!f.ok || (!f.version.empty() && (std::isdigit(static_cast<unsigned char>(f.version[0])) || f.version.find("ffmpeg version") == 0)),
+        "ffmpeg runs: " + f.version);
   check(fs::exists(tools / mt::exeName("ffprobe")), "ffprobe beside ffmpeg");
   if (!y.ok || !f.ok) return finish();
   // The update check finds the copy current.

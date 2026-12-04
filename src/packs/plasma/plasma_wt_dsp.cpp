@@ -445,7 +445,7 @@ int clmCycle(const std::string& path, bool& morph) {
       int v = 0;
       size_t i = p + 3;
       for (; i < s.size() && s[i] >= '0' && s[i] <= '9' && v < 100000; ++i) v = v * 10 + (s[i] - '0');
-      if (i + 1 < s.size() && s[i] == ' ') morph = s[i + 1] == '1';
+      if (i + 1 < s.size() && s[i] == ' ') morph = (s[i + 1] >= '1' && s[i + 1] <= '9');
       return v;
     }
     f.seekg(static_cast<std::streamoff>(n + (n & 1)), std::ios::cur);
@@ -456,6 +456,11 @@ int clmCycle(const std::string& path, bool& morph) {
 }  // namespace
 
 std::shared_ptr<const Table> loadTableFile(const std::string& path, std::string* err, int channel) {
+  {
+    std::string ext = std::filesystem::u8path(path).extension().string();
+    for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (ext == ".vitaltable") return loadVitalTableFile(path, err);
+  }
   SamplePtr s = loadSample(path, err);
   if (!s || s->frames() == 0) return nullptr;
   const std::vector<float>& src = channel == 1 && !s->mono() ? s->right.vec() : s->left;
@@ -848,6 +853,11 @@ bool parseSfz(const std::string& path, std::vector<Zone>& zones, std::string* er
     z.egDecay = std::max(0.0, num("ampeg_decay", 0));
     z.egSustain = std::clamp(num("ampeg_sustain", 100) / 100.0, 0.0, 1.0);
     z.egRelease = std::max(0.0, num("ampeg_release", 0.5));
+    z.seqLen = std::max(1, static_cast<int>(num("seq_length", 1)));
+    z.seqPos = std::clamp(static_cast<int>(num("seq_position", 1)), 1, z.seqLen);
+    z.loRand = static_cast<float>(std::clamp(num("lorand", 0.0), 0.0, 1.0));
+    z.hiRand = static_cast<float>(std::clamp(num("hirand", 1.0), 0.0, 1.0));
+    z.releaseTrig = o.count("trigger") && (o["trigger"] == "release" || o["trigger"] == "release_key");
     zones.push_back(z);
   };
   size_t i = 0;

@@ -184,7 +184,7 @@ if(ox STREQUAL "" OR NOT ox GREATER 1440)
   fail("rack: no geometry for the detached rack (originX '${ox}')")
 endif()
 math(EXPR x "${ox} + 160")  # over a row, between the name button and the steps (as J-97)
-math(EXPR y2 "${oy} + ${pitch}")
+math(EXPR y2 "${oy} + 2 * ${pitch}")  # Clap: row 1, moved to row 2 by the sampler the first drop puts below Kick
 run(rack rack 64 "${rackStart}20 dragenter ${x} ${oy} \"${OUT}/Snap.wav\"
 22 dragmove ${x} ${oy}
 24 dragmove ${x} ${oy}
@@ -199,11 +199,13 @@ run(rack rack 64 "${rackStart}20 dragenter ${x} ${oy} \"${OUT}/Snap.wav\"
 54 dialogfrom Playlist info
 60 viewports
 " --rack steps16,w1300,h560)
-if(NOT out MATCHES "channels frame 32:[^\n]*undo 1\n  channel 20 Snap type gl.sampler data Snap.wav mixer 1")
-  fail("rack: a file dropped on the detached rack's first row should replace it with a sampler, routing kept")
+# 0.7.9 (c080-rack-audio-drop): audio on a row whose instrument plays no sample (Kick, a synth) keeps the
+# row and puts a new sampler right below it.
+if(NOT out MATCHES "channels frame 32:[^\n]*undo 1\n  channel 20 Kick type gl.kick data  mixer 1[^\n]*\n  channel [0-9]+ Snap type gl.sampler data Snap.wav ")
+  fail("rack: a file dropped on the detached rack's first row (a synth) should add a sampler right below it, the synth kept")
 endif()
-ok("J-97: a file dropped on a row of the detached rack replaces it (mixer track kept)")
-if(NOT out MATCHES "channels frame 46:[^\n]*undo 2\n[^\n]*\n  channel 21 [^\n]* type gl.synth data  mixer 2")
+ok("a file dropped on a synth row of the detached rack adds a sampler below it (the synth kept)")
+if(NOT out MATCHES "channels frame 46:[^\n]*undo 2\n[^\n]*\n[^\n]*\n  channel 21 [^\n]* type gl.synth data  mixer 2")
   fail("rack: a plugin dropped on the detached rack's second row should replace its instrument")
 endif()
 ok("J-97: a plugin dropped on a row of the detached rack replaces its instrument")

@@ -80,6 +80,7 @@ Json toJson(const ScanResult& r) {
     jc.object["instrument"] = boolean(c.instrument);
     jc.object["eventInput"] = boolean(c.eventInput);
     if (c.eventOutput) jc.object["eventOutput"] = boolean(true);
+    if (c.ara) jc.object["ara"] = boolean(true);  // K-91
     jc.object["inputs"] = num(c.inputChannels);
     jc.object["outputs"] = num(c.outputChannels);
     jc.object["sidechain"] = num(c.sidechainChannels);
@@ -113,7 +114,13 @@ Json toJson(const ScanResult& r) {
     }
     j.object["failed"] = std::move(failed);
   }
+  if (r.failedScans > 0) j.object["failedScans"] = num(r.failedScans);  // GitHub #92
+  if (r.transient) j.object["transient"] = boolean(true);
   return j;
+}
+
+bool scanAgainLater(const ScanResult& cached) {
+  return (!cached.ok || !cached.failed.empty()) && cached.transient && cached.failedScans < kAutoRescanLimit;
 }
 
 bool fromJson(const Json& j, ScanResult& r) {
@@ -138,6 +145,7 @@ bool fromJson(const Json& j, ScanResult& r) {
       c.instrument = flag(jc, "instrument");
       c.eventInput = flag(jc, "eventInput");
       c.eventOutput = flag(jc, "eventOutput");
+      c.ara = flag(jc, "ara");  // K-91
       c.inputChannels = jsonInt<int>(jc.num("inputs"));
       c.outputChannels = jsonInt<int>(jc.num("outputs"));
       c.sidechainChannels = jsonInt<int>(jc.num("sidechain"));
@@ -163,6 +171,8 @@ bool fromJson(const Json& j, ScanResult& r) {
       ScanFailure f{jf.text("uid"), jf.text("name"), jf.text("error")};
       if (!f.uid.empty() || !f.name.empty()) r.failed.push_back(std::move(f));
     }
+  r.failedScans = std::clamp(jsonInt<int>(j.num("failedScans")), 0, 1000);  // GitHub #92
+  r.transient = flag(j, "transient");
   return !r.bundle.empty();
 }
 
@@ -638,7 +648,11 @@ std::string scanMemoryError(std::uint64_t treeBytes, bool low) {
   return buf;
 }
 
-bool scanRetryable(const ScanReport& r) { return r.outcome == ScanReport::Outcome::TimedOut || r.outcome == ScanReport::Outcome::Crashed; }
+// GitHub #92: an error while loading too (a plugin's first start, a service it needs still starting,
+// another plugin loading beside it): such plugins loaded with the Plugin Manager's Retry.
+bool scanRetryable(const ScanReport& r) {
+  return r.outcome == ScanReport::Outcome::TimedOut || r.outcome == ScanReport::Outcome::Crashed || r.outcome == ScanReport::Outcome::Failed;
+}
 
 ScanTimeouts scanTimeouts(double baseSeconds, int attempt) {
   ScanTimeouts t;

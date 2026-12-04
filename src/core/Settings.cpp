@@ -39,8 +39,8 @@ Settings::Settings() {
       {"patchplayer.files", Json::makeString("")},
       {"midiImport.patchPlayer", b(false)},
       {"midiImport.sf2", Json::makeString("")},
-      {"import.urlAutoUpdate", b(true)},           // J-192: keep yt-dlp current (checked at most once a day, when used)
-      {"import.urlLastUpdateCheck", Json::makeNumber(0)},  // J-192: seconds since 1970 of the last yt-dlp check
+      {"import.urlAutoUpdate", b(true)},           // J-192: keep yt-dlp and ffmpeg current (at most once a day: at start-up and when used)
+      {"import.urlLastUpdateCheck", Json::makeNumber(0)},  // J-192: seconds since 1970 of the last complete yt-dlp / ffmpeg check
       {"import.urlPlacement", Json::makeNumber(0)},  // J-192: 0 = clip on a new track at the playhead, 1 = browser only
       // The Open / Save dialog: pinned folders, recent folders, the last folder per dialog ("title\tfolder"
       // lines), hidden files, the sort column (0 name, 1 size, 2 kind, 3 modified) and its size (0 = default).
@@ -166,6 +166,7 @@ Settings::Settings() {
       {"piano.autoDrawCurve", Json::makeNumber(1)},    // K-171/K-202: curve the lane and the clip editor draw: 0 stepped, 1 linear (default), 2 smooth
       {"transport.jumpQuantize", Json::makeNumber(0)}, // ops::jumpGrid mode (0 = jump at once)
       {"transport.rememberSeek", b(true)},             // J-49: Stop returns to the last set song position
+      {"transport.smoothRememberSeek", b(false)},      // GitHub #92: the same in Smooth, whose Stop stops in place unless this is on
       {"transport.stopAtEnd", b(false)},               // K-415: Song mode stops at end instead of looping back to start
       {"ui.scale", Json::makeNumber(1.0)},
       {"ui.windowSystem", Json::makeString("auto")},  // K-153: "auto" (X11 through XWayland when there is one) or "wayland" (Linux, BSD)
@@ -173,7 +174,7 @@ Settings::Settings() {
       {"ui.detachWindows", b(true)},         // J-113: windows can be dragged out of the main window
       {"ui.pluginsInside", b(true)},         // 0.7.8: installed plugins' interfaces open inside Gridline (off: in windows of their own)
       {"ui.editorZoom", Json::makeString("")},  // K-19: plugin editor sizes per type ("gl.eq=1.5;..."), core/EditorZoom.h
-      {"ui.pluginWindowSize", Json::makeNumber(0.75)},  // K-136, K-147: built-in plugin editors' size, 0.6 .. 1.5 (edzoom::kGlobalDefault)
+      {"ui.pluginWindowSize", Json::makeNumber(1.0)},   // K-136, K-147: built-in plugin editors' size, 0.6 .. 1.5 (edzoom::kGlobalDefault)
       {"ui.pluginWindowFit", b(false)},                 // K-136: small editors open larger on a large screen (K-19's automatic size)
       {"ui.loupePinned", b(false)},          // K-15: Loupe is a panel of the main layout
       {"ui.clipDoubleClick", Json::makeString("editor")},
@@ -240,6 +241,11 @@ Settings::Settings() {
       {"ui.timeSteps", b(false)},              // J-27, K-168: bars : steps : ticks instead of beats
       {"ui.smpteRate", Json::makeNumber(1)},   // J-27, K-168: the timecode's frame rate, an index of ops::smpteRates (24 fps)
       {"ui.showPlayedChords", b(false)},       // J-27, K-168: the hint bar names the chord held on MIDI input
+      {"view.chordLane", b(false)},            // K-102: show the chord lane even when the song has no chords yet
+      {"view.chordLaneFolded", b(false)},      // K-102: the chord lane folded to a thin strip
+      {"harmony.noAudition", b(false)},        // K-102: clicking a chord does not play it
+      {"piano.chordTones", b(false)},          // K-102: piano roll shades the chord's tones
+      {"piano.snapChordTones", b(false)},      // K-102: piano roll snaps note pitch to chord tones
       {"ui.lfoHideOnKnobs", b(false)},         // K-247: knobs a song LFO moves stop showing its swing and live dot (LfoUi.cpp)
       {"ui.confirmAutoRevert", b(true)},     // J-77: unconfirmed display / audio changes go back after 15 s
       {"playlist.warpSnapTransients", b(true)},  // K-85: a new warp marker lands on the nearest transient
@@ -249,6 +255,11 @@ Settings::Settings() {
       {"ui.autoScrollPattern", b(true)},       // K-4: the piano roll and channel rack follow the pattern position
       {"rack.laneColumn", b(false)},           // K-255: the channel rack shows each row's grid and length (also shown while a row has one)
       {"ui.smoothSnap", b(true)},              // J-37: snapped drags glide from cell to cell (drawing only)
+      // K-405: the Device chain shows Braid (the graph board) instead of Row view, per layout.
+      {"ui.braid.studio", b(false)},
+      {"ui.braid.smooth", b(false)},
+      {"ui.braid.clips", b(false)},
+      {"ui.braid.tracker", b(false)},
       {"ui.smoothScroll", b(true)},            // J-67: wheel scrolling glides to its step (trackpads stay 1:1)
       {"ui.smoothZoom", b(true)},              // J-188: zoom steps glide (the point under the pointer stays put; trackpads stay 1:1)
       {"ui.elasticEdges", b(true)},            // J-67: scrolling past an edge stretches a little and springs back
@@ -357,14 +368,17 @@ Settings::Settings() {
       {"studio.zoneKeys", b(false)},
       {"studio.zones", Json::makeString("")},
       {"ui.layout.live.view", Json::makeString("playlist")},  // main view in front: "playlist" | "pads"
+      {"ui.layout.logic.view", Json::makeString("playlist")},  // c080-pads-dock: Smooth's main area: "playlist" | "pads"
       // N45-10: the sets last saved in the Clips layout with the Arrangement in front (one path a line,
       // newest first, at most 40); any other set opens in Clips on the clip grid. Per person, never in a project.
       {"clips.arrangementSets", Json::makeString("")},
       {"clips.returnTracks", b(true)},  // C47: View > Return tracks: the returns shown beside Main (Clips)
+      {"clips.tileSize", Json::makeNumber(1)},  // c080-clips-c: View > Clip tiles: 0 compact, 1 normal, 2 large (per person)
       // Checkpoint 55 (gap 5): Clips' Arrangement row heights the person dragged, per set and track
       // ("<set>\t<track key>\t<scale per mille>" a line, at most 400 lines). Per person, never in a project.
       {"clips.rowHeights", Json::makeString("")},
       {"clips.punch", b(false)},
+      {"pads.clipsRail", b(false)},  // K-100: Clips' Perform rail beside the clip grid (per person, never in a project)
       {"clips.followActions", b(true)},  // grid2-1118: the global follow action switch (per person, never in a project)   // checkpoint 56 (N55-04): Clips' Punch switch (off by default, as the reference's punch-in and -out)
       // Checkpoint 56 (N55-06, N55-07): per Set, outside the song: the files a Set's row heights were last
       // saved as ("<path>\t<fingerprint>" lines), and the Sets whose short looping samples were answered.
@@ -455,6 +469,7 @@ Settings::Settings() {
       {"update.lastCheck", Json::makeNumber(0)},    // seconds since 1970 of the last check (0 = never)
       {"update.skipVersion", Json::makeString("")}, // "Skip this version"
       {"update.remindAfter", Json::makeNumber(0)},  // "Remind me later": not offered again before this time
+      {"receipt.lookupOnline", b(true)},            // Track Receipt: read each Tracklib sample's song page for its licence (core/TracklibLookup.h)
       {"suite.install", Json::makeString("ask")},   // J-131: Gridline Suite into the plug-in folders: ask, yes, no
       // J-111: collaboration (src/collab, docs/collaboration.md). The profile itself lives in <config>/gridline/collab.
       {"collab.stunHost", Json::makeString("stun.l.google.com")},  // address discovery ("" = same network only)

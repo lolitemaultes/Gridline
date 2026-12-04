@@ -143,7 +143,7 @@ bool searchField(PluginKind kind, const std::function<void(const std::string&)>&
     ImGui::SetKeyboardFocusHere();
   }
   ImGui::SetNextItemWidth(std::max(220.0f, ImGui::GetContentRegionAvail().x));
-  const bool enter = ImGui::InputTextWithHint("##plugsearch", i18n::tr(kind == PluginKind::Effect ? "Search effects" : "Search instruments"), q, sizeof buf[0],
+  const bool enter = ImGui::InputTextWithHint("##plugsearch", kind == PluginKind::Effect ? i18n::tr("Search effects") : i18n::tr("Search instruments"), q, sizeof buf[0],
                                               ImGuiInputTextFlags_EnterReturnsTrue);
   if (ImGui::IsItemHovered()) ui::Hint("Type to find a plugin by name, category or format \xC2\xB7 Enter picks the first match");
   // Escape in the field (which holds the keyboard while the picker is open) closes the picker, so it

@@ -1,43 +1,30 @@
-// Gridline — Spline Scratcher editor on the reference spline scratcher's
-// 715 × 224 form: the sample row (load button, file name, waveform with the
-// window markers), the patch name, the global speed / spline type / attack /
-// release / start / end controls and the patch keyboard (click a key to edit
-// its patch, right-click to audition) on the left; the spline editor of the
-// current patch (position or volume spline, chosen under the vertical sample
-// view) with its mute bar underneath; the vertical sample view on the right.
+// Gridline — Spline Scratch editor (gl.splinescratch, approved Option A): the title band with Load and URL;
+// the sample with the play window (Start / End) and the part the shown patch plays; the Window card; Playback
+// (volume, loop, speed, attack, release, spline mode); the two-octave patch keyboard (one patch per key: click a
+// key to edit its patch); the patch's spline (position or volume, a view switch) with its 64-step mute bar.
+// Spline points: click to add, drag to move, right-click to delete (one undo step per gesture); a mute step
+// flips with a click. Every colour comes from the theme.
+// Grid: cards 12 px from the edges and 8 px apart; every knob and switch of Playback on one baseline.
 #include <filesystem>
-#include "../../app/UrlImportUi.h"
 #include "../../app/App.h"
-#include "metal_widgets.h"
+#include "../../app/UrlImportUi.h"
 #include "../../app/Widgets.h"
+#include "../../core/I18n.h"
+#include "../spacefx/hb2_row.h"
+#include "../spacefx/k401fx_ui.h"
+#include "metal_widgets.h"
 
 namespace gl::packs::models::metal {
-bool loadSplineScratchAudio(App& a, const PluginTarget& t, const std::string& path);  // the LOAD button and Import from URL
 
 using namespace ui;
+bool loadSplineScratchAudio(App& a, const PluginTarget& t, const std::string& path);  // the Load button and Import from URL
 
 namespace {
 
-constexpr float kW = 715, kH = 224;
-
-const skin::Skin& ssSkin() {
-  static const skin::Skin k = [] {
-    skin::Skin s = skin::Skin::fl(bgr(3880753), 0x272B2E, 0x22262A, 0xB4C46A, 0x585E63, 0xC9CED2);
-    s.select = skin::hex(0xB4C46A);
-    s.accent2 = skin::hex(0xD06AD0);
-    s.graphBg = skin::hex(0x1C2023);
-    s.graphGrid = skin::hex(0x2A3034);
-    s.graphGridStrong = skin::hex(0x3A4248);
-    s.graphCurve = skin::hex(0xB4C46A);
-    s.lcdBg = skin::hex(bgr(5326389));
-    s.lcdText = skin::hex(0xD8DCDF);
-    return s;
-  }();
-  return k;
-}
+constexpr float kW = 840, kH = 648;
 
 struct SsUi {
-  bool volume = false;  // editing the volume spline
+  bool volume = false;  // editing the volume spline (view state, per person)
   int sel = -1, oct = 4;
 };
 
@@ -47,31 +34,38 @@ void commit(App& a, const PluginTarget& t, const PluginState& st, const SsData& 
   if (!(ns == st)) setPluginState(a, t, ns, label, (t.key() * 1099511628211ull) ^ 0x5353ull);
 }
 
-// Spline editor over x (time 0..1) and y (0..1), points as SsPoint.
-bool splineEdit(const flk::Ctx& c, ImVec2 p0, ImVec2 p1, std::vector<SsPoint>& pts, int& sel, ImU32 col) {
-  ImDrawList* dl = c.dl;
-  skin::graphWell(dl, p0, p1, c.K);
-  const ImVec2 q0(p0.x + 5, p0.y + 5), q1(p1.x - 5, p1.y - 5);
+std::string noteName(int n) {
+  static const char* const kN[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+  n = std::clamp(n, 0, 127);
+  return std::string(kN[n % 12]) + std::to_string(n / 12 - 1);
+}
+
+// Spline editor over x (time 0..1 across the patch) and y (0..1), points as SsPoint.
+bool splineEdit(App& a, const dusk::Canvas& cv, ImVec2 q0, ImVec2 q1, std::vector<SsPoint>& pts, int& sel, ImU32 col, const char* what) {
+  ImDrawList* dl = cv.dl;
+  const auto& C = cv.c;
   const float W = q1.x - q0.x, H = q1.y - q0.y;
-  for (int i = 1; i < 8; ++i) dl->AddLine(ImVec2(q0.x + W * i / 8, q0.y), ImVec2(q0.x + W * i / 8, q1.y), i % 2 ? c.K.graphGrid : c.K.graphGridStrong, 1);
-  for (int i = 1; i < 4; ++i) dl->AddLine(ImVec2(q0.x, q0.y + H * i / 4), ImVec2(q1.x, q0.y + H * i / 4), c.K.graphGrid, 1);
+  for (int i = 1; i < 16; ++i)
+    dl->AddLine(ImVec2(q0.x + W * i / 16, q0.y), ImVec2(q0.x + W * i / 16, q1.y), i % 4 ? C.gridSub : C.gridLine, 1.0f);
+  for (int i = 1; i < 4; ++i) dl->AddLine(ImVec2(q0.x, q0.y + H * i / 4), ImVec2(q1.x, q0.y + H * i / 4), i == 2 ? C.gridLine : C.gridSub, 1.0f);
   auto sx = [&](float x) { return q0.x + x * W; };
   auto sy = [&](float y) { return q1.y - y * H; };
   ImGui::SetCursorScreenPos(q0);
   ImGui::InvisibleButton("##spl", ImVec2(std::max(1.0f, W), std::max(1.0f, H)), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   const ImVec2 m = ImGui::GetIO().MousePos;
+  const float hitR = cv.d(6.0f);
   int hot = -1;
   for (size_t i = 0; i < pts.size(); ++i)
-    if (std::fabs(m.x - sx(pts[i].x)) < 6 && std::fabs(m.y - sy(pts[i].y)) < 6) hot = static_cast<int>(i);
+    if (std::fabs(m.x - sx(pts[i].x)) < hitR && std::fabs(m.y - sy(pts[i].y)) < hitR) hot = static_cast<int>(i);
   bool changed = false;
   if (hov && ImGui::IsMouseClicked(0)) {
     sel = hot;
-    if (hot < 0) {  // click on empty space adds a point
+    if (hot < 0) {  // a click on empty space adds a point
       SsPoint p;
       p.x = std::clamp((m.x - q0.x) / W, 0.0f, 1.0f), p.y = std::clamp((q1.y - m.y) / H, 0.0f, 1.0f);
       pts.push_back(p);
-      std::stable_sort(pts.begin(), pts.end(), [](const SsPoint& a, const SsPoint& b) { return a.x < b.x; });
+      std::stable_sort(pts.begin(), pts.end(), [](const SsPoint& u, const SsPoint& v) { return u.x < v.x; });
       for (size_t i = 0; i < pts.size(); ++i)
         if (pts[i].x == p.x && pts[i].y == p.y) sel = static_cast<int>(i);
       changed = true;
@@ -90,18 +84,42 @@ bool splineEdit(const flk::Ctx& c, ImVec2 p0, ImVec2 p1, std::vector<SsPoint>& p
     p.y = std::clamp((q1.y - m.y) / H, 0.0f, 1.0f);
     changed = true;
   }
-  ImVec2 prev;
+  std::vector<ImVec2> curve;
   for (int i = 0; i <= 240; ++i) {
     const float x = i / 240.0f;
-    const ImVec2 q(sx(x), sy(ssEval(pts, x)));
-    if (i) dl->AddLine(prev, q, col, 2);
-    prev = q;
+    curve.push_back(ImVec2(sx(x), sy(ssEval(pts, x))));
   }
-  for (size_t i = 0; i < pts.size(); ++i)
-    dl->AddCircleFilled(ImVec2(sx(pts[i].x), sy(pts[i].y)), static_cast<int>(i) == sel ? 5.0f : 3.5f, static_cast<int>(i) == sel ? c.K.text : col);
-  if (hov) c.a.setHint("Click: add point · drag: move · right-click: delete");
+  k401fx::curve(cv, curve, q1.y, col, 1.8f, true);
+  for (size_t i = 0; i < pts.size(); ++i) {
+    const bool on = static_cast<int>(i) == sel || static_cast<int>(i) == hot;
+    const ImVec2 c(sx(pts[i].x), sy(pts[i].y));
+    if (on) dl->AddCircleFilled(c, cv.d(7.0f), theme::withAlpha(col, 0.25f), 16);
+    dl->AddCircleFilled(c, cv.d(on ? 4.5f : 3.6f), on ? C.textHi : col, 16);
+  }
+  if (hov || act) {
+    const float x = std::clamp((m.x - q0.x) / W, 0.0f, 1.0f), y = std::clamp((q1.y - m.y) / H, 0.0f, 1.0f);
+    char b[160];
+    std::snprintf(b, sizeof b, "%s %.0f%%  \xC2\xB7  %s %.0f%%   (%s)", i18n::tr("time"), x * 100.0, what, y * 100.0,
+                  i18n::tr("click: add a point, drag: move it, right-click: delete it"));
+    a.setHint(b);
+  }
   return changed;
 }
+
+// B2: Load and URL on the plugin header row.
+pui::HeaderParts splineScratchHeader(App&, const PluginTarget&) {
+  pui::HeaderParts p;
+  hb2::Row()
+      .button(i18n::N_("Load"), i18n::N_("Load a sample to scratch"),
+              [](App& a, const PluginTarget& t) {
+                const PluginTarget tt = t;
+                openSampleDialog(a, i18n::tr("Load sample"), [&a, tt](const std::string& path) { loadSplineScratchAudio(a, tt, path); });
+              })
+      .button(i18n::N_("URL"), i18n::N_("Import from URL: a web link's audio to scratch"), [](App& a, const PluginTarget& t) { urlimportui::openForPlugin(a, t, 0); })
+      .into(p);
+  return p;
+}
+const pui::HeaderPartsReg kSplineScratchHeader("gl.splinescratch", splineScratchHeader);
 
 }  // namespace
 
@@ -109,11 +127,6 @@ void drawSplineScratch(App& a, const PluginTarget& t, float width) {
   const PluginState* sp = t.state(a.doc.song());
   if (!sp) return;
   const PluginState st = *sp;
-  const skin::Skin& K = ssSkin();
-  skin::Form F = skin::Form::fit(width, kW);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::panel(dl, F.o, F.p(kW, kH), K, 4);
-  flk::Ctx c{a, t, F, K, dl};
   SsUi& u = stateFor<SsUi>(t);
   SsData d;
   parseScratchSpl(st.data, d);
@@ -121,104 +134,189 @@ void drawSplineScratch(App& a, const PluginTarget& t, float width) {
   SsPatch& cur = d.keys[static_cast<size_t>(d.current)];
   if (!cur.used) cur = ssDefaultPatch();
   ImGui::PushID("gl.splinescratch");
-  // ---- sample row
-  PluginTarget tt = t;
-  if (flk::btn(c, "##load", 1, 1, 34, 18, "LOAD", false))
-    openSampleDialog(a, "Load sample", [&a, tt](const std::string& p) { loadSplineScratchAudio(a, tt, p); });
-  {
-    std::string nm = d.path.empty() ? std::string("(built-in phrase: drop a sample)")  /* (fits beside the URL button) */ : std::filesystem::path(d.path).filename().string();
-    flk::lcd(c, 39, 1, 174, 18, nm.c_str());
+  // B2: under the plugin header Load and URL are on its row (splineScratchHeader) and the band is left out.
+  const bool hdr = pui::headerDrawn(t);
+  hb2::trace(t, "gl.splinescratch", !hdr);
+  const dusk::Canvas cv = dusk::begin(width, kW, kH, hdr ? 40.0f : 0.0f);
+  dusk::lg::traceCanvas(cv);
+  const auto& C = cv.c;
+  const auto& P = theme::pal();
+  ImDrawList* dl = cv.dl;
+  const ImU32 col = k401fx::familyColour("gl.splinescratch");
+  const ImU32 volCol = theme::litRole(theme::role::kPaint);
+  k401fx::titleBand(a, cv, "gl.splinescratch", kW, hdr ? 0 : 152);
+  if (!hdr) {
+    const PluginTarget tt = t;
+    if (dusk::button(cv, "##load", kW - 12 - 144, 9, 68, 24, "Load", false, i18n::tr("Load a sample to scratch"), 11.0f))
+      openSampleDialog(a, i18n::tr("Load sample"), [&a, tt](const std::string& p) { loadSplineScratchAudio(a, tt, p); });
+    if (dusk::button(cv, "##url", kW - 12 - 68, 9, 68, 24, "URL", false, i18n::tr("Import from URL: a web link's audio to scratch"), 11.0f))
+      urlimportui::openForPlugin(a, t, 0);
   }
-  if (flk::btn(c, "##url", 217, 1, 34, 18, "URL", false)) urlimportui::openForPlugin(a, t, 0);
-  if (ImGui::IsItemHovered()) a.setHint("Import from URL: a web link's audio to scratch");
-  const ImVec2 w0 = F.p(0, 24), w1 = F.p(252, 97);
-  skin::graphWell(dl, w0, w1, K);
-  const float wa = prmf(st, SsStartWave, 0) / 10000.0f, wb = prmf(st, SsEndWave, 10000) / 10000.0f;
-  dl->AddRectFilled(ImVec2(w0.x + (w1.x - w0.x) * std::min(wa, wb), w0.y), ImVec2(w0.x + (w1.x - w0.x) * std::max(wa, wb), w1.y),
-                    skin::hex(0xB4C46A, 0.12f));
-  waveform(dl, smp.get(), ImVec2(w0.x + 2, w0.y + 2), ImVec2(w1.x - 2, w1.y - 2), K.fill);
-  for (float m : {wa, wb}) dl->AddLine(ImVec2(w0.x + (w1.x - w0.x) * m, w0.y), ImVec2(w0.x + (w1.x - w0.x) * m, w1.y), K.accent2C(), 2);
-  // ---- patch name + global controls
-  flk::wheel(c, SsStartWave, 2, 102, 20, nullptr);
-  flk::wheel(c, SsEndWave, 230, 102, 20, nullptr);
+  const std::string patchName = noteName(d.current) + (cur.name.empty() ? std::string() : "  \xC2\xB7  " + cur.name);
+
+  // ---- the sample (y 44..172) with the window and the shown patch's part, and the Window card
+  constexpr float kSampleW = 608;
   {
-    char nm[96];
-    std::snprintf(nm, sizeof nm, "%s %d%s%s", "PATCH", d.current, cur.name.empty() ? "" : " · ", cur.name.c_str());
-    flk::lcd(c, 32, 100, 188, 17, nm);
+    const double dur = smp ? smp->seconds() : 0.0;
+    const std::string nm = d.path.empty() ? std::string(i18n::tr("built-in phrase")) : std::filesystem::path(d.path).filename().string();
+    char right[160];
+    std::snprintf(right, sizeof right, "%s  \xC2\xB7  %.2f s", nm.c_str(), dur);
+    const auto [w0, w1] = dusk::well(cv, 12, 44, kSampleW, 128);
+    ImGui::PushFont(app().fontMono, cv.font(9.5f));
+    const std::string fitR = theme::fitTextMiddle(right, cv.d(kSampleW - 110));
+    ImGui::PopFont();
+    k401fx::heading(cv, 22, 53, kSampleW - 20, "SAMPLE", fitR.c_str(), col);
+    const ImVec2 q0(w0.x + cv.d(10.0f), w0.y + cv.d(26.0f)), q1(w1.x - cv.d(10.0f), w1.y - cv.d(8.0f));
+    const float wa = std::clamp(prmf(st, SsStartWave, 0) / 10000.0f, 0.0f, 1.0f), wb = std::clamp(prmf(st, SsEndWave, 10000) / 10000.0f, 0.0f, 1.0f);
+    const float pa = wa + (wb - wa) * cur.start, pb = wa + (wb - wa) * cur.end;  // the part the shown patch plays (the engine's law)
+    auto xOf = [&](float f) { return q0.x + (q1.x - q0.x) * f; };
+    dl->AddRectFilled(ImVec2(xOf(std::min(wa, wb)), q0.y), ImVec2(xOf(std::max(wa, wb)), q1.y), theme::withAlpha(col, C.dark ? 0.10f : 0.12f));
+    dl->AddRectFilled(ImVec2(xOf(std::min(pa, pb)), q1.y - cv.d(3.0f)), ImVec2(xOf(std::max(pa, pb)), q1.y), volCol);
+    waveform(dl, smp.get(), q0, q1, theme::withAlpha(col, 0.85f));
+    for (float m : {wa, wb}) dl->AddLine(ImVec2(xOf(m), q0.y - cv.d(2.0f)), ImVec2(xOf(m), q1.y), C.hot, cv.d(1.6f));
+    ImGui::SetCursorScreenPos(w0);
+    ImGui::InvisibleButton("##sample", ImVec2(std::max(1.0f, w1.x - w0.x), std::max(1.0f, w1.y - w0.y)));
+    if (ImGui::IsItemHovered()) {
+      const float f = std::clamp((ImGui::GetIO().MousePos.x - q0.x) / std::max(1.0f, q1.x - q0.x), 0.0f, 1.0f);
+      char h[200];
+      std::snprintf(h, sizeof h, "%.2f s (%.0f%%)   %s", f * dur, f * 100.0,
+                    i18n::tr("The shaded window is where the patches play (Start to End); the bar under it is the shown patch's part"));
+      a.setHint(h);
+    }
   }
-  flk::wheel(c, SsSpeed, 105, 121, 26, "Speed");
-  static const char* modes[2] = {"POS", "SPD"};
-  flk::sw(c, SsSplineMode, 136, 121, 22, 26, modes, 2);
-  flk::wheel(c, SsAttack, 163, 121, 26, "Att");
-  flk::wheel(c, SsRelease, 196, 121, 26, "Rel");
-  flk::wheel(c, SsVolume, 8, 121, 26, "Vol");
-  flk::chk(c, SsContinuous, 40, 127, 60, 14, "LOOP");
-  // ---- patch keyboard (two octaves from u.oct)
   {
-    const ImVec2 k0 = F.p(0, 162), k1 = F.p(252, 224);
-    dl->AddRectFilled(k0, k1, skin::hex(bgr(8024943)), 2);
-    if (flk::btn(c, "##octdn", 228, 146, 12, 14, GL_ICON_LABEL("chevron-left", "<"), false)) u.oct = std::max(0, u.oct - 1);
-    if (flk::btn(c, "##octup", 238, 146, 12, 14, GL_ICON_LABEL("chevron-right", ">"), false)) u.oct = std::min(8, u.oct + 1);
+    const float x = 12 + kSampleW + 8, w = kW - 12 - x;
+    k401fx::section(cv, x, 44, w, 128, "WINDOW", col);
+    auto pctW = [](double v) {
+      char b[16];
+      std::snprintf(b, sizeof b, "%.0f%%", v / 100.0);
+      return std::string(b);
+    };
+    k401fx::knob(a, t, cv, SsStartWave, k401fx::cellX(x + 4, w - 8, 0, 2), 86, "Start", col, 90, pctW, 36);
+    k401fx::knob(a, t, cv, SsEndWave, k401fx::cellX(x + 4, w - 8, 1, 2), 86, "End", col, 90, pctW, 36);
+  }
+
+  // ---- Playback (y 180..272): seven cells on one baseline, the spline mode over the last two
+  {
+    k401fx::section(cv, 12, 180, kW - 24, 92, "PLAYBACK", col);
+    const float x0 = 16, w = kW - 32, ky = 206;
+    auto cx = [&](int i) { return k401fx::cellX(x0, w, i, 7); };
+    auto msOf = [](double v) {
+      char b[16];
+      if (v < 1000.0) std::snprintf(b, sizeof b, "%.0f ms", v);
+      else std::snprintf(b, sizeof b, "%.2f s", v / 1000.0);
+      return std::string(b);
+    };
+    k401fx::knob(a, t, cv, SsVolume, cx(0), ky, "Volume", col, 100, k401fx::pct);
+    k401fx::cellToggle(a, t, cv, SsContinuous, cx(1), ky, 88, "Loop", col);
+    k401fx::knob(a, t, cv, SsSpeed, cx(2), ky, "Speed", col, 100, [](double v) {
+      char b[16];
+      std::snprintf(b, sizeof b, "x%.2f", v / 512.0);
+      return std::string(b);
+    });
+    k401fx::knob(a, t, cv, SsAttack, cx(3), ky, "Attack", col, 100, msOf);
+    k401fx::knob(a, t, cv, SsRelease, cx(4), ky, "Release", col, 100, msOf);
+    static const char* const kModes[2] = {"Position", "Speed"};
+    const float sx0 = cx(5) - 50, sx1 = cx(6) + 50;
+    dusk::segSwitch(a, t, cv, SsSplineMode, sx0, ky + k401fx::kKnob * 0.5f - 11, sx1 - sx0, 22, kModes, 2, 10.5f);
+    ImGui::PushFont(nullptr, cv.font(9.8f));
+    const char* lbl = i18n::tr("The spline sets");
+    const float lw = ::gl::ui::TextSizeExact(lbl).x;
+    dl->AddText(ImVec2(cv.p((sx0 + sx1) * 0.5f, 0).x - lw * 0.5f, cv.p(0, ky + k401fx::kKnob + 3.0f).y), C.textDim, lbl);
+    ImGui::PopFont();
+  }
+
+  // ---- Patches (y 280..380): octave buttons and two octaves of patch keys
+  {
+    char right[96];
+    std::snprintf(right, sizeof right, "%s %s  \xC2\xB7  %s %s %s %s", i18n::tr("patch"), noteName(d.current).c_str(), i18n::tr("keys"),
+                  noteName(u.oct * 12).c_str(), i18n::tr("to"), noteName(std::min(kSsKeys - 1, u.oct * 12 + 23)).c_str());
+    k401fx::section(cv, 12, 280, kW - 24, 100, "PATCHES", col, right);
+    if (dusk::button(cv, "##octdn", 22, 306, 28, 64, "<", false, i18n::tr("Octave down"), 12.0f)) u.oct = std::max(0, u.oct - 1);
+    if (dusk::button(cv, "##octup", kW - 22 - 28, 306, 28, 64, ">", false, i18n::tr("Octave up"), 12.0f)) u.oct = std::min(8, u.oct + 1);
+    const ImVec2 k0 = cv.p(58, 306), k1 = cv.p(kW - 58, 370);
     const int first = u.oct * 12, whites = 14;
     const float kw = (k1.x - k0.x) / whites;
-    static const int wsemi[7] = {0, 2, 4, 5, 7, 9, 11};
-    for (int w = 0; w < whites; ++w) {
-      const int key = first + (w / 7) * 12 + wsemi[w % 7];
-      if (key >= kSsKeys) break;
-      const ImVec2 a0(k0.x + w * kw + 1, k0.y + 1), a1(k0.x + (w + 1) * kw - 1, k1.y - 1);
+    static const int kWsemi[7] = {0, 2, 4, 5, 7, 9, 11};
+    auto keyFace = [&](int key, bool black) {
       const bool edited = d.keys[static_cast<size_t>(key)].used;
-      dl->AddRectFilled(a0, a1, key == d.current ? K.fill : edited ? skin::hex(0xE6EBD0) : skin::hex(0xC8CCCF), 2);
+      if (key == d.current) return col;
+      if (edited) return theme::mix(black ? P.keyBlack : P.keyWhite, col, black ? 0.45f : 0.30f);
+      return black ? P.keyBlack : P.keyWhite;
+    };
+    auto pick = [&](int key) {
+      if (key == d.current) return;
+      d.current = key;
+      commit(a, t, st, d, "select patch");
+    };
+    for (int w = 0; w < whites; ++w) {
+      const int key = first + (w / 7) * 12 + kWsemi[w % 7];
+      if (key >= kSsKeys) break;
+      const ImVec2 a0(k0.x + w * kw + 1, k0.y), a1(k0.x + (w + 1) * kw - 1, k1.y);
+      dl->AddRectFilled(a0, a1, keyFace(key, false), cv.d(2.0f));
+      dl->AddRect(a0, a1, C.cardBorder, cv.d(2.0f));
+      if (key % 12 == 0) k401fx::tag(cv, (a0.x - cv.o.x) / cv.s + 4, 370 - 14, noteName(key).c_str(), key == d.current ? P.ink : C.textDim);
       ImGui::SetCursorScreenPos(a0);
       ImGui::PushID(key);
-      ImGui::InvisibleButton("##w", ImVec2(std::max(1.0f, a1.x - a0.x), std::max(1.0f, a1.y - a0.y)));
-      if (ImGui::IsItemClicked(0) && key != d.current) {
-        d.current = key;
-        commit(a, t, st, d, "select patch");
-      }
+      if (ImGui::InvisibleButton("##w", ImVec2(std::max(1.0f, a1.x - a0.x), std::max(1.0f, a1.y - a0.y)))) pick(key);
+      if (ImGui::IsItemHovered()) a.setHint(std::string(i18n::tr("Patch")) + " " + noteName(key) + "   (" + i18n::tr("click to edit its spline") + ")");
       ImGui::PopID();
     }
     for (int w = 0; w < whites; ++w) {
-      const int semi = wsemi[w % 7];
+      const int semi = kWsemi[w % 7];
       if (semi == 4 || semi == 11) continue;
       const int key = first + (w / 7) * 12 + semi + 1;
       if (key >= kSsKeys) break;
-      const ImVec2 a0(k0.x + (w + 0.65f) * kw, k0.y + 1), a1(k0.x + (w + 1.35f) * kw, k0.y + (k1.y - k0.y) * 0.6f);
-      const bool edited = d.keys[static_cast<size_t>(key)].used;
-      dl->AddRectFilled(a0, a1, key == d.current ? K.fill : edited ? skin::hex(0x5C6A2E) : skin::hex(0x24282B), 2);
+      const ImVec2 a0(k0.x + (w + 0.65f) * kw, k0.y), a1(k0.x + (w + 1.35f) * kw, k0.y + (k1.y - k0.y) * 0.6f);
+      dl->AddRectFilled(a0, a1, keyFace(key, true), cv.d(2.0f));
       ImGui::SetCursorScreenPos(a0);
       ImGui::PushID(1000 + key);
-      ImGui::InvisibleButton("##b", ImVec2(std::max(1.0f, a1.x - a0.x), std::max(1.0f, a1.y - a0.y)));
-      if (ImGui::IsItemClicked(0) && key != d.current) {
-        d.current = key;
-        commit(a, t, st, d, "select patch");
-      }
+      if (ImGui::InvisibleButton("##b", ImVec2(std::max(1.0f, a1.x - a0.x), std::max(1.0f, a1.y - a0.y)))) pick(key);
+      if (ImGui::IsItemHovered()) a.setHint(std::string(i18n::tr("Patch")) + " " + noteName(key) + "   (" + i18n::tr("click to edit its spline") + ")");
       ImGui::PopID();
     }
   }
-  // ---- spline editor + mute bar
+
+  // ---- the patch's spline (y 388..636) and its mute steps
   {
+    const auto [g0, g1] = dusk::well(cv, 12, 388, kW - 24, kH - 12 - 388);
+    (void)g0;
+    (void)g1;
+    char left[96];
+    std::snprintf(left, sizeof left, "%s %s  \xC2\xB7  %s", i18n::tr("PATCH"), patchName.c_str(), u.volume ? i18n::tr("VOLUME") : i18n::tr("POSITION"));
+    k401fx::heading(cv, 22, 397, 400, left);
+    static const char* const kViews[2] = {"Position", "Volume"};
+    for (int i = 0; i < 2; ++i) {
+      ImGui::PushID(i);
+      if (dusk::button(cv, "##view", kW - 22 - 176 + 92 * static_cast<float>(i), 393, 84, 22, kViews[i], u.volume == (i == 1),
+                       i18n::tr("Which spline of the patch to edit (a view: the patch keeps both)"), 10.5f) &&
+          u.volume != (i == 1))
+        u.volume = i == 1, u.sel = -1;
+      ImGui::PopID();
+    }
+    const ImVec2 q0 = cv.p(22, 422), q1 = cv.p(kW - 22, kH - 12 - 34);
     std::vector<SsPoint>& pts = u.volume ? cur.vol : cur.pos;
-    if (splineEdit(c, F.p(253, 0), F.p(653, 210), pts, u.sel, u.volume ? skin::hex(0xD06AD0) : K.fill)) {
+    if (splineEdit(a, cv, q0, q1, pts, u.sel, u.volume ? volCol : col, u.volume ? i18n::tr("volume") : i18n::tr("position"))) {
       cur.used = true;
       commit(a, t, st, d, u.volume ? "edit volume spline" : "edit position spline");
     }
-    const ImVec2 m0 = F.p(253, 211), m1 = F.p(653, 224);
-    dl->AddRectFilled(m0, m1, skin::hex(0x1C2023), 2);
-    const int steps = 64;
-    for (int i = 0; i < steps; ++i) {
-      const float x = (i + 0.5f) / steps;
-      if (!ssSoundOn(cur, x))
-        dl->AddRectFilled(ImVec2(m0.x + (m1.x - m0.x) * i / steps, m0.y + 2), ImVec2(m0.x + (m1.x - m0.x) * (i + 1) / steps, m1.y - 2),
-                          skin::hex(0xC0504D));
+    const ImVec2 m0 = cv.p(22, kH - 12 - 26), m1 = cv.p(kW - 22, kH - 12 - 10);
+    constexpr int kSteps = 64;
+    const float sw = (m1.x - m0.x) / kSteps;
+    for (int i = 0; i < kSteps; ++i) {
+      const float x = (i + 0.5f) / kSteps;
+      const bool on = ssSoundOn(cur, x);
+      dl->AddRectFilled(ImVec2(m0.x + sw * i + 1, m0.y), ImVec2(m0.x + sw * (i + 1) - 1, m1.y), on ? theme::withAlpha(col, 0.85f) : C.fieldBg, cv.d(1.5f));
+      if (!on) dl->AddRect(ImVec2(m0.x + sw * i + 1, m0.y), ImVec2(m0.x + sw * (i + 1) - 1, m1.y), C.fieldBorder, cv.d(1.5f));
     }
     ImGui::SetCursorScreenPos(m0);
     ImGui::InvisibleButton("##mute", ImVec2(std::max(1.0f, m1.x - m0.x), std::max(1.0f, m1.y - m0.y)));
-    if (ImGui::IsItemClicked(0)) {  // toggle the step under the mouse
+    if (ImGui::IsItemClicked(0)) {  // flip the step under the pointer
       const float x = std::clamp((ImGui::GetIO().MousePos.x - m0.x) / (m1.x - m0.x), 0.0f, 1.0f);
-      const int i = std::clamp(static_cast<int>(x * steps), 0, steps - 1);
-      const float xa = static_cast<float>(i) / steps, xb = static_cast<float>(i + 1) / steps;
+      const int i = std::clamp(static_cast<int>(x * kSteps), 0, kSteps - 1);
+      const float xa = static_cast<float>(i) / kSteps, xb = static_cast<float>(i + 1) / kSteps;
       const bool on = ssSoundOn(cur, (xa + xb) * 0.5f);
-      const bool after = ssSoundOn(cur, std::min(1.0f, xb + 0.5f / steps));
+      const bool after = ssSoundOn(cur, std::min(1.0f, xb + 0.5f / kSteps));
       std::vector<std::pair<bool, float>> mt;
       for (const auto& mm : cur.mutes)
         if (mm.second < xa - 1e-6f || mm.second > xb + 1e-6f) mt.push_back(mm);
@@ -229,17 +327,17 @@ void drawSplineScratch(App& a, const PluginTarget& t, float width) {
       cur.used = true;
       commit(a, t, st, d, "toggle mute");
     }
-    if (ImGui::IsItemHovered()) a.setHint("Click: mute / unmute this step of the patch");
+    if (ImGui::IsItemHovered()) {
+      const float x = std::clamp((ImGui::GetIO().MousePos.x - m0.x) / (m1.x - m0.x), 0.0f, 1.0f);
+      const int i = std::clamp(static_cast<int>(x * kSteps), 0, kSteps - 1);
+      char h[120];
+      std::snprintf(h, sizeof h, "%s %d / %d: %s   (%s)", i18n::tr("Step"), i + 1, kSteps, ssSoundOn(cur, (i + 0.5f) / kSteps) ? i18n::tr("sound") : i18n::tr("muted"),
+                    i18n::tr("click to mute or unmute this step of the patch"));
+      a.setHint(h);
+    }
   }
-  // ---- vertical sample view + part selector
-  {
-    const ImVec2 v0 = F.p(654, 0), v1 = F.p(715, 210);
-    skin::graphWell(dl, v0, v1, K);
-    waveform(dl, smp.get(), ImVec2(v0.x + 2, v0.y + 2), ImVec2(v1.x - 2, v1.y - 2), K.textDim, true, cur.start, cur.end);
-    if (flk::btn(c, "##part", 654, 211, 61, 13, u.volume ? "VOLUME" : "POSITION", u.volume)) u.volume = !u.volume, u.sel = -1;
-  }
+  dusk::end(cv);
   ImGui::PopID();
-  F.end(kW, kH);
 }
 
 bool loadSplineScratchAudio(App& a, const PluginTarget& t, const std::string& path) {

@@ -55,6 +55,9 @@ class Doc {
   // Shortens with "..." to fit `width`.
   static std::string fit(const std::string& utf8, double size, bool bold, double width);
 
+  // A clickable area on the current page that opens `uri` (a web address; ASCII).
+  void link(double x, double y, double w, double h, const std::string& uri);
+
   void setTitle(const std::string& t) { title_ = t; }
   // The finished file.
   std::string finish() const;
@@ -64,6 +67,7 @@ class Doc {
   double fy(double y) const { return h_ - y; }
   double w_, h_;
   std::vector<std::string> pages_;
+  std::vector<std::string> links_;  // per page: its link annotations (PDF dictionaries)
   int page_ = -1;
   double pathStartX_ = 0, pathStartY_ = 0, lastX_ = 0, lastY_ = 0;
   std::string title_;

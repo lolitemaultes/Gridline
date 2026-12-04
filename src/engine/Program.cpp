@@ -30,6 +30,7 @@
 #include "../core/ClipRate.h"
 #include "../core/Lfo.h"
 #include "../core/PatternAutomation.h"
+#include "../core/Perform.h"
 #include "../core/PluginParams.h"
 #include "Delay3Ref.h"
 #include "Dsp.h"
@@ -38,6 +39,15 @@
 namespace gl {
 
 namespace {
+
+// 0.7.9: a drawn curve baked for the audio thread here (the builder runs on the UI thread); every
+// other curve needs no table.
+std::shared_ptr<const CurveTable> bakeCurve(const ModLink& ml) {
+  if (ml.curve != ModCurve::Drawn) return nullptr;
+  auto t = std::make_shared<CurveTable>();
+  buildCurveTable(ml.curveShape.points, *t);
+  return t;
+}
 
 // J-36: parameters that change while playing without a program build:
 // automation clips, pattern automation and internal controller links.
@@ -466,7 +476,16 @@ bool resolveTarget(const Song& song, Program& prog, ParamId target, ProgLink& pl
       case SongParam::Swing: pl.kind = ProgLink::SongSwing; prog.swingLinked = true; break;
       case SongParam::MasterPitch: pl.kind = ProgLink::SongMasterPitch; prog.masterPitchLinked = true; break;
       case SongParam::GrooveAccent: pl.kind = ProgLink::SongGrooveAccent; prog.grooveAccentLinked = true; break;
-      default: return false;
+      default:
+        if (perform::isXfadeParam(target)) {  // K-100: the crossfader
+          pl.kind = ProgLink::SongXfade;
+        } else if (perform::isMacroParam(target)) {  // K-100: a performance macro
+          pl.kind = ProgLink::SongMacro;
+          pl.param = static_cast<int>(target.index - kLayerMacroBase);
+        } else {
+          return false;
+        }
+        break;
     }
   } else {
     return false;
@@ -512,7 +531,7 @@ void setClipLevels(const ProgAudioClip& out, const Clip& c, const ClipFades* fad
 bool compileAudioClip(const Song& song, const Channel& ch, const Clip& c, const TempoMap& map, ProgAudioClip& out,
                       const ClipFades* fades = nullptr, const ClipRenderCtx* rctx = nullptr) {
   // K-85: the sound the channel's sample page makes (handles, precomputed effects, processing).
-  const ClipSource src = clipSource(ch);
+  const ClipSource src = clipSource(ch, c);  // K-84: a Scribe take in place of the file
   if (!src.ok()) return false;
   const SamplePtr& smp = src.sample;
   auto par = [&](int k, double d) { return k < static_cast<int>(ch.plugin.params.size()) ? static_cast<double>(ch.plugin.params[static_cast<size_t>(k)]) : d; };
@@ -1547,6 +1566,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
       pc.rt = it->second;
     } else {
       pc.rt = newChannelRuntime(c.plugin.type);
+      if (pc.rt->gen) pc.rt->gen->setInstanceKey(c.id);  // a new instance: its random draws start from its channel
     }
     chans[c.id] = pc.rt;
     pc.plugin = c.plugin;
@@ -1732,7 +1752,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
       pl.srcMacro = std::clamp(ml.sourceOutput, 0, kLayerMacros - 1);
       pl.srcChannel = song.channelIndex(ml.sourceOwner);
       if (pl.srcChannel < 0) pl.srcMixer = song.mixerIndex(ml.sourceOwner);
-      if (pl.srcChannel < 0 && pl.srcMixer < 0) continue;
+      if (pl.srcChannel < 0 && pl.srcMixer < 0 && (ml.sourceOwner != kSongId || pl.srcMacro >= kPerfMacros)) continue;  // K-100: the song's own
       if (pl.srcChannel >= 0 && static_cast<size_t>(pl.srcChannel) >= prog->channels.size()) continue;
       if (pl.srcMixer >= 0 && static_cast<size_t>(pl.srcMixer) >= prog->mixer.size()) continue;
     } else if (ml.sourceSlot < 0) {
@@ -1753,6 +1773,9 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
     pl.smoothMs = ml.smoothMs;
     pl.curve = ml.curve;
     pl.invert = ml.invert;
+    pl.curveSteps = ml.curveShape.steps;
+    pl.curveBend = ml.curveShape.bend;
+    pl.curveTable = bakeCurve(ml);
     if (ml.curve == ModCurve::Formula && !pl.formula.compile(ml.formula.empty() ? "input" : ml.formula, {"input", "base", "t", "beat"}))
       pl.curve = ModCurve::Linear;  // invalid formula: plain mapping
     uint64_t key = target.packed();
@@ -1765,6 +1788,26 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
   lfos_ = std::move(lfoRts);
   lfoLinks_ = std::move(lfoLinkRts);
   // 0.7.9: initialise live song-parameter state (zero allocation on the audio thread).
+  // K-100: the crossfader (the mixer tracks a sided track plays into take its gain in their strip
+  // gain stage, so it ramps as a fader does) and the performance macros' values.
+  prog->xfadeLive = song.perform.xfade;
+  prog->xfadeCurve = song.perform.xfadeCurve;
+  for (int k = 0; k < kPerfMacros; ++k) prog->perfMacroLive[k] = song.perform.macros[static_cast<size_t>(k)].value;
+  for (int t = 0; t < static_cast<int>(song.tracks.size()); ++t) {
+    const int side = song.tracks[static_cast<size_t>(t)].xfade;
+    if (side != 1 && side != 2) continue;
+    for (ObjectId mid : trackmodes::playedMixers(song, t)) {
+      const int mi = song.mixerIndex(mid);
+      if (mi <= 0 || static_cast<size_t>(mi) >= prog->mixer.size()) continue;  // (never the master)
+      ProgMixer& pm = prog->mixer[static_cast<size_t>(mi)];
+      if (pm.xfSide != 0) continue;  // (shared by tracks on both sides: the first one's)
+      pm.xfSide = static_cast<uint8_t>(side);
+      pm.stripLinked = true;
+      const float g = perform::xfadeGain(prog->xfadeLive, prog->xfadeCurve, side);
+      pm.gainL *= g, pm.gainR *= g, pm.xlr *= g, pm.xrl *= g;
+      prog->xfadeUsed = true;
+    }
+  }
   prog->modTempo = song.tempo;
   prog->modMasterPitch = song.masterPitch;
   prog->modSwing = song.swing;
@@ -1804,7 +1847,9 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
   prog->flatMap.setConstant(song.tempo, song.ppq);
   // Compiles one lane (false: target not automatable, e.g. song parameters).
   auto compileLane = [&](AutomationLane&& lane, std::vector<ProgAutoLane>& out) {
-    if (lane.owner == kSongId) return false;  // tempo: tempo map; swing, groove accents: pattern clips (K-152); master pitch: not automated
+    // tempo: tempo map; swing, groove accents: pattern clips (K-152); master pitch: not automated.
+    // K-100: the crossfader and the performance macros are automated as any knob.
+    if (lane.owner == kSongId && !perform::isPerformParam({lane.owner, lane.index})) return false;
     ProgAutoLane al;
     ParamId target{lane.owner, lane.index};
     if (!resolveTarget(song, *prog, target, al.target)) return false;
@@ -1949,6 +1994,11 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
   std::unordered_map<ObjectId, CellGrid> cellGrids;
   SwingCells cells;
   std::unordered_set<ObjectId> mutedClips;  // K-64: they keep what they had (clipRenders_, clipVoices_)
+  // K-91: clips an external renderer (an ARA plug-in) plays, by channel; its builds are offline when the
+  // builder waits for samples (renders, exports, freeze).
+  ExternalClipProvider* external = song.ara.empty() ? nullptr : externalClipProvider();
+  std::vector<std::pair<ObjectId, std::vector<ObjectId>>> externalClips;  // channel, its clips
+  if (external) external->beginBuild(song, !asyncSamples_);
   for (size_t clipIdx = 0; clipIdx < song.playlist.size(); ++clipIdx) {
     const Clip& clip = song.playlist[clipIdx];
     if (clip.track >= 0 && static_cast<size_t>(clip.track) < song.tracks.size() &&
@@ -1962,6 +2012,12 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
       int ci = song.channelIndex(clip.source);
       const ClipRenderCtx rctx{sampleRate_, asyncSamples_, deferRenders_, &deferred};
       if (ci < 0) continue;
+      if (external && external->rendersClip(song, clip.id)) {  // K-91
+        auto ex = std::find_if(externalClips.begin(), externalClips.end(), [&](const auto& e) { return e.first == clip.source; });
+        if (ex == externalClips.end()) ex = externalClips.insert(externalClips.end(), {clip.source, {}});
+        ex->second.push_back(clip.id);
+        continue;
+      }
       // K-114: a looping clip plays pass by pass (one window each).
       const std::vector<Clip> passes = clip.loop ? audioLoopPasses(song, clip, prog->tempoMap) : std::vector<Clip>{clip};
       for (size_t k = 0; k < passes.size(); ++k) {
@@ -2096,6 +2152,51 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
         }
       }
     }
+    // K-100: the clip's loop layers play with it, in step from its start: a MIDI layer's notes join the
+    // clip's (at its gain), an audio layer plays its pass of the take on the take's channel.
+    lc.layers = static_cast<int>(clip.layers.size());
+    bool layerNotes = false;
+    for (size_t li = 0; li < clip.layers.size(); ++li) {
+      if (!perform::layerAudible(clip, li)) continue;
+      const ClipLayer& ly = clip.layers[li];
+      if (const ProgPattern* pp = prog->pattern(ly.source)) {
+        for (size_t ci = 0; ci < pp->perChannel.size(); ++ci)
+          for (const NoteEv& e : pp->perChannel[ci]) {
+            if (e.on < 0 || e.on >= lc.length) continue;
+            ProgLiveClip::Ev x;
+            x.channel = static_cast<int>(ci);
+            x.e = e;
+            x.e.velocity = std::min(1.0f, x.e.velocity * ly.gain);
+            if (noteOffTick(x.e) > static_cast<double>(lc.length)) x.e.off = lc.length, x.e.offFrac = 0;
+            lc.notes.push_back(x);
+            layerNotes = true;
+          }
+      } else if (const int lci = song.channelIndex(ly.source); lci >= 0 && ly.seconds > 0) {
+        Clip pass;  // the layer's pass as an audio clip at tick 0, one loop of the clip long
+        pass.id = clip.id;  // (its voice is the clip's, pass 100 + the layer)
+        pass.kind = ClipKind::Audio;
+        pass.source = ly.source;
+        pass.start = 0;
+        pass.length = lc.length;
+        pass.audioStart = ly.offset;
+        pass.audioEnd = ly.offset + ly.seconds;
+        pass.gain = ly.gain * clip.gain;
+        pass.syncBpm = ly.bpm;  // the tempo it was recorded at: it keeps its length in beats
+        const ClipRenderCtx rctx{sampleRate_, asyncSamples_, deferRenders_, &deferred};
+        ProgLiveClip::LayerAudio la;
+        la.channel = lci;
+        ProgAudioClip ac;
+        ac.head = ac.tail = true;
+        ac.pass = 100 + static_cast<int>(li);
+        if (compileAudioClip(song, song.channels[static_cast<size_t>(lci)], pass, prog->flatMap, ac, nullptr, &rctx)) {
+          ac.pass = 100 + static_cast<int>(li);
+          la.audio.push_back(std::move(ac));
+          lc.layerAudio.push_back(std::move(la));
+        }
+      }
+    }
+    if (layerNotes)
+      std::stable_sort(lc.notes.begin(), lc.notes.end(), [](const ProgLiveClip::Ev& a, const ProgLiveClip::Ev& b) { return noteOnTick(a.e) < noteOnTick(b.e); });
     int ti = prog->liveTrackIndex(clip.track);
     if (ti < 0) {
       ProgLiveTrack lt;
@@ -2153,6 +2254,13 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
         }
       }
     }
+  }
+  for (const auto& [chId, clipIds] : externalClips) {  // K-91
+    const int ci = song.channelIndex(chId);
+    if (ci < 0) continue;
+    ProgChannel& pc = prog->channels[static_cast<size_t>(ci)];
+    pc.external = external->rendererFor(song, chId, clipIds, sampleRate_, kEngineMaxBlock, !asyncSamples_);
+    if (pc.external) pc.restable = false;
   }
   for (auto& pc : prog->channels) {
     std::stable_sort(pc.song.begin(), pc.song.end(), [](const NoteEv& a, const NoteEv& b) { return noteOnTick(a) < noteOnTick(b); });
@@ -2227,6 +2335,10 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
   for (auto& lc : prog->liveClips)
     if (lc.audioChannel >= 0 && static_cast<size_t>(lc.audioChannel) < prog->channels.size())
       for (auto& ac : lc.audio) giveVoice(ac, prog->channels[static_cast<size_t>(lc.audioChannel)], true);
+  for (auto& lc : prog->liveClips)  // K-100: audio loop layers
+    for (auto& la : lc.layerAudio)
+      if (la.channel >= 0 && static_cast<size_t>(la.channel) < prog->channels.size())
+        for (auto& ac : la.audio) giveVoice(ac, prog->channels[static_cast<size_t>(la.channel)], true);
   // While editing, voices a value made unnecessary for now (a pitch crossing
   // zero) are kept for when it comes back.
   if (deferRenders_)
@@ -2461,6 +2573,9 @@ void ProgramBuilder::compileLfoPass(const Song& song, Program& prog, std::map<ui
     k.direction = ml.direction;
     k.invert = ml.invert;
     k.curve = ml.curve == ModCurve::Formula ? ModCurve::Linear : ml.curve;
+    k.curveSteps = ml.curveShape.steps;
+    k.curveBend = ml.curveShape.bend;
+    k.curveTable = bakeCurve(ml);
     const auto rk = std::make_pair(ml.sourceOwner, key);
     auto old = lfoLinks_.find(rk);
     k.rt = old != lfoLinks_.end() ? old->second : std::make_shared<LfoLinkRuntime>();
@@ -2471,11 +2586,13 @@ void ProgramBuilder::compileLfoPass(const Song& song, Program& prog, std::map<ui
   auto targetMacro = [](const ProgLink& t) -> int64_t {
     if (t.kind == ProgLink::ChanMacro) return (int64_t{t.chan} << 8) | t.param;
     if (t.kind == ProgLink::MixMacro) return (int64_t{1} << 40) | (int64_t{t.mixer} << 8) | t.param;
+    if (t.kind == ProgLink::SongMacro) return (int64_t{2} << 40) | t.param;  // K-100
     return -1;
   };
   auto sourceMacro = [](const ProgLink& l) -> int64_t {
     if (l.srcMacro < 0) return -1;
     if (l.srcChannel >= 0) return (int64_t{l.srcChannel} << 8) | l.srcMacro;
+    if (l.srcMixer < 0) return (int64_t{2} << 40) | l.srcMacro;  // K-100: a performance macro
     return (int64_t{1} << 40) | (int64_t{l.srcMixer} << 8) | l.srcMacro;
   };
   // Links whose source is a macro an LFO moves (directly, or through such links) run after it.

@@ -51,10 +51,13 @@ The **Interface** section sets where the voltages go and how they are scaled:
   track and the master. Keep them at unity (0 dB, centred, no master effects or limiter) or the
   voltages change.
 - **Direct to outputs**: the voltages skip the channel strip and the mixer and go straight to an
-  extra output pair of the interface, untouched. This needs the ASIO driver on Windows: open
-  **Settings > Audio**, add the pair under **Extra outputs** (any mixer track; Voltage Out adds to
-  what that track sends there), then pick it as **Output pair**. On other systems direct mode
-  stays on the mixer path for now, and the editor says so.
+  extra output pair of the interface, untouched, picked as **Output pair**. Open the extra pairs
+  first in **Settings > Audio**: with the system audio, set **Output channels** to 4, 6 or 8
+  (channels 3-4 are pair 1, 5-6 pair 2, 7-8 pair 3); with the ASIO driver on Windows, add the pair
+  under **Extra outputs** (any mixer track; Voltage Out adds to what that track sends there); with
+  JACK / PipeWire on Linux, set **Extra output pairs** (the ports Out 3 and up, see
+  [JACK and PipeWire](jack.md)). While no extra pair is open, direct mode stays on the mixer path
+  and the editor says so.
 - **Interface full scale**: the volts at full digital level (10 V by default).
 - **Trim** (mV) and **Fine** (%) per side, after the offset and scale wheels.
 - **Use calibration**: applies this computer's calibration of the output (see below).

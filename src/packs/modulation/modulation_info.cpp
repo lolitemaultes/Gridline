@@ -98,7 +98,8 @@ void appendInfos(std::vector<PluginInfo>& v) {
                  {"Inverted ducker", {{PkRBase, 65536.f}, {PkRAmount, -200.f}, {PkRDecay, 70.f}}},
                  {"Bar wobble", {{PkRAmount, 0.f}, {LfRAmount, 256.f}, {LfRSpeed, 32950.f}, {LfShape, 0.f}}},
                  {"Random steps", {{PkRAmount, 0.f}, {LfRAmount, 256.f}, {LfShape, 4.f}, {LfRSpeed, 16384.f}}}};
-    p.editorWidth = 640;
+    p.editorWidth = 642;
+    p.ownTitleBand = true;  // the editor draws the title band (engine switch at its right)
     // K-2 round 3: new instances start at the reference plugin's defaults (peak amount 179, no LFO, no smoothing);
     // the factory presets keep their former values.
     setReferenceDefaults(p, {{PkAmount, 0.699219}, {PkDecay, 0.218029}, {LfAmount, 0}, {LfSync, 0}, {LfRate, 0.4515}, {PkRamp, 0},
@@ -125,6 +126,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
                  {"Narrow window", {{XyXMin, 0.25f}, {XyXMax, 0.75f}, {XyYMin, 0.25f}, {XyYMax, 0.75f}}},
                  {"Exponential", {{XyXTension, 0.6f}, {XyYTension, 0.6f}}}};
     p.editorWidth = 560;
+    p.ownTitleBand = true;
     v.push_back(std::move(p));
   }
   // ----------------------------------------------------------- X-Y-Z Pad
@@ -143,7 +145,8 @@ void appendInfos(std::vector<PluginInfo>& v) {
     p.params[XzSmooth] = lg("Smoothing", "s", 0.001, 2, 0.08);
     p.outputs = {"X", "Y", "Z"};
     p.presets = {{"Direct", {{XzSmooth, 0.001f}}}, {"Floating", {{XzSmooth, 0.9f}}}, {"Upper half", {{XzZMin, 0.5f}}}};
-    p.editorWidth = 600;
+    p.editorWidth = 620;
+    p.ownTitleBand = true;
     // K-2: new instances start at the reference controller's smoothing.
     setReferenceDefaults(p, {{XzSmooth, 0.0447}});
     v.push_back(std::move(p));
@@ -160,6 +163,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
     // The formula is the plugin's data; presets set knobs, the editor offers formula examples.
     p.presets = {{"Centre", {}}, {"Low knobs", {{FmA, 0.0f}, {FmB, 0.0f}, {FmC, 0.0f}}}, {"High knobs", {{FmA, 1.0f}, {FmB, 1.0f}, {FmC, 1.0f}}}};
     p.editorWidth = 620;
+    p.ownTitleBand = true;
     // K-2: new instances start where the reference controller does (a = b = c = 0).
     setReferenceDefaults(p, {{FmA, 0}, {FmB, 0}, {FmC, 0}});
     v.push_back(std::move(p));
@@ -223,7 +227,8 @@ void appendInfos(std::vector<PluginInfo>& v) {
                          {envParam(0, EaNumPoints), 2}, {envParam(0, EaSustain), 0}}},
         {"Slow swell", {{EcModel, 0}, {envPointTime(0, 0), 1.5f}, {envPointTime(0, 1), 0.5f}, {envPointLevel(0, 1), 0.8f}}},
         {"Gated LFO", {{EcModel, 0}, {envParam(0, EaLfoAmt), 0.5f}, {envParam(0, EaMode), 1}, {envParam(0, EaLfoSyncRate), 4}}}};
-    p.editorWidth = 740;
+    p.editorWidth = 920;
+    p.ownTitleBand = true;
     v.push_back(std::move(p));
   }
   // -------------------------------------------------- Keyboard Controller
@@ -238,7 +243,8 @@ void appendInfos(std::vector<PluginInfo>& v) {
     p.presets = {{"Instant", {{KcAttack, 0.001f}, {KcRelease, 0.001f}}},
                  {"Smooth glide", {{KcAttack, 0.3f}, {KcRelease, 0.3f}}},
                  {"Falls to zero", {{KcNoteOff, 1}, {KcRelease, 0.4f}}}};
-    p.editorWidth = 600;
+    p.editorWidth = 780;
+    p.ownTitleBand = true;
     v.push_back(std::move(p));
   }
   // --------------------------------------------------------- Voltage Out
@@ -281,7 +287,8 @@ void appendInfos(std::vector<PluginInfo>& v) {
                  {"Velocity + gate", {{CvLeftSrc, CvsVelocity}, {CvLeftBipolar, 0}}},
                  {"Gliding pitch", {{CvGlide, 0.08f}}},
                  {"Run + reset", {{CvLeftSrc, CvsRun}, {CvRightSrc, CvsReset}, {CvLeftBipolar, 0}}}};
-    p.editorWidth = 600;
+    p.editorWidth = 860;
+    p.ownTitleBand = true;
     v.push_back(std::move(p));
   }
   // ---------------------------------------------------------- Voltage In (K-170)
@@ -337,7 +344,8 @@ void appendInfos(std::vector<PluginInfo>& v) {
                  {"Gate as trigger", {{cvInParam(CisPitch, CfSource), 0}, {CiGateMode, 1}, {CiTrigLen, 0.1f}}},
                  {"Clock follow", {{cvInParam(CisPitch, CfSource), 0}, {cvInParam(CisGate, CfSource), 0}, {CiClockIn, 1},
                                     {CiRunIn, 2}, {CiFollow, CfwTempoRun}}}};
-    p.editorWidth = 720;
+    p.editorWidth = 940;
+    p.ownTitleBand = true;
     v.push_back(std::move(p));
   }
   // ------------------------------------------------------ Control Surface
@@ -353,6 +361,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
                  {"Snappy", {{SfSmooth, 0.001f}}},
                  {"Lazy", {{SfSmooth, 0.4f}}}};
     p.editorWidth = 680;
+    p.ownTitleBand = true;
     v.push_back(std::move(p));
   }
 
@@ -537,6 +546,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
     p.params[NsB] = lin("b", "%", 0, 1, 0.5);
     p.params[NsC] = lin("c", "%", 0, 1, 0.5);
     p.params[NsEnable] = tog("Enabled", 1);
+    for (int k = 0; k < 5; ++k) p.params[NsD + k] = lin(std::string(1, static_cast<char>('d' + k)), "%", 0, 1, 0.5);
     p.presets = {{"Neutral knobs", {}}, {"Knobs low", {{NsA, 0.0f}, {NsB, 0.0f}, {NsC, 0.0f}}}, {"Knobs high", {{NsA, 1.0f}, {NsB, 1.0f}, {NsC, 1.0f}}}};
     p.editorWidth = 640;
     v.push_back(std::move(p));
@@ -553,14 +563,14 @@ void appendInfos(std::vector<PluginInfo>& v) {
     for (int k = 0; k < 4; ++k) p.params[PhSend0 + k] = lin("Track out " + std::to_string(k + 1), "", -1, 500, -1);
     if (fx) p.sendParams = {PhSend0, PhSend0 + 1, PhSend0 + 2, PhSend0 + 3};
     p.presets = {{"Macros centred", {}}, {"Macros low", {{0, 0.0f}, {1, 0.0f}, {2, 0.0f}, {3, 0.0f}}}, {"Half wet", {{PhMix, 0.5f}}}};
-    p.editorWidth = 760.0f;  // K-7: the map needs room in both versions
+    p.editorWidth = 1160.0f;  // the stage (full-width map) and the dock under it
     v.push_back(std::move(p));
   }
   // ----------------------------------------------------------- Mixer Send
   {
     PluginInfo p = make("gl.send", "Mixer Send", "Routing", E);
     p.params.resize(SnCount);
-    p.params[SnTarget] = lin("Target track", "", -1, 500, 1);
+    p.params[SnTarget] = lin("Target track", "", -1, 500, -1);  // a new send targets none (saved states always carry their target)
     p.params[SnLevel] = lin("Send level", "%", 0, 1.25, 1);
     p.params[SnPan] = lin("Send pan", "pan", -1, 1, 0);
     p.params[SnDry] = lin("Dry level", "%", 0, 1, 1);
@@ -568,6 +578,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
     p.routeModeParam = SnRoute;
     p.presets = {{"Parallel copy", {}}, {"Send only", {{SnDry, 0.0f}}}, {"Quiet send", {{SnLevel, 0.4f}}}};
     p.editorWidth = 460;
+    p.ownTitleBand = true;
     v.push_back(std::move(p));
   }
   // ------------------------------------------------------ Bus send / return
@@ -581,6 +592,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
     s.params[BsDry] = lin("Dry level", "%", 0, 1, 1);
     s.presets = {{"Copy to bus 1", {}}, {"Move to bus 2", {{BsBus, 1}, {BsDry, 0.0f}}}, {"Bus 3 at half", {{BsBus, 2}, {BsLevel, 0.5f}}}};
     s.editorWidth = 440;
+    s.ownTitleBand = true;
     v.push_back(std::move(s));
     PluginInfo r = make("gl.busreturn", "Bus Return", "Routing", E);
     r.params.resize(BrCount);
@@ -589,6 +601,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
     r.params[BrDry] = lin("Own signal", "%", 0, 1, 1);
     r.presets = {{"Add bus 1", {}}, {"Bus 2 only", {{BrBus, 1}, {BrDry, 0.0f}}}, {"Bus 3 blend", {{BrBus, 2}, {BrLevel, 0.5f}}}};
     r.editorWidth = 440;
+    r.ownTitleBand = true;
     v.push_back(std::move(r));
   }
   // ---------------------------------------------------- Sidechain Ducker
@@ -606,7 +619,8 @@ void appendInfos(std::vector<PluginInfo>& v) {
                  {"Gentle glue", {{SdThreshold, -18.0f}, {SdRatio, 2.0f}, {SdRelease, 0.3f}}},
                  {"Hard pump", {{SdThreshold, -36.0f}, {SdRatio, 20.0f}, {SdRelease, 0.25f}}},
                  {"Fast tuck", {{SdAttack, 0.0005f}, {SdRelease, 0.06f}, {SdDepth, 12.0f}}}};
-    p.editorWidth = 560;
+    p.editorWidth = 760;
+    p.ownTitleBand = true;
     v.push_back(std::move(p));
   }
 }

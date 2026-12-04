@@ -33,6 +33,7 @@
 #include "Scope.h"
 #include "StripEq.h"
 #include "TimeStretch.h"
+#include "ExternalClips.h"
 
 namespace gl::packs::edison {
 class CaptureRing;  // recording capture (packs/edison/edison.h)
@@ -539,6 +540,9 @@ struct ProgChannel {
   // (an instrument channel, not kept running, nothing reads its outputs or drives its parameters).
   bool restSilent = false;
   std::vector<ProgAudioClip> audio;  // audio clips played through this channel (song mode), by start
+  // K-91: the channel's clips another renderer plays (an ARA plug-in; engine/ExternalClips.h), added
+  // where `audio` plays (song mode). Null: none.
+  std::shared_ptr<ExternalClipRenderer> external;
   // K-87: a frozen channel's render (or, on a channel the builder adds for a frozen mixer track,
   // the track's render): frame k plays at song sample k, in song mode, instead of an instrument.
   SamplePtr frozen;
@@ -657,6 +661,7 @@ struct ProgSlot {
   int sideSrc = -1;
   std::vector<ProgInput> sideIn;  // the source's output, compensated to this slot
   int latency = 0;           // samples this slot adds (0 when bypassed)
+  bool liveSafe = false;     // K-400b: stays in the path under low-latency monitoring (Effect::liveMonitorSafe)
   // Bus returns: the senders of the bus that run before this track, in
   // summation order, each compensated to this slot's position.
   std::vector<ProgInput> auxIn;
@@ -686,6 +691,7 @@ struct ProgMixer {
   mutable float depth = 0;     // Stage distance (MixerTrack::depth); a link changes it (audio thread)
   mutable float focus = 0;     // Stage focus (MixerTrack::focus); a link changes it (audio thread)
   mutable float macroLive[kLayerMacros] = {};  // K-245: the track's macro knobs (automation and links move them)
+  uint8_t xfSide = 0;  // K-100: the crossfader side of the clip grid track playing into it (0 none, 1 A, 2 B)
   // K-142 (0.7.8 follow-up): the indices of `slots` that hold an effect (a runtime): the rest are
   // empty slots (most of them), which the graph at rest need not walk.
   std::vector<uint16_t> filledSlots;
@@ -747,7 +753,9 @@ struct ProgLink {
     SongTempo,                     // 0.7.9: song tempo (SongParam::Tempo, BPM)
     SongSwing,                     // 0.7.9: global swing amount (SongParam::Swing, 0..1)
     SongMasterPitch,               // 0.7.9: master pitch (SongParam::MasterPitch, semitones)
-    SongGrooveAccent               // 0.7.9: groove accent depth (SongParam::GrooveAccent, 0..1)
+    SongGrooveAccent,              // 0.7.9: groove accent depth (SongParam::GrooveAccent, 0..1)
+    SongXfade,                     // K-100: the Pads view's crossfader (0..1)
+    SongMacro                      // K-100: a performance macro (param = the macro)
   };
   // source: a channel instrument (srcChannel) or a mixer slot (srcMixer, srcSlot); K-169: a
   // channel's macro (srcChannel = the channel, srcMacro = the macro); K-245: a mixer track's macro
@@ -760,6 +768,10 @@ struct ProgLink {
   float min = 0, max = 1, smoothMs = 0;
   ModCurve curve = ModCurve::Linear;
   bool invert = false;
+  // 0.7.9: the curve's settings; a drawn curve is baked into curveTable here (the builder, UI thread).
+  int curveSteps = kCurveDefaultSteps;
+  float curveBend = kCurveDefaultBend;
+  std::shared_ptr<const CurveTable> curveTable;
   Expr formula;     // ModCurve::Formula; variables: input, base, t, beat
   std::shared_ptr<LinkRuntime> rt;
   // K-247: its source is a macro an LFO moves: applied in the LFO pass (Program::lfoOps), after that
@@ -802,6 +814,9 @@ struct ProgLfoLink {
   uint8_t mode = kModAround, direction = kModBothWays;
   bool invert = false;
   ModCurve curve = ModCurve::Linear;
+  int curveSteps = kCurveDefaultSteps;       // 0.7.9 (as ProgLink)
+  float curveBend = kCurveDefaultBend;
+  std::shared_ptr<const CurveTable> curveTable;
   std::shared_ptr<LfoLinkRuntime> rt;
 };
 // K-247: a parameter the board's LFOs move, with all its LFO links (applied once per block, added up).
@@ -860,6 +875,14 @@ struct ProgLiveClip {
   std::vector<ProgAutoLane> autos;   // pattern automation / automation clip, content ticks
   int audioChannel = -1;             // audio clip: Program channel index
   std::vector<ProgAudioClip> audio;  // audio clip compiled at tick 0 on the constant tempo map (0 or 1 entry)
+  // K-100: the clip's audible audio loop layers (each on its own take channel; MIDI layers' notes are
+  // in `notes`, scaled by their gain). Built on the UI thread; at most kMaxClipLayers.
+  struct LayerAudio {
+    int channel = -1;  // Program channel index
+    std::vector<ProgAudioClip> audio;
+  };
+  std::vector<LayerAudio> layerAudio;
+  int layers = 0;  // the clip's layers (all of them, audible or not)
 };
 // Live settings of one playlist track that has live clips.
 struct ProgLiveTrack {
@@ -939,6 +962,12 @@ struct Program {
   mutable float modMasterPitch = 0;
   mutable float modSwing = 0;
   mutable float modGrooveAccent = 1;
+  // K-100: the crossfader (the song's value; automation, links and macros move it on the audio thread)
+  // and its curve; the performance macros' live values (links read them).
+  mutable float xfadeLive = 0.5f;
+  uint8_t xfadeCurve = 0;
+  bool xfadeUsed = false;  // some mixer track has a side
+  mutable float perfMacroLive[kPerfMacros] = {};
   bool tempoLinked = false;
   bool masterPitchLinked = false;
   bool swingLinked = false;

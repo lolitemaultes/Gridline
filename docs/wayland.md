@@ -57,3 +57,9 @@ instruments and effects.
   has no effect there.
 - Gridline's file dialogs are its own, the same in both modes.
 - Dragging files from Gridline into other programs is not available on Linux yet, in either mode.
+- An error from an installed plugin's window (on X11 or through XWayland) no longer closes
+  Gridline: it is written to the log and Gridline carries on.
+- In Clips, Smooth and the Tracker, **Settings > Interface > Put the menus in the system menu
+  bar** moves the menus to the desktop's global menu where there is one. They leave the window
+  only once the desktop's menu bar has actually shown them, so a desktop that runs a global menu
+  service with nothing on screen to show it keeps the menus in the window.

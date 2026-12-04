@@ -4,7 +4,7 @@
 #   1. one box right after the meter box and before the launch grid box, as tall as they are, its arrow
 #      part at its right edge;
 #   2. a click on its main part switches the metronome on, another off; its hint names its key, and the
-#      key switches it too; the box fills with the lit colour while on (pixels of the pictures), in the
+#      key switches it too; while on the box is Studio's lit glyph (tinted face, lit icon; pixels), in the
 #      dark and the light theme;
 #   3. a click on the arrow opens its menu (the metronome stays as it was); Escape closes it;
 #   4. while the song plays the filled circle swaps sides on every beat (an odd beat: the left one), at
@@ -159,9 +159,11 @@ def sat(c):
 
 for theme in ("dark", "light"):
     fo, fn = face(os.path.join(OUT, theme, "off.ppm")), face(os.path.join(OUT, theme, "on.ppm"))
-    check(sat(fn) > 60 and sat(fo) < 30, "%s: the box fills with the lit colour when on %s, plain when off %s" % (theme, fn, fo))
+    # K-452: Studio's lit glyph: while on the face takes the lit tint (not the plain face) and the icon is drawn
+    # in the lit colour; off, the plain face.
+    check(fn != fo and sat(fo) < 30, "%s: the face is tinted when on %s, plain when off %s" % (theme, fn, fo))
     dot = face(os.path.join(OUT, theme, "on.ppm"), 25.5)
-    check(max(dot) < 80, "%s: on the lit box the icon is dark ink %s" % (theme, dot))
+    check(sat(dot) > 100, "%s: on, the icon is drawn in the lit colour %s" % (theme, dot))
 
 print("%d failure(s)" % len(failures))
 sys.exit(1 if failures else 0)

@@ -1,0 +1,5 @@
+# K-457: dark literal fills that stay dark in Light on purpose (file:RRGGBB<TAB>reason)
+src/packs/spectral/turntable_ui.cpp:141718	the vinyl record is a picture of a black record, not a surface
+src/packs/platter/platter_ui.cpp:111216	the centre of the drawn record (platter content), not a surface
+src/packs/platter/platter_deck_ui.cpp:23252B	grooves of the drawn record (platter content)
+src/packs/platter/platter_deck_ui.cpp:101114	the drawn vinyl record (platter content)

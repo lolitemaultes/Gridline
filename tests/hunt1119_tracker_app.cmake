@@ -77,21 +77,49 @@ set(E "tracker editors")
 # its Pitch up arrow, then its down arrow.
 set(k1 "17 ${E} open frame 0\n")
 set(k2 "113 ${E} open frame 0\n")
+# Where the instrument window puts its eye and the strip's Pitch knob comes from the app (a first run
+# that opens the same window, reports the eye and, with the strip shown, the knob), not from fixed
+# numbers: the Kick's redesigned editor (c817848f) made the window a different size, and the eye and
+# the knob moved with it.
+run(pitchprobe 80 "5 toasts clear
+${k1}36 move 1297 834
+38 down 0
+39 up 0
+50 strip
+52 strip on
+70 knobs
+75 quit discard
+")
+string(REGEX MATCH "strip frame 50: on 0 [^\n]* drawn 0 eye ([0-9]+)[.0-9]* ([0-9]+)[.0-9]* ([0-9]+)[.0-9]* ([0-9]+)[.0-9]* " _ "${out}")
+if(NOT CMAKE_MATCH_0)
+  fail("the probe run found the instrument window's eye (its strip hidden)")
+endif()
+math(EXPR eyeX "(${CMAKE_MATCH_1} + ${CMAKE_MATCH_3}) / 2")
+math(EXPR eyeY "(${CMAKE_MATCH_2} + ${CMAKE_MATCH_4}) / 2")
+string(REGEX MATCH "win \"channelsettings\" id \"pitch\" name \"Pitch\" value 0 [^\n]* at ([0-9]+)[.0-9]* ([0-9]+)[.0-9]* " _ "${out}")
+if(NOT CMAKE_MATCH_0)
+  fail("the probe run found the strip's Pitch knob at 0 ct")
+endif()
+set(kx ${CMAKE_MATCH_1})
+set(ky ${CMAKE_MATCH_2})
+foreach(d 2 4 5 6 8)
+  math(EXPR ky${d} "${ky} - ${d}")
+endforeach()
 run(pitch 170 "5 toasts clear
 ${k1}30 ${E} dump
 36 move 1297 834
 38 down 0
 39 up 0
-52 move 1011 172
+52 move ${eyeX} ${eyeY}
 54 down 0
 55 up 0
-68 move 535 232
+68 move ${kx} ${ky}
 72 down 0
-76 move 535 230
-79 move 535 228
-82 move 535 227
-85 move 535 226
-88 move 535 224
+76 move ${kx} ${ky2}
+79 move ${kx} ${ky4}
+82 move ${kx} ${ky5}
+85 move ${kx} ${ky6}
+88 move ${kx} ${ky8}
 91 up 0
 97 knobs
 99 ${E} dump

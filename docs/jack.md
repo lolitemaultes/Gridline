@@ -30,8 +30,8 @@ system `libjack.so.0`.
 1. Open **Settings > Audio**.
 2. Set **Driver type** to **JACK / PipeWire**. The change applies immediately and asks you to keep
    or revert it.
-3. Under **JACK / PIPEWIRE PORTS**, choose how many named input ports (0, 2, 4, 8 or 16; default 2)
-   and extra stereo output pairs (0 to 15; default 0) Gridline registers.
+3. Under **JACK / PIPEWIRE PORTS**, choose how many named **Input ports** (0, 2, 4, 8 or 16; default 2)
+   and **Extra output pairs** (0, 1, 2, 4, 8 or 15 stereo pairs; default 0) Gridline registers.
 
 If no server is running or `libjack.so.0` is not installed, Gridline shows the exact reason in
 **Settings > Audio** and falls back cleanly to the system audio.

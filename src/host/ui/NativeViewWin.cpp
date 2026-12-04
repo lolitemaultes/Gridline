@@ -6,7 +6,10 @@
 // Keys (J-66): Windows sends keys to the focused window, the plugin's own. A keyboard hook on
 // the UI thread sees them first: while a plugin view (not a text field) inside a container
 // has the focus, the keys Gridline's global shortcuts use (Space, F1-F12, Ctrl / Alt chords)
-// are queued for Gridline as well; text fields keep every key.
+// are queued for Gridline as well, and (GitHub #90) the typing keyboard's keys while it plays,
+// so a click in the interface (a preset picked in its browser) no longer leaves the notes deaf;
+// text fields keep every key. Keys a view passes on to its parent (the container) or typed while
+// the container itself has the keyboard reach the container's window procedure: Gridline's too.
 #if defined(_WIN32)
 #include <windows.h>
 #include <algorithm>
@@ -33,11 +36,13 @@ HINSTANCE moduleInstance() {
   return h;
 }
 
+LRESULT CALLBACK containerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
+
 bool registerClass() {
   static const bool ok = [] {
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof wc;
-    wc.lpfnWndProc = DefWindowProcW;
+    wc.lpfnWndProc = containerProc;
     wc.hInstance = moduleInstance();
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
@@ -51,18 +56,33 @@ bool registerClass() {
 struct Keys {
   std::mutex mu;
   std::map<HWND, std::deque<KeyEvent>> queues;  // watched containers
+  std::map<HWND, KeyCopies> copies;             // the keys the hook copied, per container
   std::map<HWND, HWND> savedFocus;
   HHOOK hook = nullptr;
+  // The key message the hook copied last (cleared at the next one): the same message passed on to
+  // the container by the view is not queued twice.
+  HWND copiedFor = nullptr;
+  WPARAM copiedVk = 0;
+  LPARAM copiedLp = 0;
 };
 Keys& keys() {
   static Keys k;
   return k;
 }
 
+// A text field of an interface: a Win32 edit control, a view that keeps a text selection
+// (WM_GETDLGCODE answers DLGC_HASSETSEL, as edit controls do), or a view showing the blinking text
+// caret (interfaces that draw their own fields and use the system caret).
 bool isTextField(HWND w) {
+  if (!w) return false;
   wchar_t cls[64] = {};
   GetClassNameW(w, cls, 63);
-  return wcsstr(cls, L"Edit") != nullptr || wcsstr(cls, L"EDIT") != nullptr || wcsstr(cls, L"RichEdit") != nullptr;
+  if (wcsstr(cls, L"Edit") != nullptr || wcsstr(cls, L"EDIT") != nullptr || wcsstr(cls, L"RichEdit") != nullptr) return true;
+  DWORD_PTR code = 0;
+  if (SendMessageTimeoutW(w, WM_GETDLGCODE, 0, 0, SMTO_ABORTIFHUNG, 50, &code) && (code & DLGC_HASSETSEL) != 0) return true;
+  GUITHREADINFO info{};
+  info.cbSize = sizeof info;
+  return GetGUIThreadInfo(GetWindowThreadProcessId(w, nullptr), &info) && info.hwndCaret == w && (info.flags & GUI_CARETBLINKING) != 0;
 }
 
 // The watched container holding `w`, nullptr when none.
@@ -82,27 +102,66 @@ uint32_t modsNow() {
   return m;
 }
 
+void queueKey(std::deque<KeyEvent>& q, int usage, bool down, LPARAM lp, uint32_t mods) {
+  KeyEvent e;
+  e.down = down;
+  e.repeat = down && (lp & (1 << 30)) != 0;
+  e.code = macKeyOfHidUsage(usage);
+  e.mods = mods;
+  if (e.code == 0xFFFF) return;
+  q.push_back(e);
+  if (q.size() > 256) q.pop_front();  // nobody reads it: keep it bounded
+}
+
 LRESULT CALLBACK keyHook(int code, WPARAM vk, LPARAM lp) {
   if (code == HC_ACTION) {
     Keys& k = keys();
-    std::lock_guard<std::mutex> g(k.mu);
     HWND focus = GetFocus();
-    HWND c = focus ? containerOf(focus) : nullptr;
-    if (c && focus != c && !isTextField(focus)) {
+    HWND c = nullptr;
+    {
+      std::lock_guard<std::mutex> g(k.mu);
+      k.copiedFor = nullptr;  // a new key message
+      c = focus ? containerOf(focus) : nullptr;
+    }
+    if (c && focus != c) {  // a view of the interface has the keyboard (the container's own keys: containerProc)
+      const bool text = isTextField(focus);  // asks the view: outside the lock
       const uint32_t mods = modsNow();
-      const int vkey = static_cast<int>(vk);
-      const int usage = hidUsageOfWinVk(vkey);
-      if (forwardsToHost(usage, mods)) {  // J-91: the same rule as X11 (host/KeyForward.h)
-        KeyEvent e;
-        e.down = (lp & (1u << 31)) == 0;
-        e.repeat = e.down && (lp & (1 << 30)) != 0;
-        e.code = macKeyOfHidUsage(usage);
-        e.mods = mods;
-        if (e.code != 0xFFFF) k.queues[c].push_back(e);
+      const int usage = hidUsageOfWinVk(static_cast<int>(vk));
+      const bool down = (lp & (1u << 31)) == 0;
+      std::lock_guard<std::mutex> g(k.mu);
+      auto q = k.queues.find(c);
+      // J-91 / GitHub #90: the same rule as X11 (host/KeyForward.h).
+      if (q != k.queues.end() && k.copies[c].copy(usage, mods, down, text, typingKeysOn())) {
+        queueKey(q->second, usage, down, lp, mods);
+        k.copiedFor = c;
+        k.copiedVk = vk;
+        k.copiedLp = lp;
       }
     }
   }
   return CallNextHookEx(nullptr, code, vk, lp);
+}
+
+// Key messages at the container itself: the view passed them on (it did not use them), or the
+// container has the keyboard. Gridline's, unless the hook already copied that very message.
+LRESULT CALLBACK containerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+  const bool key = msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP;
+  if (key) {
+    Keys& k = keys();
+    std::lock_guard<std::mutex> g(k.mu);
+    auto q = k.queues.find(h);
+    if (q != k.queues.end()) {
+      if (k.copiedFor == h && k.copiedVk == wp && k.copiedLp == lp) {
+        k.copiedFor = nullptr;
+      } else {
+        const int usage = hidUsageOfWinVk(static_cast<int>(wp));
+        const bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+        if (usage > 0) queueKey(q->second, usage, down, lp, modsNow());
+      }
+      if (msg == WM_KEYDOWN || msg == WM_KEYUP) return 0;
+    }
+  }
+  return DefWindowProcW(h, msg, wp, lp);
 }
 
 void ensureHook() {
@@ -161,6 +220,7 @@ void setDockedFrame(const Window&, void* container, const layout::Rect& full, co
   if (it == dockedWin().end()) return;
   HWND clip = it->second;
   if (visible.empty()) {
+    releaseKeyFocus(container);
     ShowWindow(clip, SW_HIDE);
     return;
   }
@@ -192,7 +252,10 @@ void destroyDockedContainer(const Window&, void* container) {
 
 bool dockedHolesCut() { return true; }
 bool takeDockedPress(void*) { return false; }
-void releaseKeyFocus(void*) {}
+void releaseKeyFocus(void* container) {
+  if (!container || keyFocus(container) == KeyFocus::Host) return;
+  if (HWND top = GetAncestor(hwndOf(container), GA_ROOT)) SetFocus(top);
+}
 
 void containerMoved(const Window&, void*) {}
 
@@ -226,6 +289,7 @@ PointerSize pointerSize(const Window&) {
 }
 bool captureWindow(const Window&, const std::string&, const unsigned char*, int, int) { return false; }
 bool captureStack(const Window&, const unsigned char*, int, int, const std::string&) { return false; }
+void compositeDockedViews(const Window&, unsigned char*, int, int, int, int) {}
 long windowLevel(const Window&) { return 0; }
 
 void watchKeys(void* container) {
@@ -239,7 +303,9 @@ void unwatchKeys(void* container) {
   Keys& k = keys();
   std::lock_guard<std::mutex> g(k.mu);
   k.queues.erase(hwndOf(container));
+  k.copies.erase(hwndOf(container));
   k.savedFocus.erase(hwndOf(container));
+  if (k.copiedFor == hwndOf(container)) k.copiedFor = nullptr;
 }
 bool containerKey(void*, void*, bool) { return false; }
 bool popKey(void* container, KeyEvent& e) {

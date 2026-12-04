@@ -244,7 +244,7 @@ member. Inviting the person again also works (see above).
   without moving. Turn cursors off in the Collaboration panel or in Settings > Collaboration.
 
   **Windows in front**: a window you have open in front of the one a collaborator points into
-  covers their cursor, as if it were behind that window (J-111h): Settings, Project info, the
+  covers their cursor, as if it were behind that window: Settings, Project info, the
   Collaboration panel, dialogs, a floating channel rack, mixer or piano roll, a plugin editor,
   popups and menus. Only the part under the window is hidden, cut at its edge; it does not fade in
   and out. When they point into that same window (both of you have Settings open and they point in
@@ -342,6 +342,23 @@ others. Until the file has arrived and its checksum matches, the others see a **
 placeholder** (striped, with the progress) and the clip or sample is silent. Then it plays.
 Files are named by their content (SHA-256), so the same file is never stored or sent twice, and
 an interrupted transfer continues where it stopped.
+
+### Notes
+
+Two people's edits to the same page of the Notes plugin, or to the project and track notes, are
+merged line by line, so both keep what they wrote.
+
+## Chat
+
+While you collaborate, the **Chat** panel shows the session's messages, with the number of unread
+ones on its tab. It sits beside the Browser in Studio and has a place in every layout; **Open chat**
+in the Collaboration panel shows or hides it. Type in **Message chat...** and press Enter or
+**Send**.
+
+**Send to chat...** on the right-click menu of a clip, pattern, channel, mixer track, plugin, knob,
+notes or marker sends a message that points at it, with an optional comment. **View** on such a
+message takes you there and flashes it; if it has been deleted, the message says so. The chat is
+saved with the project. The panel and the menu item show only in a shared project.
 
 ## Installed plugins
 
@@ -444,7 +461,7 @@ reaches them like any other change, also if they were offline when it was made.
 Times come from each computer's clock. If two clocks disagree by more than a few seconds, times
 are shown as "about".
 
-## Design notes: the shared name (J-111f)
+## Design notes: the shared name
 
 * **Where it lives.** The name is `meta/project/name` in the replicated document: a last-writer-wins
   register ordered by the hybrid logical clock and the site id, like every other value, separate
@@ -472,7 +489,7 @@ are shown as "about".
 * **Races**: a rename that reaches a copy after Leave / Stop sharing is not applied there (it no
   longer syncs); a rename by someone who was removed is refused like any of their changes.
 
-## Design notes: cursors and pictures (J-111g)
+## Design notes: cursors and pictures
 
 * **Size.** Each computer draws collaborators' arrows the size of its own pointer, so everyone sees
   them as large as their own. The height of the system arrow (tip to tail, outline included) comes
@@ -499,7 +516,7 @@ are shown as "about".
   in an editor showing another plugin here is hidden (`other-plugin`). Gridline's plugin editors
   open here that are in front of the window the cursor points into, and are not the editor it is
   in, are cut out of the arrow (it is drawn in up to four clip rectangles around each editor), so it
-  is hidden there without fading. J-111h does this for every window: each root window shown here
+  is hidden there without fading. The same is done for every window: each root window shown here
   (floating windows, dock hosts, dialogs, modals, popups, menus; not child windows, which are inside
   their root, and not windows without a background or input such as tooltips and overlays) that is
   later in the display order than the root of the window the cursor points into, in the same
@@ -513,7 +530,7 @@ are shown as "about".
   found in it from the global pointer position and the part of the window it shows.
 * **Pictures.** The profile names the picture by its hash (`avatar`); the bytes (up to 64 KB, more
   than a datagram) are asked for with `avreq` and sent as `av` on the reliable bulk stream, checked
-  against the hash. Before J-111g nobody asked and the hash was dropped on arrival, so pictures never
+  against the hash. Before this, nobody asked and the hash was dropped on arrival, so pictures never
   showed. Now a profile (hello, profile change) naming a picture that is not here asks at once and
   again every 3 s until it arrives; pictures are kept in `<config>/collab/peers/` by fingerprint
   and not fetched again. Older builds of this branch neither ask nor answer pictures by hash; the
@@ -639,10 +656,10 @@ Nothing is ever deleted without asking, and nothing goes away by itself.
 | Leave > delete | nothing (the folder is in the Trash) | the folder goes to the Trash | "Left" in People |
 | Stop sharing (admin) | the admin's folder as a normal project | the admin's shared history and others' details | "<admin> stopped sharing" with keep / close |
 | Removed by the admin | the folder as it was (marked removed), until you keep a private copy or forget it | your cached details of the other members | "Removed" in People (admins can re-invite) |
-| Abandoned (nobody came back) | everything | nothing | — |
-| Folder moved or renamed outside Gridline | the folder | nothing | — |
-| Folder copied outside Gridline | both folders | nothing | — |
-| Folder deleted outside Gridline | — | (you deleted it) | you go offline |
+| Abandoned (nobody came back) | everything | nothing | nothing |
+| Folder moved or renamed outside Gridline | the folder | nothing | nothing |
+| Folder copied outside Gridline | both folders | nothing | nothing |
+| Folder deleted outside Gridline | nothing | (you deleted it) | you go offline |
 
 * **Abandoned.** The panel shows when you last synced with a collaborator. After 30 days without
   anyone, it offers **Make it a normal project...** (for the admin of others this stops sharing for
@@ -747,7 +764,7 @@ narrow window; Tab cycles Recent, Templates and Collaborative). It shows:
 ## Presence on the welcome screen
 
 How the welcome screen knows who is working on a project without opening it and without a
-server (J-146).
+server.
 
 * **Cards.** While a collaborative project is open, Gridline keeps a small summary of it in the
   settings folder (`collab/projects/<id>.card.json`): the members, their keys and states, your
@@ -936,12 +953,12 @@ pointer of `--show collab-cursors` there, `collab cursors FILE` reports the curs
 each is over here, `collab pixel FILE` the colour drawn under one; signals
 `collab-cursor:KIND:shown|hidden` and `collab-cursor-window:WINDOW:shown|hidden`. The
 `j111d_collab_cursors` test uses them (one window with the demo, then two windows of different
-sizes and interface scales). J-111g adds `collab picture FILE|#RRGGBB` (this user's picture; a
+sizes and interface scales). There are also `collab picture FILE|#RRGGBB` (this user's picture; a
 colour makes a plain one), `collab panel`, `collab pictures FILE` (each member's picture: the hash
 announced, received and kept, whether it is drawn and a pixel of it), `collab open-editor chN`,
 `collab demo-cursor-plugin chN|none` (the simulated pointer is in that channel's editor) and `collab
 trace-reset` (`minVis` in cursor reports: did it fade since), the signal `collab-picture:NAME`, and
-the report fields `holding`, `occluded`, `arrowH` and `pointerSource`. J-111h adds `collab
+the report fields `holding`, `occluded`, `arrowH` and `pointerSource`, and `collab
 demo-cursor-edge WINDOW COVER DX` (the simulated pointer in WINDOW, DX px right of COVER's left
 edge), `collab window settings|info|none`, `collab open-editor none`, the report field `covered`
 (the share of the arrow's box covered here), `collab section-probe` and the app's `windows

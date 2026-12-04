@@ -166,7 +166,8 @@ void Form::end(float formW, float formH) const {
   ImGui::Dummy(ImVec2(formW * s, formH * s));
 }
 
-void panel(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, float rounding) {
+void panel(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k_in, float rounding) {
+  const Skin k = themed(k_in);
   audit::frame(p0, p1, "panel");
   kitFrame(p0, p1);
   if (look::styled()) return look::hookPanel(dl, p0, p1, k.panel);  // J-129 control style
@@ -175,7 +176,8 @@ void panel(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, float rounding) 
   dl->AddRect(p0, p1, darken(k.panel, 0.45f), rounding, 0, 1.0f);
 }
 
-void bevel(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, float rounding) {
+void bevel(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k_in, float rounding) {
+  const Skin k = themed(k_in);
   audit::frame(p0, p1, "bevel");
   kitFrame(p0, p1);
   if (look::styled()) return look::hookSection(dl, p0, p1, k.bevel);  // J-129 control style
@@ -186,7 +188,7 @@ void bevel(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, float rounding) 
 }
 
 void label(ImDrawList* dl, float cx, float y, const char* text, ImU32 col, float size) {
-  ImGui::PushFont(app().fontMonoBold, size);
+  ImGui::PushFont(app().fontMonoBold, minCaption(size));
   ImVec2 ts = ui::TextSizeExact(text);
   ImVec2 q0(cx - ts.x * 0.5f, y), q1(cx + ts.x * 0.5f, y + ts.y);
   placeKit(q0, q1);  // Q-7: off the panel's edges
@@ -195,11 +197,12 @@ void label(ImDrawList* dl, float cx, float y, const char* text, ImU32 col, float
   ImGui::PopFont();
 }
 
-void lcd(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, const char* text, float size, bool center) {
+void lcd(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k_in, const char* text, float size, bool center) {
+  const Skin k = themed(k_in);
   placeKit(p0, p1);
   audit::control(p0, p1, "lcd");
   insetField(dl, p0, p1, k.lcdBg, 3);
-  ImGui::PushFont(app().fontMono, size);
+  ImGui::PushFont(app().fontMono, minCaption(size));
   ImVec2 ts = ui::TextSizeExact(text);
   float x = center ? (p0.x + p1.x - ts.x) * 0.5f : p0.x + 4;
   dl->PushClipRect(p0, p1, true);
@@ -208,7 +211,8 @@ void lcd(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, const char* text, 
   ImGui::PopFont();
 }
 
-void graphWell(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k) {
+void graphWell(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k_in) {
+  const Skin k = themed(k_in);
   audit::frame(p0, p1, "graph");
   if (look::styled()) return look::hookWell(dl, p0, p1, k.graphBg);  // J-129 control style
   gradientRect(dl, p0, p1, lighten(k.graphBg, 0.035f), darken(k.graphBg, 0.10f), 3);
@@ -247,6 +251,7 @@ void gradientRect(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 top, ImU32 bottom,
 }
 
 void insetField(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 bg, float rounding) {
+  if (lightFaces() && light::surface(bg) != bg) bg = (bg & IM_COL32_A_MASK) | (light::field() & ~IM_COL32_A_MASK);  // K-457
   if (look::styled()) return look::hookInset(dl, p0, p1, rounding, bg);  // J-129 control style
   gradientRect(dl, p0, p1, darken(bg, 0.22f), bg, rounding);
   const float r = std::min(rounding, (p1.y - p0.y) * 0.5f);
@@ -256,6 +261,7 @@ void insetField(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 bg, float rounding) 
 }
 
 void raisedFace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 bg, float rounding) {
+  if (lightFaces() && light::surface(bg) != bg) bg = (bg & IM_COL32_A_MASK) | (light::face() & ~IM_COL32_A_MASK);  // K-457
   if (look::styled()) return look::hookRaised(dl, p0, p1, rounding, bg, 0);  // J-129 control style
   gradientRect(dl, p0, p1, lighten(bg, 0.07f), darken(bg, 0.06f), rounding);
   const float r = std::min(rounding, (p1.y - p0.y) * 0.5f);
@@ -382,7 +388,8 @@ void knobFaceDraw(ImDrawList* dl, ImVec2 c, float r, const KnobPaint& p) {
 }
 }  // namespace
 
-void graphGrid(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, int cols, int rows, bool centre) {
+void graphGrid(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k_in, int cols, int rows, bool centre) {
+  const Skin k = themed(k_in);
   const ImU32 g = theme::withAlpha(k.graphGrid ? k.graphGrid : lighten(k.panel, 0.1f), 0.75f);
   const ImU32 gs = k.graphGridStrong ? k.graphGridStrong : lighten(k.panel, 0.2f);
   for (int i = 1; i < cols; ++i) {
@@ -395,7 +402,8 @@ void graphGrid(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, int cols, in
   }
 }
 
-bool graphHover(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, const std::function<std::string(float, float)>& fmt) {
+bool graphHover(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k_in, const std::function<std::string(float, float)>& fmt) {
+  const Skin k = themed(k_in);
   const ImVec2 m = ImGui::GetIO().MousePos;
   if (m.x < p0.x || m.x > p1.x || m.y < p0.y || m.y > p1.y || !ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) return false;
   const ImU32 line = theme::withAlpha(k.graphText ? k.graphText : k.text, 0.35f);
@@ -404,7 +412,7 @@ bool graphHover(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, const std::
   if (!fmt) return true;
   const std::string s = fmt((m.x - p0.x) / std::max(1.0f, p1.x - p0.x), (p1.y - m.y) / std::max(1.0f, p1.y - p0.y));
   if (s.empty()) return true;
-  ImGui::PushFont(app().fontMono, 11.0f);
+  ImGui::PushFont(app().fontMono, minCaption(11.0f));
   const ImVec2 ts = ui::TextSizeExact(s.c_str());
   ImVec2 b0(m.x + 10, m.y - ts.y - 12);
   if (b0.x + ts.x + 10 > p1.x - 2) b0.x = m.x - ts.x - 20;
@@ -437,7 +445,8 @@ void curveArea(ImDrawList* dl, const ImVec2* pts, int n, float baseY, ImU32 line
   dl->AddPolyline(pts, n, line, 0, thick);
 }
 
-void sectionHeader(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, const char* title, float font) {
+void sectionHeader(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k_in, const char* title, float font) {
+  const Skin k = themed(k_in);
   placeKitFrame(p0, p1);
   audit::control(p0, p1, "header");
   const float h = p1.y - p0.y;
@@ -446,7 +455,7 @@ void sectionHeader(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, const ch
   dl->AddRectFilled(ImVec2(p0.x, cy - fs * 0.38f), ImVec2(p0.x + 2.0f, cy + fs * 0.38f), k.fill, 1.0f);
   float x = p0.x + 7.0f;
   if (title && *title) {
-    ImGui::PushFont(app().fontMonoBold, fs);
+    ImGui::PushFont(app().fontMonoBold, minCaption(fs));
     const ImVec2 ts = ui::TextSizeExact(title);
     dl->PushClipRect(p0, p1, true);
     dl->AddText(ImVec2(std::round(x), std::round(cy - ts.y * 0.5f)), k.pillTextC(), title);
@@ -457,7 +466,8 @@ void sectionHeader(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k, const ch
   if (x < p1.x - 4) dl->AddLine(ImVec2(x, cy + 0.5f), ImVec2(p1.x, cy + 0.5f), theme::withAlpha(k.textDim, 0.22f), 1.0f);
 }
 
-void drawWheel(ImDrawList* dl, ImVec2 c, float r, double norm, bool centered, bool bigLine, bool hot, const Skin& k, ImU32 fill) {
+void drawWheel(ImDrawList* dl, ImVec2 c, float r, double norm, bool centered, bool bigLine, bool hot, const Skin& k_in, ImU32 fill) {
+  const Skin k = themed(k_in);
   // Reference roles (rail ring, value fill from the start or the top for
   // centred knobs, cap, indicator line) in the shared J-93 knob face.
   KnobPaint p;
@@ -485,7 +495,8 @@ bool rowActive() { return !rowStack.empty(); }
 float rowCentre() { return rowStack.empty() ? 0.0f : rowStack.back().cy; }
 float rowLabelY() { return rowStack.empty() ? 0.0f : rowStack.back().labelY; }
 
-bool wheel(App& a, const PluginTarget& t, int param, ImVec2 tl, float size, const Skin& k, int flags, ImU32 fill) {
+bool wheel(App& a, const PluginTarget& t, int param, ImVec2 tl, float size, const Skin& k_in, int flags, ImU32 fill) {
+  const Skin k = themed(k_in);
   Bound b = bind(a, t, param);
   if (!b.ok) return false;
   if (rowActive()) tl.y = rowCentre() - size * 0.5f;  // J-128: on the row's centre line
@@ -509,7 +520,8 @@ bool wheel(App& a, const PluginTarget& t, int param, ImVec2 tl, float size, cons
   return changed;
 }
 
-bool vslider(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, const Skin& k, ImU32 fill, bool ruler) {
+bool vslider(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, const Skin& k_in, ImU32 fill, bool ruler) {
+  const Skin k = themed(k_in);
   Bound b = bind(a, t, param);
   if (!b.ok) return false;
   {  // Q-7: shared minimum inset inside its panel (shortens, never moves past the bottom)
@@ -565,7 +577,8 @@ bool vslider(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, c
   return changed;
 }
 
-bool hslider(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, const Skin& k, ImU32 fill) {
+bool hslider(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, const Skin& k_in, ImU32 fill) {
+  const Skin k = themed(k_in);
   Bound b = bind(a, t, param);
   if (!b.ok) return false;
   {
@@ -601,8 +614,9 @@ bool hslider(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, c
   return changed;
 }
 
-bool switchSel(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, const Skin& k, const char* const* labels, int count,
+bool switchSel(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, const Skin& k_in, const char* const* labels, int count,
                bool horizontal) {
+  const Skin k = themed(k_in);
   Bound b = bindShown(a, t, param);
   if (!b.ok || count <= 0) return false;
   ImGui::PushID(param);
@@ -635,11 +649,11 @@ bool switchSel(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size,
   float fs = std::clamp((horizontal ? size.y : cell) * 0.62f, 8.0f, 13.0f);
   {  // J-93: one size that fits every label in its cell (no clipped labels, no mixed sizes)
     const float room = (horizontal ? cell : size.x) - (horizontal ? 6.0f : 12.0f);
-    ImGui::PushFont(app().fontMonoBold, fs);
+    ImGui::PushFont(app().fontMonoBold, minCaption(fs));
     float widest = 0;
     for (int i = 0; i < count; ++i) widest = std::max(widest, ImGui::CalcTextSize(labels[i]).x);
     ImGui::PopFont();
-    if (widest > room && room > 8) fs = std::max(7.0f, fs * room / widest);
+    if (widest > room && room > 8) fs = minCaption(fs * room / widest);
   }
   const ImVec2 mouse = io.MousePos;
   for (int i = 0; i < count; ++i) {
@@ -647,8 +661,9 @@ bool switchSel(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size,
     ImVec2 c1 = horizontal ? ImVec2(c0.x + cell, p1.y) : ImVec2(p1.x, c0.y + cell);
     bool on = i == cur;
     if (i > 0) {  // hairline separators between cells
-      if (horizontal) dl->AddLine(ImVec2(std::round(c0.x) + 0.5f, c0.y + 4), ImVec2(std::round(c0.x) + 0.5f, c1.y - 4), IM_COL32(255, 255, 255, 12));
-      else dl->AddLine(ImVec2(c0.x + 4, std::round(c0.y) + 0.5f), ImVec2(c1.x - 4, std::round(c0.y) + 0.5f), IM_COL32(255, 255, 255, 12));
+      const ImU32 sep = light::pick(IM_COL32(255, 255, 255, 12), light::line());  // K-457
+      if (horizontal) dl->AddLine(ImVec2(std::round(c0.x) + 0.5f, c0.y + 4), ImVec2(std::round(c0.x) + 0.5f, c1.y - 4), sep);
+      else dl->AddLine(ImVec2(c0.x + 4, std::round(c0.y) + 0.5f), ImVec2(c1.x - 4, std::round(c0.y) + 0.5f), sep);
     }
     if (look::styled() && on) {  // J-129 control style
       look::hookFace(dl, ImVec2(c0.x + 2, c0.y + 2), ImVec2(c1.x - 2, c1.y - 2), 2.5f, look::On, k.select, false);
@@ -661,9 +676,9 @@ bool switchSel(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size,
       dl->AddRectFilled(ImVec2(l0.x - 1.5f, l0.y - 1.5f), ImVec2(l1.x + 1.5f, l1.y + 1.5f), theme::withAlpha(k.select, 0.3f), 2);
       dl->AddRectFilled(l0, l1, lighten(k.select, 0.2f), 1);
     } else if (hov && mouse.x >= c0.x && mouse.x < c1.x && mouse.y >= c0.y && mouse.y < c1.y) {
-      dl->AddRectFilled(ImVec2(c0.x + 2, c0.y + 2), ImVec2(c1.x - 2, c1.y - 2), IM_COL32(255, 255, 255, 14), 2.5f);
+      dl->AddRectFilled(ImVec2(c0.x + 2, c0.y + 2), ImVec2(c1.x - 2, c1.y - 2), light::pick(IM_COL32(255, 255, 255, 14), IM_COL32(0, 0, 0, 12)), 2.5f);
     }
-    ImGui::PushFont(app().fontMonoBold, fs);
+    ImGui::PushFont(app().fontMonoBold, minCaption(fs));
     ImVec2 ts = ui::TextSizeExact(labels[i]);
     dl->PushClipRect(c0, c1, true);
     dl->AddText(ImVec2(std::round((c0.x + c1.x - ts.x) * 0.5f + (horizontal ? 0 : 3)), std::round((c0.y + c1.y - ts.y) * 0.5f)),
@@ -675,7 +690,8 @@ bool switchSel(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size,
   return changed;
 }
 
-bool check(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, const Skin& k, const char* text, ImU32 on) {
+bool check(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, const Skin& k_in, const char* text, ImU32 on) {
+  const Skin k = themed(k_in);
   Bound b = bindShown(a, t, param);
   if (!b.ok) return false;
   ImGui::PushID(param);
@@ -696,7 +712,7 @@ bool check(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, con
     gradientRect(dl, ImVec2(b0.x + 2.5f, b0.y + 2.5f), ImVec2(b1.x - 2.5f, b1.y - 2.5f), lighten(lc, 0.25f), lc, 1.5f);
   }
   if (text && *text) {
-    ImGui::PushFont(app().fontMonoBold, std::clamp(size.y * 0.62f, 8.0f, 12.0f));
+    ImGui::PushFont(app().fontMonoBold, minCaption(std::clamp(size.y * 0.62f, 8.0f, 12.0f)));
     ImVec2 ts = ui::TextSizeExact(text);
     dl->AddText(ImVec2(b1.x + 5, std::round(tl.y + (size.y - ts.y) * 0.5f)), isOn ? k.text : k.textDim, text);
     ImGui::PopFont();
@@ -705,7 +721,8 @@ bool check(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, con
   return pressed;
 }
 
-bool digi(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, const Skin& k, const char* text, float font, float pixels) {
+bool digi(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, const Skin& k_in, const char* text, float font, float pixels) {
+  const Skin k = themed(k_in);
   Bound b = bind(a, t, param);
   if (!b.ok) return false;
   {  // Q-7 shared inset
@@ -728,7 +745,8 @@ bool digi(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, cons
   return changed;
 }
 
-bool button(const char* id, ImVec2 tl, ImVec2 size, const Skin& k, const char* text, bool on, float font) {
+bool button(const char* id, ImVec2 tl, ImVec2 size, const Skin& k_in, const char* text, bool on, float font) {
+  const Skin k = themed(k_in);
   ImGui::SetCursorScreenPos(tl);
   bool pressed = ImGui::InvisibleButton(id, size);
   bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
@@ -744,7 +762,7 @@ bool button(const char* id, ImVec2 tl, ImVec2 size, const Skin& k, const char* t
     raisedFace(dl, tl, p1, act ? darken(k.panelLo, 0.05f) : hov ? lighten(k.panelLo, 0.07f) : k.panelLo, 3);
   }
   if (text && *text) {
-    ImGui::PushFont(app().fontMonoBold, font > 0 ? font : std::clamp(size.y * 0.5f, 8.0f, 12.0f));
+    ImGui::PushFont(app().fontMonoBold, minCaption(font > 0 ? font : std::clamp(size.y * 0.5f, 8.0f, 12.0f)));
     ImVec2 ts = ui::TextSizeExact(ui::labelText(text));
     ui::drawLabel(dl, ImVec2(std::round((tl.x + p1.x - ts.x) * 0.5f), std::round((tl.y + p1.y - ts.y) * 0.5f)),
                   on ? (look::styled() && !theme::isDark() ? darken(k.select, 0.55f) : lighten(k.select, 0.6f)) : hov ? k.text : k.textDim, text);  // on the light theme's pale lit face
@@ -767,6 +785,7 @@ ImFont* uiFont(bool bold) {
 
 void text(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* s, ImU32 col, float px, int align, bool bold) {
   ImFont* fnt = uiFont(bold);
+  px = minCaption(px);  // K-457
   const char* shown = ui::labelText(s);  // an icon label measures as its text
   ImVec2 ts = fnt ? fnt->CalcTextSizeA(px, 1e6f, 0, shown) : ImGui::CalcTextSize(shown);
   float x = align == 0 ? p0.x + 2 : align == 2 ? p1.x - ts.x - 2 : (p0.x + p1.x - ts.x) * 0.5f;
@@ -803,6 +822,7 @@ void reserve(const Form& f) {
 // ================================================================ static parts
 
 void bevel(ImDrawList* dl, const Form& f, float x, float y, float w, float h, ImU32 col, int style) {
+  col = light::surface(col);  // K-457: a dark slab is a theme surface in Light
   ImVec2 p0 = f.p(x, y), p1 = f.p(x + w, y + h);
   audit::frame(p0, p1, "bevel");
   kitFrame(p0, p1);
@@ -818,12 +838,15 @@ void bevel(ImDrawList* dl, const Form& f, float x, float y, float w, float h, Im
 }
 
 void gradient(ImDrawList* dl, const Form& f, float x, float y, float w, float h, ImU32 top, ImU32 bottom) {
+  top = light::surface(top), bottom = light::surface(bottom);  // K-457
   dl->AddRectFilledMultiColor(f.p(x, y), f.p(x + w, y + h), top, top, bottom, bottom);
 }
 
 void label(ImDrawList* dl, const Form& f, float x, float y, float w, float h, const char* s, ImU32 col, ImU32 bg, float px, int align,
            bool bold, bool rounded) {
   ImVec2 p0 = f.p(x, y), p1 = f.p(x + w, y + h);
+  if (bg) bg = light::surface(bg), col = light::ink(col);  // K-457: a caption plate and its ink in Light
+  else col = light::ink(col);
   if (bg) gradientRect(dl, p0, p1, shade(bg, 0.06f), shade(bg, -0.03f), rounded ? f.d(3) : 0.0f);
   text(dl, p0, p1, s, col, f.d(px), align, bold);
 }
@@ -843,7 +866,8 @@ void bracket(ImDrawList* dl, const Form& f, float x0, float x1, float y, ImU32 c
   dl->AddLine(ImVec2((a.x + b.x) * 0.5f, a.y), ImVec2((a.x + b.x) * 0.5f, a.y + t), col, 1.0f);
 }
 
-void meter(ImDrawList* dl, const Form& f, float x, float y, float w, float h, float db, const MeterLook& look, bool reduction) {
+void meter(ImDrawList* dl, const Form& f, float x, float y, float w, float h, float db, const MeterLook& look_in, bool reduction) {
+  const MeterLook look = themed(look_in);
   ImVec2 p0 = f.p(x, y), p1 = f.p(x + w, y + h);
   if (look::styled()) {  // J-129 control style
     look::Meter m;
@@ -870,7 +894,8 @@ void meter(ImDrawList* dl, const Form& f, float x, float y, float w, float h, fl
 
 // ================================================================ parameter controls
 
-void drawWheel(ImDrawList* dl, ImVec2 c, float r, double n, bool centred, bool hov, bool act, const WheelLook& look) {
+void drawWheel(ImDrawList* dl, ImVec2 c, float r, double n, bool centred, bool hov, bool act, const WheelLook& look_in) {
+  const WheelLook look = themed(look_in);
   n = std::clamp(n, 0.0, 1.0);
   float th = std::max(2.0f, r * std::min(look.railWidth, 0.18f));
   const float kA0 = kPi * 0.5f + look.gap * 0.5f, kA1 = kPi * 2.5f - look.gap * 0.5f;
@@ -897,7 +922,8 @@ void drawWheel(ImDrawList* dl, ImVec2 c, float r, double n, bool centred, bool h
   knobFace(dl, c, r, p);
 }
 
-bool wheel(App& a, const PluginTarget& t, int param, const Form& f, float x, float y, float w, float h, const WheelLook& look) {
+bool wheel(App& a, const PluginTarget& t, int param, const Form& f, float x, float y, float w, float h, const WheelLook& look_in) {
+  const WheelLook look = themed(look_in);
   Bound b = bind(a, t, param);
   if (!b.ok) return false;
   ImGui::PushID(param);
@@ -917,7 +943,8 @@ bool wheel(App& a, const PluginTarget& t, int param, const Form& f, float x, flo
   return changed;
 }
 
-bool digi(App& a, const PluginTarget& t, int param, const Form& f, float x, float y, float w, float h, const DigiLook& look, const char* txt) {
+bool digi(App& a, const PluginTarget& t, int param, const Form& f, float x, float y, float w, float h, const DigiLook& look_in, const char* txt) {
+  const DigiLook look = themed(look_in);
   Bound b = bind(a, t, param);
   if (!b.ok) return false;
   ImGui::PushID(param);
@@ -943,8 +970,9 @@ bool digi(App& a, const PluginTarget& t, int param, const Form& f, float x, floa
 }
 
 namespace {
-bool tabsImpl(const Form& f, float x, float y, float w, float h, const char* const* labels, int count, int& sel, const TabLook& look,
+bool tabsImpl(const Form& f, float x, float y, float w, float h, const char* const* labels, int count, int& sel, const TabLook& look_in,
               bool vertical) {
+  const TabLook look = themed(look_in);
   ImDrawList* dl = ImGui::GetWindowDrawList();
   bool changed = false;
   for (int i = 0; i < count; ++i) {
@@ -971,7 +999,8 @@ bool tabsImpl(const Form& f, float x, float y, float w, float h, const char* con
 }  // namespace
 
 bool tabs(App& a, const PluginTarget& t, int param, const Form& f, float x, float y, float w, float h, const char* const* labels, int count,
-          const TabLook& look, bool vertical) {
+          const TabLook& look_in, bool vertical) {
+  const TabLook look = themed(look_in);
   Bound bb = bindShown(a, t, param);
   if (!bb.ok) return false;
   const ParamDesc* d = &bb.d;
@@ -987,8 +1016,9 @@ bool tabs(App& a, const PluginTarget& t, int param, const Form& f, float x, floa
   return ch;
 }
 
-bool tabsUi(const Form& f, const char* id, float x, float y, float w, float h, const char* const* labels, int count, int& sel, const TabLook& look,
+bool tabsUi(const Form& f, const char* id, float x, float y, float w, float h, const char* const* labels, int count, int& sel, const TabLook& look_in,
             bool vertical) {
+  const TabLook look = themed(look_in);
   ImGui::PushID(id);
   bool ch = tabsImpl(f, x, y, w, h, labels, count, sel, look, vertical);
   ImGui::PopID();
@@ -1263,7 +1293,8 @@ Palette paletteFrom(const FormDef& f) {
 
 float fitScale(const FormDef& f, float width, float maxScale) { return std::max(0.5f, std::min(maxScale, width / static_cast<float>(f.w))); }
 
-View begin(const FormDef& f, float width, float maxScale, const Palette& pal, float growH) {
+View begin(const FormDef& f, float width, float maxScale, const Palette& pal_in, float growH) {
+  const Palette pal = themed(pal_in);
   View v;
   v.f = &f;
   v.s = fitScale(f, width, maxScale);
@@ -1286,7 +1317,7 @@ void end(const View& v) {
 void textAt(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 c, const char* text, float size, int align, bool mono) {
   if (!text || !*text) return;
   ImFont* font = mono ? app().fontMono : app().fontRegular;
-  ImGui::PushFont(font, size);
+  ImGui::PushFont(font, minCaption(size));
   ImVec2 ts = ui::TextSizeExact(ui::labelText(text));  // an icon label measures as its text
   float x = align < 0 ? p0.x + 2 : align > 0 ? p1.x - ts.x - 2 : (p0.x + p1.x - ts.x) * 0.5f;
   float y = (p0.y + p1.y - ts.y) * 0.5f;
@@ -1302,60 +1333,65 @@ void textAt(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 c, const char* text, flo
   ImGui::PopFont();
 }
 
-void panel(const View& v, const char* name, const Palette& pal, const char* title) {
+void panel(const View& v, const char* name, const Palette& pal_in, const char* title) {
+  const Palette pal = themed(pal_in);
   const FormCtl& c = v.c(name);
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  ImU32 fill = c.color >= 0 ? col(c.color) : pal.raised;
+  ImU32 fill = c.color >= 0 && !pal.themedLight ? col(c.color) : pal.raised;
   ImVec2 a = v.p0(c), b = v.p1(c);
   audit::frame(a, b, "panel");
   kitFrame(a, b);
   gradientRect(dl, a, b, lighten(fill, 0.04f), darken(fill, 0.05f), v.px(3));
-  dl->AddRect(a, b, darken(fill, 0.3f), v.px(3), 0, 1.0f);
+  dl->AddRect(a, b, pal.themedLight ? light::line() : darken(fill, 0.3f), v.px(3), 0, 1.0f);
   dl->AddLine(ImVec2(a.x + v.px(3), a.y + 1), ImVec2(b.x - v.px(3), a.y + 1), theme::withAlpha(lighten(fill, 0.2f), 0.6f), 1.0f);
   if (title) {
     ImVec2 tb(b.x, a.y + v.px(18));
-    dl->AddRectFilled(a, tb, darken(fill, 0.12f), v.px(3), ImDrawFlags_RoundCornersTop);
+    dl->AddRectFilled(a, tb, pal.themedLight ? theme::mix(fill, light::face(), 0.6f) : darken(fill, 0.12f), v.px(3), ImDrawFlags_RoundCornersTop);
     textAt(dl, ImVec2(a.x + v.px(5), a.y), ImVec2(b.x, tb.y), pal.text, title, std::max(10.f, v.px(10.5f)), -1);
   }
 }
 
-void bevel(const View& v, const char* name, const Palette& pal) {
+void bevel(const View& v, const char* name, const Palette& pal_in) {
+  const Palette pal = themed(pal_in);
   const FormCtl& c = v.c(name);
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  ImU32 fill = c.color >= 0 ? col(c.color) : pal.well;
+  ImU32 fill = c.color >= 0 && !pal.themedLight ? col(c.color) : pal.well;
   float rr = c.style == 1 ? 0.f : v.px(4);
   ImDrawFlags fl = c.style == 3 ? ImDrawFlags_RoundCornersBottom : ImDrawFlags_RoundCornersAll;
   audit::frame(v.p0(c), v.p1(c), "bevel");
   kitFrame(v.p0(c), v.p1(c));
   gradientRect(dl, v.p0(c), v.p1(c), lighten(fill, 0.035f), darken(fill, 0.05f), rr, fl);
-  dl->AddRect(v.p0(c), v.p1(c), darken(fill, 0.35f), rr, fl, 1.0f);
+  dl->AddRect(v.p0(c), v.p1(c), pal.themedLight ? light::line() : darken(fill, 0.35f), rr, fl, 1.0f);
   dl->AddLine(ImVec2(v.p0(c).x + rr, v.p0(c).y + 0.5f), ImVec2(v.p1(c).x - rr, v.p0(c).y + 0.5f), theme::withAlpha(lighten(fill, 0.18f), 0.5f), 1.0f);
 }
 
-void label(const View& v, const char* name, const Palette& pal, const char* text, int align, bool rounded) {
+void label(const View& v, const char* name, const Palette& pal_in, const char* text, int align, bool rounded) {
+  const Palette pal = themed(pal_in);
   const FormCtl& c = v.c(name);
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImVec2 a = v.p0(c), b = v.p1(c);
   if (rounded) {
-    const ImU32 bg = c.color >= 0 ? col(c.color) : pal.labelBg;
+    const ImU32 bg = c.color >= 0 && !pal.themedLight ? col(c.color) : pal.labelBg;
     gradientRect(dl, a, b, lighten(bg, 0.06f), darken(bg, 0.03f), v.px(4));
     dl->AddLine(ImVec2(a.x + v.px(4), a.y + 0.5f), ImVec2(b.x - v.px(4), a.y + 0.5f), theme::withAlpha(lighten(bg, 0.3f), 0.35f), 1.0f);
   }
   textAt(dl, a, b, pal.text, text, std::clamp(v.px(9.5f), 10.f, 15.f), align);
 }
 
-void lcd(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Palette& pal, const char* text, int align) {
+void lcd(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Palette& pal_in, const char* text, int align) {
+  const Palette pal = themed(pal_in);
   insetField(dl, p0, p1, pal.lcdBg, 3);
   float h = p1.y - p0.y;
   textAt(dl, ImVec2(p0.x + 3, p0.y), ImVec2(p1.x - 3, p1.y), pal.lcdText, text, std::clamp(h * 0.62f, 10.f, 20.f), align, true);
 }
 
-void drawWheel(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const FormCtl& c, const Palette& pal, double norm, bool bipolar, bool hot, float s) {
+void drawWheel(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const FormCtl& c, const Palette& pal_in, double norm, bool bipolar, bool hot, float s) {
+  const Palette pal = themed(pal_in);
   ImVec2 ctr((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
   float R = std::min(p1.x - p0.x, p1.y - p0.y) * 0.5f;
-  ImU32 fill = c.fill >= 0 ? col(c.fill) : pal.fill;
-  ImU32 rail = c.rail >= 0 ? col(c.rail) : pal.rail;
-  ImU32 capC = c.cap >= 0 ? col(c.cap) : pal.cap;
+  ImU32 fill = c.fill >= 0 ? light::accent(col(c.fill)) : pal.fill;
+  ImU32 rail = c.rail >= 0 && !pal.themedLight ? col(c.rail) : pal.rail;
+  ImU32 capC = c.cap >= 0 && !pal.themedLight ? col(c.cap) : pal.cap;
   float an = wheelAngle(c, norm), aStart = wheelAngle(c, 0), aEnd = wheelAngle(c, 1), aMid = wheelAngle(c, 0.5);
   float aFrom = bipolar ? aMid : aStart;
   // J-93: every rail style ends in the shared knob face (cap, rim light, pointer).
@@ -1414,11 +1450,12 @@ void drawWheel(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const FormCtl& c, const Pal
   knobFace(dl, ctr, R, kp);
 }
 
-void drawSlider(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const FormCtl& c, const Palette& pal, double norm, bool bipolar, bool hot, float s) {
+void drawSlider(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const FormCtl& c, const Palette& pal_in, double norm, bool bipolar, bool hot, float s) {
+  const Palette pal = themed(pal_in);
   bool vert = (p1.y - p0.y) >= (p1.x - p0.x);
-  ImU32 fill = c.fill >= 0 ? col(c.fill) : pal.fill;
-  ImU32 rail = c.rail >= 0 ? col(c.rail) : pal.rail;
-  ImU32 handle = c.cap >= 0 ? col(c.cap) : pal.handle;
+  ImU32 fill = c.fill >= 0 ? light::accent(col(c.fill)) : pal.fill;
+  ImU32 rail = c.rail >= 0 && !pal.themedLight ? col(c.rail) : pal.rail;
+  ImU32 handle = c.cap >= 0 && !pal.themedLight ? col(c.cap) : pal.handle;
   float thick = vert ? p1.x - p0.x : p1.y - p0.y;
   float hl = std::clamp(thick * (c.capStyle == HandleMixer ? 0.62f : 0.42f), 6.f, 40.f);  // handle length along the travel
   float t0 = (vert ? p0.y : p0.x) + hl * 0.5f, t1 = (vert ? p1.y : p1.x) - hl * 0.5f;
@@ -1433,7 +1470,7 @@ void drawSlider(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const FormCtl& c, const Pa
   for (int k = 0; k <= ticks; ++k) {
     float a = pos(static_cast<double>(k) / ticks);
     float w = (k % 5 == 0) ? thick * 0.42f : thick * 0.3f;
-    ImU32 tc = theme::withAlpha(lighten(rail, 0.3f), k % 5 == 0 ? 0.9f : 0.55f);
+    ImU32 tc = pal.themedLight ? theme::withAlpha(theme::pal().textFaint, k % 5 == 0 ? 0.9f : 0.55f) : theme::withAlpha(lighten(rail, 0.3f), k % 5 == 0 ? 0.9f : 0.55f);
     if (vert)
       dl->AddLine(ImVec2(mid - w, a), ImVec2(mid - rw, a), tc, 1.0f), dl->AddLine(ImVec2(mid + rw, a), ImVec2(mid + w, a), tc, 1.0f);
     else
@@ -1441,8 +1478,8 @@ void drawSlider(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const FormCtl& c, const Pa
   }
   // Carved rail.
   auto rr = R(std::min(t0, t1) - 2, std::max(t0, t1) + 2, mid - rw * 0.5f, mid + rw * 0.5f);
-  dl->AddRectFilled(rr.first, rr.second, darken(rail, 0.55f), rw * 0.5f);
-  dl->AddRect(rr.first, rr.second, lighten(rail, 0.1f), rw * 0.5f, 0, 1.0f);
+  dl->AddRectFilled(rr.first, rr.second, pal.themedLight ? theme::pal().well : darken(rail, 0.55f), rw * 0.5f);  // K-457: a recessed slot in Light
+  dl->AddRect(rr.first, rr.second, pal.themedLight ? theme::pal().lineStrong : lighten(rail, 0.1f), rw * 0.5f, 0, 1.0f);
   // Fill from the bottom/left (or the centre for bipolar ranges).
   float from = pos(bipolar ? 0.5 : 0.0), at = pos(norm);
   auto fr = R(std::min(from, at), std::max(from, at), mid - rw * 0.5f + 1, mid + rw * 0.5f - 1);
@@ -1456,7 +1493,7 @@ void drawSlider(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const FormCtl& c, const Pa
   } else {
     dl->AddRectFilled(hr.first, hr.second, hc, s * 2);
   }
-  dl->AddRect(hr.first, hr.second, darken(hc, 0.5f), s * 2, 0, 1.0f);
+  dl->AddRect(hr.first, hr.second, pal.themedLight ? theme::pal().lineStrong : darken(hc, 0.5f), s * 2, 0, 1.0f);
   // Centre line of the handle in the value colour.
   if (vert)
     dl->AddLine(ImVec2(hr.first.x + 2, at), ImVec2(hr.second.x - 2, at), c.capStyle == HandleMixer ? IM_COL32(20, 20, 20, 255) : fill,
@@ -1465,7 +1502,8 @@ void drawSlider(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const FormCtl& c, const Pa
     dl->AddLine(ImVec2(at, hr.first.y + 2), ImVec2(at, hr.second.y - 2), fill, std::max(1.5f, s));
 }
 
-bool wheelAt(App& a, const PluginTarget& t, const View& v, const char* like, float x, float y, float w, float h, int param, const Palette& pal) {
+bool wheelAt(App& a, const PluginTarget& t, const View& v, const char* like, float x, float y, float w, float h, int param, const Palette& pal_in) {
+  const Palette pal = themed(pal_in);
   const FormCtl& c = v.c(like);
   ParamView pv = pview(a, t, param);
   if (!pv.d) return false;
@@ -1487,13 +1525,15 @@ bool wheelAt(App& a, const PluginTarget& t, const View& v, const char* like, flo
   return ch;
 }
 
-bool wheel(App& a, const PluginTarget& t, const View& v, const char* name, int param, const Palette& pal) {
+bool wheel(App& a, const PluginTarget& t, const View& v, const char* name, int param, const Palette& pal_in) {
+  const Palette pal = themed(pal_in);
   const FormCtl& c = v.c(name);
   return wheelAt(a, t, v, name, static_cast<float>(c.x), static_cast<float>(c.y) + v.dy0(c), static_cast<float>(c.w), static_cast<float>(c.h), param,
                  pal);
 }
 
-bool slider(App& a, const PluginTarget& t, const View& v, const char* name, int param, const Palette& pal) {
+bool slider(App& a, const PluginTarget& t, const View& v, const char* name, int param, const Palette& pal_in) {
+  const Palette pal = themed(pal_in);
   const FormCtl& c = v.c(name);
   ParamView pv = pview(a, t, param);
   if (!pv.d) return false;
@@ -1528,8 +1568,9 @@ bool slider(App& a, const PluginTarget& t, const View& v, const char* name, int 
   return ch;
 }
 
-bool selector(App& a, const PluginTarget& t, const View& v, const char* name, int param, const Palette& pal, const CellFn& draw, int cells,
+bool selector(App& a, const PluginTarget& t, const View& v, const char* name, int param, const Palette& pal_in, const CellFn& draw, int cells,
               int valueOffset) {
+  const Palette pal = themed(pal_in);
   const FormCtl& c = v.c(name);
   ParamView pv = pviewShown(a, t, param, 0);  // K-446
   if (!pv.d) return false;
@@ -1566,7 +1607,7 @@ bool selector(App& a, const PluginTarget& t, const View& v, const char* name, in
     ImGui::EndPopup();
   }
   if (hov) app().setHint(pv.d->name + ": " + pv.d->format(cur + valueOffset));
-  insetField(dl, p0, p1, c.color >= 0 ? col(c.color) : pal.well, v.px(3));
+  insetField(dl, p0, p1, c.color >= 0 && !pal.themedLight ? col(c.color) : pal.well, v.px(3));
   for (int k = 0; k < cells; ++k) {
     int cx = k % cols, cy = k / cols;
     ImVec2 a0(p0.x + cx * cw, p0.y + cy * chh), a1(a0.x + cw, a0.y + chh);
@@ -1586,12 +1627,13 @@ bool selector(App& a, const PluginTarget& t, const View& v, const char* name, in
   return ch;
 }
 
-bool textSelector(App& a, const PluginTarget& t, const View& v, const char* name, int param, const Palette& pal, const char* const* labels,
+bool textSelector(App& a, const PluginTarget& t, const View& v, const char* name, int param, const Palette& pal_in, const char* const* labels,
                   int cells, int valueOffset) {
+  const Palette pal = themed(pal_in);
   float fs = std::clamp(v.px(8.5f), 10.f, 14.f);
   // J-93: unselected labels keep contrast on any slot colour (light reference slots included).
   const FormCtl& fc = v.c(name);
-  const ImU32 slot = fc.color >= 0 ? col(fc.color) : pal.well;
+  const ImU32 slot = fc.color >= 0 && !pal.themedLight ? col(fc.color) : pal.well;
   const ImU32 idle = luma(slot) > 0.55f ? darken(slot, 0.62f) : theme::mix(pal.text, slot, 0.42f);
   const ImU32 on = luma(slot) > 0.55f ? darken(slot, 0.85f) : lighten(pal.text, 0.2f);
   return selector(
@@ -1600,7 +1642,8 @@ bool textSelector(App& a, const PluginTarget& t, const View& v, const char* name
       valueOffset);
 }
 
-bool check(App& a, const PluginTarget& t, const View& v, const char* name, int param, const Palette& pal, const char* text) {
+bool check(App& a, const PluginTarget& t, const View& v, const char* name, int param, const Palette& pal_in, const char* text) {
+  const Palette pal = themed(pal_in);
   const FormCtl& c = v.c(name);
   ParamView pv = pviewShown(a, t, param, 0);  // K-446
   if (!pv.d) return false;
@@ -1630,7 +1673,8 @@ bool check(App& a, const PluginTarget& t, const View& v, const char* name, int p
   return ch;
 }
 
-bool checkFree(const View& v, const char* name, const Palette& pal, bool on, const char* text, const char* hint) {
+bool checkFree(const View& v, const char* name, const Palette& pal_in, bool on, const char* text, const char* hint) {
+  const Palette pal = themed(pal_in);
   const FormCtl& c = v.c(name);
   ImVec2 p0 = v.p0(c), p1 = v.p1(c);
   fitKit(v, p0, p1);
@@ -1649,7 +1693,8 @@ bool checkFree(const View& v, const char* name, const Palette& pal, bool on, con
   return clicked;
 }
 
-bool digi(App& a, const PluginTarget& t, const View& v, const char* name, int param, const Palette& pal, const std::function<std::string(double)>& fmt) {
+bool digi(App& a, const PluginTarget& t, const View& v, const char* name, int param, const Palette& pal_in, const std::function<std::string(double)>& fmt) {
+  const Palette pal = themed(pal_in);
   const FormCtl& c = v.c(name);
   ParamView pv = pview(a, t, param);
   if (!pv.d) return false;
@@ -1670,7 +1715,8 @@ bool digi(App& a, const PluginTarget& t, const View& v, const char* name, int pa
   return ch;
 }
 
-bool combo(App& a, const PluginTarget& t, const View& v, const char* name, int param, const Palette& pal) {
+bool combo(App& a, const PluginTarget& t, const View& v, const char* name, int param, const Palette& pal_in) {
+  const Palette pal = themed(pal_in);
   const FormCtl& c = v.c(name);
   ParamView pv = pviewShown(a, t, param, 0);  // K-446
   if (!pv.d) return false;
@@ -1682,7 +1728,7 @@ bool combo(App& a, const PluginTarget& t, const View& v, const char* name, int p
   bool clicked = ImGui::InvisibleButton("##cb", ImVec2(p1.x - p0.x, p1.y - p0.y));
   bool hov = ImGui::IsItemHovered();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  ImU32 bgc = c.color >= 0 ? col(c.color) : pal.well;
+  ImU32 bgc = c.color >= 0 && !pal.themedLight ? col(c.color) : pal.well;
   raisedFace(dl, p0, p1, hov ? lighten(bgc, 0.08f) : bgc, v.px(3));
   std::string s = pv.d->format(pv.v);
   float h = p1.y - p0.y;
@@ -1706,7 +1752,8 @@ bool combo(App& a, const PluginTarget& t, const View& v, const char* name, int p
   return ch;
 }
 
-bool comboFree(const View& v, const char* name, const Palette& pal, const char* const* items, int count, int& value, const char* hint) {
+bool comboFree(const View& v, const char* name, const Palette& pal_in, const char* const* items, int count, int& value, const char* hint) {
+  const Palette pal = themed(pal_in);
   const FormCtl& c = v.c(name);
   ImVec2 p0 = v.p0(c), p1 = v.p1(c);
   fitKit(v, p0, p1);
@@ -1716,7 +1763,7 @@ bool comboFree(const View& v, const char* name, const Palette& pal, const char* 
   bool hov = ImGui::IsItemHovered();
   tooltipHint(hint);
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  ImU32 bgc = c.color >= 0 ? col(c.color) : pal.well;
+  ImU32 bgc = c.color >= 0 && !pal.themedLight ? col(c.color) : pal.well;
   raisedFace(dl, p0, p1, hov ? lighten(bgc, 0.08f) : bgc, v.px(3));
   float h = p1.y - p0.y;
   const char* cur = value >= 0 && value < count ? items[value] : "";
@@ -1735,8 +1782,9 @@ bool comboFree(const View& v, const char* name, const Palette& pal, const char* 
   return ch;
 }
 
-bool buttonAt(const View& v, const char* id, float x, float y, float w, float h, const Palette& pal, bool on, const char* text,
+bool buttonAt(const View& v, const char* id, float x, float y, float w, float h, const Palette& pal_in, bool on, const char* text,
               const std::function<void(ImDrawList*, ImVec2, ImVec2, ImU32)>& glyph, const char* hint) {
+  const Palette pal = themed(pal_in);
   ImVec2 p0 = v.p(x, y), p1 = v.p(x + w, y + h);
   ImGui::PushID(id);
   ImGui::SetCursorScreenPos(p0);
@@ -1754,15 +1802,16 @@ bool buttonAt(const View& v, const char* id, float x, float y, float w, float h,
     dl->AddRectFilled(p0, p1, base, v.px(2.5f));
     dl->AddRect(p0, p1, on ? pal.fill : darken(pal.raised, 0.45f), v.px(2.5f), 0, 1.0f);
   }
-  ImU32 fg = on ? IM_COL32(255, 255, 255, 255) : pal.text;
+  ImU32 fg = on ? light::pick(IM_COL32(255, 255, 255, 255), theme::mix(pal.fill, theme::pal().ink, 0.3f)) : pal.text;  // K-457
   if (glyph) glyph(dl, ImVec2(p0.x + v.px(3), p0.y + v.px(3)), ImVec2(p1.x - v.px(3), p1.y - v.px(3)), fg);
   if (text && *text) textAt(dl, p0, p1, fg, text, std::clamp((p1.y - p0.y) * 0.5f, 10.f, 14.f), 0);
   ImGui::PopID();
   return clicked;
 }
 
-bool button(const View& v, const char* name, const Palette& pal, bool on, const char* text,
+bool button(const View& v, const char* name, const Palette& pal_in, bool on, const char* text,
             const std::function<void(ImDrawList*, ImVec2, ImVec2, ImU32)>& glyph, const char* hint) {
+  const Palette pal = themed(pal_in);
   const FormCtl& c = v.c(name);
   return buttonAt(v, name, static_cast<float>(c.x), static_cast<float>(c.y) + v.dy0(c), static_cast<float>(c.w), static_cast<float>(c.h) + v.dy1(c) - v.dy0(c),
                   pal, on, text, glyph, hint);

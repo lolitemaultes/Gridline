@@ -87,8 +87,33 @@ enum AlloyParam {
   // indices 49..88): envelope attack / decay / release scales (128 = 1x),
   // sustain offset (-128..128), LFO speed (0..65536), tension / skew / width (-128..128)
   AlArtKnobs,
-  AlCount = AlArtKnobs + 5 * 8
+  AlCount = AlArtKnobs + 5 * 8,  // the reference's controls and options (FL tags / option block)
+  // ---- Gridline-only parameters after the reference's
+  // K-464: 1 = the classic reverb, which leaves out low cut, high cut, predelay (and its tempo
+  // switch), diffusion and damping. States saved before K-464 load with it on (legacyDefaults),
+  // so they sound as they did; new instances and FL imports have it off and all eight controls act.
+  AlRvClassic = AlCount,
+  AlParamCount
 };
+// K-464 reverb laws (stored units → engine), shared by the runtime and the editor.
+inline constexpr double kAlloyMaxPredelay = 2.0;  // seconds (384 ticks at 96 BPM with Tempo)
+// Low cut 19..3000 Hz: 12 dB/oct high pass on the reverb input; the minimum is off.
+inline bool alloyRvLowCutOn(float v) { return v > 19.5f; }
+// High cut 5..221 (×100 Hz): 12 dB/oct low pass on the reverb input; the maximum is off.
+inline bool alloyRvHighCutOn(float v) { return v < 220.5f; }
+// Predelay 0..384: 384 = 1 s, or with Tempo 192 = one beat; at most kAlloyMaxPredelay.
+inline double alloyRvPredelaySec(float v, bool tempo, double bpm) {
+  const double s = tempo ? v / 192.0 * 60.0 / std::max(1.0, bpm) : v / 384.0;
+  return std::clamp(s, 0.0, kAlloyMaxPredelay);
+}
+// Diffusion 0..100: the tank's all-pass gain, 0.5 at 100 (the classic reverb) down to 0 (bare echoes).
+inline float alloyRvDiffusionGain(float v) { return 0.5f * (std::clamp(v, 0.0f, 100.0f) / 100.0f); }
+// Damping 5..221 (×100 Hz, higher = brighter): the comb loop's one-pole low-pass pole,
+// 0.3 at the default 40 (the classic reverb's), 0.86 at 5 (dark), ~0 at 221 (no damping).
+inline float alloyRvDampPole(float v) { return static_cast<float>(std::pow(0.3, std::clamp(static_cast<double>(v), 5.0, 221.0) / 40.0)); }
+inline bool alloyRvNeutral(float lowCut, float highCut, float predelay, float diffusion, float damp) {
+  return !alloyRvLowCutOn(lowCut) && !alloyRvHighCutOn(highCut) && predelay <= 0.0f && diffusion >= 100.0f && damp == 40.0f;
+}
 enum AlloyKnob { AkAttack, AkDecay, AkSustain, AkRelease, AkLfoSpeed, AkLfoTension, AkLfoSkew, AkLfoWidth, AkCount };
 inline constexpr int alKnob(int art, int k) { return AlArtKnobs + art * AkCount + k; }
 

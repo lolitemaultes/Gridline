@@ -242,7 +242,7 @@ bool install(void* mainNativeWindow, WakeFn wake, WindowOffsetFn windowOffset) {
   (void)mainNativeWindow;
   (void)wake;
   (void)windowOffset;
-  return false;  // Linux trackpad gestures deferred to 0.8.0
+  return false;  // Linux: app/LinuxGestures.cpp (installed from main.cpp with the SDL window)
 }
 
 void uninstall() {}

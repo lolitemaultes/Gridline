@@ -16,6 +16,7 @@ const char* kindName(HomeKind k) {
     case HomeKind::Menu: return "menu";
     case HomeKind::Unchanged: return "unchanged";
     case HomeKind::Part: return "part";
+    case HomeKind::Absent: return "absent";
   }
   return "?";
 }

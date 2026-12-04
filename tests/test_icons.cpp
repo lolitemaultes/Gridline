@@ -6,8 +6,11 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
+#include <regex>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 #include "../src/app/Widgets.h"
@@ -72,6 +75,20 @@ int main() {
     // K-450: the plugin icons (plugin-<id>.svg) are drawn by plugin type (app/PluginIcons.h).
     for (int i = 0; i < n; ++i)
       if (std::string(svgs[i].name).rfind("plugin-", 0) == 0) used.insert(svgs[i].name);
+    // Icons drawn by name: GL_ICON_LABEL("<name>", ...) in a label (the Notes editor's toolbar and menus) and
+    // a pack's own glyph constant (kGlyph = "<name>", Scribe's note canvas).
+    {
+      const std::regex named(R"re((?:GL_ICON_LABEL\(|Glyph = )"([a-z0-9-]+)")re");
+      for (const auto& e : std::filesystem::recursive_directory_iterator("src")) {
+        const std::string ext = e.path().extension().string();
+        if (!e.is_regular_file() || (ext != ".cpp" && ext != ".h" && ext != ".inc")) continue;
+        std::ifstream f(e.path());
+        std::stringstream ss;
+        ss << f.rdbuf();
+        const std::string text = ss.str();
+        for (std::sregex_iterator it(text.begin(), text.end(), named), end; it != end; ++it) used.insert((*it)[1].str());
+      }
+    }
     bool none = true;
     for (int i = 0; i < n; ++i)
       if (!used.count(svgs[i].name)) {

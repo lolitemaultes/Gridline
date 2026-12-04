@@ -59,7 +59,8 @@ PluginInfo info() {
                {"Piano stand-in", {{PTemplate, static_cast<float>(Keys)}}},
                {"Bass stand-in", {{PTemplate, static_cast<float>(Bass)}}},
                {"Drum kit stand-in", {{PTemplate, static_cast<float>(Drums)}}}};
-  p.editorWidth = 1080;
+  p.editorWidth = 1040;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark)
   return p;
 }
 

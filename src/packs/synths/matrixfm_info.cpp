@@ -222,7 +222,8 @@ PluginInfo matrixFmInfo() {
   P("Wide Pad", {{op(0, OpShape), 1}, {op(1, OpShape), 1}, {op(1, OpFreq), 0.7f}, {fm(1, kColOut), 0.8f}, {fm(0, kColOut), 0.8f},
                  {fm(0, kColPan), -0.5f}, {fm(1, kColPan), 0.5f}, {fm(0, kColFx), 0.6f}, {fm(1, kColFx), 0.6f},
                  {art(M, MaVol, AfAtt), 2}, {art(M, MaVol, AfRel), 1.4f}, {ChOrder, 4}, {RvOn, 1}, {RvVol, 0.3f}, {MVolume, 0.7f}});
-  p.editorWidth = 1180;
+  p.editorWidth = 1080;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   return p;
 }
 

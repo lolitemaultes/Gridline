@@ -84,6 +84,9 @@ Smooth and Tracker. Both can be changed in Settings > Keys, under Waveform.
   the channel whose sample Loupe edits (or the Loupe effect in a mixer track): they are there when you
   open the project again, the song's undo takes them back as well, and in a collaboration session the
   others see them. A file opened in Loupe on its own keeps its markers until Loupe closes.
+  A playlist clip sent to Loupe brings its own warp markers along as markers you can edit there,
+  and your edits go back to the clip. Double-click a marker in Loupe to select the audio from it
+  to the next marker.
 
 The warped sample is made once when the markers change, never while notes play, and each computer
 of a collaboration session makes its own from the markers. Each drag is one undo step.

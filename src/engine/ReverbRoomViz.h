@@ -139,5 +139,11 @@ int roomDragParam(bool fullModel);
 // `spanPx` (the full range takes about two view heights; fine: one eighth of
 // that speed). Clamped to 0..1, monotonic in upPx.
 double roomDragStep(double norm, float upPx, float spanPx, bool fine);
+// c080 round 21: the room view's three gestures (up / down, left / right, the wheel) and the
+// parameter each drives on a model: room size, decay time and damping (the full model's own).
+struct GraphParams {
+  int vertical, horizontal, wheel;
+};
+GraphParams graphParams(bool fullModel);
 
 }  // namespace gl::roomviz

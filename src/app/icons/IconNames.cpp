@@ -203,6 +203,10 @@ const char* iconSvgName(Icon icon) {
     case Icon::FollowAction: return "follow-action";
     case Icon::Globe: return "globe";
     case Icon::GlobeOff: return "globe-off";
+    case Icon::ClipTiles: return "clip-tiles";
+    case Icon::ArrangementLanes: return "arrangement-lanes";
+    case Icon::ViewPitchGraph: return "view-pitch-graph";
+    case Icon::ViewTunerNeedle: return "view-tuner-needle";
     case Icon::Count: break;
   }
   return nullptr;

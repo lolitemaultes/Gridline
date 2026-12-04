@@ -107,17 +107,36 @@ void filesPage(App& a) {
       merged = merged || f->autoSong != k;
     }
     bool check = false;
-    for (const SongRow& sr : s.pick.songs) check = check || (sr.key == k && sr.checkName);
+    std::string licence;  // from the song page (Calculate reads it)
+    for (const SongRow& sr : s.pick.songs) {
+      check = check || (sr.key == k && sr.checkName);
+      if (sr.key == k && sr.fields.online.state == "found") licence = sr.fields.online.licence;
+    }
     const char* checkText = i18n::tr("check artist and title");
     const float checkW = check ? ImGui::CalcTextSize(checkText).x + theme::kS2 : 0.0f;
+    char licText[48] = "";
+    if (!licence.empty()) std::snprintf(licText, sizeof licText, i18n::tr("Licence: %s"), licence.c_str());
+    ImGui::PushFont(nullptr, theme::kFontLabel);
+    const float licW = *licText ? ImGui::CalcTextSize(licText).x + 16 + theme::kS2 : 0.0f;
+    ImGui::PopFont();
     const float x0 = ImGui::GetCursorPosX();
     ImGui::PushFont(a.fontBold, 0.0f);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(theme::fitTextMiddle(songDisplay(k, s.pick).c_str(), btnX - x0 - theme::kS4 - checkW));
+    ImGui::TextUnformatted(theme::fitTextMiddle(songDisplay(k, s.pick).c_str(), btnX - x0 - theme::kS4 - checkW - licW));
     ImGui::PopFont();
     if (check) {
       ImGui::SameLine(0, theme::kS2);
       ImGui::TextColored(theme::vec(P.danger), "%s", checkText);
+    }
+    if (*licText) {  // the licence the song page gives, beside the song's name
+      ImGui::SameLine(btnX - licW);
+      const float rowH = ImGui::GetFrameHeight();
+      ImGui::PushFont(nullptr, theme::kFontLabel);
+      const float lift = (rowH - (ImGui::GetTextLineHeight() + 4)) * 0.5f;
+      ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::max(0.0f, lift));
+      chip(licText, theme::withAlpha(P.accent, 0.3f), P.text);
+      if (ImGui::IsItemHovered()) ui::Tooltip(i18n::tr("From the Tracklib song page, read while calculating"));
+      ImGui::PopFont();
     }
     ImGui::SameLine(btnX);
     if (ui::TextButton(i18n::tr("Group..."), false, btnW, i18n::tr("Merge this song with another one, or keep its files apart")))

@@ -107,13 +107,14 @@ std::string spreadsheetXml(const Report& r) {
       " </Styles>\n";
   // ---- Licenses
   Sheet L;
-  L.begin("Licenses", {130, 170, 150, 70, 80, 60, 300, 70, 70, 70, 160, 220});
+  L.begin("Licenses", {130, 170, 150, 70, 80, 60, 300, 70, 70, 70, 160, 220, 90, 300, 70, 140, 90, 120, 110});
   L.row(), L.str("Track Receipt: " + (r.project.empty() ? std::string("Untitled") : r.project), "title"), L.endRow();
   L.row(), L.str("A helper, not legal advice. Check the figures against your license on Tracklib.", "note"), L.endRow();
   L.row(), L.endRow();
   L.row();
   for (const char* h : {"Artist", "Title", "Stems used", "Seconds used", "Tier to choose (s)", "Over 60 s", "Parts used (original)",
-                        "Category", "Share %", "Fee", "Rights holders", "Notes"})
+                        "Category", "Share %", "Fee", "Rights holders", "Notes", "Licence (song page)", "Song page", "Release year",
+                        "Genres", "Key", "Label", "Region"})
     L.str(h, "h");
   L.endRow();
   const int firstSongRow = 5;  // 1-based row of the first song
@@ -136,8 +137,16 @@ std::string spreadsheetXml(const Report& r) {
     s.fields.fee.empty() ? L.empty() : L.str(s.fields.fee, "fill");
     s.fields.holders.empty() ? L.empty() : L.str(s.fields.holders, "fill");
     std::string notes;
+    if (s.fields.categoryFrom == "online" && !s.fields.category.empty()) notes = "Category from the Tracklib song page.";
     for (const auto& w : s.warnings) notes += (notes.empty() ? "" : " ") + w;
     L.str(notes);
+    // What the song page says (read while calculating; "not found" when there is none).
+    const OnlineInfo& on = s.fields.online;
+    if (on.state == "found") {
+      L.str(on.licence), L.str(on.url), L.str(on.year), L.str(on.genres), L.str(on.key), L.str(on.label), L.str(on.region);
+    } else if (on.state == "missing") {
+      L.str("not found");
+    }
     L.endRow();
     songRowOf.push_back(rowNo++);
   }

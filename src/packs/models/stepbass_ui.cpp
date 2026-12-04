@@ -1,41 +1,32 @@
-// Gridline — Step Bass editor on the reference transistor-bass instrument's
-// 700 × 600 grid and palette (slate-teal panel): program / sequence key row;
-// the eight main wheels (tuning, saw / pulse, cutoff, resonance, env mod,
-// decay, accent, volume); the tweak row (high pass, min decay, key follow,
-// PWM depth / rate, pulse width, clicks) with the distortion block; delay
-// and reverb blocks; then the sequencer: on / tempo / steps, and the 16-step
-// grid (pitch, gate, slide, accent) of the selected program's sequence,
-// editable (the bank text in the state's data, undoable).
+// Gridline — Step Bass editor (gl.stepbass), 920 x 696 design:
+//   title band: wordmark; the selected program's sequence (number, name, length) and Program;
+//   Voice (one knob row of nine cells: tuning, the classic pulse switch, saw / pulse, cutoff, resonance, env
+//   mod, decay, accent, volume);
+//   Tweaks (high pass, min decay, key follow, PWM depth and rate, pulse width, clicks) and Distortion (on,
+//   high pass, drive, tone, volume) on one row of twelve cells;
+//   Delay (on, amount, time, right tap; sync, feedback, tone, stereo) and Reverb (its twelve knobs, on in the
+//   caption) on two knob rows of ten cells;
+//   the sequencer: on, tempo source, own tempo, steps, key; the 16 steps of the selected program's sequence
+//   (pitch, gate, slide, accent), edited in the bank text of the state's data as one undo step each, with
+//   the step being played lit.
+// Read-outs follow the engine's laws (stepbass_dsp.cpp, strings_laws.h).
 #include <cstdio>
 #include <sstream>
 #include <string>
 #include <vector>
-#include "../flc_kit.h"
-#include "models_widgets.h"
+#include "../spacefx/hb2_row.h"
+#include "b21_ui.h"
 #include "strings.h"
+#include "strings_laws.h"
 
 namespace gl::packs::models {
+
+void drawStepBass(App& a, const PluginTarget& t, float width);
 
 using namespace strs;
 
 namespace {
 
-const skin::Skin& sbSkin() {
-  static const skin::Skin k = [] {
-    skin::Skin s = skin::Skin::fl(0x436470, 0x3A5761, 0x2E4249, 0xE3E9EC, 0x8FB7C4, 0xC5D0D6);
-    s.handle = skin::hex(0x22323A);
-    s.select = skin::hex(0xF2C14E);
-    s.accent2 = skin::hex(0xE87B4C);
-    s.lcdBg = skin::hex(0x1F2E34);
-    s.lcdText = skin::hex(0xC5D0D6);
-    s.pillBg = skin::hex(0x2E4249);
-    s.pillText = skin::hex(0xC5D0D6);
-    return s;
-  }();
-  return k;
-}
-
-// The selected program's sequence, read from / written to the bank text.
 struct SeqView {
   int index = 0, length = 16;
   double bpm = 125;
@@ -105,150 +96,224 @@ std::string writeSeq(const std::string& data, const SeqView& v) {
   return out.str();
 }
 
-const char* noteName(int n) {
-  static const char* nm[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-  return nm[((n % 12) + 12) % 12];
+constexpr float kSbW = 920.0f, kSbTy = 7, kSbProgW = 150, kSbProgX = kSbW - k401fx::kPad - kSbProgW;
+// The band's right slot: the sequence read-out (right-aligned at kSbProgX - 12) and Program.
+std::string seqReadout(const PluginState& st) {
+  const int prog = std::clamp(static_cast<int>(std::lround(k401fx::pv(st, SbProgram, 0))), 0, kSbPrograms - 1);
+  const SeqView sv = readSeq(st.data, programSequence(st.data, prog));
+  char buf[96];
+  std::snprintf(buf, sizeof buf, "Sequence %d \xC2\xB7 %s \xC2\xB7 %d steps", sv.index + 1, sv.name.empty() ? "unnamed" : sv.name.c_str(), sv.length);
+  return buf;
 }
+void programSlot(App& a, const PluginTarget& t, const b21::Canvas& cv, const std::string& ro) {
+  const ImU32 voiceCol = theme::litRole(theme::role::kSelect);
+  const float rw = b21::lg::textW(cv, app().fontMono, b21::lg::kFValue, ro.c_str());
+  b21::lg::textRight(cv, app().fontMono, b21::lg::kFValue, kSbProgX - 12, kSbTy + 6, cv.c.textDim, ro.c_str());
+  b21::hintOver(a, cv, kSbProgX - 12 - rw, kSbTy, rw, b21::kCtl, "The sequence the selected program plays (its number, name and length)");
+  b21::lg::valueBar(a, t, cv, SbProgram, kSbProgX, kSbTy, kSbProgW, b21::kCtl, "Program", voiceCol, [](double v) { return b21::fmt("%.0f", v + 1); });
+}
+// B2: the sequence read-out and Program on the plugin header row.
+pui::HeaderParts stepBassHeader(App& a, const PluginTarget& t) {
+  pui::HeaderParts p;
+  const PluginState* sp = t.state(a.doc.song());
+  if (!sp) return p;
+  const std::string ro = seqReadout(*sp);
+  const float rw = b21::lg::textW(hb2::rowCanvas(0, 0, b21::kCtl), app().fontMono, b21::lg::kFValue, ro.c_str());
+  hb2::Row()
+      .slot(kSbProgX - 12 - rw, kSbW - k401fx::kPad, kSbTy, b21::kCtl,
+            [ro](App& a2, const PluginTarget& t2, const b21::Canvas& cv) { programSlot(a2, t2, cv, ro); })
+      .into(p);
+  return p;
+}
+const pui::HeaderPartsReg kStepBassHeader("gl.stepbass", stepBassHeader);
 
 }  // namespace
 
 void drawStepBass(App& a, const PluginTarget& t, float width) {
+  using namespace b21;
   const PluginState* sp = t.state(a.doc.song());
   if (!sp) return;
   const PluginState st = *sp;
-  const skin::Skin& K = sbSkin();
-  constexpr float kW = 700, kH = 600;
-  skin::Form F = skin::Form::fit(width, kW);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::panel(dl, F.o, F.p(kW, kH), K, 4);
-  skin::Scope scope(K);
-  flk::Ctx c{a, t, F, K, dl};
-  ImGui::PushID("gl.stepbass");
+  constexpr float kW = kSbW, kH = 696.0f;
+  constexpr const char* kType = "gl.stepbass";
+  ImGui::PushID(kType);
+  // B2: under the plugin header the read-out and Program are on its row (stepBassHeader) and the band is left out;
+  // drawn alone (a device chain card) the editor keeps its band with them.
+  const bool hdr = pui::headerDrawn(t);
+  hb2::trace(t, kType, !hdr);
+  const Canvas cv = dusk::begin(width, kW, kH, hdr ? 40.0f : 0.0f);
+  lg::traceCanvas(cv);
+  const ImU32 voiceCol = theme::litRole(theme::role::kSelect), tweakCol = theme::litRole(theme::role::kGraph);
+  const ImU32 distCol = theme::litRole(theme::role::kLfo[1]), dlyCol = theme::litRole(theme::role::kLfo[2]), revCol = theme::litRole(theme::role::kLfo[0]);
+  const ImU32 seqCol = theme::litRole(theme::role::kDraw);
+  using Fmt = std::function<std::string(double)>;
+  const Fmt pct = [](double v) { return pctText(v); };
+  auto expHz = [](double lo, double hi) { return Fmt([lo, hi](double v) { return hzText(law::expMap(v, lo, hi)); }); };
+  const int prog = std::clamp(static_cast<int>(std::lround(k401fx::pv(st, SbProgram, 0))), 0, kSbPrograms - 1);
+  SeqView sv = readSeq(st.data, programSequence(st.data, prog));
 
-  // ---- header: name, program, sequence key
-  if (!pui::titleWordmark(dl, "gl.stepbass", F.p(14, 10), F.font(16)))  // J-136: the wordmark
-    skin::text(dl, F.p(14, 10), K.select, "STEP BASS", F.font(16));
-  flk::text(c, 54, 50, "PROGRAM");
-  flk::digi(c, SbProgram, 95, 45, 40, 19);
-  flk::text(c, 150, 50, "SEQ KEY");
-  flk::digi(c, SbRoot, 196, 45, 40, 19);
+  // ---- title band: Program, sequence read-out
   {
-    const int prog = ui2::ival(st, SbProgram);
-    const SeqView sv = readSeq(st.data, programSequence(st.data, prog));
-    char buf[80];
-    std::snprintf(buf, sizeof buf, "SEQUENCE %d  %s  %d STEPS", sv.index + 1, sv.name.empty() ? "-" : sv.name.c_str(), sv.length);
-    flk::lcd(c, 250, 44, 300, 21, buf);
+    const std::string ro = seqReadout(st);
+    const float rw = lg::textW(cv, app().fontMono, lg::kFValue, ro.c_str());
+    k401fx::titleBand(a, cv, kType, kW, hdr ? 0 : kSbProgW + rw + 40);
+    if (!hdr) programSlot(a, t, cv, ro);
   }
 
-  // ---- main wheels
-  flk::section(c, 6, 70, 688, 82, "VOICE");
-  flk::chk(c, SbClassicPulse, 88, 132, 36, 12, "OLD");
+  constexpr float pad = 10, rowK = 70;
+  float cx0 = kPad, c = 0, y = 0, h = 0;
+  auto next = [&](int n, const char* title, ImU32 col, const char* right = nullptr) {
+    const float x0 = cx0, cw = n * c + 2 * pad;
+    card(cv, x0, y, cw, h, title, col, right);
+    cx0 += cw + kGap;
+    return x0 + pad;
+  };
+  auto X = [&](float x0, int i) { return x0 + c * (i + 0.5f); };
+
+  // ---- voice: nine cells
   {
-    // J-128: one centre line and one label line (the volume wheel is larger), the
-    // filter wheels 72 units apart.
-    const flk::Row row(c, 76, 58);
-    flk::wheel(c, SbTune, 24, 80, 50, "Tuning", skin::WheelBigLine | skin::WheelCentered);
-    flk::wheel(c, SbWave, 128, 80, 50, "Saw-Pulse");
-    flk::wheel(c, SbCutoff, 200, 80, 50, "Cutoff");
-    flk::wheel(c, SbReso, 272, 80, 50, "Reso");
-    flk::wheel(c, SbEnvMod, 344, 80, 50, "Env mod");
-    flk::wheel(c, SbDecay, 416, 80, 50, "Decay");
-    flk::wheel(c, SbAccent, 488, 80, 50, "Accent");
-    flk::wheel(c, SbVolume, 598, 76, 58, "Volume");
+    y = 44, h = kCapH + rowK + 8, c = (kW - 2 * kPad - 2 * pad) / 9.0f, cx0 = kPad;
+    const float x0 = next(9, "VOICE", voiceCol), ky = y + kCapH + 2;
+    knob(a, t, cv, SbTune, X(x0, 0), ky, "Tuning", c, voiceCol, [](double v) { return fmt("%+.2f st", 24.0 * (v - 0.5)); }, "transposes the bass, a full octave each way");
+    toggleCell(a, t, cv, SbClassicPulse, X(x0, 1), ky, c, "Classic", voiceCol, "Pulse");
+    hintOver(a, cv, X(x0, 1) - c * 0.5f, ky, c, kKnob, "Classic pulse: the older, plainer pulse wave   (click to switch \xC2\xB7 right-click for menu)");
+    knob(a, t, cv, SbWave, X(x0, 2), ky, "Saw-pulse", c, voiceCol, [](double v) { return v < 0.02 ? std::string("saw") : v > 0.98 ? std::string("pulse") : pctText(v); },
+         "blend from saw to pulse");
+    knob(a, t, cv, SbCutoff, X(x0, 3), ky, "Cutoff", c, voiceCol, [](double v) { return hzText(law::sbCutoffHz(v)); }, "filter cutoff before the envelope");
+    knob(a, t, cv, SbReso, X(x0, 4), ky, "Reso", c, voiceCol, pct, "filter resonance");
+    knob(a, t, cv, SbEnvMod, X(x0, 5), ky, "Env mod", c, voiceCol, pct, "how far the envelope opens the filter");
+    knob(a, t, cv, SbDecay, X(x0, 6), ky, "Decay", c, voiceCol, [](double v) { return secText(law::sbDecaySec(v)); }, "fall of the filter envelope");
+    knob(a, t, cv, SbAccent, X(x0, 7), ky, "Accent", c, voiceCol, pct, "how much accented steps stand out");
+    knob(a, t, cv, SbVolume, X(x0, 8), ky, "Volume", c, voiceCol, pct, "output level");
   }
-
-  // ---- tweaks + distortion
-  flk::section(c, 6, 160, 420, 92, "TWEAKS");
-  // J-128: seven equal steps from the delay column (21) to the reverb column (346).
-  constexpr float kStep = (346.0f - 21.0f) / 6.0f;
-  flk::wheel(c, SbHighPass, 21, 189, 40, "High pass");
-  flk::wheel(c, SbMinDecay, 21 + kStep, 189, 40, "Min dec");
-  flk::wheel(c, SbKeyFollow, 21 + 2 * kStep, 189, 40, "Key flw");
-  flk::wheel(c, SbLfoPw, 21 + 3 * kStep, 189, 40, "PWM amt");
-  flk::wheel(c, SbLfoRate, 21 + 4 * kStep, 189, 40, "PWM rate");
-  flk::wheel(c, SbPulseWidth, 21 + 5 * kStep, 189, 40, "Width");
-  flk::wheel(c, SbClicks, 346, 189, 40, "Clicks");
-  flk::section(c, 432, 160, 262, 92, "");
-  flk::chk(c, SbDistOn, 445, 166, 90, 14, "DISTORTION");
-  flk::wheel(c, SbDistHp, 456, 189, 40, "High pass");
-  flk::wheel(c, SbDistDrive, 511, 189, 40, "Drive");
-  flk::wheel(c, SbDistTone, 566, 189, 40, "Tone");
-  flk::wheel(c, SbDistVolume, 621, 189, 40, "Volume");  // J-128: 55 units apart like the others
-
-  // ---- delay + reverb
-  flk::section(c, 6, 258, 312, 150, "");
-  flk::chk(c, SbDlyOn, 14, 265, 70, 14, "DELAY");
-  flk::wheel(c, SbDlyAmount, 21, 288, 40, "Amount");
-  flk::wheel(c, SbDlyTime, 75, 288, 40, "Time");
-  flk::wheel(c, SbDlyRightTap, 129, 288, 40, "Right tap");
-  flk::chk(c, SbDlySync, 196, 300, 70, 14, "SYNC");
-  flk::wheel(c, SbDlyFeedback, 21, 349, 40, "Feedback");
-  flk::wheel(c, SbDlyTone, 75, 349, 40, "Tone");
-  flk::wheel(c, SbDlyStereo, 129, 349, 40, "Stereo");
-  flk::section(c, 324, 258, 370, 150, "");
-  flk::chk(c, SbRevOn, 332, 265, 70, 14, "REVERB");
-  flk::wheel(c, SbRevLowCut, 346, 288, 40, "Low cut");
-  flk::wheel(c, SbRevHiCut, 401, 288, 40, "High cut");
-  flk::wheel(c, SbRevPredelay, 456, 288, 40, "Predelay");
-  flk::wheel(c, SbRevPreFb, 511, 288, 40, "Pre fdbk");
-  flk::wheel(c, SbRevSize, 566, 288, 40, "Size");
-  flk::wheel(c, SbRevDiffusion, 621, 288, 40, "Diffuse");
-  flk::wheel(c, SbRevDecay, 346, 349, 40, "Decay");
-  flk::wheel(c, SbRevHiDamp, 401, 349, 40, "Damp");
-  flk::wheel(c, SbRevWidth, 456, 349, 40, "Width");
-  flk::wheel(c, SbRevDry, 511, 349, 40, "Dry");
-  flk::wheel(c, SbRevEr, 566, 349, 40, "Early");
-  flk::wheel(c, SbRevWet, 621, 349, 40, "Wet");
-
+  // ---- tweaks 7 | distortion 5
+  {
+    y = 160, h = kCapH + rowK + 8, c = (kW - 2 * kPad - kGap - 4 * pad) / 12.0f, cx0 = kPad;
+    const float ky = y + kCapH + 2;
+    float x0 = next(7, "TWEAKS", tweakCol);
+    knob(a, t, cv, SbHighPass, X(x0, 0), ky, "High pass", c, tweakCol, [](double v) { return hzText(law::sbHighPassHz(v)); }, "removes the lowest lows");
+    knob(a, t, cv, SbMinDecay, X(x0, 1), ky, "Min decay", c, tweakCol, [](double v) { return secText(law::sbDecaySec(v)); },
+         "the shortest decay accented steps use");
+    knob(a, t, cv, SbKeyFollow, X(x0, 2), ky, "Key follow", c, tweakCol, pct, "how far the cutoff follows the note");
+    knob(a, t, cv, SbLfoPw, X(x0, 3), ky, "PWM depth", c, tweakCol, pct, "how far the LFO moves the pulse width");
+    knob(a, t, cv, SbLfoRate, X(x0, 4), ky, "PWM rate", c, tweakCol, [](double v) { return hzText(law::sbLfoHz(v)); }, "rate of the pulse width LFO");
+    knob(a, t, cv, SbPulseWidth, X(x0, 5), ky, "Width", c, tweakCol, pct, "pulse width");
+    knob(a, t, cv, SbClicks, X(x0, 6), ky, "Clicks", c, tweakCol, pct, "click at the start of each note");
+    x0 = next(5, "DISTORTION", distCol);
+    toggleCell(a, t, cv, SbDistOn, X(x0, 0), ky, c, "On", distCol, "Distortion");
+    knob(a, t, cv, SbDistHp, X(x0, 1), ky, "High pass", c, distCol, expHz(10.0, 2000.0), "high pass before the distortion");
+    knob(a, t, cv, SbDistDrive, X(x0, 2), ky, "Drive", c, distCol, [](double v) { return fmt("x%.1f", law::expMap(v, 1.0, 60.0)); }, "gain into the distortion");
+    knob(a, t, cv, SbDistTone, X(x0, 3), ky, "Tone", c, distCol, expHz(400.0, 20000.0), "low pass after the distortion");
+    knob(a, t, cv, SbDistVolume, X(x0, 4), ky, "Volume", c, distCol, pct, "level after the distortion");
+  }
+  // ---- delay 4 | reverb 6 (two knob rows)
+  {
+    y = 276, h = kCapH + 2 * rowK + 8, c = (kW - 2 * kPad - kGap - 4 * pad) / 10.0f, cx0 = kPad;
+    const float k0 = y + kCapH + 2, k1 = k0 + rowK;
+    const bool sync = k401fx::bv(st, SbDlySync, true);
+    float x0 = next(4, "DELAY", dlyCol);
+    toggleCell(a, t, cv, SbDlyOn, X(x0, 0), k0, c, "On", dlyCol, "Delay");
+    knob(a, t, cv, SbDlyAmount, X(x0, 1), k0, "Amount", c, dlyCol, pct, "delay level");
+    knob(a, t, cv, SbDlyTime, X(x0, 2), k0, "Time", c, dlyCol,
+         [sync](double v) {
+           static const char* div[kSbDelayDivs] = {"1/64", "1/32", "1/16T", "1/32D", "1/16", "1/8T", "1/16D", "1/8D"};
+           return sync ? std::string(div[std::clamp(static_cast<int>(std::lround(v * (kSbDelayDivs - 1))), 0, kSbDelayDivs - 1)])
+                       : secText(law::expMap(v, 0.01, 1.0));
+         },
+         sync ? "a note length (Sync is on)" : "delay time (Sync is off)");
+    knob(a, t, cv, SbDlyRightTap, X(x0, 3), k0, "Right tap", c, dlyCol, pct, "the right channel's tap against the left");
+    toggleCell(a, t, cv, SbDlySync, X(x0, 0), k1, c, "Sync", dlyCol, "Tempo");
+    hintOver(a, cv, X(x0, 0) - c * 0.5f, k1, c, kKnob, "Delay sync: Time picks a note length   (click to switch \xC2\xB7 right-click for menu)");
+    knob(a, t, cv, SbDlyFeedback, X(x0, 1), k1, "Feedback", c, dlyCol, pct, "delay feedback");
+    knob(a, t, cv, SbDlyTone, X(x0, 2), k1, "Tone", c, dlyCol, expHz(300.0, 18000.0), "low pass in the repeats");
+    knob(a, t, cv, SbDlyStereo, X(x0, 3), k1, "Stereo", c, dlyCol, pct, "stereo width of the repeats");
+    x0 = next(6, "REVERB", revCol);
+    {
+      constexpr float tw = 76;
+      const float tx = x0 + 6 * c + pad - 10 - tw;
+      lg::toggle(a, t, cv, SbRevOn, tx, y + 6, tw, 20, "On", revCol);
+      hintOver(a, cv, tx, y + 6, tw, 20, "Reverb on   (click to switch \xC2\xB7 right-click for menu)");
+    }
+    knob(a, t, cv, SbRevLowCut, X(x0, 0), k0, "Low cut", c, revCol, expHz(20.0, 1000.0), "high pass into the reverb");
+    knob(a, t, cv, SbRevHiCut, X(x0, 1), k0, "High cut", c, revCol, expHz(1000.0, 20000.0), "low pass into the reverb");
+    knob(a, t, cv, SbRevPredelay, X(x0, 2), k0, "Predelay", c, revCol, [](double v) { return secText(0.2 * v); }, "gap before the reverb");
+    knob(a, t, cv, SbRevPreFb, X(x0, 3), k0, "Pre fdbk", c, revCol, pct, "feedback of the predelay");
+    knob(a, t, cv, SbRevSize, X(x0, 4), k0, "Size", c, revCol, pct, "room size");
+    knob(a, t, cv, SbRevDiffusion, X(x0, 5), k0, "Diffuse", c, revCol, pct, "how quickly the echoes blur");
+    knob(a, t, cv, SbRevDecay, X(x0, 0), k1, "Decay", c, revCol, [](double v) { return secText(law::expMap(v, 0.2, 10.0)); }, "reverb time");
+    knob(a, t, cv, SbRevHiDamp, X(x0, 1), k1, "Damp", c, revCol, pct, "darkens the tail");
+    knob(a, t, cv, SbRevWidth, X(x0, 2), k1, "Width", c, revCol, pct, "stereo width");
+    knob(a, t, cv, SbRevDry, X(x0, 3), k1, "Dry", c, revCol, pct, "level of the dry sound");
+    knob(a, t, cv, SbRevEr, X(x0, 4), k1, "Early", c, revCol, pct, "level of the early reflections");
+    knob(a, t, cv, SbRevWet, X(x0, 5), k1, "Wet", c, revCol, pct, "level of the tail");
+  }
   // ---- sequencer
-  flk::section(c, 6, 414, 688, 180, "");
-  flk::chk(c, SbSeqOn, 17, 425, 80, 14, "SEQUENCER");
-  flk::text(c, 300, 427, "OWN TEMPO");
-  flk::menu(c, SbTempoMode, 210, 422, 80, 18);
-  flk::digi(c, SbBpm, 358, 421, 54, 21);
   {
-    const int prog = ui2::ival(st, SbProgram);
-    SeqView sv = readSeq(st.data, programSequence(st.data, prog));
+    y = 462, h = 222;
+    card(cv, kPad, y, kW - 2 * kPad, h, "SEQUENCER", seqCol, "of the selected program");
+    const float x0 = kPad + pad, cy = y + kCapH;
     bool changed = false;
-    char buf[16];
-    flk::text(c, 430, 427, "STEPS");
-    if (flk::btn(c, "##lenm", 470, 422, 18, 18, GL_ICON_LABEL("minus", "-"), false) && sv.length > 1) --sv.length, changed = true;
-    std::snprintf(buf, sizeof buf, "%d", sv.length);
-    flk::lcd(c, 490, 422, 30, 18, buf);
-    if (flk::btn(c, "##lenp", 522, 422, 18, 18, GL_ICON_LABEL("plus", "+"), false) && sv.length < 16) ++sv.length, changed = true;
-    flk::text(c, 12, 471, "PITCH", K.textDim, 7);
-    flk::text(c, 12, 492, "GATE", K.textDim, 7);
-    flk::text(c, 12, 513, "SLIDE", K.textDim, 7);
-    flk::text(c, 12, 534, "ACCENT", K.textDim, 7);
-    // J-68: the step the sequencer is playing (published by the engine).
+    float x = x0;
+    lg::toggle(a, t, cv, SbSeqOn, x, cy, 120, kCtl, "Sequencer", seqCol);
+    hintOver(a, cv, x, cy, 120, kCtl, "Sequencer: plays the program's sequence while the song runs   (click to switch \xC2\xB7 right-click for menu)");
+    x += 120 + 16;
+    static const char* tempo[2] = {"Song", "Own"};
+    lg::text(cv, nullptr, lg::kFLabel, x, cy + 6, cv.c.textDim, i18n::tr("Tempo"));
+    x += lg::textW(cv, nullptr, lg::kFLabel, i18n::tr("Tempo")) + 8;
+    lg::seg(a, t, cv, SbTempoMode, x, cy, 120, kCtl, tempo, 2, false, seqCol, false, "tempo");
+    x += 120 + 8;
+    const bool own = k401fx::pv(st, SbTempoMode, 0) >= 0.5f;
+    lg::valueBar(a, t, cv, SbBpm, x, cy, 150, kCtl, "Own tempo", seqCol, [](double v) { return fmt("%.0f", v); }, !own);
+    x += 150 + 16;
+    lg::text(cv, nullptr, lg::kFLabel, x, cy + 6, cv.c.textDim, i18n::tr("Steps"));
+    x += lg::textW(cv, nullptr, lg::kFLabel, i18n::tr("Steps")) + 8;
+    if (lg::button(cv, "##lenm", x, cy, kCtl, kCtl, "-", false, "One step fewer") && sv.length > 1) --sv.length, changed = true;
+    {
+      char nb[8];
+      std::snprintf(nb, sizeof nb, "%d", sv.length);
+      lg::field(cv, "##len", x + kCtl + 4, cy, 40, kCtl, nb, false, 0, "Steps the sequence plays (1 to 16)");
+    }
+    if (lg::button(cv, "##lenp", x + kCtl + 48, cy, kCtl, kCtl, "+", false, "One step more") && sv.length < 16) ++sv.length, changed = true;
+    {
+      constexpr float kw = 120;
+      const float kx = kW - kPad - pad - kw;
+      lg::valueBar(a, t, cv, SbRoot, kx, cy, kw, kCtl, "Key", seqCol, [](double v) { return noteName(static_cast<int>(std::lround(v))); });
+    }
+    // Step grid: a label column, then 16 columns.
+    constexpr float labW = 64, rowH = 26, rowGap = 6;
+    const float gx = x0 + labW, colW = (kW - 2 * kPad - 2 * pad - labW) / 16.0f, cw = colW - 6;
+    const float gy = cy + kCtl + 12;
+    static const char* rowName[4] = {"Pitch", "Gate", "Slide", "Accent"};
+    for (int r = 0; r < 4; ++r) lg::text(cv, nullptr, lg::kFLabel, x0, gy + (rowH + rowGap) * r + 6, cv.c.textDim, i18n::tr(rowName[r]));
     int playing = -1;
     if (t.isChannel())
       if (auto rt = a.builder.channelRuntime(t.owner); rt && rt->gen) playing = rt->gen->displayStep();
     if (playing >= 0 && playing < 16) {
-      const float x = 58.0f + 36.0f * playing;
-      dl->AddRectFilled(F.p(x - 1, 462), F.p(x + 35, 572), theme::withAlpha(K.select, 0.16f), 3 * F.s);
-      dl->AddRect(F.p(x - 1, 462), F.p(x + 35, 572), theme::withAlpha(K.select, 0.8f), 3 * F.s, 0, 1.2f);
+      const float px = gx + colW * playing;
+      const ImVec2 p0 = cv.p(px - 2, gy - 3), p1 = cv.p(px + cw + 2, gy + 4 * rowH + 3 * rowGap + 3);
+      cv.dl->AddRectFilled(p0, p1, theme::withAlpha(seqCol, 0.16f), cv.d(4.0f));
+      cv.dl->AddRect(p0, p1, theme::withAlpha(seqCol, 0.8f), cv.d(4.0f), 0, 1.2f);
     }
     for (int i = 0; i < 16; ++i) {
-      const float x = 58.0f + 36.0f * i;
+      const float sx = gx + colW * i;
       ImGui::PushID(i);
-      // Pitch cell: wheel to change by a semitone, click = up, right-click = down.
-      std::snprintf(buf, sizeof buf, "%s%d", noteName(sv.note[i]), sv.note[i] / 12 - 1);
-      flk::lcd(c, x, 466, 34, 17, buf);
-      ImGui::SetCursorScreenPos(F.p(x, 466));
-      ImGui::InvisibleButton("##p", F.sz(34, 17));
+      const bool inLen = i < sv.length;
+      const std::string nn = noteName(sv.note[i]);
+      lg::field(cv, "##p", sx, gy, cw, rowH, nn.c_str(), false, inLen ? 0 : cv.c.textDim);
       if (ImGui::IsItemHovered()) {
         const float wv = ImGui::GetIO().MouseWheel;
         if (wv != 0) sv.note[i] = std::clamp(sv.note[i] + (wv > 0 ? 1 : -1), 0, 127), changed = true;
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) sv.note[i] = std::max(0, sv.note[i] - 1), changed = true;
-        a.setHint("Step pitch: wheel or click / right-click to change by a semitone");
+        a.setHint(fmt("Step %.0f pitch: ", i + 1) + nn + "   (wheel, or click / right-click to change by a semitone)");
       }
       if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) sv.note[i] = std::min(127, sv.note[i] + 1), changed = true;
       bool* rows[3] = {sv.gate, sv.slide, sv.accent};
       static const char* ids[3] = {"##g", "##s", "##a"};
+      static const char* hints[3] = {"Gate: the step plays", "Slide: the step glides into the next", "Accent: the step is louder and brighter"};
       for (int r = 0; r < 3; ++r)
-        if (flk::btn(c, ids[r], x + 2, 487.0f + 21.0f * r, 31, 19, "", rows[r][i])) rows[r][i] = !rows[r][i], changed = true;
-      skin::ledDot(dl, F.p(x + 17, 560), 4 * F.s, i < sv.length, K);
+        if (lg::button(cv, ids[r], sx, gy + (rowH + rowGap) * (r + 1), cw, rowH, "", rows[r][i], hints[r], seqCol)) rows[r][i] = !rows[r][i], changed = true;
+      const ImVec2 led = cv.p(sx + cw * 0.5f, gy + 4 * rowH + 3 * rowGap + 14);
+      cv.dl->AddCircleFilled(led, cv.d(3.5f), inLen ? (i == playing ? theme::litRole(theme::role::kSnap) : seqCol) : cv.c.fieldBorder, 12);
       ImGui::PopID();
     }
     if (changed) {
@@ -257,7 +322,7 @@ void drawStepBass(App& a, const PluginTarget& t, float width) {
       setPluginState(a, t, ns, "edit bass sequence");
     }
   }
-  F.end(kW, kH);
+  dusk::end(cv);
   ImGui::PopID();
 }
 

@@ -39,6 +39,8 @@ HELPERS = {
     "confirmTheme": [2],
     # K-112b: layout parts (LayoutParts.cpp): strip slot hints, inspector card labels and hints.
     "stripSlot": [5], "cardRow": [1, 3], "cardStepper": [1, 7],
+    # c080: Smooth's channel card (LayoutParts.cpp): its label rows (label, hint) and switches (hint).
+    "cardPickRow": [3, 6], "cardSwitch": [9],
     # K-106: the Tracker band's widgets (TrackerFrame.cpp): bevel buttons, radio and check rows, steppers,
     # readouts and box titles (label, hint), and the settings screen's check rows.
     "bevelButton": [2, 6], "radioRow": [2, 6], "checkRow": [2, 6], "stepper": [2, 7], "readout": [1, 6], "boxTitle": [2],
@@ -53,6 +55,16 @@ HELPERS = {
     "insMenuItem": [0],
     # K-347: Seltmann's Tracker screens (seltmann_tracker_ui.cpp): the band's cells (label, hint).
     "sButton": [1, 2], "sRadio": [1, 2], "sCheck": [1, 2], "sStepper": [1, 3], "sDrag": [1, 2], "sCaption": [0],
+    # c080: the plugin header's switches (PluginUI.h): pui::choiceSwitch(a, t, param, caption, hint).
+    "choiceSwitch": [3, 4],
+}
+# c080: the plugin header's switch rows built in a pack (a chain of row.choice(...).toggle(...) calls on a
+# header row helper): the text arguments of each method, matched only when called on an object.
+ROW_HELPERS = {"choice": [3, 4], "values": [1, 4], "toggle": [1, 2], "button": [0, 1]}
+# The Dusk Grid editor kit (DuskGridUi.h), called as dusk::<name>: the text arguments it translates.
+DUSK_HELPERS = {
+    "knob": [7], "tintKnob": [7], "valueBar": [8], "comboField": [8], "togglePill": [8], "tintToggle": [8],
+    "caption": [4], "cardTitle": [3], "readout": [5], "infoBar": [5],
 }
 # Helpers called on an object (a.notify(...)).
 MEMBER_HELPERS = {"notify"}
@@ -69,6 +81,7 @@ def source_files():
     files += glob.glob(os.path.join(ROOT, "src", "app", "*.inc"))  # K-106: code included by a .cpp (CollabUiTracker.inc)
     files += glob.glob(os.path.join(ROOT, "src", "packs", "*", "*_ui.cpp"))
     files += glob.glob(os.path.join(ROOT, "src", "packs", "*", "*_ui.h"))  # editor parts kept in headers (the SFZ view)
+    files += glob.glob(os.path.join(ROOT, "src", "packs", "*", "*.inc"))  # c080: editor parts included by a *_ui.cpp (junction_stage.inc, terrace_columns.inc)
     files += [os.path.join(ROOT, "src", "core", "TrackerKeys.cpp")]  # K-106 cp25: the Tracker help's key table (N_)
     files += [os.path.join(ROOT, "src", "core", "Keymap.cpp")]
     files += [os.path.join(ROOT, "src", "core", "ExternalDrop.cpp")]  # J-75: drop hints ("Drop to add 3 audio clips ...")
@@ -192,7 +205,7 @@ def texts_in_arg(arg, lead=False):
 def extract():
     found = {}  # msgid -> set of files
     order = []
-    call = re.compile(r"\b(i18n::tr|tr|i18n::N_|N_|" + "|".join(HELPERS) + r")\s*\(")
+    call = re.compile(r"\b(i18n::tr|tr|i18n::N_|N_|" + "|".join(set(HELPERS) | set(DUSK_HELPERS) | set(ROW_HELPERS)) + r")\s*\(")
     for path in source_files():
         rel = os.path.relpath(path, ROOT)
         s = strip_comments(open(path, encoding="utf-8", errors="replace").read())
@@ -202,12 +215,29 @@ def extract():
             if re.search(r"(void|bool|float|int|auto)\s+$", pre):
                 continue  # a definition, not a call
             q = re.search(r"(\w+)::$", pre)
-            if (q and q.group(1) not in ("ui", "i18n", "reclook")) or (re.search(r"(\.|->)$", pre) and name not in MEMBER_HELPERS):
+            dusk = bool(q and q.group(1) == "dusk")
+            if name in ROW_HELPERS and name not in HELPERS:
+                if not re.search(r"(\.|->)\s*$", pre):
+                    continue  # (a free function of that name)
+                args = split_args(s, m.end())
+                for k in ROW_HELPERS[name]:
+                    for t in texts_in_arg(args[k]) if k < len(args) else []:
+                        if is_text(t):
+                            if t not in found:
+                                found[t] = set()
+                                order.append(t)
+                            found[t].add(rel)
+                continue
+            if dusk and name not in DUSK_HELPERS:
+                continue
+            if not dusk and name not in HELPERS and name not in ("tr", "N_"):
+                continue  # a Dusk Grid helper name called outside the kit
+            if (q and not dusk and q.group(1) not in ("ui", "i18n", "reclook") and not (q.group(1) == "pui" and name == "choiceSwitch")) or (re.search(r"(\.|->)$", pre) and name not in MEMBER_HELPERS):
                 continue  # another namespace's / object's function (keys::label, x.label)
             args = split_args(s, m.end())
             if not args:
                 continue
-            idxs = [0] if name in ("tr", "N_") else HELPERS[name]
+            idxs = [0] if name in ("tr", "N_") else DUSK_HELPERS[name] if dusk else HELPERS[name]
             for k in idxs:
                 if k >= len(args):
                     continue

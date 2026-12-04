@@ -1,6 +1,6 @@
 # Gridline Suite
 
-The Gridline Suite is Gridline's own instruments and effects as plugins for other music programs. Each member is a plugin of its own, with its own name, vendor "Gridline", a category, its parameters, factory presets and its editor, and runs the same sound engine and the same editor code as inside Gridline. The suite comes with every Gridline download and is installed with the application on every system.
+The Gridline Suite is Gridline's own instruments and effects as plugins for other music programs. Your music program lists each member as a plugin of its own, with its own name, vendor "Gridline", a category, its parameters, factory presets and its editor. All members live in one bundle per format and run the same sound engine and the same editor code as inside Gridline. The suite comes with every Gridline download and is installed with the application on every system.
 
 ## Formats and bundles
 
@@ -44,7 +44,7 @@ Every release also has the suites on their own, for other music programs (names 
 | `Gridline-Suite-<version>-linux-<processor>-setup.run`, `-<bsd system>-x86_64-setup.run` | Installer in a terminal: `sh <file>`; `--help` for the scripted options |
 | `Gridline-Suite-<version>-<system>-all.zip` | Every plugin in every format, to copy yourself (README inside) |
 
-To get one plugin, run the installer and tick only that plugin.
+To get one plugin, run the installer and tick only that plugin. It still installs the one suite bundle per format; that bundle then shows your music program only the plugins you ticked.
 
 Every plugin of a suite runs the same engine. A bundle shows hosts the plugins named in its member list (`gridline-members.txt`, in `Contents/Resources` or in the `-assets` folder beside a CLAP file): the app's and the all-plugins bundles list every member, and an installer writes your picks. So an installer puts one bundle per format on disk, whatever you pick, and running it again changes the picks. Identifiers stay per plugin, so a project made with some of the plugins installed opens with the whole suite and the other way round. There are no separate downloads for single plugins: each would carry the whole engine and be as large as the suite. Smaller plugin files of their own are planned. Plugin bundles carry only what the plugins read of Gridline's assets (fonts and translations; Loupe also its audio scripts).
 
@@ -83,25 +83,25 @@ Identifiers come from the plugin type `gl.<name>` alone, never from the suite, s
 
 ## Members
 
-123 plugins: 53 instruments and 70 effects. The CLAP id is `org.gridline.suite.` followed by the type without `gl.`; the VST3 class id ends in the hash shown; the Audio Unit is `aumu` (instruments), `aufx` or `aumf` (effects that take MIDI) with the subtype shown and manufacturer `GrLn`. Effects also have Mix and Bypass besides the parameters counted here.
+124 plugins: 53 instruments and 71 effects. The CLAP id is `org.gridline.suite.` followed by the type without `gl.`; the VST3 class id ends in the hash shown; the Audio Unit is `aumu` (instruments), `aufx` or `aumf` (effects that take MIDI) with the subtype shown and manufacturer `GrLn`. Effects also have Mix and Bypass besides the parameters counted here.
 
 ### Instruments
 
 | Plugin | Type | Category | VST3 hash | AU | Parameters | Presets | Notes |
 |---|---|---|---|---|---|---|---|
-| Tercet | `gl.synth` | Synth | `B52A16F6` | `kcxv` | 48 | 0 |  |
-| Sampler | `gl.sampler` | Sampler | `C34DF060` | `eo8f` | 61 | 5 |  |
+| Tercet | `gl.synth` | Synth | `B52A16F6` | `kcxv` | 48 | 6 |  |
+| Sampler | `gl.sampler` | Sampler | `C34DF060` | `eo8f` | 62 | 5 |  |
 | Kick | `gl.kick` | Drums | `11F6C47E` | `gmiq` | 17 | 4 |  |
 | Snare | `gl.snare` | Drums | `C09D119D` | `lzf8` | 16 | 4 |  |
 | Hi-hat | `gl.hat` | Drums | `F0DB98CD` | `n27g` | 11 | 4 |  |
 | Clap | `gl.clap` | Drums | `E4AE75BE` | `e7m2` | 11 | 4 |  |
 | Pluck | `gl.pluck` | Synth | `8CEFA7D1` | `vwai` | 9 | 4 |  |
-| Abacus | `gl.pads` | Drums | `F1E5D9D2` | `ke2u` | 1731 | 0 |  |
+| Abacus | `gl.pads` | Drums | `F1E5D9D2` | `ke2u` | 1731 | 4 |  |
 | FM Synth | `gl.fm` | Synth | `B7737B3D` | `trgi` | 74 | 5 |  |
 | Acid Bass | `gl.acid` | Synth | `0C64F93D` | `bogp` | 105 | 4 |  |
 | Keys | `gl.keys` | Synth | `7D2CDE14` | `asyi` | 20 | 4 |  |
-| Kerf | `gl.slicer` | Sampler | `3FDD38A0` | `m86j` | 875 | 5 |  |
-| Granular | `gl.granular` | Sampler | `5209A718` | `yysw` | 21 | 4 |  |
+| Kerf | `gl.slicer` | Sampler | `3FDD38A0` | `m86j` | 2054 | 5 |  |
+| Granular | `gl.granular` | Sampler | `5209A718` | `yysw` | 22 | 4 |  |
 | Analog Synth | `gl.analog` | Synth | `9A8F41C8` | `qmex` | 107 | 12 |  |
 | Isoline | `gl.wavetable` | Synth | `D8849DCB` | `fxgu` | 131 | 11 |  |
 | Lattice | `gl.matrixfm` | Synth | `04916A50` | `ecpg` | 1150 | 5 |  |
@@ -117,9 +117,9 @@ Identifiers come from the plugin type `gl.<name>` alone, never from the suite, s
 | Pixel Tone | `gl.pixeltone` | Synth | `32E51138` | `kpr6` | 8 | 3 |  |
 | Sample Keys | `gl.samplekeys` | Synth | `C0DE6BFE` | `itjr` | 15 | 3 |  |
 | Multisampler | `gl.multisampler` | Sampler | `F917CD0F` | `heid` | 33 | 5 |  |
-| Folio | `gl.waveprogram` | Sampler | `AC529E57` | `donl` | 32 | 0 |  |
+| Folio | `gl.waveprogram` | Sampler | `AC529E57` | `donl` | 32 | 4 |  |
 | Scratch Sampler | `gl.scratch` | Sampler | `F5360B4A` | `ifqo` | 15 | 5 |  |
-| Junction | `gl.patcher` | Utility | `3C044259` | `b2ic` | 138 | 3 |  |
+| Junction | `gl.patcher` | Utility | `3C044259` | `b2ic` | 142 | 3 |  |
 | Facet | `gl.additive` | Synth | `21B8E884` | `kflo` | 155 | 10 |  |
 | Halftone | `gl.harmor` | Synth | `43035B7F` | `vj23` | 259 | 5 |  |
 | Image Synth | `gl.imagesynth` | Synth | `C1937EC1` | `l1pj` | 18 | 9 |  |
@@ -128,31 +128,32 @@ Identifiers come from the plugin type `gl.<name>` alone, never from the suite, s
 | Membrane Pad | `gl.membranepad` | Drums | `1CEFC772` | `yfth` | 40 | 5 |  |
 | Membrane Kit | `gl.membranekit` | Drums | `FDE7F43F` | `h6xx` | 720 | 3 |  |
 | Kick Sculptor | `gl.kicksculpt` | Drums | `4B009801` | `b2vl` | 24 | 4 |  |
-| Sweep Kick | `gl.sweepkick` | Drums | `44422846` | `uz3b` | 7 | 3 |  |
+| Sweep Kick | `gl.sweepkick` | Drums | `44422846` | `uz3b` | 8 | 5 |  |
 | Twin String | `gl.twinstring` | Synth | `BAF0059B` | `bvdq` | 115 | 6 |  |
 | Pluck Model | `gl.plucker` | Synth | `DD9F486A` | `wwtf` | 5 | 5 |  |
 | Step Bass | `gl.stepbass` | Synth | `FE262599` | `jqwa` | 47 | 5 |  |
-| Alloy | `gl.alloy` | Synth | `C00D7B67` | `lg6g` | 119 | 5 |  |
+| Alloy | `gl.alloy` | Synth | `C00D7B67` | `lg6g` | 120 | 5 |  |
 | Spectra Morph | `gl.spectramorph` | Synth | `F85EADC2` | `gogd` | 28 | 3 |  |
 | Grain Scanner | `gl.grainscan` | Sampler | `42FB5F62` | `ehjo` | 23 | 4 |  |
 | Spline Scratch | `gl.splinescratch` | Sampler | `10B6BE51` | `ng3f` | 8 | 3 |  |
 | Seltmann | `gl.seltmann` | Sampler | `A19C8FCA` | `mtkg` | 21 | 6 |  |
 | Turntable (old) | `gl.turntable` | Sampler | `A2221311` | `xz8n` | 21 | 5 | kept for old projects |
-| Platter | `gl.platter` | Sampler | `74A19BB4` | `q8wc` | 74 | 6 | Takes MIDI from DJ controllers |
+| Platter | `gl.platter` | Sampler | `74A19BB4` | `q8wc` | 76 | 6 | Takes MIDI from DJ controllers |
 | Plasma | `gl.plasma` | Synth | `F95755DE` | `cw2s` | 2216 | 24 |  |
 | Tracker Sampler | `gl.tracker` | Sampler | `94EC410C` | `krvy` | 7 | 6 |  |
+| Patch Player | `gl.patchplayer` | Sampler | `E6FFAC77` | `xae4` | 30 | 5 |  |
 
 ### Effects
 
 | Plugin | Type | Category | VST3 hash | AU | Parameters | Presets | Notes |
 |---|---|---|---|---|---|---|---|
-| Parametric EQ | `gl.eq` | Filter | `D36FD5BA` | `izjk` | 79 | 6 |  |
+| Parametric EQ | `gl.eq` | Filter | `D36FD5BA` | `izjk` | 86 | 6 |  |
 | Filter | `gl.filter` | Filter | `A3573D62` | `sujd` | 14 | 6 |  |
 | Compressor | `gl.comp` | Dynamics | `571A3C67` | `pyjy` | 15 | 4 | sidechain |
-| Limiter | `gl.limiter` | Dynamics | `58B8C450` | `o7rc` | 22 | 5 | sidechain |
+| Limiter | `gl.limiter` | Dynamics | `58B8C450` | `o7rc` | 26 | 5 | sidechain |
 | Gate | `gl.gate` | Dynamics | `98DDA067` | `f30h` | 10 | 3 |  |
 | Tracer | `gl.delay` | Delay & reverb | `59E737DF` | `fz0o` | 75 | 7 |  |
-| Reverb | `gl.reverb` | Delay & reverb | `88E559C4` | `awnm` | 37 | 6 |  |
+| Reverb | `gl.reverb` | Delay & reverb | `88E559C4` | `awnm` | 38 | 6 |  |
 | Chorus | `gl.chorus` | Modulation | `7ACB76E2` | `e5pl` | 18 | 6 |  |
 | Flanger | `gl.flanger` | Modulation | `563D9DC9` | `ltg1` | 20 | 5 |  |
 | Phaser | `gl.phaser` | Modulation | `D679336F` | `dwgk` | 23 | 5 |  |
@@ -162,35 +163,35 @@ Identifiers come from the plugin type `gl.<name>` alone, never from the suite, s
 | Stereo Width | `gl.stereo` | Misc | `DB6C2BEC` | `whm0` | 18 | 6 |  |
 | Transient Shaper | `gl.transient` | Dynamics | `706D3E2E` | `q9g7` | 10 | 5 |  |
 | Multiband Compressor | `gl.multiband` | Dynamics | `C3836306` | `qx6b` | 37 | 4 |  |
-| Analyzer | `gl.analyzer` | Misc | `BF652842` | `kusd` | 8 | 0 |  |
+| Analyzer | `gl.analyzer` | Misc | `BF652842` | `kusd` | 8 | 5 |  |
 | Graphic EQ | `gl.geq` | Filter | `6B84CEF3` | `ndtb` | 11 | 4 |  |
 | Waveshaper | `gl.waveshaper` | Distortion | `9FB72D10` | `yij8` | 29 | 5 |  |
-| Auto Pan | `gl.autopan` | Modulation | `41A9A4E6` | `qpof` | 13 | 5 |  |
-| Shaper | `gl.shaper` | Filter | `ABFDD055` | `bwp0` | 74 | 4 |  |
-| Shuttle | `gl.timegate` | Modulation | `BA72D1CE` | `ckvy` | 40 | 6 |  |
+| Auto Pan | `gl.autopan` | Modulation | `41A9A4E6` | `qpof` | 14 | 5 |  |
+| Shaper | `gl.shaper` | Filter | `ABFDD055` | `bwp0` | 85 | 4 |  |
+| Shuttle | `gl.timegate` | Modulation | `BA72D1CE` | `ckvy` | 41 | 6 |  |
 | Maximizer | `gl.maximizer` | Dynamics | `99C93FC8` | `cpa8` | 40 | 4 |  |
-| Freq Shifter | `gl.freqshift` | Modulation | `BEA0D5E2` | `syyr` | 18 | 4 |  |
+| Freq Shifter | `gl.freqshift` | Modulation | `BEA0D5E2` | `syyr` | 19 | 4 |  |
 | Sub Focus | `gl.lowlift` | Filter | `AEFDBEFB` | `v99h` | 26 | 4 |  |
-| Tuner | `gl.tuner` | Misc | `A7592FE4` | `gpxs` | 5 | 0 |  |
+| Tuner | `gl.tuner` | Misc | `A7592FE4` | `gpxs` | 5 | 4 |  |
 | Utility | `gl.utility` | Misc | `66AFDAB8` | `eg1h` | 11 | 4 |  |
 | Convolver | `gl.convolver` | Delay & reverb | `6933D242` | `e5ha` | 27 | 6 |  |
-| Multi Delay | `gl.multidelay` | Delay & reverb | `F7B01398` | `gjvx` | 255 | 6 |  |
+| Multi Delay | `gl.multidelay` | Delay & reverb | `F7B01398` | `gjvx` | 257 | 6 |  |
 | Band Delay | `gl.banddelay` | Delay & reverb | `F7ACE9FE` | `u3pr` | 24 | 5 |  |
 | Cloister | `gl.hall` | Delay & reverb | `CA76AE4B` | `nxrg` | 63 | 6 | sidechain |
 | Ensemble | `gl.ensemble` | Modulation | `D2192A4F` | `b921` | 24 | 5 |  |
 | Bucket Chorus | `gl.bbdchorus` | Modulation | `A6BE001A` | `iz3e` | 19 | 6 |  |
 | Swirl | `gl.swirl` | Modulation | `F5B54E87` | `nz8j` | 16 | 5 |  |
-| Retro Phaser | `gl.vphaser` | Modulation | `E132AEF1` | `ll7v` | 42 | 6 |  |
-| Cipher | `gl.vocoder` | Spectral | `3E0875BC` | `oxh8` | 64 | 6 | sidechain, MIDI in |
-| Pitch Shifter | `gl.pitch` | Spectral | `CE5B40E6` | `y10a` | 23 | 6 |  |
+| Retro Phaser | `gl.vphaser` | Modulation | `E132AEF1` | `ll7v` | 44 | 6 |  |
+| Cipher | `gl.vocoder` | Spectral | `3E0875BC` | `oxh8` | 70 | 6 | sidechain, MIDI in |
+| Pitch Shifter | `gl.pitch` | Spectral | `CE5B40E6` | `y10a` | 24 | 6 |  |
 | Plumb | `gl.pitcher` | Spectral | `25320011` | `j2sp` | 61 | 6 | MIDI in |
 | Turntable FX (old) | `gl.scratcher` | Spectral | `F6DC4F1D` | `v6zh` | 13 | 5 | kept for old projects |
 | Turntable | `gl.turntablefx` | Misc | `662E72D7` | `ztci` | 18 | 5 |  |
 | Stereo Spread | `gl.spread` | Spectral | `5CA9EDFF` | `xuiv` | 18 | 6 |  |
 | Hit Repeater | `gl.hitloop` | Delay & reverb | `5E1CF78B` | `ft5w` | 28 | 4 | sidechain |
-| Crest | `gl.master` | Dynamics | `BD005956` | `ksx9` | 293 | 6 |  |
+| Crest | `gl.master` | Dynamics | `BD005956` | `ksx9` | 295 | 6 |  |
 | Loudness | `gl.emphasis` | Dynamics | `2B2F87CE` | `geek` | 25 | 5 |  |
-| Enhance | `gl.enhance` | Dynamics | `7E374FCA` | `if6w` | 302 | 5 |  |
+| Enhance | `gl.enhance` | Dynamics | `7E374FCA` | `if6w` | 304 | 5 |  |
 | Pedal Rack | `gl.amprack` | Distortion | `97D4B7BD` | `xxs6` | 347 | 6 |  |
 | Overdrive | `gl.overdrive` | Distortion | `EA200D1E` | `we2c` | 9 | 5 |  |
 | Clip Dist | `gl.fastdist` | Distortion | `A23A8162` | `wkrz` | 10 | 6 |  |
@@ -198,7 +199,7 @@ Identifiers come from the plugin type `gl.<name>` alone, never from the suite, s
 | Multi FX | `gl.effector` | Misc | `B5B0D948` | `es05` | 24 | 6 |  |
 | Transient Split | `gl.transplit` | Dynamics | `542E98EB` | `fhgk` | 73 | 6 | sidechain |
 | Pocket FX | `gl.pocketrack` | Multi FX | `4DA44541` | `hz03` | 140 | 6 |  |
-| Junction FX | `gl.patcherfx` | Utility | `ABCF70CF` | `fzii` | 138 | 3 |  |
+| Junction FX | `gl.patcherfx` | Utility | `ABCF70CF` | `fzii` | 142 | 3 |  |
 | Sidechain Ducker | `gl.scduck` | Dynamics | `6385C947` | `ztiq` | 7 | 4 | sidechain |
 | Curve EQ | `gl.drawneq` | Filter | `CAECD9B6` | `qtlu` | 99 | 5 |  |
 | Morph EQ | `gl.bankeq` | Filter | `07342630` | `u8zw` | 945 | 6 |  |
@@ -215,7 +216,8 @@ Identifiers come from the plugin type `gl.<name>` alone, never from the suite, s
 | Octa Filter | `gl.octafilter` | Filter | `E5FD1DB3` | `lui5` | 481 | 6 |  |
 | Loupe | `gl.edison` | Misc | `A9077CCC` | `c3t1` | 9 | 5 |  |
 | Tideline | `gl.tideline` | Dynamics | `84DEDC4E` | `wyfy` | 40 | 11 | sidechain, MIDI in |
-| Terrace | `gl.terrace` | Dynamics | `D023C5C6` | `w6wy` | 160 | 6 | sidechain |
+| Terrace | `gl.terrace` | Dynamics | `D023C5C6` | `w6wy` | 160 | 32 | sidechain |
+| Autox | `gl.autox` | Pitch | `3F718C5D` | `nasq` | 62 | 10 |  |
 
 ## Not in the suite
 

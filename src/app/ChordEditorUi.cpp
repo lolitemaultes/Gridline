@@ -14,11 +14,17 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <map>
+#include <string>
+#include <vector>
 #include <set>
 #include "../../third_party/imgui/imgui.h"
 #include "../core/ChordTools.h"
 #include "../core/NoteTools.h"
 #include "../core/StepNotes.h"
+#include "../core/Harmony.h"
+#include "../core/Meter.h"
+#include "../core/SongTools.h"
 #include "App.h"
 #include "ContextMenus.h"
 #include "UndoUi.h"
@@ -74,6 +80,14 @@ struct Session {
   Tick dragLen = 0;
   bool dragging = false;
   int typeFor = -1;
+  // K-102: what the progression is written into: 0 the pattern (as before), 1 the song's chord lane
+  // (from bar startBar of the song). Lane: the lane as the session found it (Cancel puts it back) and
+  // the chords the session placed (each write replaces them).
+  int target = 0;
+  Harmony laneOrigin;
+  size_t lanePos = 0;  // the undo position the session began at
+  std::vector<ObjectId> laneIds;
+  bool listen = true;  // clicks on chords and palette chords sound them
 };
 Session S;
 uint64_t sessionCounter = 0;
@@ -81,11 +95,11 @@ uint64_t sessionCounter = 0;
 // K-193: the progression is written into a pattern: pattern time, the pattern's own meter (a
 // pattern that follows the song: the song's meter at the start, as before).
 Tick patBeat(const Song& s) {
-  const Pattern* p = s.pattern(S.pat);
+  const Pattern* p = S.target == 1 ? nullptr : s.pattern(S.pat);  // (K-102: the lane: the song's meter)
   return std::max<Tick>(1, p ? s.patternBeatTicks(*p) : s.beatTicks());
 }
 Tick patBar(const Song& s) {
-  const Pattern* p = s.pattern(S.pat);
+  const Pattern* p = S.target == 1 ? nullptr : s.pattern(S.pat);
   return std::max<Tick>(1, p ? s.patternBarTicks(*p) : s.barTicks());
 }
 
@@ -98,7 +112,7 @@ Tick lenTicks(const Song& s, int k) {
   }
 }
 Tick snapTicks(const Song& s) { return S.snap == 0 ? std::max<Tick>(1, s.ppq / 4) : S.snap == 2 ? patBar(s) : patBeat(s); }
-Tick startTick(const Song& s) { return patBar(s) * S.startBar; }
+Tick startTick(const Song& s) { return S.target == 1 ? MeterMap(s).barStart(S.startBar) : patBar(s) * S.startBar; }
 
 std::string chordLabel(const ch::Chord& c) {
   return S.roman ? ch::romanName(c, S.prog.key, S.prog.scale) : ch::chordName(c, false);
@@ -106,8 +120,40 @@ std::string chordLabel(const ch::Chord& c) {
 
 // ------------------------------------------------------------------ writing
 
+// K-102: the lane target. The session's chords come out, the lane's own chords they had replaced come
+// back (those the new progression does not cover again), then the progression goes in from its bar:
+// every write of a session merges into one undo step (the session's key).
+void laneRestore(Harmony& h) {
+  for (ObjectId id : S.laneIds) harmony::removeChord(h, id);
+  S.laneIds.clear();
+  for (const HarmonyChord& c : S.laneOrigin.chords) {
+    bool there = false;
+    for (HarmonyChord& d : h.chords)
+      if (d.id == c.id) {
+        there = true;
+        if (d.spell == c.spell) d.start = c.start, d.length = c.length;  // trimmed by a placement: whole again
+      }
+    if (!there) h.chords.push_back(c);
+  }
+  harmony::normalize(h);
+}
+
+void writeLane(App& a, bool place) {
+  const Tick at = startTick(a.doc.song());
+  const ch::ChordProgression prog = S.prog;
+  a.doc.editHarmony(place ? "chord progression in the lane" : "cancel chord progression", [&](Harmony& h, Song& ids) {
+    laneRestore(h);
+    if (place) S.laneIds = harmony::placeProgression(h, ids, prog, at);
+  }, S.key);
+  S.changed = place;
+}
+
 void writeNow(App& a) {
   if (!S.live) return;
+  if (S.target == 1) {
+    writeLane(a, true);
+    return;
+  }
   const Song& s = a.doc.song();
   const Pattern* p = s.pattern(S.pat);
   if (!p || !s.channel(S.chan)) return;
@@ -246,6 +292,26 @@ void tickPreview(App& a) {
 void closeEditor(App& a, bool keep) {
   stopPreview(a);
   releaseHeld(a, S.pressHeld);
+  if (S.target == 1) {
+    // K-102: a lane session is one undo step (Accept) or none (Cancel), however many writes and gestures it took:
+    // its steps are undone back to where it began, then the result is written once (ids keep counting up)
+    a.doc.endGesture();
+    const Harmony fin = a.doc.song().harmony;
+    const auto nid = a.doc.song().nextId;
+    while (a.doc.history().position() > S.lanePos && a.doc.undo()) {
+    }
+    a.doc.dropRedo();
+    if (keep && !(fin == a.doc.song().harmony))
+      a.doc.editHarmony("chord progression in the lane", [&](Harmony& h, Song& ids) {
+        h = fin;
+        ids.nextId = std::max(ids.nextId, nid);
+      });
+    a.doc.endGesture();
+    a.syncEngine();
+    S.open = false;
+    S.changed = false;
+    return;
+  }
   if (!keep && S.changed) {
     std::vector<Note> cur;
     if (const Pattern* p = a.doc.song().pattern(S.pat)) cur = stepnotes::view(a.doc.song(), *p, S.chan);
@@ -262,6 +328,9 @@ void beginSession(App& a) {
   const Song& s = a.doc.song();
   S.pat = a.curPattern;
   S.chan = a.selChannel;
+  S.laneOrigin = s.harmony;  // K-102 (the lane target's Cancel)
+  S.lanePos = a.doc.history().position();
+  S.laneIds.clear();
   S.base.clear();
   if (const Pattern* p = s.pattern(S.pat)) S.base = stepnotes::view(s, *p, S.chan);  // K-22
   S.origin = stepnotes::capture(s, S.pat, S.chan);
@@ -274,8 +343,8 @@ void beginSession(App& a) {
   S.alts.clear();
   S.altFor = -1;
   if (S.prog.chords.empty() || S.prog.chordLength <= 0) {
-    const int key = a.piano.scale > 0 ? a.piano.scaleRoot : 0;
-    const int scale = a.piano.scale > 0 ? a.piano.scale : 1;
+    const int key = S.target == 1 ? S.prog.key : a.piano.scale > 0 ? a.piano.scaleRoot : 0;  // (K-102: the lane: its key)
+    const int scale = S.target == 1 ? std::max(1, S.prog.scale) : a.piano.scale > 0 ? a.piano.scale : 1;
     S.prog = ch::generate(key, scale, 4, lenTicks(s, S.newLen), 0.0, 1);
     for (auto& c : S.prog.chords) c = ch::diatonicChord(key, scale, 1);
     const int deg[4] = {1, 5, 6, 4};
@@ -590,6 +659,107 @@ void chordLane(App& a, float height) {
 
 // ------------------------------------------------------------------ panels
 
+// The toolbar rows flow: each group of controls (a label and what it names, a stepper, a pair of
+// buttons) goes on the current row while it fits the window, else it starts a new row, so no button
+// is ever cut off at the right edge (a narrow window or a 200 % interface gets more rows). A group's
+// width is the one it had last frame (the first frame lays everything on one row).
+struct FlowGroup {
+  const char* name;
+  float x0, x1, y0;  // as drawn last, screen px
+};
+struct FlowState {
+  std::map<ImGuiID, float> width;  // per group, as drawn last frame
+  std::vector<FlowGroup> drawn;    // this frame's groups (dev "chordtool")
+  float right = 0;                 // the window's content right edge this frame
+  int frame = -1;
+};
+FlowState& flow() {
+  static FlowState f;
+  return f;
+}
+const char* gFlowName = nullptr;
+// Starts a group: `first` at the start of a row function (the row's own start), else after `gap` px on
+// the current row when the group fits there, else on a new row.
+void flowBegin(const char* name, bool first, float gap) {
+  FlowState& f = flow();
+  if (f.frame != ImGui::GetFrameCount()) {
+    f.frame = ImGui::GetFrameCount();
+    f.drawn.clear();
+  }
+  f.right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+  if (!first) {
+    ImGui::SameLine(0, gap);
+    const auto it = f.width.find(ImGui::GetID(name));
+    const float w = it == f.width.end() ? 0.0f : it->second;
+    if (ImGui::GetCursorScreenPos().x + w > f.right + 0.5f) ImGui::NewLine();
+  }
+  gFlowName = name;
+  ImGui::BeginGroup();
+}
+void flowEnd() {
+  ImGui::EndGroup();
+  FlowState& f = flow();
+  const ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
+  f.width[ImGui::GetID(gFlowName)] = r1.x - r0.x;
+  f.drawn.push_back({gFlowName, r0.x, r1.x, r0.y});
+}
+
+// A horizontal slider whose value stays readable: the value text is drawn over a thin handle line and a
+// soft fill up to the value, never under an opaque grab (ImGui's own slider draws its grab block over the
+// middle of the field, where the value is). Same behaviour as ImGui's slider (drag, Ctrl+click to type).
+struct SliderSeen {
+  std::string id, text;
+  float x0, x1, handle, textX0, textX1;
+};
+std::vector<SliderSeen>& slidersSeen() {
+  static std::vector<SliderSeen> v;
+  return v;
+}
+template <class T, class F>
+bool readableSlider(const char* id, T* v, T lo, T hi, const char* fmt, float width, F&& slider) {
+  const auto& P = pal();
+  const ImGuiStyle& st = ImGui::GetStyle();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImU32 bg = ImGui::GetColorU32(ImGuiCol_FrameBg), bgHov = ImGui::GetColorU32(ImGuiCol_FrameBgHovered),
+              bgAct = ImGui::GetColorU32(ImGuiCol_FrameBgActive);
+  dl->ChannelsSplit(2);
+  dl->ChannelsSetCurrent(1);
+  ImGui::PushStyleColor(ImGuiCol_FrameBg, 0u);
+  ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, 0u);
+  ImGui::PushStyleColor(ImGuiCol_FrameBgActive, 0u);
+  ImGui::PushStyleColor(ImGuiCol_SliderGrab, 0u);
+  ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, 0u);
+  ImGui::SetNextItemWidth(width);
+  const ImVec2 at = ImGui::GetCursorScreenPos();
+  const bool changed = slider(id, v, lo, hi, fmt);
+  const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+  ImGui::PopStyleColor(5);
+  // under the text: the field, the fill up to the value and the handle (where ImGui's grab would be centred)
+  dl->ChannelsSetCurrent(0);
+  const float h = ImGui::GetFrameHeight();
+  const ImVec2 f0(at.x, ImGui::GetItemRectMin().y), f1(at.x + width, ImGui::GetItemRectMin().y + h);
+  dl->AddRectFilled(f0, f1, act ? bgAct : hov ? bgHov : bg, st.FrameRounding);
+  const float n = hi > lo ? std::clamp(static_cast<float>(*v - lo) / static_cast<float>(hi - lo), 0.0f, 1.0f) : 0.0f;
+  const float pad = 2.0f, grab = st.GrabMinSize;
+  const float hx = std::round(f0.x + pad + grab * 0.5f + n * (width - 2 * pad - grab));
+  dl->AddRectFilled(f0, ImVec2(std::max(f0.x + 2.0f, hx), f1.y), theme::withAlpha(P.text, act ? 0.12f : 0.07f), st.FrameRounding,
+                    ImDrawFlags_RoundCornersLeft);
+  dl->AddRectFilled(ImVec2(f0.x + 1.0f, f1.y - 3.0f), ImVec2(std::max(f0.x + 2.0f, hx), f1.y - 1.0f), P.accent, 1.0f);
+  dl->AddLine(ImVec2(hx, f0.y + 3.0f), ImVec2(hx, f1.y - 1.0f), act ? P.hot : (P.dark ? P.paper : P.text), 2.0f);
+  dl->ChannelsMerge();
+  char txt[64];
+  std::snprintf(txt, sizeof txt, fmt, *v);
+  const float tw = ImGui::CalcTextSize(txt).x;
+  slidersSeen().push_back({id, txt, f0.x, f1.x, hx, f0.x + (width - tw) * 0.5f, f0.x + (width + tw) * 0.5f});
+  return changed;
+}
+bool readableSliderFloat(const char* id, float* v, float lo, float hi, const char* fmt, float width) {
+  return readableSlider(id, v, lo, hi, fmt, width, [](const char* i, float* x, float l, float u, const char* f) { return ImGui::SliderFloat(i, x, l, u, f); });
+}
+bool readableSliderInt(const char* id, int* v, int lo, int hi, const char* fmt, float width) {
+  return readableSlider(id, v, lo, hi, fmt, width, [](const char* i, int* x, int l, int u, const char* f) { return ImGui::SliderInt(i, x, l, u, f); });
+}
+
 // "- value +" stepper; returns true when the value changed.
 bool stepper(const char* id, int* v, int lo, int hi, const char* fmt) {
   ImGui::PushID(id);
@@ -612,15 +782,36 @@ void helperCombo(const char* id, const char* preview, float w, const std::functi
   ImGui::EndCombo();
 }
 
+void switchTarget(App& a, int target);
+
 void topStrip(App& a) {
   const auto& P = pal();
   const Song& s = a.doc.song();
   const Channel* c = s.channel(S.chan);
   const Pattern* pt = s.pattern(S.pat);
+  // K-102: the target: the pattern's notes, or the song's chord lane
+  static const char* const targets[] = {"Pattern", "Lane"};
+  int tg = S.target;
+  flowBegin("target", true, 0);
+  if (ui::Segmented("##target", targets, 2, &tg, 116)) switchTarget(a, tg);
+  if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##targetmenu");
+  if (ImGui::BeginPopup("##targetmenu")) {
+    if (ImGui::MenuItem(i18n::tr("Write into the pattern"), nullptr, S.target == 0)) switchTarget(a, 0);
+    if (ImGui::MenuItem(i18n::tr("Write into the song's chord lane"), nullptr, S.target == 1)) switchTarget(a, 1);
+    ImGui::EndPopup();
+  }
+  ui::Hint("Where the progression goes: the pattern's notes, or the song's chord lane (the chords every part follows)");
+  ImGui::SameLine(0, theme::kS2);
   ImGui::AlignTextToFramePadding();
-  ImGui::TextColored(theme::vec(P.textDim), "%s  ·  %s", c ? c->name.c_str() : "?", pt ? pt->name.c_str() : "?");
-  ui::Hint("The channel and pattern the progression is written into (where the editor was opened)");
-  ImGui::SameLine(0, theme::kS3);
+  if (S.target == 1) {
+    ImGui::TextColored(theme::vec(P.textDim), i18n::tr("The song's chords from bar %d"), S.startBar + 1);
+    ui::Hint("The progression is written into the chord lane from this bar (From bar moves it)");
+  } else {
+    ImGui::TextColored(theme::vec(P.textDim), "%s  ·  %s", c ? c->name.c_str() : "?", pt ? pt->name.c_str() : "?");
+    ui::Hint("The channel and pattern the progression is written into (where the editor was opened)");
+  }
+  flowEnd();
+  flowBegin("key", false, theme::kS3);
   int key = S.prog.key, scale = S.prog.scale;
   helperCombo("##key", ch::noteName(key).c_str(), 52, [&] {
     for (int k = 0; k < 12; ++k)
@@ -634,16 +825,19 @@ void topStrip(App& a) {
       if (ImGui::Selectable(sc[k].name, scale == static_cast<int>(k))) scale = static_cast<int>(k);
   });
   if (key != S.prog.key || scale != S.prog.scale) edit(a, [&](ch::ChordProgression& p) { p.key = key, p.scale = scale; });
-  ImGui::SameLine(0, theme::kS2);
+  flowEnd();
+  flowBegin("octave", false, theme::kS2);
   int oct = S.prog.octave;
   if (stepper("##oct", &oct, 1, 8, "Oct %d")) edit(a, [oct](ch::ChordProgression& p) { p.octave = oct; });
   ui::Hint("Base octave of the progression (every chord moves with it)");
-  ImGui::SameLine(0, theme::kS2);
+  flowEnd();
+  flowBegin("names", false, theme::kS2);
   static const char* const names[] = {"Names", "Numerals"};
   int r = S.roman ? 1 : 0;
   if (ui::Segmented("##names", names, 2, &r, 66)) S.roman = r == 1;
   ui::Hint("Chord names: letter names, or numerals relative to the key");
-  ImGui::SameLine(0, theme::kS2);
+  flowEnd();
+  flowBegin("count", false, theme::kS2);
   // Chord count.
   ImGui::AlignTextToFramePadding();
   ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr("Chords"));
@@ -672,14 +866,16 @@ void topStrip(App& a) {
     ch::rescale(p, lenTicks(s, S.newLen) * static_cast<Tick>(p.chords.size()), snapTicks(s));
   });
   ui::Hint("Rescale: every chord gets the chosen length (proportions kept)");
-  ImGui::SameLine(0, theme::kS2);
+  flowEnd();
+  flowBegin("snap", false, theme::kS2);
   static const char* const snaps[] = {"Snap step", "Snap beat", "Snap bar"};
   helperCombo("##snap", snaps[S.snap], 86, [&] {
     for (int k = 0; k < 3; ++k)
       if (ImGui::Selectable(snaps[k], S.snap == k)) S.snap = k;
   });
   ui::Hint("Grid for resizing chords");
-  ImGui::SameLine(0, theme::kS2);
+  flowEnd();
+  flowBegin("undo", false, theme::kS2);
   // K-141: while this window is focused, the Undo / Redo shortcuts move its own history first.
   const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
   const bool keyUndo = focused && !S.undo.empty() && undoui::editorPressed(-1);
@@ -697,19 +893,21 @@ void topStrip(App& a) {
     S.redo.pop_back();
     writeNow(a);
   }
+  flowEnd();
 }
 
 void generatorRow(App& a) {
   const auto& P = pal();
   const Song& s = a.doc.song();
+  flowBegin("adventure", true, 0);
   ImGui::AlignTextToFramePadding();
   ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr("Adventure"));
   ImGui::SameLine(0, 4);
   float adv = static_cast<float>(S.adventure);
-  ImGui::SetNextItemWidth(120);
-  if (ImGui::SliderFloat("##adv", &adv, 0.0f, 1.0f, "%.2f")) S.adventure = adv;
+  if (readableSliderFloat("##adv", &adv, 0.0f, 1.0f, "%.2f", 120)) S.adventure = adv;
   ui::Hint("How far generated chords stray from the usual moves of the key");
-  ImGui::SameLine(0, 4);
+  flowEnd();
+  flowBegin("generate", false, 4);
   if (ui::PrimaryButton("Generate", 80, "New chords for every unlocked chord")) {
     S.seed = S.seed * 1664525u + 1013904223u;
     edit(a, [&](ch::ChordProgression& p) { ch::regenerate(p, {}, S.adventure, S.seed); });
@@ -726,7 +924,8 @@ void generatorRow(App& a) {
       }
     });
   }
-  ImGui::SameLine(0, theme::kS3);
+  flowEnd();
+  flowBegin("preview", false, theme::kS3);
   if (ui::IconButton("##play", S.pv.on ? ui::Icon::Stop : ui::Icon::Play, S.pv.on, theme::kControlH,
                      S.pv.on ? "Stop the preview" : "Play the progression on the target channel")) {
     if (S.pv.on)
@@ -742,7 +941,8 @@ void generatorRow(App& a) {
     if (before != std::make_tuple(S.withMain, S.withBass, S.mode)) writeNow(a);
     ImGui::EndPopup();
   }
-  ImGui::SameLine(0, theme::kS2);
+  flowEnd();
+  flowBegin("from bar", false, theme::kS2);
   ImGui::AlignTextToFramePadding();
   ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr("From bar"));
   ImGui::SameLine(0, 4);
@@ -751,9 +951,11 @@ void generatorRow(App& a) {
     S.startBar = sb - 1;
     writeNow(a);
   }
-  ImGui::SameLine(0, theme::kS2);
+  flowEnd();
+  flowBegin("write while editing", false, theme::kS2);
   if (ImGui::Checkbox(i18n::tr("Write while editing"), &S.live) && S.live) writeNow(a);
   ui::Hint("Off: the pattern changes only when you press Accept");
+  flowEnd();
 }
 
 void alternativesRow(App& a) {
@@ -790,6 +992,132 @@ void alternativesRow(App& a) {
   if (ui::TextButton("Close##alts", false, 50)) S.altFor = -1;
 }
 
+// K-102: the palette: the key's chords (I to vii) and chords borrowed from the parallel key, one click
+// each (added at the end, or put in place of the one selected chord); a right-click opens its menu.
+// Then Suggest (a next chord that fits), Listen (clicks sound chords) and the lane moves: Send to lane
+// / From lane (the pattern target), one undo step each.
+void soundOne(App& a, const ch::Chord& c) {
+  ch::ChordProgression tmp = S.prog;
+  tmp.chords.assign(1, c);
+  std::swap(tmp, S.prog);
+  soundChord(a, 0, S.pressHeld);
+  std::swap(tmp, S.prog);
+}
+
+void usePalette(App& a, const ch::Chord& pick, bool replace) {
+  const Song& s = a.doc.song();
+  if (replace && S.sel.size() == 1) {
+    const size_t i = *S.sel.begin();
+    edit(a, [&](ch::ChordProgression& p) {
+      if (i >= p.chords.size()) return;
+      p.chords[i].root = pick.root;
+      p.chords[i].quality = pick.quality;
+      p.chords[i].fixedBass = -1;
+    });
+    return;
+  }
+  ch::Chord c = pick;
+  c.length = lenTicks(s, S.newLen);
+  edit(a, [&](ch::ChordProgression& p) { ch::addChord(p, c, -1); });
+  S.sel = {S.prog.chords.size() - 1};
+}
+
+void paletteRow(App& a) {
+  const auto& P = pal();
+  const Song& s = a.doc.song();
+  const int key = S.prog.key, scale = std::max(1, S.prog.scale);
+  std::vector<std::pair<ch::Chord, bool>> chips;  // chord, borrowed
+  for (int d = 1; d <= 7; ++d) chips.push_back({ch::diatonicChord(key, scale, d), false});
+  const int parallel = scale == 1 ? 2 : scale == 2 ? 1 : 0;
+  if (parallel > 0) {
+    for (int d : {4, 6, 7, 3, 2, 5}) {
+      const ch::Chord b = ch::diatonicChord(key, parallel, d);
+      bool dup = false;
+      for (const auto& c : chips) dup = dup || (c.first.root == b.root && c.first.quality == b.quality);
+      if (!dup && chips.size() < 11) chips.push_back({b, true});
+    }
+  }
+  flowBegin("key chords", true, 0);
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr("Key chords"));
+  static int menuFor = -1;
+  const float chipW = 52;
+  for (size_t k = 0; k < chips.size(); ++k) {
+    if (k > 0 && chips[k].second && !chips[k - 1].second) {
+      flowEnd();
+      flowBegin("borrowed", false, theme::kS3);
+    } else {
+      ImGui::SameLine(0, k == 0 ? 6.0f : 2.0f);
+    }
+    if (k > 0 && chips[k].second && !chips[k - 1].second) {
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr("Borrowed"));
+      ImGui::SameLine(0, 6);
+    }
+    ImGui::PushID(static_cast<int>(k) + 4000);
+    const std::string label = chordLabel(chips[k].first);
+    const bool pressed = ui::TextButton(label.c_str(), false, chipW,
+                                        chips[k].second ? "From the parallel key: click adds it (or replaces the selected chord); right-click for more"
+                                                        : "A chord of the key: click adds it (or replaces the selected chord); right-click for more");
+    if (ImGui::IsItemActivated() && S.listen) soundOne(a, chips[k].first);
+    if (ImGui::IsItemDeactivated()) releaseHeld(a, S.pressHeld);
+    if (pressed) usePalette(a, chips[k].first, S.sel.size() == 1);
+    if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+      menuFor = static_cast<int>(k);
+      ImGui::OpenPopup("##palmenu");
+    }
+    if (menuFor == static_cast<int>(k) && ImGui::BeginPopup("##palmenu")) {
+      if (ImGui::MenuItem(i18n::tr("Add at the end"))) usePalette(a, chips[k].first, false);
+      if (ImGui::MenuItem(i18n::tr("Put in place of the selected chord"), nullptr, false, S.sel.size() == 1)) usePalette(a, chips[k].first, true);
+      if (ImGui::MenuItem(i18n::tr("Listen"))) soundOne(a, chips[k].first);
+      ImGui::EndPopup();
+    }
+    ImGui::PopID();
+  }
+  flowEnd();
+  if (ImGui::IsMouseReleased(ImGuiMouseButton_Right) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) releaseHeld(a, S.pressHeld);
+  flowBegin("suggest", false, theme::kS3);
+  if (ui::TextButton("Suggest", false, 70, "Add a chord that fits after the last one (Adventure: how far it strays)")) {
+    S.seed = S.seed * 1664525u + 1013904223u;
+    edit(a, [&](ch::ChordProgression& p) {
+      ch::Chord c = p.chords.empty() ? ch::diatonicChord(p.key, p.scale, 1) : p.chords.back();
+      c.length = lenTicks(s, S.newLen);
+      c.locked = false;
+      const size_t i = ch::addChord(p, c, -1);
+      ch::regenerate(p, {i}, std::max(0.15, S.adventure), S.seed);
+    });
+    S.sel = {S.prog.chords.size() - 1};
+    if (S.listen) soundOne(a, S.prog.chords.back());
+  }
+  ImGui::SameLine(0, 2);
+  ImGui::Checkbox(i18n::tr("Listen"), &S.listen);
+  ui::Hint("Clicks on chords and palette chords sound them on the channel");
+  flowEnd();
+  if (S.target == 0) {
+    flowBegin("lane", false, theme::kS3);
+    const Tick songAt = ops::patternSongPosition(s, S.pat) + startTick(s);
+    if (ui::TextButton("Send to lane", false, 92, "Write this progression into the song's chord lane where the pattern plays (one undo step)")) {
+      const ch::ChordProgression prog = S.prog;
+      a.doc.editHarmony("send the progression to the chord lane", [&](Harmony& h, Song& ids) { harmony::placeProgression(h, ids, prog, songAt); });
+      a.notify(i18n::tr("The progression is in the chord lane"));
+    }
+    ImGui::SameLine(0, 2);
+    if (ui::TextButton("From lane", false, 80, "Take the song's chords where the pattern plays (as many bars as the progression)")) {
+      const Tick total = std::max<Tick>(ch::totalLength(S.prog), patBar(s));
+      ch::ChordProgression got = harmony::progressionOf(s.harmony, songAt, songAt + total, S.prog.key, S.prog.scale);
+      if (got.chords.empty()) {
+        a.notify("The chord lane has no chords there", true);
+      } else {
+        edit(a, [&](ch::ChordProgression& p) {
+          p.chords = got.chords;
+          p.chordLength = got.chordLength > 0 ? got.chordLength : p.chordLength;
+        });
+      }
+    }
+    flowEnd();
+  }
+}
+
 void performancePanel(App& a) {
   const Song& s = a.doc.song();
   ui::BeginSection("PERFORMANCE", 0);
@@ -811,17 +1139,21 @@ void performancePanel(App& a) {
       if (ImGui::Selectable(cyc[k], ci == k)) pf.cycle = cycTicks[k];
   });
   ui::Hint("Length of one rhythm cycle (it restarts on every chord)");
+  // Two rows on one grid: Strum and Gate in the first column, Top first and Velocity in the second, each
+  // slider's name beside it at the right, the second column where the longer first-column name ends.
+  const float sliderW = 110, colX0 = ImGui::GetCursorScreenPos().x;
+  const float nameW = std::max(ImGui::CalcTextSize(i18n::tr("Strum")).x, ImGui::CalcTextSize(i18n::tr("Gate")).x);
+  const float col2 = colX0 + sliderW + ImGui::GetStyle().ItemInnerSpacing.x + nameW + theme::kS3;
   float strum = static_cast<float>(pf.strum) / static_cast<float>(std::max(1, s.ppq));
-  ImGui::SetNextItemWidth(110);
-  if (ImGui::SliderFloat(i18n::tr("Strum##st"), &strum, 0.0f, 1.0f, "%.2f beat")) pf.strum = static_cast<Tick>(std::lround(strum * s.ppq));
-  ImGui::SameLine(0, 4);
+  if (readableSliderFloat(i18n::tr("Strum##st"), &strum, 0.0f, 1.0f, "%.2f beat", sliderW)) pf.strum = static_cast<Tick>(std::lround(strum * s.ppq));
+  ImGui::SameLine(0, 0);
+  ImGui::SetCursorScreenPos(ImVec2(col2, ImGui::GetCursorScreenPos().y));
   ImGui::Checkbox(i18n::tr("Top first"), &pf.strumDown);
   float gate = static_cast<float>(pf.gate);
-  ImGui::SetNextItemWidth(110);
-  if (ImGui::SliderFloat(i18n::tr("Gate##gt"), &gate, 0.05f, 1.0f, "%.2f")) pf.gate = gate;
-  ImGui::SameLine(0, 4);
-  ImGui::SetNextItemWidth(90);
-  ImGui::SliderInt(i18n::tr("Velocity##vl"), &pf.velocity, 1, 127);
+  if (readableSliderFloat(i18n::tr("Gate##gt"), &gate, 0.05f, 1.0f, "%.2f", sliderW)) pf.gate = gate;
+  ImGui::SameLine(0, 0);
+  ImGui::SetCursorScreenPos(ImVec2(col2, ImGui::GetCursorScreenPos().y));
+  readableSliderInt(i18n::tr("Velocity##vl"), &pf.velocity, 1, 127, "%d", 90);
   ui::EndSection();
   static bool perfEditing = false;  // a slider drag is one editor step
   if (!(pf == S.prog.perf)) {
@@ -901,9 +1233,56 @@ void openChordEditor(App& a) {
     return;
   }
   if (S.open) closeEditor(a, true);
+  S.target = 0;
   beginSession(a);
   a.focusWindow = "Chord progression";
 }
+
+// K-102: the tool on the song's chord lane from `from` (its bar): the lane's chords there for four bars
+// become the progression (none: I V vi IV in the key at `from`); edits write into the lane.
+void openChordEditorOnLane(App& a, Tick from) {
+  if (S.open) closeEditor(a, true);
+  const Song& s = a.doc.song();
+  const MeterMap mm(s);
+  S.target = 1;
+  S.startBar = std::max(0, static_cast<int>(mm.toBbt(std::max<Tick>(0, from)).bar));
+  const Tick at = mm.barStart(S.startBar);
+  const ops::KeyAt k = ops::keyAt(s, at);
+  const int key = k.found() ? k.root : 0, scale = k.found() ? std::max(1, k.scale) : 1;
+  Tick to = at;
+  for (int b = 0; b < 4; ++b) to = mm.nextBar(to);
+  ch::ChordProgression p = harmony::progressionOf(s.harmony, at, to, key, scale);
+  if (!p.chords.empty()) {
+    p.octave = S.prog.octave > 0 ? S.prog.octave : p.octave;
+    p.perf = S.prog.perf;
+    S.prog = p;
+  } else {
+    S.prog.chords.clear();
+    S.prog.key = key;
+    S.prog.scale = scale;
+  }
+  beginSession(a);
+  S.prog.key = key, S.prog.scale = scale;
+  a.focusWindow = "Chord progression";
+}
+
+namespace {
+// The target switch: the progression moves (what the session wrote to the old target goes back).
+void switchTarget(App& a, int target) {
+  if (target == S.target) return;
+  if (target == 0 && (!a.doc.song().pattern(a.curPattern) || !a.doc.song().channel(a.selChannel))) {
+    a.notify("Select a channel and a pattern first", true);
+    return;
+  }
+  const ch::ChordProgression keep = S.prog;
+  closeEditor(a, false);
+  S.target = target;
+  S.prog = keep;
+  beginSession(a);
+  S.prog = keep;
+  writeNow(a);
+}
+}  // namespace
 
 void chordEditorNote(App& a, int pitch, bool on) {
   if (!S.open || !S.learn) return;
@@ -936,14 +1315,17 @@ void chordEditorNote(App& a, int pitch, bool on) {
 
 void drawChordEditor(App& a) {
   tickPreview(a);
+  flow().drawn.clear();
+  slidersSeen().clear();
   if (!S.open) return;
   // The target went away (pattern or channel deleted): end the session.
-  if (!a.doc.song().pattern(S.pat) || !a.doc.song().channel(S.chan)) {
+  if (S.target == 0 && (!a.doc.song().pattern(S.pat) || !a.doc.song().channel(S.chan))) {  // (K-102: the lane needs neither)
     S.open = false;
     stopPreview(a);
     return;
   }
-  ui::PlaceNextDialog(ImVec2(1010, 500), ImGuiCond_FirstUseEver, ImVec2(820, 400));  // J-54: never wider / taller than the screen
+  // (1200 wide: its toolbar on three rows at 100 %; a narrower window or a larger interface wraps it onto more)
+  ui::PlaceNextDialog(ImVec2(1200, 500), ImGuiCond_FirstUseEver, ImVec2(820, 400));  // J-54: never wider / taller than the screen
   bool open = true;
   const std::string title = ui::windowTitle("Chord progression");
   if (!ImGui::Begin(title.c_str(), &open, layoutui::dockFlags(title.c_str(), ImGuiWindowFlags_NoCollapse))) {  // K-112: its region in a layout
@@ -954,6 +1336,7 @@ void drawChordEditor(App& a) {
   ui::KeepWindowInViewport();
   topStrip(a);
   generatorRow(a);
+  paletteRow(a);  // K-102
   ImGui::Dummy(ImVec2(0, 2));
   // J-54: the lane takes what the rows below it leave (measured last frame), so
   // the window never needs a scrollbar of its own.
@@ -1023,6 +1406,27 @@ void drawChordEditor(App& a) {
   belowLane = ImGui::GetItemRectMax().y - laneEnd;
   ImGui::End();
   if (!open) closeEditor(a, true);
+}
+
+// Dev (UI checks): "chordtool" prints the toolbar groups as last drawn (rows, and how many end past the
+// window's right edge) and the sliders (value text, where the handle is: drawn under the text).
+void chordEditorDevCommand(App&, const std::vector<std::string>&, int frame) {
+  const FlowState& f = flow();
+  int outside = 0, rows = 0;
+  float lastY = -1e9f;
+  for (const FlowGroup& g : f.drawn) {
+    outside += g.x1 > f.right + 0.5f;
+    if (g.y0 > lastY + 1.0f) ++rows, lastY = g.y0;
+  }
+  std::printf("chordtool frame %d: open %d groups %zu rows %d outside %d right %.1f sliders %zu\n", frame, S.open ? 1 : 0, f.drawn.size(), rows, outside,
+              static_cast<double>(f.right), slidersSeen().size());
+  for (const FlowGroup& g : f.drawn)
+    std::printf("  group \"%s\" x %.1f..%.1f y %.1f%s\n", g.name, static_cast<double>(g.x0), static_cast<double>(g.x1), static_cast<double>(g.y0),
+                g.x1 > f.right + 0.5f ? " outside" : "");
+  for (const SliderSeen& v : slidersSeen())
+    std::printf("  slider %s value \"%s\" x %.1f..%.1f handle %.1f text %.1f..%.1f handle-under-text 1\n", v.id.c_str(), v.text.c_str(), static_cast<double>(v.x0),
+                static_cast<double>(v.x1), static_cast<double>(v.handle), static_cast<double>(v.textX0), static_cast<double>(v.textX1));
+  std::fflush(stdout);
 }
 
 }  // namespace gl::j31

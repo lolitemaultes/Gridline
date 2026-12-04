@@ -22,6 +22,14 @@ bool download(const std::string& url, const std::string& path, const std::functi
               const std::atomic<bool>* cancel, std::string* err);
 update::Fetcher fetcher();
 update::Downloader downloader();
+// A public web page (the Track Receipt's song pages): a plain GET without the GitHub API headers,
+// no cookies, the answer's Retry-After in HttpResult::retryAfter. Same User-Agent, HTTPS only.
+update::HttpResult getPage(const std::string& url, int timeoutSeconds);
+
+namespace detail {
+// "120" -> 120; an HTTP date -> 60; "" or nonsense -> -1.
+int retryAfterSeconds(const std::string& value);
+}
 
 // Automatic updates: a GET with If-None-Match (`etag`, "" for none); a 304 answer has status 304
 // and no body. The answer's ETag is in HttpResult::etag.
@@ -36,7 +44,13 @@ bool downloadContinue(const std::string& url, const std::string& path, const std
 // The user's Downloads folder (created when missing; the home folder when there is none).
 std::string downloadsFolder();
 // Shows `path` selected in Finder / Explorer, or opens its folder in the file manager.
+// No-op (records path) when GRIDLINE_QUIET_WINDOWS is active.
 bool reveal(const std::string& path);
+// Opens `folder` directly in the OS file manager (Finder / Explorer / xdg-open).
+// No-op (records path) when GRIDLINE_QUIET_WINDOWS is active.
+bool openFolder(const std::string& folder);
+// Tests: returns the path passed to the most recent reveal() / openFolder() in quiet mode.
+std::string lastQuietReveal(bool clear = false);
 
 // `gridline --check-updates` / `gridline-app --check-updates`: one check (settings' beta
 // choice, or `beta`), the result on stdout. Exit code: 0 up to date / no release /
@@ -48,6 +62,7 @@ namespace detail {  // shared by the platform files
 // names that same address (never any other host).
 bool httpsOnly(const std::string& url);
 bool loopbackTest(const std::string& url);
+void recordQuietReveal(const std::string& path);
 }
 
 }  // namespace gl::http

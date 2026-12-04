@@ -310,11 +310,34 @@ std::vector<float> render(const std::string& text, const Voice& v, int sampleRat
   return renderWords(text, v, sampleRate, maxSeconds).samples;
 }
 
-Rendered renderWords(const std::string& text, const Voice& v, int sampleRate, double maxSeconds) {
+Voice sanitized(const Voice& in) {
+  Voice v = in;
+  const Voice d;
+  auto fix = [](float& x, float def, float lo, float hi) { x = std::isfinite(x) ? std::clamp(x, lo, hi) : def; };
+  fix(v.pitch, d.pitch, 20.0f, 2000.0f);
+  fix(v.intonation, d.intonation, 0.0f, 1.0f);
+  fix(v.speed, d.speed, 0.25f, 4.0f);
+  fix(v.formant, d.formant, 0.5f, 2.0f);
+  fix(v.breath, d.breath, 0.0f, 1.0f);
+  fix(v.vibrato, d.vibrato, 0.0f, 2.0f);
+  fix(v.robot, d.robot, 0.0f, 1.0f);
+  fix(v.ring, d.ring, 0.0f, 2000.0f);
+  if (v.style != Style::Sing && v.style != Style::Random) v.style = Style::Natural;
+  return v;
+}
+
+Rendered renderWords(const std::string& text, const Voice& voiceIn, int sampleRate, double maxSeconds) {
   const Seq q = sequence(text);
   const std::vector<std::string>& ph = q.ph;
   Rendered res;
   res.wordStarts.assign(q.parsed.words.size(), -1);
+  // A rate the resonators cannot run at, or no time to fill: nothing (every word starts at 0).
+  if (sampleRate < kMinRate || sampleRate > kMaxRate || !(maxSeconds > 0)) {
+    for (auto& s : res.wordStarts) s = 0;
+    return res;
+  }
+  maxSeconds = std::min(maxSeconds, kMaxSeconds);
+  const Voice v = sanitized(voiceIn);
   // Each word's pitch offset (semitones): its mark, plus a few semitones either way for Random.
   std::vector<double> offset(q.parsed.words.size(), 0.0);
   std::mt19937 wordRng(hashText(text));
@@ -344,10 +367,11 @@ Rendered renderWords(const std::string& text, const Voice& v, int sampleRate, do
     auto it = table().find(ph[i]);
     if (it == table().end()) continue;
     const Ph& p = it->second;
-    if (ph[i] == ".") phraseStart = i + 1;
+    // A full stop ends its own phrase (its pitch goes on falling); the next phrase starts after it.
     size_t phraseLen = 1;
     for (size_t k = phraseStart; k < ph.size() && ph[k] != "."; ++k) ++phraseLen;
     const double where = static_cast<double>(i - phraseStart) / static_cast<double>(phraseLen);
+    if (ph[i] == ".") phraseStart = i + 1;
     const bool stressed = p.kind == Kind::Vowel && (i == 0 || ph[i - 1] == "|" || (i >= 2 && ph[i - 2] == "|"));
     // Targets.
     double t1 = f1, t2 = f2, t3 = f3, tav = 0, tan = 0, tnf = nf;
@@ -400,6 +424,7 @@ Rendered renderWords(const std::string& text, const Voice& v, int sampleRate, do
       f0 *= std::pow(2.0, v.vibrato * std::sin(2 * kPi * vibPh) / 12.0);
       phase += f0 / sr;
       if (phase >= 1) phase -= 1;
+      if (phase >= 1 || phase < 0) phase -= std::floor(phase);  // a pitch at or past the rate: still one period
       // Source: a falling ramp per period, softened (a voice), or a buzzier square (a robot).
       const double saw = 1 - 2 * phase;
       glot += (saw - glot) * 0.25;

@@ -223,8 +223,7 @@ void drawRackRows(App& a, ObjectId pattern, const RackRows& g) {
                         hasEvents ? P.text : P.textDim, name.c_str());
     if (ui::HintHovered())
       ui::Hint(name + "   " +
-               i18n::tr(hasEvents ? "(automation in this pattern \xC2\xB7 click: edit \xC2\xB7 right-click: menu)"
-                                  : "(empty in this pattern \xC2\xB7 click: draw automation \xC2\xB7 right-click: menu)"));
+               (hasEvents ? i18n::tr("(automation in this pattern \xC2\xB7 click: edit \xC2\xB7 right-click: menu)") : i18n::tr("(empty in this pattern \xC2\xB7 click: draw automation \xC2\xB7 right-click: menu)")));
     if (ImGui::BeginPopup("##pamenu")) {
       clipMenu(a, pattern, tgt);
       ImGui::EndPopup();
@@ -239,7 +238,7 @@ void drawRackRows(App& a, ObjectId pattern, const RackRows& g) {
     if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##pamenu2");
     if (chov)
       ui::Hint(name + "   " +
-               i18n::tr(hasEvents ? "(click: edit in the automation editor)" : "(empty in this pattern \xC2\xB7 click: draw automation)"));
+               (hasEvents ? i18n::tr("(click: edit in the automation editor)") : i18n::tr("(empty in this pattern \xC2\xB7 click: draw automation)")));
     if (ImGui::BeginPopup("##pamenu2")) {
       clipMenu(a, pattern, tgt);
       ImGui::EndPopup();

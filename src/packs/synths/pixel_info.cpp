@@ -249,7 +249,8 @@ PluginInfo pixelToneInfo() {
       {"Grain Wash", {{PxGrainy, 1.f}, {PxWiden, 1.f}, {PxLength, 2600.f}}},
   };
   PluginInfo p{"gl.pixeltone", "Pixel Tone", "Synth", PluginKind::Generator, std::move(q), false, std::move(presets)};
-  p.editorWidth = 620;
+  p.editorWidth = 636;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   return p;
 }
 

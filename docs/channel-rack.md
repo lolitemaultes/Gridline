@@ -45,6 +45,22 @@ clip stays where it was:
 The original pattern keeps its notes, and other clips of it stay as they are. One undo step, and it
 reaches collaborators.
 
+## Deleting several channels
+
+Select channels in the rack (Ctrl+click or Shift+click their names), then right-click one of them
+and choose **Delete**, which shows how many it removes, or press Shift+Delete. One question
+confirms it, and the channels go together with their notes, steps, automation, mixer routing and
+track links, as one undo step that reaches collaborators. The same works for tracks in Clips and
+Smooth and for instruments in the Tracker.
+
+## Transpose
+
+The **Misc** tab of a channel's settings has **Transpose** beside the fine tune: from -48 to +48
+semitones, for built-in and installed instruments alike. It is saved with the project, can be
+undone, automated and linked to controllers, and a change while notes play leaves none of them
+hanging. The semitone knobs of the built-in instruments move in whole semitones; hold Shift or
+Alt for fine steps.
+
 ## Hiding channels
 
 Right-click a channel and choose **Hide from the rack** (or select several and use **Hide
@@ -76,6 +92,30 @@ sent from Loupe, split into stems, chopped, or brought in with a project), its c
 **Select unused channels** does not pick audio clip channels: their clips play from them. A channel
 from an older project needs nothing done to it: if a playlist audio clip plays from it, it is listed
 as an audio clip channel, and it sounds exactly as before.
+
+## Dropping audio on the rack
+
+Drag audio onto the channel rack and it plays in a Sampler. It can come from the browser (any
+folder or section: Packs, Recent, the project's Samples used, Recorded, Imported, Clipboard files
+and the rest), from your file manager (one file or many), from the playlist's list of clip sources,
+or straight from the playlist: move an audio clip with the pointer out of the playlist onto the rack.
+
+- **Below the last row:** a new Sampler channel at the end of the rack. A line under the last row
+  shows where it goes.
+- **Between two rows:** the new channel goes there, with a line between the rows.
+- **On a sample channel's row** (a Sampler or another instrument that plays a sample): its sample is
+  replaced; its routing, volume, pan, steps and notes stay. Hold **Shift** to add a new channel
+  below it instead.
+- **On any other row** (a synth, a drum machine, a plugin): that channel stays as it is and
+  the audio goes into a new Sampler channel right below it. The row shows **New channel below**.
+
+Several files make one channel each, in the order they were dropped. The new channel is named after
+the file or the clip, and joins the display group the rack shows. An audio clip from the playlist
+brings its sound: the Sampler starts and ends where the clip does (its trimmed edges), plays
+backwards if the clip does, and takes the clip's pitch, stretch and tempo sync and its channel's
+sound settings. The clip itself stays where it was. In the Tracker the same drops work on the
+Steps page. Clips has no channel rack; drop audio on its tracks there instead. Every drop is one
+undo step and reaches collaborators with its audio.
 
 ## Colours of new channels and patterns
 
@@ -160,7 +200,8 @@ you can edit them in the piano roll:
   arpeggiator goes on playing the written notes.
 
 Both are in the channel's menu under **Steps**, in the plugin window's menu (in every layout,
-including the instrument's menu in Clips), and in the piano roll's **Tools** menu. Each is one undo
+including the instrument's menu in Clips), and in the piano roll's **Tools** menu (where the first
+is called **Bake note effects into the notes**). Each is one undo
 step and reaches everyone in a collaboration session.
 
 ### An installed plugin's MIDI output

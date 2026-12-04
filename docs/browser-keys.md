@@ -15,6 +15,23 @@ Click anywhere in the browser to give it keyboard focus. These keys then work on
 Previews follow the **Sync** button at the bottom of the browser. When you hold a key to run through a long
 list, only the sample you stop on plays.
 
+## Previews in time with the song
+
+With **Sync** on, a loop whose tempo is known previews locked to the song's tempo and beat; one-shots
+play as they are. The file info panel under the list shows the selected sound:
+
+- **The waveform**: click or right-click to play from that point, drag to scrub.
+- **The pitch knob** transposes the preview by up to 12 semitones either way (drag up or down,
+  double-click for 0). Right-click it for **Carry pitch when dragging into project**, which puts the
+  same transposition on the file when you drag it into the project; the **Drop** pill beside it
+  shows and switches it too.
+- **Start on** (1/8, 1/4, 1/2 or 1 bar) and **Speed** (half, normal or double) set when and how a
+  synced loop preview starts.
+
+Every folder and file in the browser has **Show in Finder** (macOS), **Show in Explorer** (Windows)
+or **Show in Files** (Linux and the BSDs) on its right-click menu. Saved LFO shapes are listed under
+**LFO presets** (see [lfo-board.md](lfo-board.md#lfo-presets)).
+
 The search box works with the keys too: after a search, click a result and move through the results.
 Moving through the list only selects files. Patterns, channels and mixer tracks in the Current project
 section take the cursor without changing what is selected in the song; press Enter to select or open one.

@@ -44,6 +44,16 @@ struct EditCursor {
   double selTick0 = 0, selTick1 = 0;
 };
 void setEditCursor(const EditCursor& c);
+// K-84 phase 6: the Scribe note editor's selection (the clip or channel, comma-separated note ids),
+// set every frame an editor is open; collaborators see the notes outlined in this user's colour.
+void setScribeSelection(uint32_t object, const std::string& ids);
+struct PeerScribe {
+  uint32_t object = 0;
+  std::vector<std::string> ids;
+  uint32_t color = 0;  // 0xRRGGBB
+  std::string name;
+};
+std::vector<PeerScribe> peerScribeSelections(App& a);
 struct PeerEdit {
   EditCursor at;
   uint32_t color = 0;  // their colour (0xRRGGBB)
@@ -51,6 +61,14 @@ struct PeerEdit {
   bool pointer = false;  // from their pointer (no edit cursor of their own)
 };
 std::vector<PeerEdit> peerEdits(App& a);
+// K-102: collaborators whose pointer is over the song's chord lane (any layout): the song tick under
+// it and their colour, so the chord there can show who is on it.
+struct PeerLane {
+  double tick = 0;
+  uint32_t color = 0;  // 0xRRGGBB
+  std::string name;
+};
+std::vector<PeerLane> peerLanePointers(App& a);
 // Top bar: collaborator chips right to left from `rx`; returns the new right edge.
 float topBar(App& a, ImDrawList* dl, float rx, float top, float height);
 float topBarWidth(const App& a, float height);

@@ -1,10 +1,13 @@
 // Gridline - "chater" pack: the editor's look and drawing helpers (pack-local).
-// The editor is drawn at 1100 x 680 form units, scaled to the window (skin::Form).
+// The editor is drawn at 1100 x 680 form units, scaled to the window (skin::Form). c080: every
+// surface is the family's (dusk:: cards, wells, raised and lit faces, machined knobs); the eight
+// macro colours and Chater's pink stay as accents.
 #pragma once
 #include <cstdint>
 #include <set>
 #include <string>
 #include <vector>
+#include "../../app/DuskGridUi.h"
 #include "../../app/PluginSkin.h"
 #include "../../app/PluginUI.h"
 #include "../../app/Theme.h"
@@ -19,11 +22,10 @@ namespace gl::packs::chater::ui {
 inline constexpr float kW = 1100, kH = 680;
 inline constexpr float kTextScale = 1.12f;  // the design's type sizes, as Gridline's fonts draw them
 
-// Colours: the tiles keep their colours in every theme; the surfaces follow it (dark: the
-// design's own deep slate, light: the theme's faces).
+// Colours: the tiles keep their colours in every theme; the surfaces are the theme's (the family's).
 struct Look {
   bool dark = true;
-  ImU32 win, top, tape, panel, panel2, line, cell, cellLine, card, menu, side, knob, ink;
+  ImU32 win, top, tape, panel, panel2, line, cell, cellLine, card, menu, side, knob, knobInk, ink, onBg, onInk;
   ImU32 text, text2, text3, wave, accent, accentInk, accentBg, led, white;
   ImU32 tile[8];
   ImU32 ev[6];          // break colours: Repeat, Reverse, Tape, Scrub, Jump, Skip
@@ -102,6 +104,16 @@ void text(Ctx& c, ImFont* f, float size, ImVec2 pos, ImU32 col, const char* s); 
 ImVec2 textSize(Ctx& c, ImFont* f, float size, const char* s);                     // in form units
 void textR(Ctx& c, ImFont* f, float size, float right, float y, ImU32 col, const char* s);
 void textC(Ctx& c, ImFont* f, float size, float cx, float y, ImU32 col, const char* s);
+
+// ---- the family's surfaces (form units)
+dusk::Canvas canvas(Ctx& c);                 // the dusk canvas over the editor's form
+ImU32 tone(const Look& L, int macro);        // a macro's colour as an accent (deepened on Light)
+ImU32 pink(const Look& L);                   // Chater's own accent, as an accent
+// A raised face, or lit in `tone` (a tinted face, its border and a bar along the bottom).
+void face(Ctx& c, float x, float y, float w, float h, bool on, bool hov, ImU32 tone, float r = 3);
+// A recessed display well.
+void well(Ctx& c, float x, float y, float w, float h);
+void padlock(Ctx& c, ImVec2 centre, float size, ImU32 col, bool closed);
 
 // ---- shapes (form units)
 void rect(Ctx& c, float x, float y, float w, float h, ImU32 col, float r = 0);

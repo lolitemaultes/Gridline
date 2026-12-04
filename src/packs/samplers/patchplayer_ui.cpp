@@ -1,5 +1,6 @@
-// Gridline: the Patch Player's editor. A header that always shows the file, the patch (with
-// arrows and its whole list one click away) and two tabs:
+// Gridline: the Patch Player's editor. A title band with the two pages, a patch strip that always
+// shows the file, the patch (with arrows, a star and its whole list one click away), the page, and
+// the patch's zones on the keys underneath:
 //   Patches  banks, Starred and Recent; a search that also matches families; family chips; the
 //            patch list with program numbers and zone counts; what the patch is made of; a
 //            keyboard showing its zones (play it to hear the patch)
@@ -13,7 +14,10 @@
 #include <map>
 #include <string>
 #include <vector>
+#include <functional>
 #include "../../app/App.h"
+#include "../../app/DuskGridUi.h"
+#include "../../app/DuskPianoUi.h"
 #include "../../app/ExportUi.h"
 #include "../../app/LayoutPresets.h"
 #include "../../app/PluginUI.h"
@@ -22,20 +26,15 @@
 #include "../../app/Widgets.h"
 #include "../../core/I18n.h"
 #include "../../core/Platform.h"
+#include "../models/b21_ui.h"
 #include "patchplayer.h"
 #include "patchplayer_ui.h"
 
 namespace gl::packs::samplers {
 
-using theme::pal;
 namespace fs = std::filesystem;
 
 namespace {
-
-constexpr float kW = 1028, kH = 584;
-// The Sound tab's rows end 370 px down: the window is shorter there, so the keyboard sits right
-// under them (14 px apart) instead of 120 px lower.
-constexpr float kHSound = 468;
 
 // The patch families (patchFamilies() in patchplayer_dsp.cpp), marked for translation here.
 [[maybe_unused]] constexpr const char* kFamilyNames[] = {
@@ -51,10 +50,6 @@ std::string noteName(int n) {
   static const char* nm[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
   n = std::clamp(n, 0, 127);
   return std::string(nm[n % 12]) + std::to_string(n / 12 - 1);
-}
-bool isBlack(int n) {
-  const int pc = n % 12;
-  return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
 }
 std::string bytesText(size_t b) {
   char t[32];
@@ -130,6 +125,7 @@ void pushRecentFile(App& a, const std::string& path) {
 // ------------------------------------------------------------------ editor state
 struct Ui {
   int tab = 0;         // 0 Patches, 1 Sound
+  int devTab = -1;     // dev input "patchplayer tab": the page to show next frame (under the B2 header, its tabs too)
   int place = 0;       // 0 a bank, 1 Starred, 2 Recent
   int bank = -1;       // the bank shown (-1: the patch's own)
   char find[64] = {};
@@ -193,110 +189,81 @@ void openFileDialog(App& a, const PluginTarget& t) {
 }
 
 // ------------------------------------------------------------------ drawing helpers
-void panel(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* title, const char* caption = nullptr) {
-  const auto& P = pal();
-  dl->AddRectFilled(p0, p1, P.surface800, 6);
-  dl->AddRect(p0, p1, theme::mix(P.surface800, P.text, 0.08f), 6);
-  if (title) {
-    ImGui::PushFont(app().fontMonoBold, 10.5f);
-    dl->AddText(ImVec2(p0.x + 10, p0.y + 8), P.textDim, title);
-    if (caption) {
-      ImGui::PopFont();
-      ImGui::PushFont(nullptr, 11.0f);
-      const ImVec2 cs = ImGui::CalcTextSize(caption);
-      dl->AddText(ImVec2(p1.x - 10 - cs.x, p0.y + 8), P.textFaint, caption);
-    }
-    ImGui::PopFont();
+using dusk::Canvas;
+namespace lg = dusk::lg;
+namespace b21 = models::b21;
+namespace pn = dusk::piano;
+
+constexpr const char* kType = "gl.patchplayer";
+constexpr float kM = 14.0f, kG = 10.0f, kIn = 14.0f;
+
+// The colours of the zone bars over the keys (theme roles, in turn).
+ImU32 zoneColour(size_t i, ImU32 fam) {
+  switch (i % 4) {
+    case 0: return fam;
+    case 1: return theme::litRole(theme::role::kSnap);
+    case 2: return theme::litRole(theme::role::kPlay);
+    default: return theme::litRole(theme::role::kDraw);
   }
 }
-void smallCaps(ImDrawList* dl, ImVec2 p, const char* s) {
-  ImGui::PushFont(app().fontMonoBold, 10.5f);
-  dl->AddText(p, pal().textFaint, s);
+
+// One row of the banks rail: a raised face (lit when chosen), the label and a count.
+bool railRow(const Canvas& cv, const char* id, float x, float y, float w, const std::string& label, int count, bool on, ImU32 fam) {
+  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + 24);
+  ImGui::SetCursorScreenPos(p0);
+  const bool hit = ImGui::InvisibleButton(id, ImVec2(p1.x - p0.x, p1.y - p0.y));
+  const bool hov = ImGui::IsItemHovered();
+  lg::face(cv, p0, p1, on, hov, fam);
+  ImGui::PushFont(on ? app().fontBold : nullptr, cv.font(lg::kFBody));
+  const float ty = theme::textTop(ImGui::GetFont(), cv.font(lg::kFBody), p0.y, p1.y - p0.y);
+  cv.dl->PushClipRect(p0, ImVec2(p1.x - cv.d(34), p1.y), true);
+  cv.dl->AddText(ImVec2(p0.x + cv.d(10), ty), on ? cv.c.textHi : hov ? cv.c.text : cv.c.textDim, label.c_str());
+  cv.dl->PopClipRect();
   ImGui::PopFont();
-}
-// A flat two- or three-way switch over a choice parameter (one undo step per change), its right
-// edge at rightTop.x, each cell as wide as the longest label.
-void switchRow(App& a, const PluginTarget& t, int param, ImVec2 rightTop, const std::vector<const char*>& labels) {
-  float cell = 0;
-  for (const char* l : labels) cell = std::max(cell, ImGui::CalcTextSize(l).x + 18);
-  const float width = std::ceil(cell) * static_cast<float>(labels.size());
-  ImGui::SetCursorScreenPos(ImVec2(rightTop.x - width, rightTop.y));
-  pui::segmented(a, t, param, width, labels.data());
+  if (count >= 0) {
+    const std::string n = std::to_string(count);
+    ImGui::PushFont(app().fontMono, cv.font(lg::kFValue));
+    const float tw = ui::TextSizeExact(n.c_str()).x, vy = theme::textTop(ImGui::GetFont(), cv.font(lg::kFValue), p0.y, p1.y - p0.y);
+    cv.dl->AddText(ImVec2(p1.x - cv.d(10) - tw, vy), cv.c.textDim, n.c_str());
+    ImGui::PopFont();
+  }
+  lg::geo("btn", label.c_str(), x, y, w, 24);
+  return hit;
 }
 
-// The keyboard strip: keys lo..hi, the patch's zones as coloured bars above, a click plays.
-void keyboard(App& a, const PluginTarget& t, Ui& ui, const PatchInfo* pi, ImVec2 p0, float w, float h) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const int lo = 12, hi = 108;
-  int whites = 0;
-  for (int k = lo; k <= hi; ++k) whites += !isBlack(k);
-  const float ww = w / static_cast<float>(whites), barH = 6;
-  const ImVec2 k0(p0.x, p0.y + barH);
-  dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + barH), P.surface950);
-  static const ImU32 cols[] = {IM_COL32(74, 144, 196, 255), IM_COL32(56, 160, 140, 255), IM_COL32(132, 104, 196, 255), IM_COL32(196, 150, 70, 255)};
-  auto keyX = [&](int key) {
-    int wi = 0;
-    for (int k = lo; k < key; ++k) wi += !isBlack(k);
-    return k0.x + static_cast<float>(wi) * ww - (isBlack(key) ? ww * 0.3f : 0.f);
-  };
+// Zones: the patch's sample ranges as coloured bars over a piano strip (A0..C8); holding a key plays it.
+void zonesCard(App& a, const PluginTarget& t, const Canvas& cv, Ui& ui, const PatchInfo* pi, float y, float W, ImU32 fam) {
+  lg::card(cv, "zones", kM, y, W, 96, "Zones", 0, i18n::tr("each colour one sample range  \xC2\xB7  play the keys to hear it"));
+  constexpr int lo = 21, hi = 108;
+  const float kx = kM + kIn, kw = W - 2 * kIn, ky = y + 32 + 12, kh = 96 - 32 - 12 - 8;
+  const pn::Keys keys = pn::layout(kx, ky, kw, kh, lo, hi);
   if (pi)
     for (size_t i = 0; i < pi->ranges.size(); ++i) {
       const int a0 = std::max(lo, pi->ranges[i].first), a1 = std::min(hi, pi->ranges[i].second);
       if (a1 < a0) continue;
-      const float x0 = keyX(a0), x1 = keyX(a1) + (isBlack(a1) ? ww * 0.6f : ww);
-      dl->AddRectFilled(ImVec2(x0 + 1, p0.y), ImVec2(x1 - 1, p0.y + barH - 1), cols[i % 4], 2);
+      const float x0 = keys.keyX(a0), x1 = keys.keyX(a1) + keys.keyW(a1);
+      cv.dl->AddRectFilled(cv.p(x0 + 1, y + 32), cv.p(x1 - 1, y + 39), zoneColour(i, fam), cv.d(2));
     }
-  ImGui::SetCursorScreenPos(k0);
-  ImGui::InvisibleButton("##ppkeys", ImVec2(w, h - barH));
-  int over = -1;
-  const ImVec2 m = ImGui::GetIO().MousePos;
-  if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
-    for (int k = lo; k <= hi && over < 0; ++k)  // black keys first (they sit on top)
-      if (isBlack(k) && m.x >= keyX(k) && m.x < keyX(k) + ww * 0.6f && m.y < k0.y + (h - barH) * 0.62f) over = k;
-    for (int k = lo; k <= hi && over < 0; ++k)
-      if (!isBlack(k) && m.x >= keyX(k) && m.x < keyX(k) + ww) over = k;
-  }
-  if (ImGui::IsItemActive() && over >= 0 && over != ui.kbKey && t.isChannel()) {
-    if (ui.kbKey >= 0) a.engine.noteOff(t.owner, ui.kbKey);
-    a.engine.noteOn(t.owner, over, 0.8f);
-    ui.kbKey = over;
-  }
-  if (!ImGui::IsItemActive() && ui.kbKey >= 0) {
-    if (t.isChannel()) a.engine.noteOff(t.owner, ui.kbKey);
-    ui.kbKey = -1;
-  }
-  if (ImGui::IsItemHovered() && over >= 0) a.setHint(noteName(over) + ": " + i18n::tr("click or drag to play"));
   auto inZone = [&](int k) {
-    if (!pi) return false;
+    if (!pi) return true;
     for (const auto& r : pi->ranges)
       if (k >= r.first && k <= r.second) return true;
     return false;
   };
-  const float kh = h - barH;
-  for (int k = lo; k <= hi; ++k) {
-    if (isBlack(k)) continue;
-    const float x = keyX(k);
-    const bool lit = k == ui.kbKey || k == ui.previewKey;
-    ImU32 c = lit ? P.accent : inZone(k) ? P.keyWhite : theme::mix(P.keyWhite, P.surface800, 0.35f);
-    dl->AddRectFilled(ImVec2(x + 0.5f, k0.y), ImVec2(x + ww - 0.5f, k0.y + kh), c, 2, ImDrawFlags_RoundCornersBottom);
-  }
-  for (int k = lo; k <= hi; ++k) {
-    if (!isBlack(k)) continue;
-    const float x = keyX(k);
-    const bool lit = k == ui.kbKey || k == ui.previewKey;
-    dl->AddRectFilled(ImVec2(x, k0.y), ImVec2(x + ww * 0.6f, k0.y + kh * 0.62f), lit ? P.accent : P.keyBlack, 1.5f);
-  }
+  bool down = false;
+  const int over = pn::draw(cv, keys, "##ppkeys", [&](int k) { return k == ui.kbKey || k == ui.previewKey ? fam : 0; }, [&](int k) { return !inZone(k); }, true,
+                            &down);
+  pn::play(a, t, over, down, &ui.kbKey);
+  if (over >= 0) a.setHint(pn::noteName(over) + ": " + i18n::tr("click or drag to play"));
 }
 
-// ------------------------------------------------------------------ Patches tab
-void patchesTab(App& a, const PluginTarget& t, Ui& ui, const PatchRef& ref, const Sf2File* f, int cur, ImVec2 o) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  // ---- left: banks and lists
-  const float lx = o.x, ly = o.y, lw = 210, lh = 420;
-  dl->AddRectFilled(ImVec2(lx, ly), ImVec2(lx + lw, ly + lh), theme::mix(P.surface900, P.surface800, 0.5f));
-  smallCaps(dl, ImVec2(lx + 10, ly + 8), i18n::tr("BANKS"));
+// ------------------------------------------------------------------ Patches page
+void patchesPage(App& a, const PluginTarget& t, const Canvas& cv, Ui& ui, const PatchRef& ref, const Sf2File* f, int cur, float y0, float W, ImU32 fam) {
+  const auto& C = cv.c;
+  constexpr float h = 400, rw = 220, iw = 330;
+  const float lw = W - rw - iw - 2 * kG;
+  // ---- banks and lists
+  lg::card(cv, "banks", kM, y0, rw, h, "Banks");
   std::vector<std::pair<int, int>> banks;  // bank, count
   if (f)
     for (const auto& p : f->presets) {
@@ -304,36 +271,29 @@ void patchesTab(App& a, const PluginTarget& t, Ui& ui, const PatchRef& ref, cons
       ++banks.back().second;
     }
   const int shownBank = ui.bank >= 0 ? ui.bank : (cur >= 0 && f ? f->presets[static_cast<size_t>(cur)].bank : (banks.empty() ? 0 : banks[0].first));
-  float y = ly + 26;
-  auto sideRow = [&](const char* id, const std::string& label, int count, bool on) {
-    ImGui::SetCursorScreenPos(ImVec2(lx + 4, y));
-    const bool hit = ImGui::InvisibleButton(id, ImVec2(lw - 8, 24));
-    const bool hov = ImGui::IsItemHovered();
-    if (on || hov) dl->AddRectFilled(ImVec2(lx + 4, y), ImVec2(lx + lw - 4, y + 24), on ? theme::mix(P.surface700, P.accent, 0.12f) : P.surface700, 4);
-    ImGui::PushFont(nullptr, 12.5f);
-    dl->AddText(ImVec2(lx + 14, y + 5), on ? P.text : P.textDim, label.c_str());
-    if (count >= 0) {
-      const std::string n = std::to_string(count);
-      const ImVec2 ns = ImGui::CalcTextSize(n.c_str());
-      dl->AddText(ImVec2(lx + lw - 14 - ns.x, y + 5), P.textFaint, n.c_str());
-    }
-    ImGui::PopFont();
-    y += 26;
-    return hit;
-  };
+  float y = y0 + 34;
+  const float bx = kM + 10, bw = rw - 20;
   for (const auto& [b, n] : banks) {
     ImGui::PushID(b);
-    if (sideRow("##bank", bankLabel(b), n, ui.place == 0 && b == shownBank)) ui.place = 0, ui.bank = b, ui.family.clear();
+    char lbl[64];
+    std::snprintf(lbl, sizeof lbl, "%03d  %s", b, b == 0 ? i18n::tr("Melodic") : b >= 120 ? i18n::tr("Drum kits") : i18n::tr("Variations"));
+    if (railRow(cv, "##bank", bx, y, bw, lbl, n, ui.place == 0 && b == shownBank, fam)) ui.place = 0, ui.bank = b, ui.family.clear();
     ImGui::PopID();
+    y += 28;
+    if (y > y0 + h - 160) break;  // the lists keep their room
   }
-  y += 10;
-  smallCaps(dl, ImVec2(lx + 10, y), i18n::tr("LISTS"));
+  y += 8;
+  lg::text(cv, app().fontBold, lg::kFCap, kM + 12, y, C.textDim, lg::upper(i18n::tr("Lists")).c_str());
   y += 18;
   const auto starred = readList(a, "patchplayer.starred");
   const auto recent = readList(a, "patchplayer.recent");
-  if (sideRow("##starred", std::string("\xE2\x98\x85  ") + i18n::tr("Starred"), static_cast<int>(starred.size()), ui.place == 1)) ui.place = 1, ui.family.clear();
-  if (sideRow("##recent", std::string("\xE2\x86\xBA  ") + i18n::tr("Recent"), static_cast<int>(recent.size()), ui.place == 2)) ui.place = 2, ui.family.clear();
-  if (sideRow("##other", std::string("\xE2\x96\xA1  ") + i18n::tr("Other files..."), -1, false)) openFileDialog(a, t);
+  if (railRow(cv, "##starred", bx, y, bw, std::string("\xE2\x98\x85  ") + i18n::tr("Starred"), static_cast<int>(starred.size()), ui.place == 1, fam))
+    ui.place = 1, ui.family.clear();
+  y += 28;
+  if (railRow(cv, "##recent", bx, y, bw, std::string("\xE2\x86\xBA  ") + i18n::tr("Recent"), static_cast<int>(recent.size()), ui.place == 2, fam))
+    ui.place = 2, ui.family.clear();
+  y += 28;
+  if (railRow(cv, "##other", bx, y, bw, i18n::tr("Other files..."), -1, false, fam)) openFileDialog(a, t);
   // ---- the rows of the place chosen
   std::vector<Row> rows;
   auto addFrom = [&](const std::vector<std::string>& keys) {
@@ -366,77 +326,126 @@ void patchesTab(App& a, const PluginTarget& t, Ui& ui, const PatchRef& ref, cons
   } else if (ui.place == 2) {
     addFrom(recent);
   }
-  // ---- middle: search, family chips, list
-  const float mx = lx + lw + 12, mw = 560;
-  ImGui::SetCursorScreenPos(ImVec2(mx, ly + 6));
-  ImGui::SetNextItemWidth(mw);
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(28, 6));
-  ImGui::InputTextWithHint("##ppfind", i18n::tr("name, number or family"), ui.find, sizeof ui.find);
-  ImGui::PopStyleVar();
-  ui::drawIcon(dl, ui::Icon::Search, ImVec2(mx + 14, ly + 6 + ImGui::GetFrameHeight() * 0.5f + 3), 12, P.textDim);
+  // ---- the list: search, family chips, rows
+  const float lx = kM + rw + kG, lix = lx + kIn, liw = lw - 2 * kIn;
+  {
+    char title[80];
+    if (ui.place == 1) std::snprintf(title, sizeof title, "%s", i18n::tr("Starred"));
+    else if (ui.place == 2) std::snprintf(title, sizeof title, "%s", i18n::tr("Recent"));
+    else std::snprintf(title, sizeof title, "%s", bankLabel(shownBank).c_str());
+    const std::string note = std::to_string(rows.size()) + " " + (rows.size() == 1 ? i18n::tr("patch") : i18n::tr("patches"));
+    lg::card(cv, "list", lx, y0, lw, h, title, 0, note.c_str());
+  }
+  {
+    const ImVec2 p0 = cv.p(lix, y0 + 34), p1 = cv.p(lix + liw, y0 + 34 + lg::kCtl);
+    ImGui::SetCursorScreenPos(p0);
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, theme::vec(C.fieldBg));
+    ImGui::PushStyleColor(ImGuiCol_Border, theme::vec(C.fieldBorder));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, cv.d(4));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    ImGui::PushFont(nullptr, cv.font(lg::kFBody));
+    const float padY = std::max(0.0f, ((p1.y - p0.y) - ImGui::GetFontSize()) * 0.5f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(cv.d(10), padY));
+    ImGui::SetNextItemWidth(p1.x - p0.x);
+    ImGui::InputTextWithHint("##ppfind", i18n::tr("Search: name, number or family"), ui.find, sizeof ui.find);
+    ImGui::PopStyleVar();
+    ImGui::PopFont();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+    lg::geo("field", "search", lix, y0 + 34, liw, lg::kCtl);
+  }
   const std::string want = lower(ui.find);
-  // Families present in these rows.
-  std::vector<std::string> fams;
-  for (const auto& r : rows) {
-    std::string fm = patchFamily(r.bank, r.program);
-    if (std::find(fams.begin(), fams.end(), fm) == fams.end()) fams.push_back(fm);
+  // Family chips: All and the families present in these rows (as many as fit; the rest under More).
+  {
+    std::vector<std::string> fams;
+    for (const auto& r : rows) {
+      std::string fm = patchFamily(r.bank, r.program);
+      if (std::find(fams.begin(), fams.end(), fm) == fams.end()) fams.push_back(fm);
+    }
+    std::sort(fams.begin(), fams.end(), [](const std::string& x, const std::string& z) {
+      const auto& all = patchFamilies();
+      return std::find(all.begin(), all.end(), x) < std::find(all.begin(), all.end(), z);
+    });
+    const float cy = y0 + 68, ch = 24, gap = 4;
+    ImGui::PushFont(nullptr, cv.font(10.5f));
+    auto chipW = [&](const char* s) { return std::ceil(ui::TextSizeExact(s).x / cv.s) + 20.0f; };
+    const float moreW = chipW(i18n::tr("More..."));
+    std::vector<float> ws;
+    ws.push_back(chipW(i18n::tr("All")));
+    for (const auto& fm : fams) ws.push_back(chipW(i18n::tr(fm.c_str())));
+    ImGui::PopFont();
+    size_t fit = fams.size();
+    float total = 0;
+    for (float w : ws) total += w + gap;
+    if (total - gap > liw) {
+      total = ws[0] + gap;
+      fit = 0;
+      while (fit < fams.size() && total + ws[fit + 1] + gap + moreW <= liw) total += ws[fit + 1] + gap, ++fit;
+    }
+    // Stretch the chips to the row's width (one grid edge with the search field and the list).
+    const size_t nChips = fit + 1 + (fit < fams.size() ? 1 : 0);
+    float used = 0;
+    for (size_t i = 0; i <= fit; ++i) used += ws[i];
+    if (fit < fams.size()) used += moreW;
+    const float extra = std::max(0.0f, (liw - used - gap * static_cast<float>(nChips - 1)) / static_cast<float>(nChips));
+    float cx = lix;
+    for (size_t i = 0; i <= fit; ++i) {
+      const bool all = i == 0;
+      const std::string& fm = all ? std::string() : fams[i - 1];
+      const bool on = all ? ui.family.empty() : ui.family == fm;
+      ImGui::PushID(static_cast<int>(i) + 300);
+      if (lg::button(cv, "##chip", cx, cy, ws[i] + extra, ch, all ? "All" : fm.c_str(), on, nullptr, fam)) ui.family = all || on ? std::string() : fm;
+      ImGui::PopID();
+      cx += ws[i] + extra + gap;
+    }
+    if (fit < fams.size()) {
+      const bool onMore = !ui.family.empty() && std::find(fams.begin() + static_cast<std::ptrdiff_t>(fit), fams.end(), ui.family) != fams.end();
+      if (lg::button(cv, "##chipmore", cx, cy, moreW + extra, ch, onMore ? ui.family.c_str() : "More...", onMore, "The other families of this list", fam))
+        ImGui::OpenPopup("##ppmorefam");
+      if (ImGui::BeginPopup("##ppmorefam")) {
+        for (size_t i = fit; i < fams.size(); ++i)
+          if (ImGui::MenuItem(i18n::tr(fams[i].c_str()), nullptr, ui.family == fams[i])) ui.family = ui.family == fams[i] ? std::string() : fams[i];
+        ImGui::EndPopup();
+      }
+    }
   }
-  std::sort(fams.begin(), fams.end(), [](const std::string& x, const std::string& z) {
-    const auto& all = patchFamilies();
-    return std::find(all.begin(), all.end(), x) < std::find(all.begin(), all.end(), z);
-  });
-  float cx = mx, cy = ly + 42;
-  ImGui::PushFont(nullptr, 12.0f);
-  for (const auto& fm : fams) {
-    const float tw = ImGui::CalcTextSize(i18n::tr(fm.c_str())).x + 18;
-    if (cx + tw > mx + mw) cx = mx, cy += 26;
-    ImGui::SetCursorScreenPos(ImVec2(cx, cy));
-    ImGui::PushID(fm.c_str());
-    const bool on = ui.family == fm;
-    if (ImGui::InvisibleButton("##chip", ImVec2(tw, 22))) ui.family = on ? std::string() : fm;
-    const bool hov = ImGui::IsItemHovered();
-    ImGui::PopID();
-    dl->AddRectFilled(ImVec2(cx, cy), ImVec2(cx + tw, cy + 22), on ? theme::mix(P.surface700, P.accent, 0.25f) : hov ? P.surface600 : P.surface700, 5);
-    if (on) dl->AddRect(ImVec2(cx, cy), ImVec2(cx + tw, cy + 22), P.accent, 5);
-    dl->AddText(ImVec2(cx + 9, cy + 4), on ? P.accent : P.textDim, i18n::tr(fm.c_str()));
-    cx += tw + 6;
-  }
-  ImGui::PopFont();
-  const float listY = cy + 30, listH = ly + lh - 8 - listY;
   std::vector<const Row*> shown;
   for (const auto& r : rows) {
-    const std::string fam = patchFamily(r.bank, r.program);
-    if (!ui.family.empty() && fam != ui.family) continue;
+    const std::string famName = patchFamily(r.bank, r.program);
+    if (!ui.family.empty() && famName != ui.family) continue;
     if (!want.empty()) {
       char num[16];
       std::snprintf(num, sizeof num, "%03d:%03d", r.bank, r.program);
-      const std::string hay = lower(r.name) + " " + num + " " + std::to_string(r.program) + " " + lower(fam);
+      const std::string hay = lower(r.name) + " " + num + " " + std::to_string(r.program) + " " + lower(famName);
       if (hay.find(want) == std::string::npos) continue;
     }
     shown.push_back(&r);
   }
-  ImGui::SetCursorScreenPos(ImVec2(mx, listY));
-  ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::vec(P.surface950));
-  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 5);
-  ImGui::BeginChild("##pplist", ImVec2(mw, listH), ImGuiChildFlags_Borders);
+  const auto lwl = dusk::well(cv, lix, y0 + 100, liw, h - 100 - kIn);
+  ImGui::SetCursorScreenPos(ImVec2(lwl.first.x + 1, lwl.first.y + 1));
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 0));
+  ImGui::BeginChild("##pplist", ImVec2(lwl.second.x - lwl.first.x - 2, lwl.second.y - lwl.first.y - 2), ImGuiChildFlags_None);
   ImDrawList* ld = ImGui::GetWindowDrawList();
   int curRow = -1;
   for (size_t i = 0; i < shown.size(); ++i)
     if (shown[i]->path == ref.path && shown[i]->bank == ref.bank && shown[i]->program == ref.program) curRow = static_cast<int>(i);
   int pick = ui.devPick >= 0 && ui.devPick < static_cast<int>(shown.size()) ? ui.devPick : -1;
   ui.devPick = -1;
-  // Up and down step through the list (as in the browser); Enter keeps the patch.
+  // Up and down step through the list (as in the browser).
   if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput && !shown.empty()) {
     if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) pick = std::min(static_cast<int>(shown.size()) - 1, curRow + 1), ui.scrollToCurrent = true;
     if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) pick = std::max(0, curRow - 1), ui.scrollToCurrent = true;
   }
   if (shown.empty()) {
-    ImGui::SetCursorPos(ImVec2(14, 12));
-    ImGui::TextDisabled("%s", !f && ui.place == 0 ? i18n::tr("The file is not open (missing or still loading)")
-                              : ui.place == 1 ? i18n::tr("No starred patches yet: click a star in the list")
-                                              : i18n::tr("No patch matches"));
+    ImGui::SetCursorPos(ImVec2(cv.d(14), cv.d(12)));
+    ImGui::PushFont(nullptr, cv.font(lg::kFBody));
+    ImGui::TextColored(theme::vec(C.textDim), "%s",
+                       !f && ui.place == 0 ? i18n::tr("The file is not open (missing or still loading)")
+                       : ui.place == 1     ? i18n::tr("No starred patches yet: click a star in the list")
+                                           : i18n::tr("No patch matches"));
+    ImGui::PopFont();
   }
-  const float rowH = 28;
+  const float rowH = cv.d(26);
   ImGuiListClipper clip;
   clip.Begin(static_cast<int>(shown.size()), rowH);
   if (ui.scrollToCurrent && curRow >= 0) clip.IncludeItemByIndex(curRow);
@@ -445,81 +454,95 @@ void patchesTab(App& a, const PluginTarget& t, Ui& ui, const PatchRef& ref, cons
       const Row& r = *shown[static_cast<size_t>(i)];
       ImGui::PushID(i);
       const ImVec2 rp = ImGui::GetCursorScreenPos();
-      const float rw = ImGui::GetContentRegionAvail().x;
+      const float rw2 = ImGui::GetContentRegionAvail().x;
       const bool now = i == curRow;
       const std::string key = listKey(r.path, r.bank, r.program);
       const bool star = isStarred(a, key);
-      // Star toggle on the right.
-      ImGui::SetCursorScreenPos(ImVec2(rp.x + rw - 26, rp.y));
-      const bool starHit = ImGui::InvisibleButton("##star", ImVec2(24, rowH));
-      const bool starHov = ImGui::IsItemHovered();
       ImGui::SetCursorScreenPos(rp);
-      const bool hit = ImGui::InvisibleButton("##row", ImVec2(rw - 28, rowH));
+      const bool starHit = ImGui::InvisibleButton("##star", ImVec2(cv.d(26), rowH));
+      const bool starHov = ImGui::IsItemHovered();
+      if (starHov) a.setHint(star ? i18n::tr("Remove the star") : i18n::tr("Star this patch (Starred list)"));
+      ImGui::SetCursorScreenPos(ImVec2(rp.x + cv.d(26), rp.y));
+      const bool hit = ImGui::InvisibleButton("##row", ImVec2(std::max(1.0f, rw2 - cv.d(26)), rowH));
       const bool hov = ImGui::IsItemHovered();
       if (starHit) toggleStar(a, key);
       if (hit) pick = i;
-      if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) ImGui::SetWindowFocus(nullptr);
-      if (now) ld->AddRectFilled(rp, ImVec2(rp.x + rw, rp.y + rowH), theme::mix(P.surface800, P.accent, 0.28f));
-      else if (hov || starHov) ld->AddRectFilled(rp, ImVec2(rp.x + rw, rp.y + rowH), P.surface800);
-      ld->AddLine(ImVec2(rp.x, rp.y + rowH - 0.5f), ImVec2(rp.x + rw, rp.y + rowH - 0.5f), theme::mix(P.surface950, P.text, 0.05f));
+      const ImVec2 r0(rp.x + cv.d(3), rp.y + cv.d(1)), r1(rp.x + rw2 - cv.d(3), rp.y + rowH - cv.d(1));
+      if (now) {
+        ld->AddRectFilled(r0, r1, theme::mix(C.wellBg, fam, 0.22f), cv.d(3));
+        ld->AddRect(r0, r1, theme::withAlpha(fam, 0.6f), cv.d(3), 0, 1.0f);
+      } else if (hov || starHov) {
+        ld->AddRectFilled(r0, r1, theme::withAlpha(C.text, 0.06f), cv.d(3));
+      }
+      const float ty = rp.y + (rowH - cv.font(lg::kFBody)) * 0.5f;
+      if (star || starHov) ui::drawIcon(ld, ui::Icon::Star, ImVec2(rp.x + cv.d(14), rp.y + rowH * 0.5f), cv.d(11), star ? fam : C.textFaint);
       char num[16];
-      std::snprintf(num, sizeof num, "%03d:%03d", r.bank, r.program);
-      ImGui::PushFont(app().fontMono, 11.5f);
-      ld->AddText(ImVec2(rp.x + 10, rp.y + 7), now ? P.accent : P.textFaint, num);
-      ImGui::PopFont();
-      ImGui::PushFont(now ? app().fontBold : nullptr, 12.5f);
-      ld->AddText(ImVec2(rp.x + 76, rp.y + 6), P.text, r.name.c_str());
-      ImGui::PopFont();
-      ImGui::PushFont(nullptr, 11.5f);
-      const char* fam = i18n::tr(patchFamily(r.bank, r.program));
-      ld->AddText(ImVec2(rp.x + rw - 186, rp.y + 7), P.textDim, fam);
+      std::snprintf(num, sizeof num, "%03d", r.program);
+      ImGui::PushFont(app().fontMono, cv.font(lg::kFValue));
+      ld->AddText(ImVec2(rp.x + cv.d(32), ty + cv.d(0.5f)), C.textDim, num);
       char zt[32];
       std::snprintf(zt, sizeof zt, r.zones == 1 ? i18n::tr("%d zone") : i18n::tr("%d zones"), r.zones);
-      const ImVec2 zs = ImGui::CalcTextSize(zt);
-      ld->AddText(ImVec2(rp.x + rw - 34 - zs.x, rp.y + 7), P.textFaint, zt);
+      const float zw = ui::TextSizeExact(zt).x;
+      ld->AddText(ImVec2(rp.x + rw2 - cv.d(14) - zw, ty + cv.d(0.5f)), C.textDim, zt);
       ImGui::PopFont();
-      ui::drawIcon(ld, ui::Icon::Star, ImVec2(rp.x + rw - 14, rp.y + rowH * 0.5f), 12, star ? P.accent : starHov ? P.text : P.textFaint);
+      ImGui::PushFont(nullptr, cv.font(10.5f));
+      const char* famName = i18n::tr(patchFamily(r.bank, r.program));
+      const float fw = ui::TextSizeExact(famName).x;
+      const float famX = rp.x + rw2 - cv.d(96) - fw;
+      ld->AddText(ImVec2(famX, ty + cv.d(1)), C.textFaint, famName);
+      ImGui::PopFont();
+      ImGui::PushFont(now ? app().fontBold : nullptr, cv.font(lg::kFBody));
+      ld->PushClipRect(ImVec2(rp.x + cv.d(70), rp.y), ImVec2(famX - cv.d(8), rp.y + rowH), true);
+      ld->AddText(ImVec2(rp.x + cv.d(70), ty), now ? C.textHi : C.text, r.name.c_str());
+      ld->PopClipRect();
+      ImGui::PopFont();
+      if (hov) {
+        char hint[160];
+        std::snprintf(hint, sizeof hint, "%03d:%03d %s   (%s)", r.bank, r.program, r.name.c_str(), i18n::tr("click to play it on this channel"));
+        a.setHint(hint);
+      }
       if (now && ui.scrollToCurrent) {
         ImGui::SetScrollHereY(0.4f);
         ui.scrollToCurrent = false;
       }
       ImGui::SetCursorScreenPos(ImVec2(rp.x, rp.y + rowH));
-      ImGui::Dummy(ImVec2(rw, 0));
+      ImGui::Dummy(ImVec2(rw2, 0));
       ImGui::PopID();
     }
   }
   ImGui::EndChild();
-  ImGui::PopStyleVar();
   ImGui::PopStyleColor();
   if (pick >= 0 && pick < static_cast<int>(shown.size())) {
     const Row& r = *shown[static_cast<size_t>(pick)];
     choosePatch(a, t, r.path, r.bank, r.program, r.name);
     previewNote(a, t, ui, r.bank >= 120 ? 38 : 60);
   }
-  // ---- right: what the patch is made of
-  const float rx = mx + mw + 14, rw2 = o.x + kW - 14 - rx;
-  smallCaps(dl, ImVec2(rx, ly + 8), i18n::tr("PATCH"));
-  ImGui::PushFont(app().fontBold, 15.0f);
-  dl->AddText(ImVec2(rx, ly + 24), P.text, cur >= 0 && f ? f->presets[static_cast<size_t>(cur)].name.c_str() : (ref.name.empty() ? "-" : ref.name.c_str()));
-  ImGui::PopFont();
-  ImGui::PushFont(nullptr, 11.5f);
-  char sub[96];
-  std::snprintf(sub, sizeof sub, i18n::tr("Bank %03d \xC2\xB7 Program %03d \xC2\xB7 %s"), ref.bank, ref.program, i18n::tr(patchFamily(ref.bank, ref.program)));
-  dl->AddText(ImVec2(rx, ly + 46), P.textDim, sub);
+  // ---- the patch: what it is made of
+  const float ix = lx + lw + kG, iix = ix + kIn, iiw = iw - 2 * kIn;
+  lg::card(cv, "patch", ix, y0, iw, h, "Patch", fam);
+  {
+    const std::string nm = cur >= 0 && f ? f->presets[static_cast<size_t>(cur)].name : (ref.name.empty() ? std::string("-") : ref.name);
+    const ImVec2 q0 = cv.p(iix, y0 + 34), q1 = cv.p(iix + iiw, y0 + 56);
+    cv.dl->PushClipRect(q0, q1, true);
+    lg::text(cv, app().fontBold, 15.0f, iix, y0 + 34, C.textHi, nm.c_str());
+    cv.dl->PopClipRect();
+    char sub[96];
+    std::snprintf(sub, sizeof sub, i18n::tr("Bank %03d \xC2\xB7 Program %03d \xC2\xB7 %s"), ref.bank, ref.program, i18n::tr(patchFamily(ref.bank, ref.program)));
+    lg::text(cv, nullptr, lg::kFCap + 0.5f, iix, y0 + 58, C.textFaint, sub);
+  }
+  float yy = y0 + 84;
   if (f && cur >= 0) {
     static std::map<std::pair<const Sf2File*, int>, PatchInfo> infos;
     auto it = infos.find({f, cur});
     if (it == infos.end()) it = infos.emplace(std::make_pair(f, cur), patchInfo(*f, static_cast<size_t>(cur))).first;
     const PatchInfo& pi = it->second;
-    float yy = ly + 74;
     auto stat = [&](const char* k, const std::string& v) {
-      dl->AddText(ImVec2(rx, yy), P.textDim, k);
-      const ImVec2 vs = ImGui::CalcTextSize(v.c_str());
-      dl->AddText(ImVec2(rx + rw2 - vs.x, yy), P.text, v.c_str());
-      yy += 21;
+      lg::text(cv, nullptr, 10.5f, iix, yy + 3, C.textDim, k);
+      lg::textRight(cv, app().fontMono, lg::kFValue, iix + iiw, yy + 3, C.text, v.c_str());
+      yy += 22;
     };
     stat(i18n::tr("Zones"), std::to_string(pi.zones));
-    stat(i18n::tr("Samples"), std::to_string(pi.samples) + (pi.stereoPairs ? " (" + std::string(i18n::tr("stereo pairs")) + " " + std::to_string(pi.stereoPairs) + ")" : ""));
+    stat(i18n::tr("Samples"), std::to_string(pi.samples) + (pi.stereoPairs ? " (" + std::to_string(pi.stereoPairs) + " " + i18n::tr("stereo pairs") + ")" : ""));
     stat(i18n::tr("Keys"), pi.zones ? noteName(pi.keyLo) + " " + i18n::tr("to") + " " + noteName(pi.keyHi) : "-");
     stat(i18n::tr("Velocity layers"), std::to_string(pi.velocityLayers));
     stat(i18n::tr("Loops"), pi.allLoop ? i18n::tr("all zones") : pi.loops ? i18n::tr("some zones") : i18n::tr("none"));
@@ -527,22 +550,27 @@ void patchesTab(App& a, const PluginTarget& t, Ui& ui, const PatchRef& ref, cons
     stat(i18n::tr("Its own reverb"), std::to_string(static_cast<int>(std::lround(pi.reverb * 100))) + " %");
     stat(i18n::tr("Its own chorus"), std::to_string(static_cast<int>(std::lround(pi.chorus * 100))) + " %");
   }
-  ImGui::PopFont();
-  ImGui::SetCursorScreenPos(ImVec2(rx, ly + 262));
-  ImGui::PushTextWrapPos(rx + rw2 - ImGui::GetWindowPos().x);  // (window-local)
-  ImGui::PushFont(nullptr, 11.5f);
-  ImGui::TextColored(theme::vec(P.textFaint), "%s",
-                     i18n::tr("Click a row to play it on this channel. Up and down step through the list, as in the browser."));
-  ImGui::PopFont();
-  ImGui::PopTextWrapPos();
+  lg::text(cv, nullptr, lg::kFCap + 0.5f, iix, yy + 12, C.textFaint, i18n::tr("Click a row to play it on this channel."));
+  lg::text(cv, nullptr, lg::kFCap + 0.5f, iix, yy + 30, C.textFaint, i18n::tr("Up and down step through the list."));
 }
 
-// ------------------------------------------------------------------ Sound tab
-void envelopeGraph(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const PluginState& st, const PatchInfo* pi, const Sf2File* f, int cur) {
-  const auto& P = pal();
-  dl->AddRectFilled(p0, p1, P.surface950, 4);
-  (void)pi;
-  // The patch's own envelope (first zone) and the one the player uses.
+// ------------------------------------------------------------------ Sound page
+// The SoundFont volume envelope (linear attack; decay and release falling 100 dB over their set times), amplitude
+// over time: a note held `hold` seconds after the attack, then released. As the player reads it.
+float sf2EnvAt(double tt, double A, double D, double S, double R, double off) {
+  auto lvAt = [&](double x) {
+    if (x < A) return x / std::max(1e-6, A);
+    const double sDb = S > 1e-5 ? 20.0 * std::log10(S) : -100.0;
+    const double d = std::min(1.0, (x - A) / std::max(1e-6, D));
+    return std::pow(10.0, std::max(sDb, -100.0 * d) / 20.0);
+  };
+  if (tt < off) return static_cast<float>(lvAt(tt));
+  const double l0 = lvAt(off), r = (tt - off) / std::max(1e-6, R);
+  return static_cast<float>(l0 * std::pow(10.0, -100.0 * std::min(1.0, r) / 20.0));
+}
+
+void envelopeGraph(const Canvas& cv, ImVec2 p0, ImVec2 p1, const PluginState& st, const Sf2File* f, int cur, ImU32 fam) {
+  const auto& C = cv.c;
   double a = 0.01, d = 1, s = 1, r = 0.3;
   if (f && cur >= 0) {
     auto regs = sf2PresetRegions(*f, static_cast<size_t>(cur));
@@ -559,123 +587,183 @@ void envelopeGraph(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const PluginState& st, 
   const int mode = static_cast<int>(std::lround(prm(PpEnvMode)));
   if (mode == PpEnvScale) A *= prm(PpAttackScale), D *= prm(PpDecayScale), S = std::min(1.0, S * prm(PpSustainScale)), R *= prm(PpReleaseScale);
   if (mode == PpEnvReplace) A = prm(PpAttack), D = prm(PpDecay), S = prm(PpSustain), R = prm(PpRelease);
-  auto curve = [&](double at, double dt, double sl, double rt, ImU32 col, bool dashed) {
-    const double total = std::max(0.5, (at + dt * 0.4 + 0.6 + rt * 0.5));
-    const float w = p1.x - p0.x - 16, h = p1.y - p0.y - 16;
-    auto X = [&](double tt) { return p0.x + 8 + static_cast<float>(std::min(1.0, tt / total)) * w; };
-    auto Y = [&](double lv) { return p1.y - 8 - static_cast<float>(lv) * h; };
-    // The decay reaches the sustain level after the share of the set time its drop takes (100 dB per set time).
-    const double dropDb = sl > 1e-5 ? -20 * std::log10(sl) : 100.0;
-    const double dEnd = at + dt * std::min(1.0, dropDb / 100.0);
-    const ImVec2 pts[] = {ImVec2(X(0), Y(0)), ImVec2(X(at), Y(1)), ImVec2(X(dEnd), Y(sl)), ImVec2(X(dEnd + 0.6), Y(sl)), ImVec2(X(dEnd + 0.6 + rt * 0.5), Y(0))};
-    if (!dashed) {
-      dl->AddPolyline(pts, 5, col, 0, 2.0f);
-      return;
-    }
-    for (int i = 0; i < 4; ++i) {
-      const ImVec2 q0 = pts[i], q1 = pts[i + 1];
-      const float len = std::hypot(q1.x - q0.x, q1.y - q0.y);
-      for (float u = 0; u < len; u += 8) {
-        const float u1 = std::min(len, u + 4);
-        dl->AddLine(ImVec2(q0.x + (q1.x - q0.x) * u / len, q0.y + (q1.y - q0.y) * u / len),
-                    ImVec2(q0.x + (q1.x - q0.x) * u1 / len, q0.y + (q1.y - q0.y) * u1 / len), col, 1.2f);
-      }
-    }
-  };
-  if (mode != PpEnvPatch) curve(a, d, s, r, theme::withAlpha(P.text, 0.45f), true);
-  curve(A, D, S, R, P.accent, false);
-  if (mode != PpEnvPatch) {
-    ImGui::PushFont(nullptr, 11.0f);
-    const char* cap = i18n::tr("dashed: from the patch");
-    const ImVec2 cs = ImGui::CalcTextSize(cap);
-    dl->AddText(ImVec2(p1.x - cs.x - 8, p1.y - cs.y - 4), P.textFaint, cap);
-    ImGui::PopFont();
+  const double hold = std::clamp(std::max(A, a) + std::max(D, d) * 0.6, 0.3, 8.0);
+  const double off = hold, total = b21::niceCeil(off + std::max(R, r) * 0.8 + 0.05);
+  for (int k = 1; k < 6; ++k) {
+    const float xx = p0.x + (p1.x - p0.x) * static_cast<float>(k) / 6.0f;
+    cv.dl->AddLine(ImVec2(xx, p0.y + 1), ImVec2(xx, p1.y - 1), C.gridSub, 1.0f);
   }
+  for (int k = 1; k < 4; ++k) {
+    const float yy = p0.y + (p1.y - p0.y) * static_cast<float>(k) / 4.0f;
+    cv.dl->AddLine(ImVec2(p0.x + 1, yy), ImVec2(p1.x - 1, yy), C.gridSub, 1.0f);
+  }
+  const float x0 = p0.x + cv.d(4), x1 = p1.x - cv.d(4), y0 = p0.y + cv.d(18), y1 = p1.y - cv.d(4);
+  auto X = [&](double tt) { return x0 + static_cast<float>(tt / total) * (x1 - x0); };
+  auto Y = [&](float v) { return y1 - std::clamp(v, 0.0f, 1.0f) * (y1 - y0); };
+  constexpr int kN = 200;
+  ImVec2 mine[kN + 1], patch[kN + 1];
+  for (int i = 0; i <= kN; ++i) {
+    const double tt = total * i / kN;
+    mine[i] = ImVec2(X(tt), Y(sf2EnvAt(tt, A, D, S, R, off)));
+    patch[i] = ImVec2(X(tt), Y(sf2EnvAt(tt, a, d, s, r, off)));
+  }
+  if (mode != PpEnvPatch)
+    for (int i = 0; i + 1 <= kN; i += 2) cv.dl->AddLine(patch[i], patch[i + 1], theme::withAlpha(C.textDim, 0.8f), cv.d(1.1f));
+  dusk::fillUnder(cv.dl, mine, kN + 1, y1, fam, 0.14f, 0.02f, y0);
+  dusk::glowPoly(cv.dl, mine, kN + 1, fam, cv.d(1.7f), C.dark);
+  dusk::dashedLine(cv.dl, ImVec2(X(off), p0.y + cv.d(18)), ImVec2(X(off), p1.y - cv.d(2)), C.gridLine, cv.d(3), cv.d(3), 1.0f);
+  if (mode != PpEnvPatch) b21::axisText(cv, ImVec2(p0.x + cv.d(6), p0.y + cv.d(3)), i18n::tr("dashed: from the patch"), -1);
+  else b21::axisText(cv, ImVec2(p0.x + cv.d(6), p0.y + cv.d(3)), i18n::tr("the patch's own envelope"), -1);
+  b21::axisText(cv, ImVec2(X(off) + cv.d(4), p0.y + cv.d(3)), i18n::tr("note off"), -1);
+  b21::axisText(cv, ImVec2(p1.x - cv.d(6), p0.y + cv.d(3)), b21::fmt(total < 1 ? "%.1f s" : "%.0f s", total).c_str(), 1);
 }
 
-void soundTab(App& a, const PluginTarget& t, const PluginState& st, const Sf2File* f, int cur, ImVec2 o) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const float y0 = o.y + 4, rowH = 108;
-  auto K = [&](int param, float x, float y, const char* label) { pui::knobAt(a, t, param, ImVec2(x, y), label, pui::KnobSmall, 64); };
-  // Row 1: output, pitch, voices, filter.
-  float x = o.x + 12;
-  panel(dl, ImVec2(x, y0), ImVec2(x + 290, y0 + rowH), i18n::tr("OUTPUT"));
-  // The sends: two outputs of the channel; one click routes them to a reverb and a chorus track.
-  if (t.isChannel()) {
-    const Song& s = a.doc.song();
-    const auto [rv, ch] = patchSendTracks(s, t.owner);
-    const int ri = rv == kNoId ? -1 : s.mixerIndex(rv), ci = ch == kNoId ? -1 : s.mixerIndex(ch);
-    ImGui::PushFont(nullptr, 11.0f);
-    if (ri < 0 && ci < 0) {
-      ImGui::SetCursorScreenPos(ImVec2(x + 290 - 128, y0 + 4));
-      if (ui::TextButton(i18n::tr("Sends to mixer"), false, 120,
-                         i18n::tr("Make a reverb track and a chorus track (Gridline's own effects) and send the Reverb and Chorus outputs to them")))
-        a.doc.editSong("send reverb and chorus to mixer tracks", [&](Song& song) { routePatchSends(song, t.owner); });
-    } else {
-      std::string where = std::string(i18n::tr("to")) + " " + (ri >= 0 ? std::to_string(ri) : std::string("-")) + ", " +
-                          (ci >= 0 ? std::to_string(ci) : std::string("-"));
-      const ImVec2 ws = ImGui::CalcTextSize(where.c_str());
-      dl->AddText(ImVec2(x + 290 - 10 - ws.x, y0 + 8), P.textFaint, where.c_str());
-      ImGui::SetCursorScreenPos(ImVec2(x + 290 - 10 - ws.x, y0 + 6));
-      ImGui::InvisibleButton("##ppsendsat", ws);
-      if (ImGui::IsItemHovered())
-        a.setHint(std::string(i18n::tr("Reverb send to")) + " " + (ri >= 0 ? mixerTrackName(s, static_cast<size_t>(ri)) : "-") + ", " +
-                  i18n::tr("chorus send to") + " " + (ci >= 0 ? mixerTrackName(s, static_cast<size_t>(ci)) : "-"));
-    }
-    ImGui::PopFont();
+void vibratoGraph(const Canvas& cv, ImVec2 p0, ImVec2 p1, const PluginState& st, ImU32 col) {
+  const auto& C = cv.c;
+  auto prm = [&](int k, float d) { return static_cast<size_t>(k) < st.params.size() ? st.params[static_cast<size_t>(k)] : d; };
+  const bool own = std::lround(prm(PpVibMode, 0)) == PpVibOwn;
+  const double depth = prm(PpVibDepth, 0), rate = std::max(0.01f, prm(PpVibRate, 5)), delay = std::max(0.f, prm(PpVibDelay, 0)) / 1000.0;
+  const double total = b21::niceCeil(std::max(1.0, delay + 4.0 / rate));
+  for (int k = 1; k < 4; ++k) {
+    const float xx = p0.x + (p1.x - p0.x) * static_cast<float>(k) / 4.0f;
+    cv.dl->AddLine(ImVec2(xx, p0.y + 1), ImVec2(xx, p1.y - 1), C.gridSub, 1.0f);
   }
-  K(PpVolume, x + 8, y0 + 28, i18n::tr("Volume"));
-  K(PpPan, x + 76, y0 + 28, i18n::tr("Pan"));
-  K(PpReverb, x + 146, y0 + 28, i18n::tr("Reverb"));
-  K(PpChorus, x + 214, y0 + 28, i18n::tr("Chorus"));
-  x += 300;
-  panel(dl, ImVec2(x, y0), ImVec2(x + 290, y0 + rowH), i18n::tr("PITCH"));
-  K(PpTranspose, x + 8, y0 + 28, i18n::tr("Transpose"));
-  K(PpFine, x + 76, y0 + 28, i18n::tr("Fine"));
-  K(PpBendRange, x + 146, y0 + 28, i18n::tr("Bend range"));
-  K(PpGlide, x + 214, y0 + 28, i18n::tr("Glide"));
-  x += 300;
-  panel(dl, ImVec2(x, y0), ImVec2(x + 196, y0 + rowH), i18n::tr("VOICES"));
-  switchRow(a, t, PpMono, ImVec2(x + 186, y0 + 5), {i18n::tr("Poly"), i18n::tr("Mono")});
-  K(PpPolyphony, x + 22, y0 + 28, i18n::tr("Polyphony"));
-  K(PpVelocity, x + 104, y0 + 28, i18n::tr("Velocity"));
-  x += 206;
-  panel(dl, ImVec2(x, y0), ImVec2(o.x + kW - 12, y0 + rowH), i18n::tr("FILTER"));
-  K(PpCutoff, x + 8, y0 + 28, i18n::tr("Cutoff"));
-  K(PpResonance, x + 76, y0 + 28, i18n::tr("Resonance"));
-  K(PpKeyTrack, x + 144, y0 + 28, i18n::tr("Key track"));
-  // Row 2: volume envelope, vibrato.
-  const float y1 = y0 + rowH + 12, row2H = 134;
-  x = o.x + 12;
-  const float envW = 604;
-  panel(dl, ImVec2(x, y1), ImVec2(x + envW, y1 + row2H), i18n::tr("VOLUME ENVELOPE"));
-  switchRow(a, t, PpEnvMode, ImVec2(x + envW - 10, y1 + 5), {i18n::tr("From the patch"), i18n::tr("Scale"), i18n::tr("Replace")});
-  envelopeGraph(dl, ImVec2(x + 10, y1 + 34), ImVec2(x + 310, y1 + row2H - 10), st, nullptr, f, cur);
-  const int mode = st.params.size() > PpEnvMode ? static_cast<int>(std::lround(st.params[PpEnvMode])) : 0;
-  const int base = mode == PpEnvReplace ? PpAttack : PpAttackScale;
-  const char* names[4] = {i18n::tr("Attack"), i18n::tr("Decay"), i18n::tr("Sustain"), i18n::tr("Release")};
-  if (mode == PpEnvPatch) ImGui::BeginDisabled();
-  for (int k = 0; k < 4; ++k) K(base + k, x + 322 + k * 68.f, y1 + 46, names[k]);
-  if (mode == PpEnvPatch) ImGui::EndDisabled();
-  x += envW + 10;
-  panel(dl, ImVec2(x, y1), ImVec2(o.x + kW - 12, y1 + row2H), i18n::tr("VIBRATO"));
-  switchRow(a, t, PpVibMode, ImVec2(o.x + kW - 22, y1 + 5), {i18n::tr("From the patch"), i18n::tr("Own")});
-  const bool own = st.params.size() > PpVibMode && std::lround(st.params[PpVibMode]) == PpVibOwn;
-  if (!own) ImGui::BeginDisabled();
-  K(PpVibDepth, x + 12, y1 + 46, i18n::tr("Depth"));
-  K(PpVibRate, x + 80, y1 + 46, i18n::tr("Rate"));
-  K(PpVibDelay, x + 148, y1 + 46, i18n::tr("Delay"));
-  if (!own) ImGui::EndDisabled();
-  K(PpModWheel, x + 216, y1 + 46, i18n::tr("Mod wheel"));
-  // Row 3: what the patch itself asks for.
-  const float y2 = y1 + row2H + 12;
-  panel(dl, ImVec2(o.x + 12, y2), ImVec2(o.x + kW - 12, y2 + 52), nullptr);
-  ImGui::PushFont(app().fontMonoBold, 10.5f);
-  dl->AddText(ImVec2(o.x + 22, y2 + 9), P.textDim, i18n::tr("FROM THE FILE"));
-  ImGui::PopFont();
-  ImGui::PushFont(nullptr, 11.5f);
-  dl->AddText(ImVec2(o.x + 128, y2 + 9), P.textFaint, i18n::tr("what the patch itself asks for; Gridline plays all of it"));
+  const float mid = (p0.y + p1.y) * 0.5f + cv.d(6);
+  cv.dl->AddLine(ImVec2(p0.x + 1, mid), ImVec2(p1.x - 1, mid), C.gridSub, 1.0f);
+  const float x0 = p0.x + cv.d(4), x1 = p1.x - cv.d(4), amp = (p1.y - p0.y - cv.d(26)) * 0.5f;
+  const double scale = std::max(25.0, b21::niceCeil(depth));
+  constexpr int kN = 240;
+  ImVec2 pts[kN + 1];
+  for (int i = 0; i <= kN; ++i) {
+    const double tt = total * i / kN;
+    const double v = own && tt >= delay ? std::sin(2.0 * 3.14159265358979 * rate * (tt - delay)) * depth / scale : 0.0;
+    pts[i] = ImVec2(x0 + (x1 - x0) * static_cast<float>(i) / kN, mid - static_cast<float>(v) * amp);
+  }
+  dusk::glowPoly(cv.dl, pts, kN + 1, own ? col : theme::withAlpha(C.textDim, 0.7f), cv.d(1.6f), C.dark);
+  const std::string cap = own ? b21::fmt("\xC2\xB1%.0f ct", depth) + b21::fmt("  \xC2\xB7  %.1f Hz", rate) + b21::fmt("  \xC2\xB7  after %.0f ms", delay * 1000.0)
+                              : std::string(i18n::tr("as the patch sets it (its own LFO)"));
+  b21::axisText(cv, ImVec2(p0.x + cv.d(6), p0.y + cv.d(3)), cap.c_str(), -1);
+}
+
+std::string signedText(double v, const char* unit) { return std::fabs(v) < 0.005 ? std::string("0 ") + unit : b21::fmt("%+.0f ", v) + unit; }
+
+void soundPage(App& a, const PluginTarget& t, const Canvas& cv, const PluginState& st, const Sf2File* f, int cur, float y0, float W, ImU32 fam) {
+  const auto& C = cv.c;
+  const ImU32 vibCol = theme::litRole(theme::role::kSnap);
+  auto prm = [&](int k, float d) { return static_cast<size_t>(k) < st.params.size() ? st.params[static_cast<size_t>(k)] : d; };
+  // ---- row 1: output, pitch, voices, filter
+  const float h1 = 150, fr[4] = {0.28f, 0.28f, 0.21f, 0.23f};
+  float x = kM;
+  const float avail = W - 3 * kG;
+  float cw[4];
+  for (int i = 0; i < 4; ++i) cw[i] = std::round(avail * fr[i]);
+  cw[3] = W - 3 * kG - cw[0] - cw[1] - cw[2];
+  const float ky = y0 + 34, kd = 34, by = y0 + h1 - kIn - lg::kCtl;
+  auto knobs = [&](float cx0, float w, std::initializer_list<std::pair<int, const char*>> ks, const std::function<std::string(int, double)>& fmt) {
+    const float cell = (w - 2 * kIn) / static_cast<float>(ks.size());
+    int i = 0;
+    for (const auto& [k, nm] : ks) {
+      const int pk = k;
+      lg::knob(a, t, cv, k, cx0 + kIn + cell * (static_cast<float>(i) + 0.5f), ky, kd, nm, cell, fam, [&fmt, pk](double v) { return fmt(pk, v); });
+      ++i;
+    }
+  };
+  auto fmtOf = [](int k, double v) -> std::string {
+    switch (k) {
+      case PpVolume: return b21::fmt("%.1f dB", v);
+      case PpPan: return std::fabs(v) < 0.005 ? std::string("C") : b21::fmt(v < 0 ? "L %.0f" : "R %.0f", std::fabs(v) * 100.0);
+      case PpReverb:
+      case PpChorus:
+      case PpKeyTrack: return b21::fmt("%.0f%%", v * 100.0);
+      case PpTranspose: return signedText(v, "st");
+      case PpFine: return signedText(v, "ct");
+      case PpBendRange: return b21::fmt("%.0f st", v);
+      case PpGlide: return b21::fmt("%.0f ms", v);
+      case PpPolyphony: return b21::fmt("%.0f", v);
+      case PpCutoff:
+      case PpResonance: return b21::fmt("%+.0f%%", v * 100.0);
+      default: return b21::fmt("%.2f", v);
+    }
+  };
+  lg::card(cv, "output", x, y0, cw[0], h1, "Output");
+  knobs(x, cw[0], {{PpVolume, "Volume"}, {PpPan, "Pan"}, {PpReverb, "Reverb"}, {PpChorus, "Chorus"}}, fmtOf);
+  if (t.isChannel()) {  // the sends: two outputs of the channel; one click routes them to a reverb and a chorus track
+    const Song& s = a.doc.song();
+    const auto [rv, chn] = patchSendTracks(s, t.owner);
+    const int ri = rv == kNoId ? -1 : s.mixerIndex(rv), ci = chn == kNoId ? -1 : s.mixerIndex(chn);
+    if (lg::button(cv, "##ppsends", x + kIn, by, 130, lg::kCtl, "Sends to mixer", false,
+                   "Make a reverb track and a chorus track (Gridline's own effects) and send the Reverb and Chorus outputs to them") &&
+        ri < 0 && ci < 0)
+      a.doc.editSong("send reverb and chorus to mixer tracks", [&](Song& song) { routePatchSends(song, t.owner); });
+    if (ri >= 0 || ci >= 0) {
+      const std::string where = std::string(i18n::tr("to tracks")) + " " + (ri >= 0 ? std::to_string(ri) : std::string("-")) + ", " + (ci >= 0 ? std::to_string(ci) : std::string("-"));
+      lg::text(cv, nullptr, lg::kFCap + 0.5f, x + kIn + 140, by + 7, C.textFaint, where.c_str());
+      b21::hintOver(a, cv, x + kIn + 140, by, cw[0] - 2 * kIn - 140, lg::kCtl,
+                    std::string(i18n::tr("Reverb send to")) + " " + (ri >= 0 ? mixerTrackName(s, static_cast<size_t>(ri)) : "-") + ", " + i18n::tr("chorus send to") + " " +
+                        (ci >= 0 ? mixerTrackName(s, static_cast<size_t>(ci)) : "-"));
+    }
+  }
+  x += cw[0] + kG;
+  lg::card(cv, "pitch", x, y0, cw[1], h1, "Pitch");
+  knobs(x, cw[1], {{PpTranspose, "Transpose"}, {PpFine, "Fine"}, {PpBendRange, "Bend"}, {PpGlide, "Glide"}}, fmtOf);
+  x += cw[1] + kG;
+  lg::card(cv, "voices", x, y0, cw[2], h1, "Voices");
+  knobs(x, cw[2], {{PpPolyphony, "Polyphony"}}, fmtOf);
+  {
+    const float half = (cw[2] - 2 * kIn - 8) / 2.0f;
+    static const char* pm[2] = {"Poly", "Mono"};
+    lg::seg(a, t, cv, PpMono, x + kIn, by, half, lg::kCtl, pm, 2, false, fam, false, "voices");
+    lg::combo(a, t, cv, PpVelocity, x + kIn + half + 8, by, half, lg::kCtl, "");
+    b21::hintOver(a, cv, x + kIn + half + 8, by, half, lg::kCtl, "Velocity: how the notes' velocity sets their level (Normal, Soft, Hard, Fixed)");
+  }
+  x += cw[2] + kG;
+  lg::card(cv, "filter", x, y0, cw[3], h1, "Filter");
+  knobs(x, cw[3], {{PpCutoff, "Cutoff"}, {PpResonance, "Reso"}, {PpKeyTrack, "Key track"}}, fmtOf);
+  lg::text(cv, nullptr, lg::kFCap + 0.5f, x + kIn, by + 7, C.textFaint, i18n::tr("offsets on the patch's own filter"));
+  // ---- row 2: volume envelope, vibrato
+  const float y1 = y0 + h1 + kG, h2 = 214, ew = std::round((W - kG) * 0.6f), vw = W - kG - ew;
+  {
+    lg::card(cv, "envelope", kM, y1, ew, h2, "Volume envelope");
+    static const char* em[3] = {"From the patch", "Scale", "Replace"};
+    const float sw = 290;
+    lg::seg(a, t, cv, PpEnvMode, kM + ew - kIn - sw, y1 + 6, sw, 22, em, 3, false, fam, false, "envelope", 10.5f);
+    const auto gw = dusk::well(cv, kM + kIn, y1 + 36, ew - 2 * kIn, 90);
+    envelopeGraph(cv, gw.first, gw.second, st, f, cur, fam);
+    const int mode = static_cast<int>(std::lround(prm(PpEnvMode, 0)));
+    const int base = mode == PpEnvReplace ? PpAttack : PpAttackScale;
+    const float cell = (ew - 2 * kIn) / 4.0f, ky2 = y1 + 36 + 90 + 8;
+    static const char* nm[4] = {"Attack", "Decay", "Sustain", "Release"};
+    for (int k = 0; k < 4; ++k) {
+      const int pk = base + k;
+      lg::knob(a, t, cv, pk, kM + kIn + cell * (static_cast<float>(k) + 0.5f), ky2, kd, nm[k], cell, fam,
+               [pk](double v) {
+                 if (pk >= PpAttackScale && pk <= PpReleaseScale) return b21::fmt("%.2fx", v);
+                 if (pk == PpSustain) return b21::fmt("%.0f%%", v * 100.0);
+                 return v < 1.0 ? b21::fmt("%.0f ms", v * 1000.0) : b21::fmt("%.2f s", v);
+               },
+               mode == PpEnvPatch);
+    }
+    if (mode == PpEnvPatch) b21::hintOver(a, cv, kM + kIn, ky2, ew - 2 * kIn, kd + 34, "Scale or Replace the patch's envelope to change it here");
+  }
+  {
+    const float vx = kM + ew + kG;
+    lg::card(cv, "vibrato", vx, y1, vw, h2, "Vibrato", vibCol);
+    static const char* vm[2] = {"From the patch", "Own"};
+    const float sw = 180;
+    lg::seg(a, t, cv, PpVibMode, vx + vw - kIn - sw, y1 + 6, sw, 22, vm, 2, false, vibCol, false, "vibrato", 10.5f);
+    const auto gw = dusk::well(cv, vx + kIn, y1 + 36, vw - 2 * kIn, 90);
+    vibratoGraph(cv, gw.first, gw.second, st, vibCol);
+    const bool own = std::lround(prm(PpVibMode, 0)) == PpVibOwn;
+    const float cell = (vw - 2 * kIn) / 4.0f, ky2 = y1 + 36 + 90 + 8;
+    lg::knob(a, t, cv, PpVibDepth, vx + kIn + cell * 0.5f, ky2, kd, "Depth", cell, vibCol, [](double v) { return b21::fmt("%.0f ct", v); }, !own);
+    lg::knob(a, t, cv, PpVibRate, vx + kIn + cell * 1.5f, ky2, kd, "Rate", cell, vibCol, [](double v) { return b21::fmt("%.1f Hz", v); }, !own);
+    lg::knob(a, t, cv, PpVibDelay, vx + kIn + cell * 2.5f, ky2, kd, "Delay", cell, vibCol, [](double v) { return b21::fmt("%.0f ms", v); }, !own);
+    lg::knob(a, t, cv, PpModWheel, vx + kIn + cell * 3.5f, ky2, kd, "Mod wheel", cell, vibCol, [](double v) { return b21::fmt("%.0f ct", v); });
+  }
+  // ---- what the patch itself asks for
+  const float y2 = y1 + h2 + kG;
+  lg::card(cv, "fromfile", kM, y2, W, 40);
+  lg::text(cv, app().fontBold, lg::kFCap, kM + kIn, y2 + 14, C.textDim, lg::upper(i18n::tr("From the file")).c_str());
   if (f && cur >= 0) {
     const PatchInfo pi = patchInfo(*f, static_cast<size_t>(cur));
     char filt[64], excl[16];
@@ -685,19 +773,29 @@ void soundTab(App& a, const PluginTarget& t, const PluginState& st, const Sf2Fil
     else std::snprintf(excl, sizeof excl, "%s", i18n::tr("none"));
     char line[512];
     std::snprintf(line, sizeof line,
-                  i18n::tr("Modulators %d default + %d own      Mod envelope %s      LFOs %d      Filter %s      Exclusive classes %s      Sample format %s%s"),
+                  i18n::tr("Modulators %d + %d own  \xC2\xB7  Mod envelope: %s  \xC2\xB7  LFOs %d  \xC2\xB7  Filter: %s  \xC2\xB7  Exclusive: %s  \xC2\xB7  %s%s"),
                   pi.defaultMods, pi.ownMods,
                   i18n::tr(pi.modEnvPitch && pi.modEnvFilter ? i18n::N_("to pitch, to filter")
                            : pi.modEnvPitch                  ? i18n::N_("to pitch")
                            : pi.modEnvFilter                 ? i18n::N_("to filter")
                                                              : i18n::N_("none")),
-                  pi.lfos, filt, excl,
-                  i18n::tr(pi.compressed ? i18n::N_("compressed") : pi.bits24 ? i18n::N_("24-bit") : i18n::N_("16-bit")),
+                  pi.lfos, filt, excl, i18n::tr(pi.compressed ? i18n::N_("compressed") : pi.bits24 ? i18n::N_("24-bit") : i18n::N_("16-bit")),
                   pi.stereoPairs ? i18n::tr(", stereo pairs") : "");
-    dl->AddText(ImVec2(o.x + 22, y2 + 29), P.text, line);
+    const ImVec2 q0 = cv.p(kM + 120, y2), q1 = cv.p(kM + W - kIn, y2 + 40);
+    cv.dl->PushClipRect(q0, q1, true);
+    lg::text(cv, nullptr, 10.5f, kM + 120, y2 + 13, C.textFaint, line);
+    cv.dl->PopClipRect();
+    if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(q0, q1)) a.setHint(std::string(i18n::tr("What the patch itself asks for; Gridline plays all of it.")) + "  " + line);
   }
-  ImGui::PopFont();
 }
+
+// B2: the two pages as the plugin header's page tabs.
+pui::HeaderParts ppHeader(App&, const PluginTarget&) {
+  pui::HeaderParts p;
+  p.pages = {"Patches", "Sound"};
+  return p;
+}
+const pui::HeaderPartsReg kPpHeader(kType, ppHeader);
 
 }  // namespace
 
@@ -706,7 +804,6 @@ void drawPatchPlayerEditor(App& a, const PluginTarget& t, float width) {
   if (!sp) return;
   const PluginState st = *sp;
   Ui& ui = gUi[t.key()];
-  const auto& P = pal();
   const PatchRef ref = parsePatchRef(st.data);
   bool failed = false;
   std::string err;
@@ -718,88 +815,75 @@ void drawPatchPlayerEditor(App& a, const PluginTarget& t, float width) {
     if (t.isChannel()) a.engine.noteOff(t.owner, ui.previewKey);
     ui.previewKey = -1;
   }
-  ImGui::PushID("pp");
-  const ImVec2 o = ImGui::GetCursorScreenPos();
-  (void)width;
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const float H = ui.tab == 1 ? kHSound : kH;
-  dl->AddRectFilled(o, ImVec2(o.x + kW, o.y + H), P.surface900, 4);
-  // ---- header: file, patch, tabs
-  const float hy = o.y + 8;
-  dl->AddRectFilled(ImVec2(o.x + 12, hy + 2), ImVec2(o.x + 34, hy + 24), theme::mix(P.surface700, P.accent, 0.35f), 4);
-  ui::drawIcon(dl, ui::Icon::Piano, ImVec2(o.x + 23, hy + 13), 13, P.accent);
-  ImGui::SetCursorScreenPos(ImVec2(o.x + 42, hy));
-  const std::string fname = ref.path.empty() ? std::string(i18n::tr("Choose an SF2 file...")) : fs::u8path(ref.path).filename().u8string();
-  ImGui::PushStyleColor(ImGuiCol_Button, theme::vec(P.surface950));
-  if (ImGui::Button((fname + "##ppfile").c_str(), ImVec2(240, 26))) ImGui::OpenPopup("##ppfiles");
-  ImGui::PopStyleColor();
-  ui::drawIcon(dl, ui::Icon::ChevronDown, ImVec2(o.x + 42 + 228, hy + 13), 10, P.textDim);
-  if (ImGui::IsItemHovered()) a.setHint(ref.path.empty() ? std::string(i18n::tr("Open a .sf2 or .sf3 file")) : ref.path);
-  if (ImGui::BeginPopup("##ppfiles")) {
-    if (ImGui::MenuItem(i18n::tr("Open an SF2 file..."))) openFileDialog(a, t);
-    const auto files = readList(a, "patchplayer.files");
-    if (!files.empty()) ImGui::Separator();
-    for (const auto& p : files) {
-      if (p == ref.path) continue;
-      if (ImGui::MenuItem(fs::u8path(p).filename().u8string().c_str())) {
-        if (auto g = loadSf2(p)) choosePatch(a, t, p, g->presets.front().bank, g->presets.front().program, g->presets.front().name);
-        else a.notify(std::string(i18n::tr("Cannot read")) + " " + p, true);
+  constexpr float kW = 1100.0f;
+  // B2: under the plugin header the pages are its tabs (ppHeader) and the band is left out; drawn alone the band
+  // keeps the name-free band with the tabs.
+  const bool hdr = pui::headerDrawn(t);
+  if (ui.devTab >= 0) {
+    ui.tab = std::clamp(ui.devTab, 0, 1), ui.devTab = -1;
+    if (hdr) pui::editorPage(t) = ui.tab;
+  }
+  if (hdr) ui.tab = std::clamp(pui::editorPage(t), 0, 1);
+  const float kH = ui.tab == 1 ? 54 + lg::kCtl + kG + 150 + kG + 214 + kG + 40 + kG + 96 + kM : 54 + lg::kCtl + kG + 400 + kG + 96 + kM;
+  ImGui::PushID(kType);
+  const Canvas cv = dusk::begin(width, kW, kH, hdr ? 46.0f : -1.0f);
+  lg::traceCanvas(cv);
+  const auto& C = cv.c;
+  const ImU32 fam = k401fx::familyColour(kType);
+  const float W = kW - 2 * kM;
+  // ---- title band: wordmark, tagline, the two pages
+  if (!hdr) {
+    static const char* pages[2] = {"Patches", "Sound"};
+    const float tw = dusk::pageTabWidth(cv, i18n::tr(pages[0])) + dusk::pageTabWidth(cv, i18n::tr(pages[1])) + 8;
+    k401fx::titleBand(a, cv, kType, kW, tw);
+    k401fx::pageTabs(a, cv, "##pppages", pages, 2, ui.tab, kW - kM - tw, 7, fam);
+    pui::editorPage(t) = ui.tab;
+  }
+  // ---- the patch strip: file, patch with arrows and star, the file's summary
+  const float sy = 54;
+  {
+    const std::string fname = ref.path.empty() ? std::string(i18n::tr("Choose an SF2 file...")) : fs::u8path(ref.path).filename().u8string();
+    if (lg::field(cv, "##ppfile", kM, sy, 250, lg::kCtl, fname.c_str(), true, 0, nullptr)) ImGui::OpenPopup("##ppfiles");
+    if (ImGui::IsItemHovered()) a.setHint(ref.path.empty() ? std::string(i18n::tr("Open a .sf2 or .sf3 file")) : ref.path);
+    if (ImGui::BeginPopup("##ppfiles")) {
+      if (ImGui::MenuItem(i18n::tr("Open an SF2 file..."))) openFileDialog(a, t);
+      const auto files = readList(a, "patchplayer.files");
+      if (!files.empty()) ImGui::Separator();
+      for (const auto& p : files) {
+        if (p == ref.path) continue;
+        if (ImGui::MenuItem(fs::u8path(p).filename().u8string().c_str())) {
+          if (auto g = loadSf2(p)) choosePatch(a, t, p, g->presets.front().bank, g->presets.front().program, g->presets.front().name);
+          else a.notify(std::string(i18n::tr("Cannot read")) + " " + p, true);
+        }
       }
+      ImGui::EndPopup();
     }
-    ImGui::EndPopup();
   }
-  ImGui::PushFont(nullptr, 12.0f);
-  std::string info;
-  if (f) {
-    std::vector<int> banks;
-    for (const auto& p : f->presets)
-      if (std::find(banks.begin(), banks.end(), p.bank) == banks.end()) banks.push_back(p.bank);
-    std::error_code ec;
-    const auto size = fs::file_size(fs::u8path(ref.path), ec);
-    info = (ec ? std::string() : bytesText(static_cast<size_t>(size)) + " \xC2\xB7 ") + std::to_string(f->presets.size()) + " " + i18n::tr("patches") + " \xC2\xB7 " +
-           std::to_string(banks.size()) + " " + (banks.size() == 1 ? i18n::tr("bank") : i18n::tr("banks")) + " \xC2\xB7 " + i18n::tr("loaded");
-    if (f->undecodable) info += " \xC2\xB7 " + std::to_string(f->undecodable) + " " + i18n::tr("samples could not be decoded");
-  } else if (failed && !ref.path.empty()) {
-    info = i18n::tr("The file is missing");
-  } else if (!ref.path.empty()) {
-    info = i18n::tr("loading...");
-  }
-  dl->AddText(ImVec2(o.x + 292, hy + 6), failed ? P.danger : P.textDim, info.c_str());
-  ImGui::PopFont();
-  if (failed && !ref.path.empty()) {
-    ImGui::SetCursorScreenPos(ImVec2(o.x + 292 + 118, hy + std::round((26 - ImGui::GetFrameHeight()) * 0.5f)));
-    if (ui::TextButton(i18n::tr("Find the file..."), false, 0, i18n::tr("Search for the missing file, as for samples"))) exportui::openMissingSamples(a);
-  }
-  // Patch field: arrows step through the file's patches; a click on the name lists them all.
-  const float px = o.x + 580;
+  constexpr float infoW = 260;
+  const float px = kM + 250 + kG, pw = W - 250 - kG - 2 * lg::kCtl - 8 - 34 - kG - infoW - kG;
   auto step = [&](int d) {
     if (!f || f->presets.empty()) return;
-    int i = cur < 0 ? 0 : std::clamp(cur + d, 0, static_cast<int>(f->presets.size()) - 1);
+    const int i = cur < 0 ? 0 : std::clamp(cur + d, 0, static_cast<int>(f->presets.size()) - 1);
     const auto& pr = f->presets[static_cast<size_t>(i)];
     choosePatch(a, t, ref.path, pr.bank, pr.program, pr.name);
   };
-  ImGui::SetCursorScreenPos(ImVec2(px, hy));
-  if (ui::IconButton("##ppprev", ui::Icon::ChevronLeft, false, 26.0f, i18n::tr("Previous patch"))) step(-1);
-  ImGui::SetCursorScreenPos(ImVec2(px + 30, hy));
-  ImGui::InvisibleButton("##ppfield", ImVec2(230, 26));
-  const bool fieldHov = ImGui::IsItemHovered();
-  if (ImGui::IsItemClicked()) ImGui::OpenPopup("##pppatches");
-  dl->AddRectFilled(ImVec2(px + 30, hy), ImVec2(px + 260, hy + 26), P.surface950, 4);
-  dl->AddRect(ImVec2(px + 30, hy), ImVec2(px + 260, hy + 26), fieldHov ? P.text : P.accent, 4);
+  if (lg::button(cv, "##ppprev", px, sy, lg::kCtl, lg::kCtl, "<", false, "Previous patch")) step(-1);
   {
     char num[16];
-    std::snprintf(num, sizeof num, "%03d:%03d", ref.bank, ref.program);
-    ImGui::PushFont(app().fontMono, 11.5f);
-    dl->AddText(ImVec2(px + 38, hy + 6), P.accent, num);
-    ImGui::PopFont();
-    ImGui::PushFont(app().fontBold, 12.5f);
+    std::snprintf(num, sizeof num, "%03d : %03d", ref.bank, ref.program);
     const std::string nm = cur >= 0 && f ? f->presets[static_cast<size_t>(cur)].name : ref.name;
-    dl->AddText(ImVec2(px + 96, hy + 5), P.text, nm.c_str());
-    ImGui::PopFont();
+    const std::string shown = std::string(num) + "   " + nm;
+    if (lg::field(cv, "##ppfield", px + lg::kCtl + 4, sy, pw, lg::kCtl, shown.c_str(), true, C.textHi, "Every patch of the file in a searchable list"))
+      ImGui::OpenPopup("##pppatches");
   }
-  if (fieldHov) a.setHint(i18n::tr("Click: every patch of the file in a searchable list"));
-  ImGui::SetCursorScreenPos(ImVec2(px + 264, hy));
-  if (ui::IconButton("##ppnext", ui::Icon::Chevron, false, 26.0f, i18n::tr("Next patch"))) step(1);
+  if (lg::button(cv, "##ppnext", px + lg::kCtl + 8 + pw, sy, lg::kCtl, lg::kCtl, ">", false, "Next patch")) step(1);
+  {
+    const std::string key = listKey(ref.path, ref.bank, ref.program);
+    const bool star = !ref.path.empty() && isStarred(a, key);
+    if (lg::button(cv, "##ppstar", px + 2 * lg::kCtl + 12 + pw, sy, 34, lg::kCtl, "\xE2\x98\x85", star, star ? "Remove the star" : "Star this patch (Starred list)", fam) &&
+        !ref.path.empty())
+      toggleStar(a, key);
+  }
   ImGui::SetNextWindowSizeConstraints(ImVec2(300, 0), ImVec2(460, 380));
   if (ImGui::BeginPopup("##pppatches")) {
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
@@ -823,31 +907,44 @@ void drawPatchPlayerEditor(App& a, const PluginTarget& t, float width) {
     ImGui::EndChild();
     ImGui::EndPopup();
   }
-  // Tabs.
-  // The header's controls are 26 px tall: the tabs (one frame tall) sit on their centre line.
-  const float tabY = hy + std::round((26 - ImGui::GetFrameHeight()) * 0.5f);
-  ImGui::SetCursorScreenPos(ImVec2(o.x + kW - 142, tabY));
-  if (ui::TextButton(i18n::tr("Patches"), ui.tab == 0, 64)) ui.tab = 0;
-  ImGui::SameLine(0, 2);
-  if (ui::TextButton(i18n::tr("Sound"), ui.tab == 1, 64)) ui.tab = 1;
-  dl->AddLine(ImVec2(o.x, hy + 34), ImVec2(o.x + kW, hy + 34), theme::mix(P.surface900, P.text, 0.08f));
-  // ---- body
-  const ImVec2 body(o.x, hy + 40);
-  if (ui.tab == 0) patchesTab(a, t, ui, ref, f, cur, body);
-  else soundTab(a, t, st, f, cur, body);
-  // ---- keyboard
+  {
+    std::string info;
+    if (f) {
+      std::vector<int> banks;
+      for (const auto& p : f->presets)
+        if (std::find(banks.begin(), banks.end(), p.bank) == banks.end()) banks.push_back(p.bank);
+      std::error_code ec;
+      const auto size = fs::file_size(fs::u8path(ref.path), ec);
+      info = (ec ? std::string() : bytesText(static_cast<size_t>(size)) + " \xC2\xB7 ") + std::to_string(f->presets.size()) + " " + i18n::tr("patches") + " \xC2\xB7 " +
+             std::to_string(banks.size()) + " " + (banks.size() == 1 ? i18n::tr("bank") : i18n::tr("banks")) + " \xC2\xB7 " + i18n::tr("loaded");
+      if (f->undecodable) info += " \xC2\xB7 " + std::to_string(f->undecodable) + " " + i18n::tr("samples could not be decoded");
+    } else if (failed && !ref.path.empty()) {
+      info = i18n::tr("The file is missing");
+    } else if (!ref.path.empty()) {
+      info = i18n::tr("loading...");
+    }
+    const float ix = kM + W - infoW;
+    if (failed && !ref.path.empty()) {
+      lg::text(cv, nullptr, lg::kFCap + 0.5f, ix, sy + 7, theme::litRole(theme::role::kPaint), info.c_str());
+      if (lg::button(cv, "##ppfind2", kM + W - 120, sy, 120, lg::kCtl, "Find the file...", false, "Search for the missing file, as for samples"))
+        exportui::openMissingSamples(a);
+    } else {
+      const ImVec2 q0 = cv.p(ix, sy), q1 = cv.p(kM + W, sy + lg::kCtl);
+      cv.dl->PushClipRect(q0, q1, true);
+      lg::textRight(cv, nullptr, lg::kFCap + 0.5f, kM + W, sy + 7, C.textFaint, info.c_str());
+      cv.dl->PopClipRect();
+    }
+  }
+  // ---- the page
+  const float y0 = sy + lg::kCtl + kG;
+  if (ui.tab == 0) patchesPage(a, t, cv, ui, ref, f, cur, y0, W, fam);
+  else soundPage(a, t, cv, st, f, cur, y0, W, fam);
+  // ---- zones on the keys
   PatchInfo pi;
   const bool havePi = f && cur >= 0;
   if (havePi) pi = patchInfo(*f, static_cast<size_t>(cur));
-  const float ky = o.y + H - 84;
-  keyboard(a, t, ui, havePi ? &pi : nullptr, ImVec2(o.x + 12, ky), kW - 24, 58);
-  ImGui::PushFont(nullptr, 11.0f);
-  dl->AddText(ImVec2(o.x + 12, ky + 62), P.textFaint,
-              ui.tab == 0 ? i18n::tr("Zones of the patch on the keys: each colour one sample range. Play the keys to hear it.")
-                          : i18n::tr("Every knob is automatable and has a MIDI learn. Patch and Bank are parameters too (program change)."));
-  ImGui::PopFont();
-  ImGui::SetCursorScreenPos(o);
-  ImGui::Dummy(ImVec2(kW, H));
+  zonesCard(a, t, cv, ui, havePi ? &pi : nullptr, kH - kM - 96, W, fam);
+  dusk::end(cv);
   ImGui::PopID();
 }
 
@@ -871,7 +968,7 @@ bool patchPlayerDevCommand(App& a, const std::string& cmd, const std::vector<std
   if (args.empty()) return true;
   for (auto& [k, ui] : gUi) {
     (void)k;
-    if (args[0] == "tab" && args.size() > 1) ui.tab = std::atoi(args[1].c_str());
+    if (args[0] == "tab" && args.size() > 1) ui.devTab = std::atoi(args[1].c_str());  // (applied when it draws: the B2 header's page too)
     else if (args[0] == "find") {
       std::string s;
       for (size_t i = 1; i < args.size(); ++i) s += (i > 1 ? " " : "") + args[i];

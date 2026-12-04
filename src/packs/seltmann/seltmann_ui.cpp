@@ -1,12 +1,12 @@
 // Gridline — "seltmann" pack: Seltmann editor (0.7.8 Ribbon). One calm flow: drop audio (or load
 // it, or record a take), it is analysed on its own, pick a layout, play it and drag the loop out.
 // This file holds the frame (the height from the room the editor has; drop zone / progress), the
-// header (the file and what it is, the tempo with its fixes, Follow, the Sound / Grid / Loops cards,
-// Load, Record take, the height), the action row (play, chop size, the tool, drag handles, make
-// loops, send to project, linked), the Compact row, the hint line, the grid tools of the Grid card,
+// tempo field, the Compact row, the hint line, the section buttons, the grid tools of the Grid card,
 // the shared helpers, auditions, layout previews, loop renders, the linked pattern and the editor's
-// own keys. The waveform lives in seltmann_wave_ui.cpp, the sequence in seltmann_seq_ui.cpp, the
-// layout pickers and the keys strip in seltmann_parts_ui.cpp, the cards in seltmann_cards_ui.cpp.
+// own keys. Standard and Full draw the Library column form (seltmann_column_ui.cpp: source, tempo,
+// the library beside the ribbon, the transport, the pattern keys and the pads). The waveform lives
+// in seltmann_wave_ui.cpp, the sequence in seltmann_seq_ui.cpp, the layouts behind the pickers in
+// seltmann_parts_ui.cpp, the cards in seltmann_cards_ui.cpp.
 // Everything is drawn as vectors with Theme roles.
 #include "../../app/UrlImportUi.h"
 #include "seltmann_ui.h"
@@ -30,6 +30,7 @@
 #include "../../core/Settings.h"
 #include "../../core/TrackReceipt.h"
 #include "../../app/DevSignal.h"
+#include "../../app/DuskGridUi.h"
 #include "../../app/Look.h"
 #include "../../app/BrowserUi.h"
 #include "../../app/ExternalDragUi.h"
@@ -227,7 +228,11 @@ bool button(const char* id, ImVec2 p0, ImVec2 size, const char* text, bool on, c
   if (on && hv) bg = theme::mix(accent(), P.paper, 0.12f);
   skin::raisedFace(dl, p0, p1, bg, theme::kRadius);
   dl->AddRect(p0, p1, on ? theme::mix(accent(), P.ink, 0.3f) : P.line, theme::kRadius);
-  const ImU32 fg = on || primary ? theme::contrastText(bg) : (hv ? P.text : P.textDim);
+  ImU32 fg = on || primary ? theme::contrastText(bg) : (hv ? P.text : P.textDim);
+  // Smooth audit (L1): in Light the raised face is drawn light (K-457), so the white text picked for the
+  // accent fill vanished; the label takes the accent (primary) or the theme's ink on that face.
+  if (skin::lightFaces() && skin::light::surface(bg) != bg)
+    fg = primary && !on ? skin::light::accent(accent(), 4.5f) : skin::light::inkOn(fg, skin::light::face());
   const ImVec2 c((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
   if (icon >= 0 && (!text || !*text)) {
     ui::drawIcon(dl, static_cast<ui::Icon>(icon), c, std::min(size.x, size.y) * 0.55f, fg);
@@ -653,10 +658,13 @@ float dragChip(App& a, const PluginTarget& t, Ed& e, const char* id, ImVec2 p0, 
   if (hv || ac) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
   dragOut(a, t, e, item, label);
   const ImVec2 p1(p0.x + w, p0.y + h);
-  skin::raisedFace(dl, p0, p1, hv ? P.surface700 : P.surface800, theme::kRadius);
-  dl->AddRect(p0, p1, hv ? theme::withAlpha(accent(), 0.8f) : P.line, theme::kRadius);
-  grip(dl, ImVec2(p0.x + 11, p0.y + h * 0.5f), hv ? accent() : P.textDim);
-  dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(std::round(p0.x + 21), std::round(p0.y + (h - theme::kFontLabel) * 0.5f - 1)), hv ? P.text : P.textDim,
+  // 0.8.0: the family's raised face (as the editor's buttons), the grip lit on hover
+  const dusk::Palette C = dusk::colors();
+  dusk::vgradRect(dl, p0, p1, hv ? theme::mix(C.raisedTop, C.text, 0.08f) : C.raisedTop, C.raisedBot, 4);
+  dl->AddLine(ImVec2(p0.x + 4, p0.y + 1.0f), ImVec2(p1.x - 4, p0.y + 1.0f), C.cardSheen, 1.0f);
+  dl->AddRect(p0, p1, hv ? C.onBorder : C.raisedBorder, 4);
+  grip(dl, ImVec2(p0.x + 11, p0.y + h * 0.5f), hv ? C.hot : P.textDim);
+  dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(std::round(p0.x + 21), std::round(p0.y + (h - theme::kFontLabel) * 0.5f - 1)), hv ? C.textHi : C.text,
               text);
   return w;
 }
@@ -794,9 +802,11 @@ void drawEmpty(App& a, const PluginTarget& t, Ed& e, ImVec2 z0, ImVec2 z1) {
     openRecorder(a, t);
 }
 
-// ------------------------------------------------------------------ header (what it is)
-// J-152: one 36 px row: the kind chip, the file name over its facts, the tempo with the
-// /2 and x2 fix, Load and Edit. Every control is kHeaderCtl tall on the row's centre line.
+}  // namespace
+
+// ------------------------------------------------------------------ the tempo field
+// The BPM (double-click to type) with how sure the analysis is under the digits; kHeaderCtl tall
+// (the Library column form's control height). `fixes`: /2 and x2 beside it.
 constexpr float kHeaderCtl = 28;
 
 void drawBpm(App& a, const PluginTarget& t, Ed& e, ImVec2 f0, bool fixes) {
@@ -869,302 +879,7 @@ void crowded(Ed& e, const char* row, float left) {
   if (left < 0) e.crowd += std::string(e.crowd.empty() ? "" : " ") + row;
 }
 
-// ------------------------------------------------------------------ header (what it is, how it follows)
-// 0.7.8 Ribbon: left the kind, the file and its facts; right the tempo with its fixes and Tap, how
-// it follows the project (Stretch / Resample / Off), the Sound / Grid / Loops cards, Load, Record
-// take and the height.
-void drawHeader(App& a, const PluginTarget& t, Ed& e, ImVec2 o, float W, float H, bool song) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const Model& m = e.m;
-  const float cy = o.y + H * 0.5f, cTop = std::round(cy - kHeaderCtl * 0.5f);
-  const bool wide = W >= 1180, narrow = W < 1100;  // (narrow: a height menu, shorter Follow and card buttons, no Tap)
-  float rx = o.x + W;
-  // the height (Auto follows the room the editor has): pills, or a menu where the header is narrow
-  if (wide) {
-    static const char* const l[4] = {i18n::N_("Auto"), i18n::N_("Compact"), i18n::N_("Standard"), i18n::N_("Full")};
-    static const char* const h[4] = {i18n::N_("The height follows the room the editor has (remembered for you, not in the project)"),
-                                     i18n::N_("One row and the ribbon: for a device band"), i18n::N_("The ribbon, the tools and the layout cards"),
-                                     i18n::N_("Everything: the layout library and the keys")};
-    const int choice = heightChoice(a.settings.getString("seltmann.height"));
-    int cur = choice + 1;
-    const float w = wide ? 236.0f : 168.0f;
-    rx -= w;
-    if (pills(a, "##sheight", ImVec2(rx, cTop), w, kHeaderCtl, l, 4, cur, h) && cur >= 0) {
-      a.settings.set("seltmann.height", heightChoiceName(cur - 1));
-      a.settings.save(Settings::defaultPath());
-    }
-    e.btns.push_back({"heightauto", ImVec2(rx + w * 0.125f, cTop + kHeaderCtl * 0.5f)});
-    e.btns.push_back({"heightcompact", ImVec2(rx + w * 0.375f, cTop + kHeaderCtl * 0.5f)});
-    e.btns.push_back({"heightstandard", ImVec2(rx + w * 0.625f, cTop + kHeaderCtl * 0.5f)});
-    e.btns.push_back({"heightfull", ImVec2(rx + w * 0.875f, cTop + kHeaderCtl * 0.5f)});
-  } else {
-    static const char* const names[4] = {i18n::N_("Auto"), i18n::N_("Compact"), i18n::N_("Standard"), i18n::N_("Full")};
-    const int choice = heightChoice(a.settings.getString("seltmann.height"));
-    const float w = 92;
-    rx -= w;
-    char lb[48];
-    std::snprintf(lb, sizeof lb, "%s   ", i18n::tr(names[std::clamp(choice + 1, 0, 3)]));  // (room for the arrow)
-    if (button("##sheightmenu", ImVec2(rx, cTop), ImVec2(w, kHeaderCtl), lb, false,
-               i18n::N_("The editor's height: Auto follows the room it has (remembered for you, not in the project)")))
-      ImGui::OpenPopup("##sheightpop");
-    {  // the menu's arrow
-      const float ax = rx + w - 14, ay = cTop + kHeaderCtl * 0.5f;
-      dl->AddTriangleFilled(ImVec2(ax - 4, ay - 2), ImVec2(ax + 4, ay - 2), ImVec2(ax, ay + 3), P.textDim);
-    }
-    noteBtn(e, "height");
-    ImGui::SetNextWindowPos(ImVec2(rx, cTop + kHeaderCtl + 2));
-    if (ImGui::BeginPopup("##sheightpop")) {
-      for (int i = 0; i < 4; ++i)
-        if (ImGui::MenuItem(i18n::tr(names[i]), nullptr, choice == i - 1)) {
-          a.settings.set("seltmann.height", heightChoiceName(i - 1));
-          a.settings.save(Settings::defaultPath());
-        }
-      ImGui::EndPopup();
-    }
-  }
-  rx -= 8;
-  {
-    const float w = wide ? 112.0f : kHeaderCtl + 6;
-    rx -= w;
-    if (button("##srectake", ImVec2(rx, cTop), ImVec2(w, kHeaderCtl), wide ? i18n::N_("Record take") : "", recorderOpenFor(t),
-               i18n::N_("Record a new take into this instance (keep the chop or analyse it fresh)"), static_cast<int>(ui::Icon::Record)))
-      openRecorder(a, t);
-    noteBtn(e, "rectake");
-  }
-  const float loadW = narrow ? 62.0f : 76.0f;
-  rx -= 6 + loadW;
-  if (button("##sload", ImVec2(rx, cTop), ImVec2(loadW, kHeaderCtl), i18n::N_("Load..."), false, i18n::N_("Load a song, a loop or any audio file")))
-    openLoadDialog(a, t, e);
-  rx -= 6 + kHeaderCtl;
-  if (button("##surl", ImVec2(rx, cTop), ImVec2(kHeaderCtl, kHeaderCtl), "", false, i18n::N_("Import from URL: a web link's audio, chopped here"),
-             static_cast<int>(ui::Icon::Download)))
-    urlimportui::openForPlugin(a, t, 0);
-  noteBtn(e, "url");
-  rx -= 10;
-  // the cards of the header: Sound, Grid, Loops
-  {
-    struct C {
-      int card;
-      const char* id;
-      const char* text;
-      const char* hint;
-      const char* trace;
-    };
-    static const C cs[3] = {{CardLoops, "##scloops", i18n::N_("Loops"), i18n::N_("The pattern, the best phrases and the sections to drag out"), "loops"},
-                            {CardGrid, "##scgrid", i18n::N_("Grid"), i18n::N_("Tap the tempo, nudge the grid, meter, bar 1, analyse again"), "grid"},
-                            {CardSound, "##scsound", i18n::N_("Sound"), i18n::N_("Keys, speed, base note, the envelope, filter and mix"), "sound"}};
-    for (const C& c : cs) {
-      const float w = narrow ? 54.0f : 60.0f;
-      rx -= w;
-      if (button(c.id, ImVec2(rx, cTop), ImVec2(w, kHeaderCtl), c.text, e.card == c.card, c.hint))
-        toggleCard(e, c.card, ImVec2(rx + w * 0.5f, cTop + kHeaderCtl), true);
-      noteBtn(e, c.trace);
-      rx -= 4;
-    }
-  }
-  rx -= 8;
-  // how it follows the project
-  {
-    static const char* const l[3] = {i18n::N_("Stretch"), i18n::N_("Resample"), i18n::N_("Off")};
-    static const char* const h[3] = {i18n::N_("Follow the project tempo time-stretched: the pitch stays"),
-                                     i18n::N_("Follow the project tempo sped up or slowed down: the pitch follows (vinyl)"),
-                                     i18n::N_("Play at the sample's own tempo")};
-    const int sync = static_cast<int>(std::lround(paramOf(a, t, SmSync)));
-    int cur = sync == SyncResample ? 1 : sync == SyncOriginal ? 2 : 0;
-    const float w = narrow ? 172.0f : 204.0f;
-    rx -= w;
-    if (pills(a, "##sfollow", ImVec2(rx, cTop), w, kHeaderCtl, l, 3, cur, h)) pui::setParamValue(a, t, SmSync, cur == 1 ? SyncResample : cur == 2 ? SyncOriginal : SyncStretch, false);
-    e.btns.push_back({"followstretch", ImVec2(rx + w / 6, cTop + kHeaderCtl * 0.5f)});
-    e.btns.push_back({"followresample", ImVec2(rx + w * 0.5f, cTop + kHeaderCtl * 0.5f)});
-    e.btns.push_back({"followoff", ImVec2(rx + w * 5 / 6, cTop + kHeaderCtl * 0.5f)});
-    if (wide) {
-      const float lw = inlineLabel(nullptr, a, ImVec2(0, 0), 0, i18n::N_("FOLLOW"));
-      rx -= lw;
-      inlineLabel(dl, a, ImVec2(rx, cTop), kHeaderCtl, i18n::N_("FOLLOW"));
-    }
-  }
-  rx -= 12;
-  // the tempo, its fixes, Tap (narrow: Tap is in the Grid card)
-  if (!narrow) rx -= 44;
-  if (!narrow && button("##stap", ImVec2(rx, cTop), ImVec2(44, kHeaderCtl), i18n::N_("Tap"), false,
-                        i18n::N_("Tap along on the beat; after four taps the tempo follows (bar 1 stays)"))) {
-    Analysis& g = e.m.grid;
-    if (!e.taps.empty() && a.now - e.taps.back() > 2.0) e.taps.clear();
-    e.taps.push_back(a.now);
-    const double bpm = tapTempo(e.taps);
-    if (bpm > 0 && e.taps.size() >= 4 && !g.beats.empty()) {
-      Model nm = e.m;
-      gridSetBpm(nm.grid, bpm, nm.grid.beats[static_cast<size_t>(std::clamp(nm.grid.bar1, 0, static_cast<int>(nm.grid.beats.size()) - 1))]);
-      nm.grid.loopFit = false;
-      rechopKeepPattern(nm, sampleOf(e).get());
-      commit(a, t, e, nm, i18n::N_("Tap tempo"), 0x5E17A9ull);
-    }
-  }
-  rx -= 4;
-  const float bpmW = 104 + 4 + 30 + 4 + 30;
-  rx -= bpmW;
-  drawBpm(a, t, e, ImVec2(rx, cTop), true);
-  const float tempoX = rx;
-  // left: kind chip, the name, the facts
-  float x = o.x;
-  {
-    const char* k = kindLabel(m.grid.kind);
-    const float tw = a.fontBold->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, k).x;
-    const ImVec2 c0(x, std::round(cy - 10)), c1(x + std::round(tw) + 16, std::round(cy + 10));
-    dl->AddRectFilled(c0, c1, theme::withAlpha(accent(), 0.14f), theme::kRadius);
-    dl->AddRect(c0, c1, theme::withAlpha(accent(), 0.5f), theme::kRadius);
-    textC(dl, a.fontBold, theme::kFontLabel, ImVec2((c0.x + c1.x) * 0.5f, (c0.y + c1.y) * 0.5f), theme::isDark() ? accent() : P.text, k);
-    ImGui::SetCursorScreenPos(c0);
-    ImGui::InvisibleButton("##skind", ImVec2(c1.x - c0.x, c1.y - c0.y));
-    if (ImGui::IsItemHovered())
-      ui::Tooltip(i18n::tr("What Seltmann heard. It picks the automatic chop: breaks on their hits, loops and songs by beats and bars, "
-                           "one-shots at their transients."));
-    x = c1.x + 10;
-  }
-  const float room = tempoX - 16 - x;
-  crowded(e, "header", room - 40);
-  const std::string file = fs::path(e.path).filename().string();
-  const float nameW = std::min(room, a.fontBold->CalcTextSizeA(theme::kFontBody, 1e9f, 0, file.c_str()).x);
-  theme::textEllipsis(dl, a.fontBold, theme::kFontBody, ImVec2(x, std::round(cy - theme::kFontBody * 0.6f)), std::max(40.0f, room), P.text, file.c_str());
-  x += nameW + 10;
-  if (tempoX - 16 - x > 60) {
-    // The facts in order of use; a part that does not fit whole is left out with those after it
-    // (0.7.8: no word cut in half while there is room for the parts before it); only a first part
-    // too long for the room is ellipsized.
-    std::vector<std::string> parts;
-    char b[64];
-    const double secs = m.srcFrames / std::max(1.0, m.srcRate);
-    if (m.grid.kind != KindOneShot && m.grid.kind != KindAmbient) {
-      const int bars = static_cast<int>(std::lround(regionBars(m)));
-      std::snprintf(b, sizeof b, "%d %s", bars, bars == 1 ? i18n::tr("bar") : i18n::tr("bars"));
-      parts.push_back(std::string(b) + (song ? std::string(" ") + i18n::tr("chopped") : std::string()));
-    }
-    parts.push_back(fmtTime(secs));
-    std::snprintf(b, sizeof b, "%d %s", static_cast<int>(m.slices.size()), m.slices.size() == 1 ? i18n::tr("region") : i18n::tr("regions"));
-    parts.push_back(b);
-    parts.push_back(chopSummary(m));
-    if (m.grid.key >= 0 && m.grid.kind != KindBreak && m.grid.keyConfidence >= 0.25) parts.push_back(i18n::tr(keyName(m.grid.key, m.grid.minor)));
-    const float avail = tempoX - 16 - x;
-    std::string facts;
-    for (const std::string& p : parts) {
-      const std::string next = facts.empty() ? p : facts + " \xC2\xB7 " + p;
-      if (!facts.empty() && a.fontRegular->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, next.c_str()).x > avail) break;
-      facts = next;
-    }
-    theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption, ImVec2(x, std::round(cy - theme::kFontCaption * 0.6f)), avail, P.textDim, facts.c_str());
-  }
-  (void)song;
-}
-
-// ------------------------------------------------------------------ action row (what to do)
-// Play; how it is chopped (More... opens every chop mode); the tool; then everything that takes it
-// out (drag the loop or the notes, make loop files, send the pattern to the project, linked).
-void drawActions(App& a, const PluginTarget& t, Ed& e, ImVec2 o, float W, float H) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const float ch = 28, top = std::round(o.y + (H - ch) * 0.5f);
-  const bool labels = W >= 1150, narrow = W < 1060;  // (narrow: shorter pills, a shorter Send)
-  float x = o.x;
-  e.playBtn = ImVec2(x + 28, top + ch * 0.5f);
-  if (button("##splay", ImVec2(x, top), ImVec2(56, ch), "", e.pattern.on,
-             e.pattern.on ? i18n::N_("Stop the pattern") : i18n::N_("Play the pattern (or hold a key in the octave below the base note)"),
-             static_cast<int>(e.pattern.on ? ui::Icon::Stop : ui::Icon::Play), !e.pattern.on))
-    togglePattern(a, t, e);
-  x += 56 + 16;
-  // ---- chop size
-  {
-    if (labels) x += inlineLabel(dl, a, ImVec2(x, top), ch, i18n::N_("CHOP"));
-    static const char* const l[7] = {i18n::N_("Auto"), i18n::N_("1 bar"), "1/2", "1/4", "1/8", "1/16", i18n::N_("Hits")};
-    static const char* const h[7] = {i18n::N_("The size that suits the material: breaks on their hits in eighths or sixteenths, loops and songs by beats and bars"),
-                                     i18n::N_("One region per bar"), i18n::N_("Half a bar per region"), i18n::N_("One beat per region"),
-                                     i18n::N_("Eighth notes"), i18n::N_("Sixteenth notes"), i18n::N_("Cut at the hits (drum hits, note starts)")};
-    int cur = chopSizeOf(e.m);
-    const float w = labels ? 316.0f : narrow ? 252.0f : 280.0f;
-    if (pills(a, "##schopsize", ImVec2(x, top), w, ch, l, 7, cur, h, false) && cur >= 0) setChopSize(a, t, e, cur);
-    for (int i = 0; i < 7; ++i) {
-      static const char* const tn[7] = {"chopauto", "chop1bar", "chophalf", "chopbeat", "chop8", "chop16", "chophits"};
-      e.btns.push_back({tn[i], ImVec2(x + w * (i + 0.5f) / 7, top + ch * 0.5f)});
-    }
-    x += w + 4;
-    if (button("##schopmore", ImVec2(x, top), ImVec2(64, ch), i18n::N_("More..."), e.card == CardChop,
-               i18n::N_("Every chop mode: grid, hits, sections, equal parts, grains, by hand; snapping")))
-      toggleCard(e, CardChop, ImVec2(x + 32, top + ch), true);
-    noteBtn(e, "chopmore");
-    x += 64 + 16;
-  }
-  // ---- the tool: what a click in the waveform does
-  {
-    if (labels) x += inlineLabel(dl, a, ImVec2(x, top), ch, i18n::N_("TOOL"));
-    static const char* const l[3] = {i18n::N_("Play"), i18n::N_("Cut"), i18n::N_("Grid")};
-    static const char* const h[3] = {i18n::N_("Click a region to play it and open its card"),
-                                     i18n::N_("Double-click to add a cut, drag a cut to move it, right-click a cut to remove it"),
-                                     i18n::N_("Drag the bar-1 flag to move the grid, Alt+drag a bar line to stretch it")};
-    const float w = narrow ? 126.0f : 156.0f;
-    pills(a, "##stool", ImVec2(x, top), w, ch, l, 3, e.tool, h);
-    e.btns.push_back({"toolplay", ImVec2(x + w / 6, top + ch * 0.5f)});
-    e.btns.push_back({"toolcut", ImVec2(x + w * 0.5f, top + ch * 0.5f)});
-    e.btns.push_back({"toolgrid", ImVec2(x + w * 5 / 6, top + ch * 0.5f)});
-    x += w + 16;
-  }
-  // ---- right: send to project (linked), make loops, drag handles
-  float rx = o.x + W;
-  LinkState ls = LinkNone;
-  const ObjectId lp = linkedPatternOf(a, t, &ls);
-  if (ls == LinkEdited) {
-    rx -= 64;
-    if (button("##srelink", ImVec2(rx, top), ImVec2(64, ch), i18n::N_("Relink"), false,
-               i18n::N_("The sent pattern was edited in the piano roll, so it stopped following. Relink: it follows the sequence again (your edits go)")))
-      relink(a, t);
-    noteBtn(e, "relink");
-    const char* bt = i18n::tr("edited");
-    const float bw = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, bt).x + 14;
-    rx -= 4 + bw;
-    const ImVec2 b0(rx, top + 6), b1(rx + bw, top + ch - 6);
-    dl->AddRectFilled(b0, b1, theme::withAlpha(P.meterMid, 0.22f), theme::kRadius);
-    dl->AddRect(b0, b1, theme::withAlpha(P.meterMid, 0.8f), theme::kRadius);
-    textC(dl, a.fontMono, theme::kFontLabel, ImVec2((b0.x + b1.x) * 0.5f, (b0.y + b1.y) * 0.5f), P.text, bt);
-    rx -= 6;
-  }
-  {
-    const char* sl = ls == LinkFollowing ? (narrow ? i18n::N_("Send \xC2\xB7 linked") : i18n::N_("Send to project \xC2\xB7 linked"))
-                                         : (narrow ? i18n::N_("Send") : i18n::N_("Send to project"));
-    const float sw = std::round(a.fontRegular->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, i18n::tr(sl)).x + 40);
-    rx -= sw;
-    if (button("##ssend", ImVec2(rx, top), ImVec2(sw, ch), sl, false,
-               ls == LinkFollowing ? i18n::N_("The sent pattern follows the sequence until its notes are edited. Click to send another one")
-                                   : i18n::N_("Add a pattern with these steps as notes on this channel and place it in the playlist; it follows later edits of the sequence"),
-               static_cast<int>(ui::Icon::Pattern), true))
-      sendToProject(a, t, e);
-    noteBtn(e, "send");
-  }
-  (void)lp;
-  rx -= 8 + 104;
-  if (button("##smake", ImVec2(rx, top), ImVec2(104, ch), i18n::N_("Make loops"), false,
-             i18n::N_("Render the pattern, the best phrases and the sections as loops at the project tempo into the \"Seltmann loops\" folder")))
-    makeLoops(a, t, e);
-  if (ImGui::IsItemHovered()) a.setHint(std::string(i18n::tr("Loops go to")) + " " + loopsDir(a));  // K-445: the whole path
-  if (e.loopJob && !e.loopJob->finished) {
-    const float pr = static_cast<float>(e.loopJob->done) / std::max(1, e.loopJob->total.load());
-    dl->AddRectFilled(ImVec2(rx + 6, top + ch - 4), ImVec2(rx + 98, top + ch - 2), P.surface900, 1);
-    dl->AddRectFilled(ImVec2(rx + 6, top + ch - 4), ImVec2(rx + 6 + 92 * pr, top + ch - 2), accent(), 1);
-  }
-  {
-    const float mw = std::round(a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, "MIDI").x + 30);
-    rx -= 10 + mw;
-    dragChip(a, t, e, "##smidi", ImVec2(rx, top), ch, "MIDI", "midi", e.m.pattern.name + " notes",
-             i18n::N_("Drag the pattern's notes into the piano roll or the playlist"));
-    const float lw = std::round(a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, "LOOP").x + 30);
-    rx -= 6 + lw;
-    dragChip(a, t, e, "##sploop", ImVec2(rx, top), ch, "LOOP", "pattern", e.m.pattern.name,
-             i18n::N_("Drag the pattern out as an audio loop at the project tempo (playlist, channel rack, browser)"));
-    if (labels && rx - x > 80) {
-      const float dw = inlineLabel(nullptr, a, ImVec2(0, 0), 0, i18n::N_("DRAG OUT"));
-      inlineLabel(dl, a, ImVec2(rx - dw, top), ch, i18n::N_("DRAG OUT"));
-    }
-  }
-  crowded(e, "actions", rx - x);
-}
+namespace {
 
 // ------------------------------------------------------------------ Compact: one row
 // Play, what it is, the tempo, a short chop choice, the layout, the drag handles and a menu with
@@ -1286,6 +1001,8 @@ void drawCompactRow(App& a, const PluginTarget& t, Ed& e, ImVec2 o, float W, flo
   }
 }
 
+}  // namespace
+
 // ------------------------------------------------------------------ the hint line
 // What the tool does in the waveform on the left, the editor's own keys on the right.
 void drawHint(App& a, Ed& e, ImVec2 o, float W, float H) {
@@ -1315,41 +1032,7 @@ void drawHint(App& a, Ed& e, ImVec2 o, float W, float H) {
   if (kw > 0 && kw < W * 0.5f) textR(dl, a.fontMono, theme::kFontLabel, ImVec2(o.x + W - 2, y + 1), P.textFaint, keysText.c_str());
 }
 
-// ------------------------------------------------------------------ songs: section buttons (P11)
-void drawSectionButtons(App& a, const PluginTarget& t, Ed& e, ImVec2 o, float W, float H) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const Model& m = e.m;
-  float x = o.x;
-  x += inlineLabel(dl, a, ImVec2(x, o.y), H, i18n::N_("SECTIONS"));
-  SamplePtr smp = sampleOf(e);
-  const double N = static_cast<double>(m.srcFrames);
-  for (size_t i = 0; i < m.grid.sections.size() && i < 32; ++i) {
-    const auto& s = m.grid.sections[i];
-    char lb[24];
-    std::snprintf(lb, sizeof lb, "%s%zu", slotName(s.label), i + 1);
-    const float w = std::round(a.fontRegular->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, lb).x + 22);
-    if (x + w > o.x + W) break;
-    const int64_t f0 = static_cast<int64_t>(std::llround(std::max(0.0, frameAt(m.grid, s.firstBeat))));
-    const int64_t f1 = static_cast<int64_t>(std::llround(std::min(N, frameAt(m.grid, s.endBeat))));
-    const bool on = m.regionStart == f0 && m.regionEnd == f1;
-    char id[24];
-    std::snprintf(id, sizeof id, "##ssec%zu", i);
-    if (button(id, ImVec2(x, o.y), ImVec2(w, H), lb, on, i18n::N_("Chop this section (the box in the whole-song strip takes its bars)")) && !on) {
-      Model nm = e.m;
-      nm.regionStart = f0;
-      nm.regionEnd = f1;
-      if (nm.chop.mode == ChopManual) nm.chop.mode = ChopGrid;
-      rechopKeepPattern(nm, smp.get());
-      commit(a, t, e, nm, i18n::N_("Select a section"));
-      e.selSlice = 0;
-    }
-    dl->AddRectFilled(ImVec2(x + 3, o.y + H - 3), ImVec2(x + w - 3, o.y + H - 1), slotColor(s.label, 0.9f), 1);
-    x += w + 4;
-  }
-  textR(dl, a.fontRegular, theme::kFontCaption, ImVec2(o.x + W, o.y + (H - theme::kFontCaption) * 0.5f - 1), P.textFaint,
-        x < o.x + W - 360 ? i18n::tr("Double-click a section in the strip to chop it; the box keeps whole bars") : "");
-}
+namespace {
 
 // ------------------------------------------------------------------ dev trace
 void trace(Ed& e, const char* state, const LiveView& lv) {
@@ -1999,6 +1682,8 @@ void wellDropTarget(App& a, const PluginTarget& t, ImVec2 p0, ImVec2 p1) {
 }
 }  // namespace sui
 
+constexpr float kFloatWaveMinH = 178.0f;  // the waveform in a plugin window, at its smallest
+
 bool drawEditor(App& a, const PluginTarget& t, float width) {
   const PluginState* sp = t.state(a.doc.song());
   if (!sp || sp->type != kType) return false;
@@ -2029,32 +1714,42 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
   syncPattern(a, t, e, lv);
   e.btns.clear();
   e.crowd.clear();
-  // heights at UI scale 1 (the waveform takes what the room leaves: no overlap at any size)
-  const float gap = 8;
+  // heights at UI scale 1 (the waveform takes what the room leaves: no overlap at any size).
+  // Standard and Full: the Library column form; Compact: one row and the ribbon (a device band).
   const bool hasModel = e.hasModel;
   const bool song = hasModel && (e.m.grid.kind == KindSong || barCount(e.m) > 16);
   const bool strip = song && !e.stripHidden && e.height != HeightCompact;
-  const float stripH = strip ? 40.0f + 6.0f : 0.0f, secH = strip && !e.m.grid.sections.empty() ? 26.0f + 6.0f : 0.0f;
-  float waveH = 0, seqH = 0, bodyH = 0;
-  float fixedH = 0;
+  ColumnForm form;
+  form.strip = strip;
+  form.sections = strip && !e.m.grid.sections.empty();
+  float bodyH = 0;
   switch (e.height) {
-    case HeightCompact:
-      seqH = 24;
-      fixedH = 30 + 6 + seqH + 4 + 16;
-      waveH = std::clamp(hostH > 0 ? hostH - fixedH - 8 : 66.0f, 44.0f, 96.0f);
+    case HeightCompact: {
+      form.seqH = 24;
+      const float fixedH = 30 + 6 + form.seqH + 4 + 16;
+      form.waveH = std::clamp(hostH > 0 ? hostH - fixedH - 8 : 66.0f, 44.0f, 96.0f);
+      bodyH = fixedH + form.waveH;
       break;
+    }
     case HeightStandard:
-      seqH = 32;
-      fixedH = 36 + gap + stripH + seqH + secH + gap + 32 + 6 + 18 + 6 + 84;
-      waveH = std::clamp(hostH > 0 ? hostH - fixedH - 8 : 128.0f, 88.0f, 170.0f);
+      form.seqH = 34;
+      form.pads = false;
+      form.waveH = std::clamp(hostH > 0 ? hostH - columnFixedHeight(form) - 4 : 128.0f, 60.0f, 170.0f);
+      bodyH = columnFixedHeight(form) + form.waveH;
       break;
     default:
-      seqH = 34;
-      fixedH = 36 + gap + stripH + seqH + secH + gap + 32 + 6 + 18 + gap + 52;
-      waveH = std::clamp(hostH > 0 ? hostH - fixedH - 8 : 200.0f, 140.0f, 280.0f);
+      form.seqH = 40;
+      form.waveH = hostH > 0 ? std::clamp(hostH - columnFixedHeight(form) - 4, 120.0f, 280.0f) : 178.0f;
+      if (floating) {  // cleanup-079 round 2: in its plugin window the waveform stretches with the window (178 at least)
+        const float room = edzoomui::roomBelow();
+        if (room > 0) {
+          form.waveH = std::max(kFloatWaveMinH, std::floor(room - columnFixedHeight(form) - 8));
+          edzoomui::stretched(form.waveH - kFloatWaveMinH);
+        }
+      }
+      bodyH = columnFixedHeight(form) + form.waveH;
       break;
   }
-  bodyH = fixedH + waveH;
   if (!e.hasModel && e.path.empty()) devAutoRecord(a, t);  // K-145 dev checks
   if (!e.hasModel && e.path.empty() && recorderOpenFor(t)) {
     // J-218: the recorder in place of the drop zone, the same height
@@ -2080,91 +1775,51 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
     static bool devCardDone = false;
     if (!devCardDone) {
       devCardDone = true;
-      openCard(e, std::clamp(std::atoi(devCard), 1, static_cast<int>(CardTakes)), ImVec2(o.x + W * 0.4f, o.y + 36 + gap + waveH + seqH), true);
+      openCard(e, std::clamp(std::atoi(devCard), 1, static_cast<int>(CardTakes)), ImVec2(o.x + W * 0.4f, o.y + 80 + form.waveH + form.seqH), true);
     }
   }
   float y = o.y;
-  float x0 = o.x, cw = W;  // the ribbon's column
-  std::string rows;        // (trace: each row's name and its top and bottom, for the no-overlap checks)
-  auto row = [&](const char* name, float r0, float r1) {
-    char rb[64];
-    const ImVec2 q0 = edzoomui::toScreenHere(ImVec2(x0, r0)), q1 = edzoomui::toScreenHere(ImVec2(x0 + cw, r1));
-    std::snprintf(rb, sizeof rb, "%s%s %.0f %.0f %.0f %.0f", rows.empty() ? "" : "; ", name, q0.x, q0.y, q1.x, q1.y);
-    rows += rb;
-  };
+  std::string rows;  // (trace: each row's name and its top and bottom, for the no-overlap checks)
   if (e.height == HeightCompact) {
+    auto row = [&](const char* name, float r0, float r1) {
+      char rb[64];
+      const ImVec2 q0 = edzoomui::toScreenHere(ImVec2(o.x, r0)), q1 = edzoomui::toScreenHere(ImVec2(o.x + W, r1));
+      std::snprintf(rb, sizeof rb, "%s%s %.0f %.0f %.0f %.0f", rows.empty() ? "" : "; ", name, q0.x, q0.y, q1.x, q1.y);
+      rows += rb;
+    };
     drawCompactRow(a, t, e, o, W, 30);
     row("compactrow", y, y + 30);
     y += 30 + 6;
-  } else {
-    drawHeader(a, t, e, o, W, 36, song);
-    row("header", y, y + 36);
-    y += 36 + gap;
-    if (e.height == HeightFull && !recorderOpenFor(t)) {
-      // B's library list beside the strip, the waveform and the sequence; the rows under them span the width
-      const float libW = W >= 1240 ? 252.0f : 212.0f;
-      const float libBottom = y + stripH + waveH + seqH + secH;
-      drawLibrary(a, t, e, ImVec2(o.x, y), ImVec2(o.x + libW, libBottom));
-      char rb[64];
-      const ImVec2 q0 = edzoomui::toScreenHere(ImVec2(o.x, y)), q1 = edzoomui::toScreenHere(ImVec2(o.x + libW, libBottom));
-      std::snprintf(rb, sizeof rb, "; library %.0f %.0f %.0f %.0f", q0.x, q0.y, q1.x, q1.y);
-      rows += rb;
-      x0 = o.x + libW + 10;
-      cw = W - libW - 10;
+    if (recorderOpenFor(t)) {
+      // 0.7.8: a new take into this instance, over the ribbon (Back returns)
+      const float rh = std::max(150.0f, o.y + bodyH - y);
+      drawRecorder(a, t, e, ImVec2(o.x, y), ImVec2(o.x + W, y + rh));
+      ImGui::SetCursorScreenPos(ImVec2(o.x, std::max(o.y + bodyH, y + rh) + 6));
+      ImGui::Dummy(ImVec2(W, 1));
+      e.body = ImVec2(W, std::max(bodyH, y + rh - o.y) + 6);
+      trace(e, "recorder", lv);
+      return true;
     }
-  }
-  if (recorderOpenFor(t)) {
-    // 0.7.8: a new take into this instance, over the ribbon (Back returns)
-    const float rh = std::max(150.0f, o.y + bodyH - y);
-    drawRecorder(a, t, e, ImVec2(x0, y), ImVec2(x0 + cw, y + rh));
-    ImGui::SetCursorScreenPos(ImVec2(o.x, std::max(o.y + bodyH, y + rh) + 6));
-    ImGui::Dummy(ImVec2(W, 1));
-    e.body = ImVec2(W, std::max(bodyH, y + rh - o.y) + 6);
-    trace(e, "recorder", lv);
-    return true;
-  }
-  if (strip) {
-    drawStrip(a, t, e, ImVec2(x0, y), ImVec2(x0 + cw, y + 40), lv);
-    row("strip", y, y + 40);
-    y += 40 + 6;
-  }
-  drawWave(a, t, e, ImVec2(x0, y), ImVec2(x0 + cw, y + waveH), lv);
-  row("wave", y, y + waveH);
-  y += waveH;
-  drawSequence(a, t, e, ImVec2(x0, y), ImVec2(x0 + cw, y + seqH), lv);
-  row("sequence", y, y + seqH);
-  y += seqH;
-  if (secH > 0) {
-    y += 6;
-    drawSectionButtons(a, t, e, ImVec2(x0, y), cw, 26);
-    row("sections", y, y + 26);
-    y += 26;
-  }
-  x0 = o.x, cw = W;  // (Full: back to the whole width under the library)
-  if (e.height == HeightCompact) {
-    y += 4;
-    drawHint(a, e, ImVec2(x0, y), cw, 16);
+    drawWave(a, t, e, ImVec2(o.x, y), ImVec2(o.x + W, y + form.waveH), lv);
+    row("wave", y, y + form.waveH);
+    y += form.waveH;
+    drawSequence(a, t, e, ImVec2(o.x, y), ImVec2(o.x + W, y + form.seqH), lv);
+    row("sequence", y, y + form.seqH);
+    y += form.seqH + 4;
+    drawHint(a, e, ImVec2(o.x, y), W, 16);
     row("hint", y, y + 16);
     y += 16;
   } else {
-    y += gap;
-    drawActions(a, t, e, ImVec2(x0, y), cw, 32);
-    row("actions", y, y + 32);
-    y += 32 + 6;
-    drawHint(a, e, ImVec2(x0, y), cw, 18);
-    row("hint", y, y + 18);
-    y += 18;
-    if (e.height == HeightStandard) {
-      y += 6;
-      drawLayoutStrip(a, t, e, ImVec2(x0, y), cw);
-      row("layouts", y, y + 84);
-      y += 84;
-    } else {
-      y += gap;
-      drawKeys(a, t, e, ImVec2(x0, y), ImVec2(x0 + cw, y + 52), lv);
-      row("keys", y, y + 52);
-      y += 52;
+    const ColumnResult r = drawColumnForm(a, t, e, lv, o, W, form, rows);
+    if (r.recorder) {
+      // 0.7.8: a new take into this instance, under the header (Back returns)
+      ImGui::SetCursorScreenPos(ImVec2(o.x, std::max(o.y + bodyH, r.bottom) + 6));
+      ImGui::Dummy(ImVec2(W, 1));
+      e.body = ImVec2(W, std::max(bodyH, r.bottom - o.y) + 6);
+      trace(e, "recorder", lv);
+      return true;
     }
+    y = r.bottom;
   }
   y = std::max(y, o.y + bodyH);
   drawRegionMenu(a, t, e);

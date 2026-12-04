@@ -31,7 +31,11 @@ namespace {
 
 fs::path gRoot;
 
+// "" for a missing file or a folder: libstdc++ throws from reading a folder it opened (EISDIR),
+// and the folder installs' backup is a folder.
 std::string readFile(const fs::path& p) {
+  std::error_code ec;
+  if (!fs::is_regular_file(p, ec)) return {};
   std::ifstream in(p, std::ios::binary);
   return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }

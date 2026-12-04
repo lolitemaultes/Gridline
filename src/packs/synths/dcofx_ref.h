@@ -102,6 +102,8 @@ class RefSaturation {
   void clear();
   void set(double amount, bool hq);
   void process(float* L, float* R, int n);
+  // The static transfer (no HQ smoothing) at `amount`, as process() shapes a settled sample.
+  static double curve(double x, double amount);
 
  private:
   double k_ = 0.0005, g_ = 0, target_ = 0;

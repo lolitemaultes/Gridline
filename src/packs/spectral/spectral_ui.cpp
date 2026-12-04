@@ -19,12 +19,18 @@
 #include "spectral.h"
 #include "spectral_blocks.h"
 #include "../spacefx/sfx_skin.h"
+#include "../synths/synths_dusk_ui.h"
+#include "../spacefx/hb2_row.h"
+#include "../spacefx/k401fx_ui.h"
 
 namespace gl::packs::spectral {
+
+void editorSplitterB21(App& a, const PluginTarget& t, float width);  // splitter_ui.cpp (round 21)
 
 namespace {
 
 using theme::pal;
+namespace duskx = gl::packs::synths::duskx;
 
 float val(const PluginState& s, int k) {
   audit::stateRead(k);  // J-92 binding audit
@@ -58,26 +64,6 @@ float monoWidth(const char* text, float size = 10.0f) {
   return w;
 }
 
-// Choice parameter as a dropdown.
-void choiceCombo(App& a, const PluginTarget& t, int k, float width) {
-  const Song& s = a.doc.song();
-  auto d = describeParam(s, t.pid(k));
-  if (!d) return;
-  int cur = static_cast<int>(getParam(s, t.pid(k)).value_or(0) + 0.5);
-  ImGui::PushID(k);
-  ImGui::SetNextItemWidth(width);
-  const char* label = cur >= 0 && static_cast<size_t>(cur) < d->choices.size() ? d->choices[static_cast<size_t>(cur)].c_str() : "";
-  if (ImGui::BeginCombo("##c", label)) {
-    for (size_t i = 0; i < d->choices.size(); ++i)
-      if (ImGui::Selectable(d->choices[i].c_str(), static_cast<int>(i) == cur)) setP(a, t, k, static_cast<double>(i), false);
-    ImGui::EndCombo();
-  }
-  if (ImGui::IsItemHovered()) a.setHint(d->name + ": " + d->format(cur));
-  ImGui::PopID();
-}
-
-void panel(ImDrawList* dl, ImVec2 p0, ImVec2 p1) { dl->AddRectFilled(p0, p1, pal().surface950, 8); }
-
 const char* kNoteNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 void noteText(char* buf, size_t n, double midi) {
   int k = static_cast<int>(std::floor(midi + 0.5));
@@ -96,219 +82,7 @@ double bandFreqT(double t, int n, double lo, double hi, double spacing) {
   return logF + (lo * std::pow(hi / lo, t2) - logF) * (-spacing);
 }
 
-// Reference vocoder panel 593 × 603 (Gridline: 593 × 532): level wheel and
-// sliders + routing on top; envelope, band and carrier groups in the middle;
-// the band display where the reference has its envelope editor; the carrier
-// keyboard at the bottom.
-const skin::Skin& vocSkin() {
-  static const skin::Skin k = [] {
-    skin::Skin s = skin::Skin::fl(0x2B3D3D, 0x243333, 0x2D3437, 0x62C1DC, 0x3F484D, 0xB1BEC0);
-    s.fillPressed = skin::hex(0x72C8E0);
-    s.handle = skin::hex(0x35373C);
-    s.select = skin::hex(0x61D2F3);
-    s.lcdBg = skin::hex(0x162222);
-    s.lcdText = skin::hex(0xDAF0FF);
-    s.graphBg = skin::hex(0x172424);
-    s.graphGrid = skin::hex(0x223333);
-    s.graphGridStrong = skin::hex(0x355050);
-    s.pillBg = skin::hex(0x293F41);
-    s.accent2 = skin::hex(0xFE8025);
-    return s;
-  }();
-  return k;
-}
-
-void editorVocoderLegacy(App& a, const PluginTarget& t, float width) {
-  using namespace flskin;
-  const Song& s = a.doc.song();
-  const PluginState st = *t.state(s);
-  Live lv = live(a, t);
-  const skin::Skin& K = vocSkin();
-  constexpr float kW = 593, kH = 532;
-  skin::Form F = skin::Form::fit(width, kW);
-  F.o.y -= F.u(24);  // the reference's top strip (title / options) is not reproduced
-  ImDrawList* dlt = ImGui::GetWindowDrawList();
-  skin::panel(dlt, F.p(0, 24), F.p(kW, kH), K, 4);
-  skin::Scope scope(K);
-  const auto& P = pal();
-  const ImU32 orange = skin::hex(0xFFA830), env = skin::hex(0x963D63), band = skin::hex(0x32A67C), car = skin::hex(0x33A9C0);
-  // Levels.
-  box(dlt, F, 4, 30, 236, 122, K, "LEVELS", 16);
-  W(a, t, VcWetLevel, F, 12, 52, 76, K, "WET");
-  V(a, t, VcModLevel, F, 104, 52, 16, 70, K, "MOD", orange);
-  V(a, t, VcCarLevel, F, 134, 52, 16, 70, K, "CAR", orange);
-  V(a, t, VcFlatten, F, 164, 52, 16, 70, K, "FLAT", orange);
-  V(a, t, VcSibilance, F, 194, 52, 16, 70, K, "SIB", orange);
-  // Routing.
-  box(dlt, F, 244, 30, 345, 122, K, "ROUTING", 16);
-  text(dlt, F, 252, 52, "MODULATOR", K.textDim);
-  {
-    static const char* ms[2] = {"PAIR", "SIDECHAIN"};
-    sel(a, t, VcModSource, F, 252, 64, 150, 20, K, true, ms);
-  }
-  text(dlt, F, 252, 94, "MOD CHANNEL", K.textDim);
-  {
-    static const char* sw[2] = {"MOD L", "MOD R"};
-    skin::switchSel(a, t, VcSwap, F.p(252, 106), F.sz(150, 20), K, sw, 2, true);
-  }
-  text(dlt, F, 418, 52, "LISTEN", K.textDim);
-  {
-    static const char* li[3] = {"WET", "MOD", "CAR"};
-    sel(a, t, VcListen, F, 418, 64, 162, 20, K, true, li);
-  }
-  chk(a, t, VcInvert, F, 418, 100, 80, 16, K, "INVERT", K.select);
-  chk(a, t, VcHold, F, 500, 100, 80, 16, K, "HOLD", K.select);
-  {
-    static const char* md[2] = {"LEGACY", "REFERENCE"};
-    sel(a, t, VxModel, F, 418, 126, 162, 18, K, true, md);
-  }
-  // Envelope.
-  box(dlt, F, 4, 156, 150, 134, K, "ENVELOPE", 16);
-  const bool wideRange = val(st, VcRange) >= 0.5f;  // K-37
-  W(a, t, wideRange ? VcAttackW : VcAttack, F, 16, 186, 48, K, "ATTACK", skin::WheelBigLine, env);
-  W(a, t, VcRelease, F, 86, 186, 48, K, "RELEASE", skin::WheelBigLine, env);
-  // Bands.
-  box(dlt, F, 158, 156, 214, 134, K, "BANDS", 16);
-  menu(a, t, VcBands, F, 166, 182, 62, 20, K);
-  cap(dlt, F, 197, 204, "COUNT", K.textDim);
-  {
-    static const char* ol[3] = {"12", "24", "36"};
-    sel(a, t, VcOrder, F, 166, 230, 62, 20, K, true, ol);
-    cap(dlt, F, 197, 252, "SLOPE", K.textDim);
-  }
-  W(a, t, wideRange ? VcLowW : VcLowFreq, F, 238, 178, 38, K, "LOW", skin::WheelBigLine, band);
-  W(a, t, wideRange ? VcHighW : VcHighFreq, F, 282, 178, 38, K, "HIGH", skin::WheelBigLine, band);
-  W(a, t, VcSpacing, F, 326, 178, 38, K, "SPACE", skin::WheelBigLine, band);
-  W(a, t, VcBandwidth, F, 260, 234, 38, K, "WIDTH", skin::WheelBigLine, band);
-  W(a, t, VcFormant, F, 306, 234, 38, K, "FORMANT", skin::WheelBigLine, band);
-  // Carrier.
-  box(dlt, F, 376, 156, 213, 134, K, "CARRIER", 16);
-  const bool internal = val(st, VcCarrier) >= 0.5f;
-  menu(a, t, VcCarrier, F, 384, 180, 118, 20, K);
-  ImGui::BeginDisabled(!internal);
-  menu(a, t, VcChord, F, 384, 206, 118, 20, K);
-  W(a, t, VcRoot, F, 518, 178, 44, K, "NOTE", skin::WheelBigLine, car);
-  ImGui::EndDisabled();
-  W(a, t, VcSpread, F, 400, 236, 34, K, "SPREAD", skin::WheelBigLine, car);
-  if (!internal) cap(dlt, F, 520, 252, "INPUT CARRIER", K.textDim);
-  // Carrier keyboard (built-in carrier root note).
-  {
-    bool lit[128] = {};
-    const int root = static_cast<int>(std::lround(val(st, VcRoot)));
-    if (root >= 0 && root < 128) lit[root] = true;
-    int n = skin::keyboard("##vockb", F.p(4, 474), F.sz(585, 54), 24, 84, K, lit, -1, -1, root);
-    if (n >= 0) setP(a, t, VcRoot, n, false);
-    if (ImGui::IsItemHovered()) a.setHint("Carrier root note for the built-in carrier (click a key)");
-  }
-  (void)P;
-  // ---------------- band display ----------------
-  ImVec2 p = F.p(4, 296);
-  ImVec2 sz = F.sz(585, 170);
-  ImGui::SetCursorScreenPos(p);
-  ImGui::InvisibleButton("##bands", sz);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  ImVec2 p1(p.x + sz.x, p.y + sz.y);
-  panel(dl, p, p1);
-  const float padL = 8, padR = 34, top = p.y + 10, bot = p.y + sz.y - 18;
-  const float gx = p.x + padL, gw = sz.x - padL - padR;
-  for (double dec : {100.0, 1000.0, 10000.0})
-    for (int m = 1; m <= 9; ++m) {
-      double f = dec * m;
-      if (f < 20 || f > 20000) continue;
-      float x = pui::freqToX(f, gx, gw);
-      dl->AddLine(ImVec2(x, top), ImVec2(x, bot), m == 1 ? P.gridBar : P.gridStep);
-      if (m == 1 || m == 2 || m == 5) {
-        char buf[16];
-        std::snprintf(buf, sizeof buf, f >= 1000 ? "%gk" : "%g", f >= 1000 ? f / 1000 : f);
-        mono(dl, ImVec2(x + 2, bot + 2), P.textFaint, buf);
-      }
-    }
-  const int nb = vocBandCount(val(st, VcBands));
-  const bool wideBands = val(st, VcRange) >= 0.5f;
-  const double lo = val(st, wideBands ? VcLowW : VcLowFreq), hi = val(st, wideBands ? VcHighW : VcHighFreq), spc = val(st, VcSpacing);
-  const int count = lv.fx ? std::min(nb, lv.fx->tel.count.load(std::memory_order_relaxed)) : 0;
-  auto levelY = [&](float db) { return bot - std::clamp((db + 72.0f) / 72.0f, 0.0f, 1.0f) * (bot - top); };
-  for (int b = 0; b < nb; ++b) {
-    double f = vocBandFreq(b, nb, lo, hi, spc);
-    float x = pui::freqToX(f, gx, gw);
-    double fn = vocBandFreq(std::min(nb - 1, b + 1), nb, lo, hi, spc), fp = vocBandFreq(std::max(0, b - 1), nb, lo, hi, spc);
-    float half = std::clamp((pui::freqToX(fn, gx, gw) - pui::freqToX(fp, gx, gw)) * 0.2f, 1.0f, 9.0f);
-    dl->AddLine(ImVec2(x, bot), ImVec2(x, bot - 4), P.lineStrong);
-    if (b < count) {
-      float ym = levelY(lv.fx->tel.a[b].load(std::memory_order_relaxed));
-      float yo = levelY(lv.fx->tel.b[b].load(std::memory_order_relaxed));
-      dl->AddRectFilled(ImVec2(x - half, ym), ImVec2(x + half, bot), theme::withAlpha(P.text, 0.14f), 2);
-      dl->AddRectFilled(ImVec2(x - half * 0.55f, yo), ImVec2(x + half * 0.55f, bot), theme::withAlpha(P.paper, 0.85f), 1);
-    }
-  }
-  // Contour curve (dB, right axis -24..+12) with 8 draggable points.
-  auto contourY = [&](double db) { return top + static_cast<float>((12.0 - db) / 36.0) * (bot - top); };
-  for (double db : {0.0, -12.0}) {
-    float y = contourY(db);
-    char buf[8];
-    std::snprintf(buf, sizeof buf, "%+.0f", db);
-    mono(dl, ImVec2(p1.x - padR + 6, y - 6), P.textFaint, buf);
-  }
-  float pts[kVocContour];
-  for (int k = 0; k < kVocContour; ++k) pts[k] = val(st, VcContour0 + k);
-  std::vector<ImVec2> line;
-  for (int i = 0; i <= 96; ++i) {
-    double tt = i / 96.0;
-    line.push_back(ImVec2(pui::freqToX(bandFreqT(tt, nb, lo, hi, spc), gx, gw), contourY(vocContourDb(pts, tt))));
-  }
-  dl->AddPolyline(line.data(), static_cast<int>(line.size()), theme::withAlpha(P.accent, 0.9f), 0, 1.6f);
-  ImVec2 handle[kVocContour];
-  for (int k = 0; k < kVocContour; ++k) {
-    double tt = static_cast<double>(k) / (kVocContour - 1);
-    handle[k] = ImVec2(pui::freqToX(bandFreqT(tt, nb, lo, hi, spc), gx, gw), contourY(pts[k]));
-  }
-  static int drag = -1;
-  ImGuiIO& io = ImGui::GetIO();
-  int hover = -1;
-  float bestD = 14;
-  for (int k = 0; k < kVocContour; ++k) {
-    float d = std::fabs(io.MousePos.x - handle[k].x);
-    if (ImGui::IsItemHovered() && d < bestD) {
-      bestD = d;
-      hover = k;
-    }
-  }
-  if (ImGui::IsItemActivated()) drag = hover;
-  for (int k = 0; k < kVocContour; ++k) {
-    bool hot = k == hover || (drag == k && ImGui::IsItemActive());
-    dl->AddCircleFilled(handle[k], hot ? 5.5f : 4.0f, hot ? P.paper : P.accent);
-  }
-  if (ImGui::IsItemActive() && drag >= 0) {
-    double db = 12.0 - (io.MousePos.y - top) / (bot - top) * 36.0;
-    setP(a, t, VcContour0 + drag, std::clamp(db, -24.0, 12.0), true);
-    char buf[64];
-    std::snprintf(buf, sizeof buf, "Contour %d: %+.1f dB", drag + 1, std::clamp(db, -24.0, 12.0));
-    a.setHint(buf);
-  }
-  if (ImGui::IsItemDeactivated()) {
-    drag = -1;
-    a.doc.endGesture();
-  }
-  if (ImGui::IsItemHovered() && !ImGui::IsItemActive())
-    a.setHint("Bars: modulator (grey) and vocoded output (white) per band. Drag the points to shape the band levels.");
-  if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hover >= 0) setP(a, t, VcContour0 + hover, 0.0, false);
-  // Legend + unvoiced indicator.
-  char buf[48];
-  std::snprintf(buf, sizeof buf, "%d BANDS", nb);
-  mono(dl, ImVec2(p.x + 10, p.y + 6), P.textDim, buf);
-  float unv = lv.v(TvUnvoiced);
-  const char* uv = "UNVOICED";
-  float uw = monoWidth(uv);
-  mono(dl, ImVec2(p1.x - padR - uw - 6, p.y + 6), unv > 0.5f ? P.accent : P.textFaint, uv);
-
-  F.end(kW, kH);
-}
-
-// Reference model (J-1) on the reference panel (593 x 603): inputs and
-// options on top, level wheel + sliders + pass-through filters, contour
-// switches and a band meter; envelope and band groups; the per-band curve
-// editor (13 targets: points or per-band drawing, pitch follow); carrier
-// tone, voices and keyboard at the bottom.
+// Value text of a per-band curve target (13 targets of the reference model).
 void vxValueText(char* buf, size_t n, int m, double y) {
   switch (m) {
     case VmGain: std::snprintf(buf, n, "%+.1f dB", 20 * std::log10(std::max(1e-6, vxMapGain(y)))); break;
@@ -452,725 +226,1001 @@ void vxCurveEditor(App& a, const PluginTarget& t, const PluginState& st, const L
   if (mode == 1) drawui::chip(a, "cipher", p, p1, 2);
 }
 
-void editorVocoderRef(App& a, const PluginTarget& t, float width) {
-  using namespace flskin;
+// K-401 batch 12 (approved Option A, 980 x 630 design px): title band with what is heard and the vocoder
+// model; the band spectrum (modulator and vocoded output per band, live) under the per-band curve editor
+// (Reference) or the eight-point contour (Legacy), beside the filter lab: one band's resonator cascade
+// as the engine designs it and the envelope follower's response to a burst with the engine's own law.
+// Levels, Envelope, Filter bank and Contour cards hold the controls of the model in use (the other
+// model's values are kept); the carrier card has the tone, chord and keys; the routing card the inputs
+// and the reference model's compatibility laws.
+std::string fmtParam(App& a, const PluginTarget& t, int k) {
   const Song& s = a.doc.song();
-  const PluginState st = *t.state(s);
-  Live lv = live(a, t);
-  const skin::Skin& K = vocSkin();
-  constexpr float kW = 593, kH = 603;
-  skin::Form F = skin::Form::fit(width, kW);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::panel(dl, F.o, F.p(kW, kH), K, 4);
-  skin::Scope scope(K);
-  const ImU32 orange = skin::hex(0xFFA830), env = skin::hex(0x963D63), band = skin::hex(0x32A67C), car = skin::hex(0x33A9C0);
-  // ---- top row: inputs, L-R encoding, model, MIDI port ----
-  {
-    const int ms = static_cast<int>(val(st, VcModSource) + 0.5f), cs = static_cast<int>(val(st, VxCarSource) + 0.5f);
-    static const char* mn[2] = {"MOD:IN", "MOD:SC"};
-    static const char* cn[3] = {"CAR:SYN", "CAR:IN", "CAR:SC"};
-    skin::digi(a, t, VcModSource, F.p(100, 8), F.sz(52, 18), K, mn[std::clamp(ms, 0, 1)], F.font(7.5f));
-    if (ImGui::IsItemHovered()) a.setHint("Modulator input: main input or sidechain (drag)");
-    skin::digi(a, t, VxCarSource, F.p(156, 8), F.sz(54, 18), K, cn[std::clamp(cs, 0, 2)], F.font(7.5f));
-    if (ImGui::IsItemHovered()) a.setHint("Carrier input: built-in synth, main input or sidechain (drag)");
-    chk(a, t, VxLrEncoding, F, 214, 6, 92, 20, K, "L-R ENCODING", K.select);
-    static const char* md[2] = {"LEGACY", "REFERENCE"};
-    sel(a, t, VxModel, F, 420, 6, 160, 20, K, true, md);
+  auto d = describeParam(s, t.pid(k));
+  return d ? d->format(getParam(s, t.pid(k)).value_or(0)) : std::string();
+}
+
+skin::Skin vocViewSkin(const dusk::Canvas& cv, ImU32 curve) {
+  skin::Skin s;
+  s.graphBg = cv.c.wellBg;
+  s.graphGrid = cv.c.gridSub;
+  s.graphGridStrong = cv.c.gridLine;
+  s.graphText = cv.c.textDim;
+  s.text = cv.c.text;
+  s.textDim = cv.c.textDim;
+  s.select = cv.c.accent;
+  s.fill = curve;
+  s.accent2 = cv.c.hot;
+  s.lcdBg = cv.c.fieldBg;
+  s.lcdText = cv.c.text;
+  s.panelLo = cv.c.raisedTop;
+  s.panel = cv.c.cardTop;  // the keyboard's black keys and frame are drawn from it in Dark
+  return s;
+}
+
+// Analog band-pass magnitude (constant peak) of a resonator at ratio r = f / fc.
+double bpMag(double r, double q) {
+  const double x = q * (r - 1.0 / r);
+  return 1.0 / std::sqrt(1.0 + x * x);
+}
+
+// One band's resonator cascade over +-span octaves around its centre: the stagger offsets and widths
+// from vxStagger (Reference) or `ord` equal stages (Legacy), each stage dashed, the cascade solid.
+void vocResonatorView(const dusk::Canvas& cv, const PluginState& st, const VxData& d, ImVec2 p0, ImVec2 p1, ImU32 col, ImU32 stageCol,
+                      char* info, size_t infoN) {
+  const auto& C = cv.c;
+  const bool ref = val(st, VxModel) >= 0.5f;
+  int ord = 1;
+  double off[kVxMaxOrder] = {}, ws[kVxMaxOrder] = {};
+  if (ref) {
+    ord = std::clamp(static_cast<int>(val(st, VxOrder) + 0.5f) + 1, 1, kVxMaxOrder);
+    const int nb = std::clamp(static_cast<int>(std::lround(val(st, VxBands))), 5, kVxMaxBands);
+    const int b = nb / 2;
+    auto fAt = [&](int i) { return vxScaleHz(vxEval(d.maps[VmDist], static_cast<double>(i) / (nb - 1))); };
+    const double f = fAt(b);
+    const double spacing = 0.5 * (std::fabs(std::log2(f / fAt(b - 1))) + std::fabs(std::log2(fAt(b + 1) / f)));
+    const double bw = 0.5 * std::clamp(static_cast<double>(val(st, VxWidth)), 0.008, 4.0);
+    const double w = std::clamp(spacing * bw * vxMapWidth(vxEval(d.maps[VmWidth], 0.5)), 1.0 / 60.0, 8.0);
+    vxStagger(ord, std::clamp(static_cast<double>(val(st, VxFlatness)), 0.0, 1.0), 2.0 * w, off, ws);
+    std::snprintf(info, infoN, "order %d  \xC2\xB7  %.2f oct", ord, 2.0 * w);
+  } else {
+    ord = std::clamp(static_cast<int>(val(st, VcOrder) + 0.5f) + 1, 1, 3);
+    const int nb = vocBandCount(val(st, VcBands));
+    const bool wide = val(st, VcRange) >= 0.5f;
+    const double lo = val(st, wide ? VcLowW : VcLowFreq), hi = std::max(static_cast<double>(val(st, wide ? VcHighW : VcHighFreq)), lo * 1.1);
+    const int b = nb / 2;
+    const double f = vocBandFreq(b, nb, lo, hi, val(st, VcSpacing)), fn = vocBandFreq(std::min(b + 1, nb - 1), nb, lo, hi, val(st, VcSpacing)),
+                 fp = vocBandFreq(std::max(b - 1, 0), nb, lo, hi, val(st, VcSpacing));
+    const double spacingOct = nb > 1 ? std::log2(std::max(fn, f * 1.0001) / std::max(fp, 1.0)) / 2.0 : 1.0;
+    const double widen = ord == 1 ? 1.0 : (ord == 2 ? 1.554 : 1.961);
+    const double bwOct = std::clamp(spacingOct * val(st, VcBandwidth) * widen, 0.01, 4.0);
+    for (int s = 0; s < ord; ++s) off[s] = 0, ws[s] = bwOct;
+    std::snprintf(info, infoN, "%d stages  \xC2\xB7  %.2f oct", ord, bwOct);
   }
-  // ---- levels ----
-  W(a, t, VcWetLevel, F, 9, 44, 84, K, "WET");
-  V(a, t, VxEnhance, F, 104, 41, 16, 76, K, "ENH", orange);
-  V(a, t, VcModLevel, F, 148, 41, 16, 76, K, "", orange);
-  V(a, t, VcCarLevel, F, 177, 41, 16, 76, K, "", orange);
-  V(a, t, VxNoise, F, 206, 53, 16, 64, K, "", orange);
-  cap(dl, F, 156, 30, "MOD", K.textDim, 6.5f);
-  cap(dl, F, 185, 30, "CAR", K.textDim, 6.5f);
-  cap(dl, F, 214, 42, "NOISE", K.textDim, 6.5f);
-  W(a, t, VxModHp, F, 144, 120, 24, K, "HP");
-  W(a, t, VxCarLp, F, 173, 120, 24, K, "LP");
-  W(a, t, VxNoiseHp, F, 202, 120, 24, K, "HP");
-  // ---- contour ----
-  text(dl, F, 279, 58, "CONTOUR", K.textDim);
-  text(dl, F, 279, 72, "FROM", K.textDim, 6.5f);
-  chk(a, t, VxContourCar, F, 279, 85, 88, 12, K, "CAR", K.select);
-  chk(a, t, VxContourCons, F, 279, 99, 92, 12, K, "CONSONANTS", K.select);
-  text(dl, F, 324, 72, "TO", K.textDim, 6.5f);
-  chk(a, t, VxContourMod, F, 279, 113, 88, 12, K, "MOD", K.select);
-  chk(a, t, VxContourNoise, F, 279, 127, 88, 12, K, "NOISE", K.select);
-  chk(a, t, VxDenoise, F, 279, 141, 100, 12, K, "DENOISE", K.select);
-  // ---- band meter (reference logo area) ----
-  {
-    ImVec2 q0 = F.p(391, 34), q1 = F.p(580, 111);
-    dl->AddRectFilled(q0, q1, K.lcdBg, 3 * F.s);
-    const int count = lv.fx ? lv.fx->tel.count.load(std::memory_order_relaxed) : 0;
-    const float w = (q1.x - q0.x - 8) / std::max(1, count);
-    for (int b = 0; b < count; ++b) {
-      float lvl = std::clamp((lv.fx->tel.b[b].load(std::memory_order_relaxed) + 72.0f) / 72.0f, 0.0f, 1.0f);
-      float x = q0.x + 4 + w * b;
-      dl->AddRectFilled(ImVec2(x, q1.y - 4 - lvl * (q1.y - q0.y - 8)), ImVec2(x + std::max(1.0f, w - 1), q1.y - 4), theme::withAlpha(K.lcdText, 0.8f));
+  double span = 1.0;
+  for (int s = 0; s < ord; ++s) span = std::max(span, std::fabs(off[s]) + 2.5 * ws[s]);
+  span = std::min(span, 4.0);
+  const float gx0 = p0.x + cv.d(8), gx1 = p1.x - cv.d(8), top = p0.y + cv.d(22), bot = p1.y - cv.d(16);
+  auto X = [&](double oct) { return gx0 + static_cast<float>((oct + span) / (2 * span)) * (gx1 - gx0); };
+  auto Y = [&](double db) { return top + static_cast<float>(std::clamp(-db / 36.0, 0.0, 1.0)) * (bot - top); };
+  for (int db = 0; db >= -36; db -= 12) cv.dl->AddLine(ImVec2(gx0, Y(db)), ImVec2(gx1, Y(db)), db == 0 ? C.gridLine : C.gridSub, 1.0f);
+  cv.dl->AddLine(ImVec2(X(0), top), ImVec2(X(0), bot), C.gridLine, 1.0f);
+  constexpr int N = 120;
+  ImVec2 pts[N + 1];
+  double q[kVxMaxOrder];
+  for (int s = 0; s < ord; ++s) q[s] = 1.0 / (2.0 * std::sinh(std::log(2.0) / 2.0 * ws[s]));
+  if (ord > 1)
+    for (int s = 0; s < ord; ++s) {
+      for (int i = 0; i <= N; ++i) {
+        const double oct = -span + 2 * span * i / N;
+        pts[i] = ImVec2(X(oct), Y(20.0 * std::log10(std::max(1e-6, bpMag(std::pow(2.0, oct - off[s]), q[s])))));
+      }
+      for (int i = 0; i + 1 <= N; i += 2) cv.dl->AddLine(pts[i], pts[std::min(N, i + 1)], stageCol, 1.0f);
     }
-    char buf[24];
-    std::snprintf(buf, sizeof buf, "%d BANDS", static_cast<int>(std::lround(val(st, VxBands))));
-    mono(dl, ImVec2(q0.x + 6, q0.y + 4), K.lcdText, buf);
-    if (lv.v(TvUnvoiced) > 0.5f) mono(dl, ImVec2(q1.x - monoWidth("CONS") - 6, q0.y + 4), orange, "CONS");
+  for (int i = 0; i <= N; ++i) {
+    const double oct = -span + 2 * span * i / N;
+    double m = 1.0;
+    for (int s = 0; s < ord; ++s) m *= bpMag(std::pow(2.0, oct - off[s]), q[s]);
+    pts[i] = ImVec2(X(oct), Y(20.0 * std::log10(std::max(1e-6, m))));
   }
-  // ---- envelope ----
-  W(a, t, VxHoldMs, F, 27, 166, 38, K, "HOLD", skin::WheelBigLine, env);
-  W(a, t, VxAttackMs, F, 81, 158, 46, K, "ATTACK", skin::WheelBigLine, env);
-  W(a, t, VxReleaseMs, F, 140, 158, 46, K, "RELEASE", skin::WheelBigLine, env);
-  chk(a, t, VxMinTimes, F, 192, 169, 76, 20, K, "MIN TIMES", K.select);
-  {
-    static const char* hm[2] = {"PEAK", "RMS"};
-    sel(a, t, VxHoldMode, F, 13, 222, 45, 30, K, false, hm);
+  dusk::fillUnder(cv.dl, pts, N + 1, bot, col, 0.22f, 0.02f, top);
+  dusk::glowPoly(cv.dl, pts, N + 1, col, cv.d(1.6f), C.dark);
+  char b[16];
+  std::snprintf(b, sizeof b, "-%.1f oct", span);
+  duskx::tag(cv, (gx0 - cv.o.x) / cv.s, (bot - cv.o.y) / cv.s + 1, b, C.textDim);
+  std::snprintf(b, sizeof b, "+%.1f oct", span);
+  duskx::tag(cv, (gx1 - cv.o.x) / cv.s, (bot - cv.o.y) / cv.s + 1, b, C.textDim, true);
+}
+
+// The envelope follower's response to a burst (on for a while, then off) for a mid band: the hold,
+// attack, release and their curves as the engine runs them (follow law, minimum times at 1 kHz).
+void vocFollowerView(const dusk::Canvas& cv, const PluginState& st, const VxData& d, ImVec2 p0, ImVec2 p1, ImU32 col, char* info, size_t infoN) {
+  const auto& C = cv.c;
+  const bool ref = val(st, VxModel) >= 0.5f;
+  double att, rel, hold = 0, ca = 1, cr = 1;
+  if (ref) {
+    att = val(st, VxAttackMs) * vxMapTime(vxEval(d.maps[VmAttack], 0.5));
+    rel = val(st, VxReleaseMs) * vxMapTime(vxEval(d.maps[VmRelease], 0.5));
+    hold = val(st, VxHoldMs) * vxMapTime(vxEval(d.maps[VmHold], 0.5));
+    ca = std::clamp(static_cast<double>(val(st, VxAttCurve)), 1.0, 4.0);
+    cr = std::clamp(static_cast<double>(val(st, VxRelCurve)), 1.0, 4.0);
+    if (val(st, VxMinTimes) >= 0.5f) {
+      const double k = static_cast<int>(val(st, VxHoldMode) + 0.5f) == 1 ? 2.0 : 1.0;
+      const double minAr = 1000.0 / std::clamp(1000.0 * std::pow(2.0, -0.25 - 3.0), 40.0, 16000.0) * k, minHold = 1000.0 / 800.0 * k;
+      att = std::max(att, minAr), rel = std::max(rel, minAr), hold = std::max(hold, minHold);
+    }
+  } else {
+    att = std::max(1.0f, val(st, val(st, VcRange) >= 0.5f ? VcAttackW : VcAttack));
+    rel = std::max(1.0f, val(st, VcRelease));
   }
-  W(a, t, VxAttCurve, F, 93, 224, 24, K, "CURVE");
-  W(a, t, VxRelCurve, F, 151, 224, 24, K, "CURVE");
-  tog(a, t, VcHold, F, 140, 262, 46, 24, K, "FREEZE");
-  // ---- bands ----
-  W(a, t, VxWidth, F, 357, 158, 46, K, "WIDTH", skin::WheelBigLine, band);
-  W(a, t, VxModWidth, F, 416, 166, 38, K, "MOD W", skin::WheelBigLine, band);
-  W(a, t, VcFormant, F, 477, 158, 46, K, "PITCH", skin::WheelBigLine, band);
-  W(a, t, VxUnisonShift, F, 536, 158, 46, K, "UNISON", skin::WheelBigLine, band);
-  W(a, t, VxFlatness, F, 368, 224, 24, K, "FLAT");
-  W(a, t, VxUnisonPan, F, 547, 224, 24, K, "PAN");
-  {
-    static const char* ol[4] = {"1", "2", "3", "4"};
-    sel(a, t, VxOrder, F, 270, 214, 74, 14, K, true, ol);
-    cap(dl, F, 307, 230, "ORDER", K.textDim, 6.5f);
+  const double on = std::max(20.0, att * 3.0 + hold), span = on + hold + std::max(20.0, rel * 4.0);
+  const float gx0 = p0.x + cv.d(8), gx1 = p1.x - cv.d(8), top = p0.y + cv.d(22), bot = p1.y - cv.d(16);
+  constexpr int N = 200;
+  ImVec2 pts[N + 1];
+  const double dt = span / N;
+  auto coef = [&](double ms) { return ms <= 0 ? 0.0 : std::exp(-dt / ms); };
+  auto follow = [](double env, double x, double c, double cu) {
+    if (cu <= 1.0001) return x + (env - x) * c;
+    const double ue = std::pow(env, 1.0 / cu), ux = std::pow(x, 1.0 / cu);
+    return std::pow(std::max(0.0, ux + (ue - ux) * c), cu);
+  };
+  double env = 0, holdLeft = 0;
+  for (int i = 0; i <= N; ++i) {
+    const double tms = i * dt, x = tms < on ? 1.0 : 0.0;
+    if (x > env) env = follow(env, x, coef(att), ca), holdLeft = hold;
+    else if (holdLeft > 0) holdLeft -= dt;
+    else env = follow(env, x, coef(rel), cr);
+    pts[i] = ImVec2(gx0 + (gx1 - gx0) * static_cast<float>(i) / N, bot - static_cast<float>(std::clamp(env, 0.0, 1.0)) * (bot - top));
   }
-  skin::digi(a, t, VxBands, F.p(283, 258), F.sz(42, 21), K, nullptr, F.font(9));
-  cap(dl, F, 304, 281, "BANDS", K.textDim, 6.5f);
-  skin::digi(a, t, VxUnison, F.p(556, 258), F.sz(26, 21), K, nullptr, F.font(9));
-  cap(dl, F, 569, 281, "COPIES", K.textDim, 6.5f);
-  // ---- curve editor ----
+  cv.dl->AddLine(ImVec2(gx0, top), ImVec2(gx1, top), C.gridSub, 1.0f);
+  cv.dl->AddLine(ImVec2(gx0, bot), ImVec2(gx1, bot), C.gridLine, 1.0f);
+  const float xOff = gx0 + (gx1 - gx0) * static_cast<float>(on / span);
+  dusk::dashedLine(cv.dl, ImVec2(xOff, top), ImVec2(xOff, bot), C.textDim, cv.d(2.0f), cv.d(3.0f));
+  dusk::fillUnder(cv.dl, pts, N + 1, bot, col, 0.24f, 0.02f, top);
+  dusk::glowPoly(cv.dl, pts, N + 1, col, cv.d(1.6f), C.dark);
+  std::snprintf(info, infoN, "%s / %s", duskx::fmtCompactSec(att * 0.001).c_str(), duskx::fmtCompactSec(rel * 0.001).c_str());
+  duskx::tag(cv, (gx0 - cv.o.x) / cv.s, (bot - cv.o.y) / cv.s + 1, "0", C.textDim);
+  duskx::tag(cv, (gx1 - cv.o.x) / cv.s, (bot - cv.o.y) / cv.s + 1, duskx::fmtCompactSec(span * 0.001).c_str(), C.textDim, true);
+}
+
+// Legacy model: the band layout with the live levels and the eight-point contour (dB), the points dragged
+// up or down (one undo step per drag, double-click resets a point to 0 dB).
+void vocLegacyBands(App& a, const PluginTarget& t, const PluginState& st, const Live& lv, const dusk::Canvas& cv, ImVec2 p, ImVec2 p1,
+                    ImU32 modCol, ImU32 outCol, ImU32 curveCol) {
+  const auto& C = cv.c;
+  ImGui::SetCursorScreenPos(p);
+  ImGui::InvisibleButton("##bands", ImVec2(p1.x - p.x, p1.y - p.y));
+  ImDrawList* dl = cv.dl;
+  const float padL = cv.d(8), padR = cv.d(34), top = p.y + cv.d(22), bot = p1.y - cv.d(18);
+  const float gx = p.x + padL, gw = p1.x - p.x - padL - padR;
+  ImGui::PushFont(app().fontMono, cv.font(9.0f));
+  for (double f : {50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0}) {
+    const float x = std::round(pui::freqToX(f, gx, gw)) + 0.5f;
+    dl->AddLine(ImVec2(x, top), ImVec2(x, bot), C.gridSub, 1.0f);
+    char buf[16];
+    std::snprintf(buf, sizeof buf, f >= 1000 ? "%gk" : "%g", f >= 1000 ? f / 1000 : f);
+    const ImVec2 ts = ui::TextSizeExact(buf);
+    dl->AddText(ImVec2(x - ts.x * 0.5f, bot + cv.d(3)), C.textDim, buf);
+  }
+  ImGui::PopFont();
+  const int nb = vocBandCount(val(st, VcBands));
+  const bool wide = val(st, VcRange) >= 0.5f;
+  const double lo = val(st, wide ? VcLowW : VcLowFreq), hi = val(st, wide ? VcHighW : VcHighFreq), spc = val(st, VcSpacing);
+  const int count = lv.fx ? std::min(nb, lv.fx->tel.count.load(std::memory_order_relaxed)) : 0;
+  auto levelY = [&](float db) { return bot - std::clamp((db + 72.0f) / 72.0f, 0.0f, 1.0f) * (bot - top); };
+  for (int b = 0; b < nb; ++b) {
+    const double f = vocBandFreq(b, nb, lo, hi, spc);
+    const float x = pui::freqToX(f, gx, gw);
+    const double fn = vocBandFreq(std::min(nb - 1, b + 1), nb, lo, hi, spc), fp = vocBandFreq(std::max(0, b - 1), nb, lo, hi, spc);
+    const float half = std::clamp((pui::freqToX(fn, gx, gw) - pui::freqToX(fp, gx, gw)) * 0.2f, 1.0f, cv.d(9.0f));
+    dl->AddLine(ImVec2(x, bot), ImVec2(x, bot - cv.d(4)), C.gridLine);
+    if (b < count) {
+      dl->AddRectFilled(ImVec2(x - half, levelY(lv.fx->tel.a[b].load(std::memory_order_relaxed))), ImVec2(x + half, bot), theme::withAlpha(modCol, 0.30f), 1);
+      dl->AddRectFilled(ImVec2(x - half * 0.55f, levelY(lv.fx->tel.b[b].load(std::memory_order_relaxed))), ImVec2(x + half * 0.55f, bot), outCol, 1);
+    }
+  }
+  auto contourY = [&](double db) { return top + static_cast<float>((12.0 - db) / 36.0) * (bot - top); };
+  ImGui::PushFont(app().fontMono, cv.font(9.0f));
+  for (double db : {12.0, 0.0, -12.0, -24.0}) {
+    const float y = contourY(db);
+    dl->AddLine(ImVec2(gx, y), ImVec2(gx + gw, y), db == 0 ? C.gridLine : C.gridSub, 1.0f);
+    char buf[8];
+    std::snprintf(buf, sizeof buf, "%+.0f", db);
+    dl->AddText(ImVec2(p1.x - padR + cv.d(5), y - ImGui::GetFontSize() * 0.5f), C.textDim, buf);
+  }
+  ImGui::PopFont();
+  float pts[kVocContour];
+  for (int k = 0; k < kVocContour; ++k) pts[k] = val(st, VcContour0 + k);
+  ImVec2 line[97];
+  for (int i = 0; i <= 96; ++i) {
+    const double tt = i / 96.0;
+    line[i] = ImVec2(pui::freqToX(bandFreqT(tt, nb, lo, hi, spc), gx, gw), contourY(vocContourDb(pts, tt)));
+  }
+  dusk::glowPoly(dl, line, 97, curveCol, cv.d(1.8f), C.dark);
+  ImVec2 handle[kVocContour];
+  for (int k = 0; k < kVocContour; ++k)
+    handle[k] = ImVec2(pui::freqToX(bandFreqT(static_cast<double>(k) / (kVocContour - 1), nb, lo, hi, spc), gx, gw), contourY(pts[k]));
+  static int drag = -1;
+  ImGuiIO& io = ImGui::GetIO();
+  int hover = -1;
+  float bestD = cv.d(14);
+  for (int k = 0; k < kVocContour; ++k) {
+    const float dd = std::fabs(io.MousePos.x - handle[k].x);
+    if (ImGui::IsItemHovered() && dd < bestD) bestD = dd, hover = k;
+  }
+  if (ImGui::IsItemActivated()) drag = hover;
+  for (int k = 0; k < kVocContour; ++k) {
+    const bool hotP = k == hover || (drag == k && ImGui::IsItemActive());
+    dl->AddCircleFilled(handle[k], cv.d(hotP ? 5.5f : 4.0f), C.wellBg, 16);
+    dl->AddCircle(handle[k], cv.d(hotP ? 5.5f : 4.0f), hotP ? C.hot : curveCol, 16, cv.d(1.8f));
+  }
+  if (ImGui::IsItemActive() && drag >= 0) {
+    const double db = std::clamp(12.0 - (io.MousePos.y - top) / (bot - top) * 36.0, -24.0, 12.0);
+    setP(a, t, VcContour0 + drag, db, true);
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "Contour %d: %+.1f dB", drag + 1, db);
+    a.setHint(buf);
+  }
+  if (ImGui::IsItemDeactivated()) {
+    drag = -1;
+    a.doc.endGesture();
+  }
+  if (ImGui::IsItemHovered() && !ImGui::IsItemActive())
+    a.setHint(i18n::tr("Bars: modulator and vocoded output per band. Drag a point to shape the band levels; double-click resets it."));
+  if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hover >= 0) setP(a, t, VcContour0 + hover, 0.0, false);
+}
+
+// B2: listen and the vocoder model on the plugin header row.
+pui::HeaderParts vocoderHeader(App& a, const PluginTarget& t) {
+  pui::HeaderParts p;
+  hb2::Row()
+      .choice(a, t, VcListen, i18n::N_("Listen"), i18n::N_("Listen: the vocoded output, the modulator or the carrier"))
+      .choice(a, t, VxModel, i18n::N_("Model"), i18n::N_("Vocoder model: the legacy engine or the reference"))
+      .into(p);
+  return p;
+}
+const pui::HeaderPartsReg kVocoderHeader("gl.vocoder", vocoderHeader);
+
+void editorVocoder(App& a, const PluginTarget& t, float width) {
+  const PluginState* sp = t.state(a.doc.song());
+  if (!sp) return;
+  const PluginState st = *sp;
+  Live lv = live(a, t);
+  constexpr float kW = 980, kH = 630;
+  ImGui::PushID("voc");
+  // B2: under the plugin header Listen and the model are on its row (vocoderHeader) and the band is left out;
+  // drawn alone (a device chain card) the editor keeps its band with them.
+  const bool hdr = pui::headerDrawn(t);
+  hb2::trace(t, "gl.vocoder", !hdr);
+  const dusk::Canvas cv = dusk::begin(width, kW, kH, hdr ? 40.0f : 0.0f);
+  const auto& C = cv.c;
+  const ImU32 amber = C.hot, cyan = theme::litRole(theme::role::kPaint), lime = theme::litRole(theme::role::kLoop),
+              violet = theme::litRole(theme::role::kStamp), rose = theme::litRole(theme::role::kMute);
+  const bool ref = val(st, VxModel) >= 0.5f;
+  VxData d;
+  vxParse(st.data, d);
+
+  // ---- title band: listen and the model
+  duskx::titleBand(a, cv, "gl.vocoder", 0, 0, kW, hdr ? 0 : 420);
+  if (!hdr) {
+    static const char* kListen[3] = {"Wet", "Mod", "Car"};
+    duskx::tag(cv, 596, 15, "LISTEN", C.textDim, true);
+    duskx::segSwitchTone(a, t, cv, VcListen, 604, 8, 168, 24, kListen, 3, lime, 9.8f);
+    static const char* kModel[2] = {"Legacy", "Reference"};
+    duskx::segSwitchTone(a, t, cv, VxModel, 792, 8, 180, 24, kModel, 2, amber, 9.8f);
+  }
+
+  // ---- band spectrum and curve editor (x 8..648, y 46..300)
   static std::map<uint64_t, int> toolOf;
   int& tool = toolOf[t.key()];
   {
-    at(F, 16, 297);
-    choiceCombo(a, t, VxEditTarget, 159 * F.s);
-    const int m = std::clamp(static_cast<int>(val(st, VxEditTarget) + 0.5f), 0, kVxMaps - 1);
-    VxData d;
-    vxParse(st.data, d);
-    if (btn("##vxpf", F, 181, 299, 30, 19, K, "PF", d.pf[m])) {
-      d.pf[m] = !d.pf[m];
-      PluginState ns = st;
-      ns.data = vxSerialize(d);
-      setPluginState(a, t, ns, "Vocoder curve pitch follow");
-    }
-    if (ImGui::IsItemHovered()) a.setHint("Curve follows the modulator pitch shift");
-    if (btn("##vxpts", F, 380, 299, 50, 19, K, "POINTS", tool == 0)) tool = 0;
-    if (btn("##vxdraw", F, 434, 299, 50, 19, K, "DRAW", tool == 1)) tool = 1;
-    if (btn("##vxreset", F, 488, 299, 50, 19, K, "RESET", false)) {
-      VxData def = vxDefaultData();
-      d.maps[m] = def.maps[m];
-      PluginState ns = st;
-      ns.data = vxSerialize(d);
-      setPluginState(a, t, ns, "Reset vocoder curve");
-    }
-    if (btn("##vxflat", F, 542, 299, 42, 19, K, "FLIP", false)) {
-      for (auto& q : d.maps[m]) q.y = 1.0 - q.y;
-      PluginState ns = st;
-      ns.data = vxSerialize(d);
-      setPluginState(a, t, ns, "Flip vocoder curve");
+    const float x = 8, y = 46, w = 640, h = 254;
+    dusk::card(cv, x, y, w, h);
+    dusk::cardStripe(cv, x, y, w, amber);
+    const int nb = ref ? std::clamp(static_cast<int>(std::lround(val(st, VxBands))), 5, kVxMaxBands) : vocBandCount(val(st, VcBands));
+    char b[64];
+    std::snprintf(b, sizeof b, "%d bands%s", nb, lv.v(TvUnvoiced) > 0.5f ? "  \xC2\xB7  consonant" : "");
+    if (ref) {
+      duskx::cardHead(cv, x + 12, y + 12, 120, "Band curves");
+      duskx::comboFieldCompact(a, t, cv, VxEditTarget, x + 112, y + 8, 168, 22, nullptr, lime, 9.6f);
+      const int m = std::clamp(static_cast<int>(val(st, VxEditTarget) + 0.5f), 0, kVxMaps - 1);
+      if (duskx::actionButton(a, cv, "##vxpf", x + 286, y + 8, 100, 22, "Pitch follow", d.pf[m], cyan, "The curve follows the modulator pitch shift")) {
+        VxData nd = d;
+        nd.pf[m] = !nd.pf[m];
+        PluginState ns = st;
+        ns.data = vxSerialize(nd);
+        setPluginState(a, t, ns, "Vocoder curve pitch follow");
+      }
+      if (duskx::actionButton(a, cv, "##vxpts", x + 394, y + 8, 56, 22, "Points", tool == 0, lime, "Edit the curve by its points")) tool = 0;
+      if (duskx::actionButton(a, cv, "##vxdraw", x + 454, y + 8, 56, 22, "Draw", tool == 1, lime, "Draw one value per band")) tool = 1;
+      if (duskx::actionButton(a, cv, "##vxreset", x + 514, y + 8, 56, 22, "Reset", false, lime, "Reset this curve")) {
+        VxData nd = d;
+        nd.maps[m] = vxDefaultData().maps[m];
+        PluginState ns = st;
+        ns.data = vxSerialize(nd);
+        setPluginState(a, t, ns, "Reset vocoder curve");
+      }
+      if (duskx::actionButton(a, cv, "##vxflip", x + 574, y + 8, 56, 22, "Flip", false, lime, "Turn this curve upside down")) {
+        VxData nd = d;
+        for (auto& q : nd.maps[m]) q.y = 1.0 - q.y;
+        PluginState ns = st;
+        ns.data = vxSerialize(nd);
+        setPluginState(a, t, ns, "Flip vocoder curve");
+      }
+      auto [p0, p1] = dusk::well(cv, x + 10, y + 36, w - 20, h - 46);
+      const skin::Skin K = vocViewSkin(cv, lime);
+      vxCurveEditor(a, t, st, lv, ImVec2(p0.x + 1, p0.y + 1), ImVec2(p1.x - p0.x - 2, p1.y - p0.y - 2), K, tool);
+    } else {
+      duskx::cardHead(cv, x + 12, y + 12, w - 24, "Bands and contour", b, amber);
+      auto [p0, p1] = dusk::well(cv, x + 10, y + 36, w - 20, h - 46);
+      vocLegacyBands(a, t, st, lv, cv, p0, p1, cyan, amber, lime);
     }
   }
-  vxCurveEditor(a, t, st, lv, F.p(9, 321), F.sz(575, 208), K, tool);
-  // ---- carrier ----
-  text(dl, F, 9, 536, "CARRIER", K.textDim);
+  // ---- filter lab (x 656..972)
   {
-    char vb[8];
-    std::snprintf(vb, sizeof vb, "%d", static_cast<int>(std::lround(val(st, VxCarVoices))));
-    skin::digi(a, t, VxCarVoices, F.p(9, 548), F.sz(22, 18), K, vb, F.font(8));
+    const float x = 656, y = 46, w = 316, h = 254;
+    dusk::card(cv, x, y, w, h);
+    dusk::cardStripe(cv, x, y, w, cyan);
+    duskx::cardHead(cv, x + 12, y + 12, w - 24, "Filter lab", ref ? "mid band" : "mid band, legacy", C.textDim);
+    char info[64];
+    auto [r0, r1] = dusk::well(cv, x + 10, y + 36, w - 20, 100);
+    vocResonatorView(cv, st, d, r0, r1, cyan, violet, info, sizeof info);
+    duskx::tag(cv, x + 18, y + 40, "RESONATORS", C.textDim, false, true);
+    duskx::tag(cv, x + w - 18, y + 40, info, cyan, true);
+    auto [f0, f1] = dusk::well(cv, x + 10, y + 144, w - 20, 100);
+    vocFollowerView(cv, st, d, f0, f1, rose, info, sizeof info);
+    duskx::tag(cv, x + 18, y + 148, "FOLLOWER", C.textDim, false, true);
+    duskx::tag(cv, x + w - 18, y + 148, info, rose, true);
   }
-  cap(dl, F, 20, 567, "VOI", K.textDim, 6.0f);
-  W(a, t, VxCarDetune, F, 40, 544, 20, K, "DET", skin::WheelBigLine, car);
-  {
-    int port = static_cast<int>(std::lround(val(st, VxMidiPort)));
-    char pb[8];
-    std::snprintf(pb, sizeof pb, port < 0 ? "--" : "%d", port);
-    skin::digi(a, t, VxMidiPort, F.p(70, 548), F.sz(28, 18), K, pb, F.font(8));
-    if (ImGui::IsItemHovered()) a.setHint("MIDI port that plays the built-in carrier (-- = held keys only)");
-    cap(dl, F, 84, 567, "PORT", K.textDim, 6.0f);
+
+  // ---- row 2: levels, envelope, filter bank, contour (y 308..470)
+  const float ry = 308, rh = 162;
+  {  // levels (x 8..300)
+    const float x = 8, w = 292;
+    dusk::card(cv, x, ry, w, rh);
+    dusk::cardStripe(cv, x, ry, w, amber);
+    duskx::cardHead(cv, x + 12, ry + 12, w - 24, "Levels", ("wet " + fmtParam(a, t, VcWetLevel)).c_str(), amber);
+    duskx::knobCompact(a, t, cv, VcWetLevel, x + 42, ry + 40, 48, "Wet", 72, amber, true);
+    if (ref) {
+      // Pass-through levels on the top row, their filters under them (the noise level over its high-pass).
+      duskx::knobCompact(a, t, cv, VcModLevel, x + 112, ry + 36, 26, "Mod", 46, cyan, false, false, {}, 9.2f, 9.0f);
+      duskx::knobCompact(a, t, cv, VcCarLevel, x + 160, ry + 36, 26, "Car", 46, violet, false, false, {}, 9.2f, 9.0f);
+      duskx::knobCompact(a, t, cv, VxNoise, x + 208, ry + 36, 26, "Noise", 46, rose, false, false, {}, 9.2f, 9.0f);
+      duskx::knobCompact(a, t, cv, VxEnhance, x + 256, ry + 36, 26, "Enhance", 46, amber, false, false, {}, 9.2f, 9.0f);
+      duskx::knobCompact(a, t, cv, VxModHp, x + 112, ry + 98, 26, "Mod HP", 46, cyan, false, false, duskx::fmtHzCompact, 9.2f, 9.0f);
+      duskx::knobCompact(a, t, cv, VxCarLp, x + 160, ry + 98, 26, "Car LP", 46, violet, false, false, duskx::fmtHzCompact, 9.2f, 9.0f);
+      duskx::knobCompact(a, t, cv, VxNoiseHp, x + 208, ry + 98, 26, "Noise HP", 46, rose, false, false, duskx::fmtHzCompact, 9.2f, 9.0f);
+    } else {
+      duskx::vFader(a, t, cv, VcModLevel, x + 112, ry + 38, 80, "Mod", 46, cyan);
+      duskx::vFader(a, t, cv, VcCarLevel, x + 160, ry + 38, 80, "Car", 46, violet);
+      duskx::vFader(a, t, cv, VcFlatten, x + 208, ry + 38, 80, "Flatten", 46, lime);
+      duskx::vFader(a, t, cv, VcSibilance, x + 256, ry + 38, 80, "Sibilance", 48, rose);
+    }
   }
-  menu(a, t, VxTone, F, 9, 578, 160, 20, K);
+  {  // envelope (x 308..540)
+    const float x = 308, w = 232;
+    dusk::card(cv, x, ry, w, rh);
+    dusk::cardStripe(cv, x, ry, w, rose);
+    duskx::cardHead(cv, x + 12, ry + 12, 120, "Envelope");
+    if (ref) {
+      static const char* kHm[2] = {"Peak", "RMS"};
+      duskx::segSwitchTone(a, t, cv, VxHoldMode, x + w - 112, ry + 9, 100, 22, kHm, 2, rose, 9.4f);
+      duskx::knobCompact(a, t, cv, VxHoldMs, x + 40, ry + 40, 34, "Hold", 64, rose);
+      duskx::knobCompact(a, t, cv, VxAttackMs, x + 116, ry + 40, 34, "Attack", 64, rose, true);
+      duskx::knobCompact(a, t, cv, VxReleaseMs, x + 192, ry + 40, 34, "Release", 64, rose, true);
+      duskx::knobCompact(a, t, cv, VxAttCurve, x + 116, ry + 104, 24, "Att curve", 64, rose, false, false, {}, 9.0f, 9.0f);
+      duskx::knobCompact(a, t, cv, VxRelCurve, x + 192, ry + 104, 24, "Rel curve", 64, rose, false, false, {}, 9.0f, 9.0f);
+      duskx::toggleTone(a, t, cv, VxMinTimes, x + 10, ry + 104, 66, 22, "Min time", true, lime, 9.2f);
+      duskx::toggleTone(a, t, cv, VcHold, x + 10, ry + 130, 66, 22, "Freeze", true, cyan, 9.2f);
+    } else {
+      const bool wideR = val(st, VcRange) >= 0.5f;
+      duskx::knobCompact(a, t, cv, wideR ? VcAttackW : VcAttack, x + 40, ry + 40, 34, "Attack", 64, rose, true);
+      duskx::knobCompact(a, t, cv, VcRelease, x + 116, ry + 40, 34, "Release", 64, rose, true);
+      duskx::toggleTone(a, t, cv, VcHold, x + 159, ry + 46, 66, 22, "Freeze", true, cyan, 9.2f);
+      duskx::tag(cv, x + 12, ry + 122, "RANGE", C.textDim);
+      static const char* kRange[2] = {"Narrow", "Wide"};
+      duskx::segSwitchTone(a, t, cv, VcRange, x + 60, ry + 118, 160, 22, kRange, 2, rose, 9.4f);
+    }
+  }
+  {  // filter bank (x 548..812)
+    const float x = 548, w = 264;
+    dusk::card(cv, x, ry, w, rh);
+    dusk::cardStripe(cv, x, ry, w, cyan);
+    duskx::cardHead(cv, x + 12, ry + 12, 120, "Filter bank");
+    if (ref) {
+      duskx::knobCompact(a, t, cv, VxWidth, x + 36, ry + 40, 32, "Width", 60, cyan, true);
+      duskx::knobCompact(a, t, cv, VxModWidth, x + 98, ry + 40, 32, "Mod width", 60, cyan);
+      duskx::knobCompact(a, t, cv, VcFormant, x + 160, ry + 40, 32, "Formant", 60, amber, true);
+      duskx::knobCompact(a, t, cv, VxFlatness, x + 222, ry + 40, 32, "Flatness", 60, cyan);
+      static const char* kOrd[4] = {"1", "2", "3", "4"};
+      duskx::tag(cv, x + 12, ry + 110, "ORDER", C.textDim);
+      duskx::segSwitchTone(a, t, cv, VxOrder, x + 60, ry + 106, 104, 22, kOrd, 4, cyan, 9.4f);
+      duskx::valueBarCompact(a, t, cv, VxBands, x + 170, ry + 106, 82, 22, "Bands", cyan, 9.4f);
+      duskx::valueBarCompact(a, t, cv, VxUnison, x + 12, ry + 132, 76, 22, "Uni", violet, 9.4f);
+      duskx::valueBarCompact(a, t, cv, VxUnisonShift, x + 94, ry + 132, 76, 22, "Shift", violet, 9.4f);
+      duskx::valueBarCompact(a, t, cv, VxUnisonPan, x + 176, ry + 132, 76, 22, "Pan", violet, 9.4f);
+    } else {
+      duskx::comboFieldCompact(a, t, cv, VcBands, x + w - 92, ry + 9, 80, 22, "Bands", cyan, 9.4f);
+      const bool wideR = val(st, VcRange) >= 0.5f;
+      duskx::knobCompact(a, t, cv, wideR ? VcLowW : VcLowFreq, x + 36, ry + 40, 32, "Low", 60, cyan, false, false, duskx::fmtHzCompact);
+      duskx::knobCompact(a, t, cv, wideR ? VcHighW : VcHighFreq, x + 98, ry + 40, 32, "High", 60, cyan, false, false, duskx::fmtHzCompact);
+      duskx::knobCompact(a, t, cv, VcSpacing, x + 160, ry + 40, 32, "Spacing", 60, cyan, true);
+      duskx::knobCompact(a, t, cv, VcBandwidth, x + 222, ry + 40, 32, "Width", 60, cyan);
+      static const char* kSlope[3] = {"12 dB", "24 dB", "36 dB"};
+      duskx::tag(cv, x + 12, ry + 110, "SLOPE", C.textDim);
+      duskx::segSwitchTone(a, t, cv, VcOrder, x + 60, ry + 106, 192, 22, kSlope, 3, cyan, 9.4f);
+      duskx::valueBarCompact(a, t, cv, VcFormant, x + 12, ry + 132, 240, 22, "Formant", amber, 9.4f);
+    }
+  }
+  {  // contour and routing details (x 820..972)
+    const float x = 820, w = 152;
+    dusk::card(cv, x, ry, w, rh);
+    dusk::cardStripe(cv, x, ry, w, lime);
+    duskx::cardHead(cv, x + 12, ry + 12, w - 24, ref ? "Contour" : "Band options");
+    if (ref) {
+      duskx::tag(cv, x + 12, ry + 34, "FROM", C.textDim);
+      duskx::toggleTone(a, t, cv, VxContourCar, x + 12, ry + 48, 62, 22, "Carrier", true, lime, 9.0f);
+      duskx::toggleTone(a, t, cv, VxContourCons, x + 78, ry + 48, 62, 22, "Cons.", true, lime, 9.0f);
+      duskx::tag(cv, x + 12, ry + 76, "TO", C.textDim);
+      duskx::toggleTone(a, t, cv, VxContourMod, x + 12, ry + 90, 62, 22, "Mod", true, lime, 9.0f);
+      duskx::toggleTone(a, t, cv, VxContourNoise, x + 78, ry + 90, 62, 22, "Noise", true, lime, 9.0f);
+      duskx::toggleTone(a, t, cv, VxDenoise, x + 12, ry + 128, 128, 22, "Denoise", true, lime, 9.2f);
+    } else {
+      duskx::toggleTone(a, t, cv, VcInvert, x + 12, ry + 40, 128, 22, "Invert bands", true, lime, 9.2f);
+      duskx::toggleTone(a, t, cv, VcSwap, x + 12, ry + 68, 128, 22, "Swap inputs", true, lime, 9.2f);
+      duskx::knobCompact(a, t, cv, VcSpread, x + 76, ry + 98, 28, "Spread", 80, violet);
+    }
+  }
+
+  // ---- carrier (x 8..648, y 478..622; rows 1 and 3 share the column edge)
   {
-    VxData d;
-    vxParse(st.data, d);
+    const float x = 8, y = 478, w = 640, h = 144;
+    dusk::card(cv, x, y, w, h);
+    dusk::cardStripe(cv, x, y, w, violet);
+    duskx::cardHead(cv, x + 12, y + 12, 120, "Carrier");
+    if (ref) {
+      duskx::comboFieldCompact(a, t, cv, VxTone, x + 92, y + 8, 140, 22, "Tone", violet, 9.4f);
+      duskx::comboFieldCompact(a, t, cv, VcChord, x + 238, y + 8, 124, 22, "Chord", violet, 9.4f);
+      duskx::valueBarCompact(a, t, cv, VcRoot, x + 368, y + 8, 84, 22, "Root", violet, 9.4f);
+      duskx::valueBarCompact(a, t, cv, VxCarVoices, x + 458, y + 8, 74, 22, "Voi", violet, 9.4f);
+      duskx::valueBarCompact(a, t, cv, VxCarDetune, x + 538, y + 8, 90, 22, "Det", violet, 9.4f);
+    } else {
+      duskx::comboFieldCompact(a, t, cv, VcCarrier, x + 92, y + 8, 140, 22, "Source", violet, 9.4f);
+      duskx::comboFieldCompact(a, t, cv, VcChord, x + 238, y + 8, 124, 22, "Chord", violet, 9.4f);
+      duskx::valueBarCompact(a, t, cv, VcRoot, x + 368, y + 8, 84, 22, "Root", violet, 9.4f);
+    }
+    // Keys: the held carrier keys (Reference: click toggles a key; none held = root and chord) or the root.
+    const skin::Skin K = vocViewSkin(cv, violet);
     bool lit[128] = {};
-    for (int k : d.keys) lit[k] = true;
-    if (d.keys.empty()) lit[std::clamp(static_cast<int>(std::lround(val(st, VcRoot))), 0, 127)] = true;
-    int n = skin::keyboard("##vxkb", F.p(176, 535), F.sz(408, 64), 36, 96, K, lit, -1, -1, -1);
+    if (ref) {
+      for (int k : d.keys) lit[k] = true;
+      if (d.keys.empty()) lit[std::clamp(static_cast<int>(std::lround(val(st, VcRoot))), 0, 127)] = true;
+    } else {
+      lit[std::clamp(static_cast<int>(std::lround(val(st, VcRoot))), 0, 127)] = true;
+    }
+    auto [k0, k1] = dusk::well(cv, x + 10, y + 38, w - 20, h - 48);
+    const int n = skin::keyboard("##vockeys", ImVec2(k0.x + cv.d(4), k0.y + cv.d(4)), ImVec2(k1.x - k0.x - cv.d(8), k1.y - k0.y - cv.d(8)), 36, 95, K, lit,
+                                 -1, -1, -1);
     if (n >= 0) {
-      if (d.keys.empty() && st.data.empty()) d = vxDefaultData();
-      auto it = std::find(d.keys.begin(), d.keys.end(), n);
-      if (it != d.keys.end())
-        d.keys.erase(it);
-      else if (d.keys.size() < 16)
-        d.keys.push_back(n);
-      std::sort(d.keys.begin(), d.keys.end());
-      PluginState ns = st;
-      ns.data = vxSerialize(d);
-      setPluginState(a, t, ns, "Vocoder carrier keys");
+      if (ref) {
+        VxData nd = d;
+        if (nd.keys.empty() && st.data.empty()) nd = vxDefaultData();
+        auto it = std::find(nd.keys.begin(), nd.keys.end(), n);
+        if (it != nd.keys.end()) nd.keys.erase(it);
+        else if (nd.keys.size() < 16) nd.keys.push_back(n);
+        std::sort(nd.keys.begin(), nd.keys.end());
+        PluginState ns = st;
+        ns.data = vxSerialize(nd);
+        setPluginState(a, t, ns, "Vocoder carrier keys");
+      } else {
+        setP(a, t, VcRoot, n, false);
+      }
     }
-    if (ImGui::IsItemHovered()) a.setHint("Held keys of the built-in carrier (click to toggle)");
+    if (ImGui::IsItemHovered())
+      a.setHint(ref ? i18n::tr("Held keys of the built-in carrier (click to toggle; none held: the root and chord)")
+                    : i18n::tr("Carrier root note for the built-in carrier (click a key)"));
   }
-  F.end(kW, kH);
+  // ---- routing (x 656..972)
+  {
+    const float x = 656, y = 478, w = 316, h = 144;
+    dusk::card(cv, x, y, w, h);
+    dusk::cardStripe(cv, x, y, w, cyan);
+    duskx::cardHead(cv, x + 12, y + 12, w - 24, "Routing", ref ? "" : "reference fields dimmed", C.textDim);
+    static const char* kMod[2] = {"Input pair", "Sidechain"};
+    duskx::tag(cv, x + 12, y + 40, "MODULATOR", C.textDim);
+    duskx::segSwitchTone(a, t, cv, VcModSource, x + 92, y + 35, 212, 22, kMod, 2, cyan, 9.4f);
+    static const char* kCar[3] = {"Built-in", "Input", "Sidechain"};
+    duskx::tag(cv, x + 12, y + 68, "CARRIER", C.textDim);
+    duskx::segSwitchTone(a, t, cv, VxCarSource, x + 92, y + 63, 212, 22, kCar, 3, duskx::dimmedCol(cv, violet, !ref), 9.4f);
+    duskx::toggleTone(a, t, cv, VxLrEncoding, x + 12, y + 91, 142, 22, "L-R encoding", true, duskx::dimmedCol(cv, cyan, !ref), 9.2f);
+    duskx::valueBarCompact(a, t, cv, VxMidiPort, x + 162, y + 91, 142, 22, "MIDI port", violet, 9.4f,
+                           [](double v) { return v < 0 ? std::string("held keys") : std::to_string(static_cast<int>(std::lround(v))); }, 0, !ref);
+    duskx::comboFieldCompact(a, t, cv, VxLatencyLaw, x + 12, y + 117, 142, 22, "Latency law", ref ? C.text : C.textDim, 9.2f);
+    duskx::comboFieldCompact(a, t, cv, VxEnhanceLaw, x + 162, y + 117, 142, 22, "Enhancer law", ref ? C.text : C.textDim, 9.2f);
+  }
+  dusk::end(cv);
+  ImGui::PopID();
 }
 
-void editorVocoder(App& a, const PluginTarget& t, float width) {
-  const PluginState* st = t.state(a.doc.song());
-  if (st && val(*st, VxModel) >= 0.5f)
-    editorVocoderRef(a, t, width);
-  else
-    editorVocoderLegacy(a, t, width);
-}
-
-
-// ============================================================ Pitch shifter
-// Reference pitch-shifter panel 747 × 280: engine selector column (its colour
-// tints the accents), pitch / formant (or grain length) pad, pitch and
-// formant / duration sliders, the engine's wheel (formant correction or
-// density), pitch-analysis drop-downs (voice) or jitter / randomize wheels
-// (music), delay + feedback sliders with tempo sync and the 2 × 2 delay-mode
-// cells, and the mix slider. Gridline's extras (fine, stereo detune, output,
-// the classic engines) sit in a strip underneath (747 × 330).
-const skin::Skin& pitchSkin() {
-  static const skin::Skin k = [] {
-    skin::Skin s = skin::Skin::fl(0x323E44, 0x2B363B, 0x6C777D, 0x42A2C8, 0x3F484D, 0xA0ADB4);
-    s.fillPressed = skin::hex(0x5FB6D8);
-    s.handle = skin::hex(0x30373A);
-    s.valueBg = skin::hex(0x42A2C8);
-    s.valueText = skin::hex(0x292929);
-    s.select = skin::hex(0x42A2C8);
-    s.lcdBg = skin::hex(0x242D31);
-    s.graphBg = skin::hex(0x31373B);
-    s.graphGrid = skin::hex(0x3C444A);
-    s.graphGridStrong = skin::hex(0x56616A);
-    return s;
-  }();
-  return k;
-}
-// Same family, music engine tint.
-const skin::Skin& pitchMusicSkin() {
-  static const skin::Skin k = [] {
-    skin::Skin s = pitchSkin();
-    s.fill = skin::hex(0x5FB88A);
-    s.fillPressed = skin::hex(0x7CCFA3);
-    s.valueBg = skin::hex(0x5FB88A);
-    s.select = skin::hex(0x5FB88A);
-    return s;
-  }();
-  return k;
-}
-
-void editorPitch(App& a, const PluginTarget& t, float width) {
-  using namespace flskin;
-  const Song& s = a.doc.song();
-  const PluginState st = *t.state(s);
-  Live lv = live(a, t);
-  const int engine = std::clamp(static_cast<int>(val(st, PsEngine) + 0.5f), 0, 3);
-  const bool classic = engine == kPsClassic, voice = engine == kPsVoice, music = engine == kPsMusic, hifi = engine == kPsHifi;
-  const bool spectral = val(st, PsMode) >= 0.5f;
-  const bool formantOn = voice || (classic && spectral);  // J-153: Hi-fi keeps the plain stretch (no formant control)
-  const skin::Skin& K = music ? pitchMusicSkin() : pitchSkin();
-  constexpr float kW = 747, kH = 330;
-  skin::Form F = skin::Form::fit(width, kW);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::panel(dl, F.o, F.p(kW, kH), K, 4);
-  skin::Scope scope(K);
-  const auto& P = pal();
-  {
-    static const char* engines[4] = {"CLS", "VOICE", "MUSIC", "HI-FI"};
-    sel(a, t, PsEngine, F, 5, 5, 32, 270, K, false, engines);
-  }
-  // Pitch (x) / formant or grain length (y) pad.
-  const int yParam = music ? PsDuration : PsFormant;
-  {
-    ImVec2 p = F.p(43, 12), sz = F.sz(256, 256);
-    ImGui::SetCursorScreenPos(p);
-    ImGui::InvisibleButton("##xy", sz);
-    ImVec2 p1(p.x + sz.x, p.y + sz.y);
-    skin::graphWell(dl, p, p1, K);
-    const float pad = 14;
-    const ParamDesc* yd = pdesc(a, t, yParam);
-    const double y0 = yd ? yd->min : -12, y1 = yd ? yd->max : 12;
-    auto X = [&](double v) { return p.x + pad + static_cast<float>((v + 24) / 48) * (sz.x - 2 * pad); };
-    auto Y = [&](double v) { return p.y + pad + static_cast<float>((y1 - v) / (y1 - y0)) * (sz.y - 2 * pad - 14); };
-    for (int k = -24; k <= 24; k += 12) dl->AddLine(ImVec2(X(k), Y(y1)), ImVec2(X(k), Y(y0)), k == 0 ? P.lineStrong : P.gridBar);
-    for (int k = -21; k <= 21; k += 3)
-      if (k % 12) dl->AddLine(ImVec2(X(k), Y(y1)), ImVec2(X(k), Y(y0)), P.gridStep);
-    for (int g = 0; g <= 4; ++g) {
-      double v = y0 + (y1 - y0) * g / 4.0;
-      dl->AddLine(ImVec2(X(-24), Y(v)), ImVec2(X(24), Y(v)), g == 2 && !music ? P.lineStrong : P.gridStep);
-    }
-    // Live analysis: detected input pitch (voice engine) as a faint column.
-    float det = lv.v(TvDetected);
-    if (voice && det > 0) {
-      char nb[32];
-      noteText(nb, sizeof nb, det);
-      mono(dl, ImVec2(p1.x - monoWidth(nb) - 10, p.y + 4), K.graphText, nb);
-    }
-    double pitch = val(st, PsPitch) + val(st, PsFine) / 100.0, yv = val(st, yParam);
-    ImVec2 dot(X(pitch), Y(yv));
-    dl->AddLine(ImVec2(dot.x, Y(y1)), ImVec2(dot.x, Y(y0)), theme::withAlpha(K.fill, 0.5f));
-    dl->AddCircleFilled(dot, 9, theme::withAlpha(K.fill, 0.25f));
-    dl->AddCircleFilled(dot, 6, ImGui::IsItemActive() ? K.fillPressed : K.fill);
-    mono(dl, ImVec2(p.x + 10, p1.y - 18), K.graphText, "PITCH  -24 .. +24 st");
-    mono(dl, ImVec2(p.x + 10, p.y + 4), formantOn || music ? K.graphText : theme::withAlpha(K.graphText, 0.4f), music ? "GRAIN" : "FORMANT");
-    if (ImGui::IsItemActive()) {
-      ImGuiIO& io = ImGui::GetIO();
-      double nx = std::clamp((io.MousePos.x - p.x - pad) / (sz.x - 2 * pad) * 48.0 - 24.0, -24.0, 24.0);
-      double ny = std::clamp(y1 - (io.MousePos.y - p.y - pad) / (sz.y - 2 * pad - 14) * (y1 - y0), y0, y1);
-      if (!io.KeyShift) nx = std::round(nx);
-      PluginState ns = st;
-      ns.params[PsPitch] = static_cast<float>(nx);
-      if (!io.KeyShift) ns.params[PsFine] = 0;
-      ns.params[static_cast<size_t>(yParam)] = static_cast<float>(ny);
-      setPluginState(a, t, ns, music ? "pitch / grain length" : "pitch / formant", 0x5053585900000000ull ^ t.key());
-    }
-    if (ImGui::IsItemDeactivated()) a.doc.endGesture();
-    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
-      char buf[112];
-      std::snprintf(buf, sizeof buf, "Pitch %+.2f st, %s %s (drag; Shift = no semitone snap)", pitch, music ? "grain length" : "formant",
-                    pfmt(a, t, yParam).c_str());
-      a.setHint(buf);
-    }
-  }
-  text(dl, F, 47, 271, hifi ? "SPECTRAL STRETCH + RESAMPLING" : music ? "GRAIN CLOUD" : (voice ? "PITCH-SYNCHRONOUS" : (spectral ? "SPECTRAL" : "DELAY LINE")),
-       K.textDim);
-  // Pitch and formant / duration sliders.
-  VV(a, t, PsPitch, F, 319, 44, 26, 200, K, "PITCH");
-  if (music) {
-    VV(a, t, PsDuration, F, 389, 44, 26, 200, K, "DURATION");
-  } else {
-    ImGui::BeginDisabled(!formantOn);
-    VV(a, t, PsFormant, F, 377, 44, 26, 200, K, "FORMANT");
-    ImGui::EndDisabled();
-    if (!formantOn) dim(dl, F, 369, 24, 42, 240, K);
-  }
-  // Engine wheels / analysis.
-  if (voice) {
-    WV(a, t, PsCorrection, F, 455, 48, 60, K, "FORMANT CORR.");
-    static const char* caps[3] = {"MODE", "DETECTOR", "CHANNEL"};
-    const int ps[3] = {PsPitchMode, PsDetector, PsAnalysis};
-    for (int i = 0; i < 3; ++i) {
-      text(dl, F, 445, 142 + 33 * i, caps[i], K.textDim, 6.5f);
-      menu(a, t, ps[i], F, 445, 153 + 33 * i, 80, 20, K);
-    }
-    cap(dl, F, 485, 254, "PITCH ANALYSIS", K.textDim);
-  } else if (hifi) {  // J-87: engine/TimeStretch, in tune to the cent; latency compensated
-    cap(dl, F, 485, 254, "HI-FI ENGINE", K.textDim);
-  } else if (music) {
-    WV(a, t, PsDensity, F, 455, 47, 60, K, "DENSITY");
-    WV(a, t, PsJitter, F, 435, 199, 42, K, "JITTER");
-    WV(a, t, PsRand, F, 493, 199, 42, K, "RANDOM");
-  } else {
-    static const char* modes[2] = {"FAST", "SPECTRAL"};
-    sel(a, t, PsMode, F, 438, 28, 94, 34, K, false, modes);
-    if (spectral) chk(a, t, PsPreserve, F, 438, 74, 110, 18, K, "KEEP FORMANTS");
-    else WV(a, t, PsGrain, F, 455, 92, 52, K, "WINDOW");
-    cap(dl, F, 485, 254, "CLASSIC ENGINE", K.textDim);
-  }
-  // Delay section.
-  const bool sync = val(st, PsDelaySync) >= 0.5f;
-  const int dmode = std::clamp(static_cast<int>(val(st, PsDelayMode) + 0.5f), 0, 3);
-  VV(a, t, sync ? PsDelaySteps : PsDelay, F, 567, 44, 26, 106, K, "DELAY");
-  VV(a, t, PsFeedback, F, 625, 44, 26, 106, K, "FEEDBACK");
-  if (classic) dim(dl, F, 560, 24, 100, 156, K);
-  chk(a, t, PsDelaySync, F, 597, 168, 50, 12, K, "SYNC");
-  {
-    static const char* cells[4] = {"OFF", "POST", "PRE", "DRY"};
-    static const char* hints[4] = {"Delay off", "Echoes after the shifter (they shift again on every repeat)",
-                                   "Echoes before the shifter", "Echoes of the unshifted input, mixed with the shifted signal"};
-    for (int i = 0; i < 4; ++i) {
-      float x = 575 + (i % 2) * 40, y = 184 + (i / 2) * 31;
-      ImGui::PushID(i);
-      if (btn("##dm", F, x, y, 38, 29, K, cells[i], dmode == i)) setP(a, t, PsDelayMode, i, false);
-      if (ImGui::IsItemHovered()) a.setHint(hints[i]);
-      ImGui::PopID();
-    }
-    if (classic) dim(dl, F, 572, 182, 84, 64, K);
-    cap(dl, F, 615, 250, "DELAY MODE", K.textDim);
-  }
-  VV(a, t, PsMix, F, 691, 44, 26, 200, K, "MIX");
-  // Gridline strip.
-  box(dl, F, 43, 284, 698, 40, K, nullptr);
-  W(a, t, PsFine, F, 60, 288, 24, K, "FINE", skin::WheelBigLine | skin::WheelCentered);
-  W(a, t, PsDetune, F, 120, 288, 24, K, "DETUNE");
-  W(a, t, PsOutput, F, 180, 288, 24, K, "OUTPUT", skin::WheelBigLine | skin::WheelCentered);
-  {
-    char buf[48];
-    float lat = lv.v(TvLatency);
-    double sr = a.engine.sampleRate();
-    std::snprintf(buf, sizeof buf, "LATENCY %.1f ms", lv.fx ? lat / sr * 1000.0 : 0.0);
-    skin::lcd(dl, F.p(240, 292), F.p(380, 312), K, buf, F.font(8.0f));
-  }
-  if (classic) text(dl, F, 400, 297, "CLASSIC: DELAY AFTER THE SHIFTER, FEEDBACK INTO IT", K.textDim, 6.5f);
-  else if (hifi) text(dl, F, 400, 297, "HI-FI: IN TUNE TO THE CENT, ECHOES AFTER THE SHIFTER", K.textDim, 6.5f);
-  else text(dl, F, 400, 297, voice ? "VOICE: PSOLA, FORMANTS KEPT BY CORRECTION" : "MUSIC: GRANULAR, ANY MATERIAL", K.textDim, 6.5f);
-  F.end(kW, kH);
-}
 
 // ========================================================== Pitch corrector
-// Reference pitch-corrector window (523 × 354, bitmap skin there): title
-// strip with the pitch-reference switch, a correction readout, the range /
-// scale / key / A4 strip and twelve note keys between the input- and
-// output-pitch rails, the key-bypass LED row, and a lower panel that is either
-// the correction view (speed and fine levers, gender knob, formant button) or
-// the harmonize view (four voice-pan faders, stereo knob, mix button,
-// velocity LED, held-note keyboard), with the MIDI / octaves / harmonize
-// tabs and the MIDI port box. Gridline extras (engine, amount, lead and
-// interval voices) in a strip underneath (523 × 420).
-const skin::Skin& pitcherSkin() {
-  static const skin::Skin k = [] {
-    skin::Skin s = skin::Skin::fl(0x262626, 0x1B1B1B, 0x4A4A4A, 0x3D63DD, 0x343434, 0xC4C4C4);
-    s.fillPressed = skin::hex(0x5E7FE6);
-    s.select = skin::hex(0x3D63DD);
-    s.valueBg = skin::hex(0x3D63DD);
-    s.valueText = skin::hex(0xF2F2F2);
-    s.lcdBg = skin::hex(0x141414);
-    s.graphBg = skin::hex(0x161616);
-    s.graphGrid = skin::hex(0x262626);
-    s.graphGridStrong = skin::hex(0x3A3A3A);
-    s.accent2 = skin::hex(0xE5484D);
-    return s;
-  }();
-  return k;
+// K-401 batch 12 (approved Option A, 940 x 600 design px): title band with the pitch reference channel
+// and the model; the last three seconds of the detected and the corrected pitch over the note rows (the
+// scale's notes lit, bypassed notes marked), beside the correction response (a sung note 50 ct off, the
+// output gliding with the engine's own speed law and amount) and the detector's confidence; the scale
+// rail (twelve keys between the input and output pitch rails, the bypass LEDs); Correction, Voices and
+// MIDI cards. Controls the model in use does not read are dimmed (their values are kept).
+struct PitchHist {
+  static constexpr int kN = 400;
+  float det[kN] = {}, out[kN] = {}, at[kN] = {};
+  int head = 0, count = 0;
+  double last = -1;
+};
+std::map<uint64_t, PitchHist> pitchHist;
+
+// A toggle parameter as a round LED (with the parameter menu, the audit and dev hooks).
+void ledParam(App& a, const PluginTarget& t, const dusk::Canvas& cv, int param, ImVec2 c, float r, ImU32 col, bool dimmed, const char* hint) {
+  const Song& s = a.doc.song();
+  const ParamId pid = t.pid(param);
+  auto desc = describeParam(s, pid);
+  const bool on = getParam(s, pid).value_or(0) >= 0.5;
+  ImGui::SetCursorScreenPos(ImVec2(c.x - r - cv.d(3), c.y - r - cv.d(3)));
+  ImGui::PushID(param);
+  if (ImGui::InvisibleButton("##led", ImVec2(2 * r + cv.d(6), 2 * r + cv.d(6)))) a.doc.setParam(pid, on ? 0.0 : 1.0, false);
+  audit::bindControl(pid);
+  pui::devItemHere(pid);
+  if (desc) pui::paramMenuItem(a, pid, *desc);
+  const bool hov = ImGui::IsItemHovered();
+  if (hov) a.setHint(hint);
+  ImGui::PopID();
+  const ImU32 lc = dimmed ? cv.c.textDim : col;
+  cv.dl->AddCircleFilled(c, r, on ? lc : cv.c.fieldBg, 16);
+  cv.dl->AddCircle(c, r, on ? lc : hov ? cv.c.text : cv.c.fieldBorder, 16, cv.d(1.2f));
 }
 
-void editorPitcher(App& a, const PluginTarget& t, float width) {
-  using namespace flskin;
-  const Song& s = a.doc.song();
-  const PluginState st = *t.state(s);
-  Live lv = live(a, t);
-  const skin::Skin& K = pitcherSkin();
-  constexpr float kW = 523, kH = 420;
-  skin::Form F = skin::Form::fit(width, kW);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::panel(dl, F.o, F.p(kW, kH), K, 4);
-  skin::Scope scope(K);
+void pitchHistoryView(const dusk::Canvas& cv, const PluginState& st, PitchHist& h, uint16_t targets, uint16_t bypass, ImVec2 p0, ImVec2 p1,
+                      ImU32 detCol, ImU32 outCol, ImU32 tgtCol, ImU32 byCol) {
+  const auto& C = cv.c;
+  const double now = ImGui::GetTime();
+  constexpr double kSpan = 3.0;
+  // Note window: one octave and a bit around the latest detected pitch.
+  double centre = 60;
+  for (int i = 0; i < h.count; ++i) {
+    const int k = (h.head - 1 - i + PitchHist::kN) % PitchHist::kN;
+    if (h.det[k] > 0) {
+      centre = h.det[k];
+      break;
+    }
+  }
+  const double lo = std::floor(centre) - 7, hi = lo + 14;
+  const float gx0 = p0.x + cv.d(34), gx1 = p1.x - cv.d(8), top = p0.y + cv.d(8), bot = p1.y - cv.d(18);
+  auto Y = [&](double midi) { return bot - static_cast<float>((midi - lo) / (hi - lo)) * (bot - top); };
+  auto X = [&](double tt) { return gx1 - static_cast<float>((now - tt) / kSpan) * (gx1 - gx0); };
+  ImGui::PushFont(app().fontMono, cv.font(9.0f));
+  for (int n = static_cast<int>(lo) + 1; n < static_cast<int>(hi); ++n) {
+    const int pc = ((n % 12) + 12) % 12;
+    const float y0 = Y(n + 0.5), y1 = Y(n - 0.5);
+    if ((bypass >> pc) & 1) cv.dl->AddRectFilled(ImVec2(gx0, y0), ImVec2(gx1, y1), theme::withAlpha(byCol, C.dark ? 0.12f : 0.14f));
+    else if ((targets >> pc) & 1) cv.dl->AddRectFilled(ImVec2(gx0, y0), ImVec2(gx1, y1), theme::withAlpha(C.text, C.dark ? 0.045f : 0.06f));
+    cv.dl->AddLine(ImVec2(gx0, y0), ImVec2(gx1, y0), C.gridSub, 1.0f);
+    char b[8];
+    std::snprintf(b, sizeof b, "%s%d", kNoteNames[pc], n / 12 - 1);
+    const ImVec2 ts = ui::TextSizeExact(b);
+    if (y1 - y0 >= ts.y - cv.d(1))
+      cv.dl->AddText(ImVec2(gx0 - ts.x - cv.d(5), Y(n) - ts.y * 0.5f), (targets >> pc) & 1 ? C.text : C.textDim, b);
+  }
+  for (int s = 0; s <= 3; ++s) {
+    const float x = std::round(X(now - s)) + 0.5f;
+    cv.dl->AddLine(ImVec2(x, top), ImVec2(x, bot), C.gridSub, 1.0f);
+    char b[12];
+    std::snprintf(b, sizeof b, s == 0 ? "now" : "-%d s", s);
+    const ImVec2 ts = ui::TextSizeExact(b);
+    cv.dl->AddText(ImVec2(std::clamp(x - ts.x * 0.5f, gx0, gx1 - ts.x), bot + cv.d(3)), C.textDim, b);
+  }
+  ImGui::PopFont();
+  cv.dl->PushClipRect(ImVec2(gx0, top), ImVec2(gx1, bot), true);
+  auto trace = [&](const float* v, ImU32 col, float thick) {
+    ImVec2 pts[PitchHist::kN];
+    int n = 0;
+    for (int i = h.count - 1; i >= 0; --i) {
+      const int k = (h.head - 1 - i + PitchHist::kN) % PitchHist::kN;
+      if (now - h.at[k] > kSpan + 0.1 || v[k] <= 0) {
+        if (n > 1) dusk::glowPoly(cv.dl, pts, n, col, thick, C.dark);
+        n = 0;
+        continue;
+      }
+      pts[n++] = ImVec2(X(h.at[k]), Y(v[k]));
+    }
+    if (n > 1) dusk::glowPoly(cv.dl, pts, n, col, thick, C.dark);
+  };
+  trace(h.det, detCol, cv.d(1.4f));
+  trace(h.out, outCol, cv.d(2.0f));
+  cv.dl->PopClipRect();
+  (void)st;
+  (void)tgtCol;
+}
+
+// The correction of a note sung 50 ct flat: the output's error over time (cents) with the engine's
+// glide (Reference: the correction-speed law; Legacy: the speed in ms) and the amount.
+void correctionResponse(const dusk::Canvas& cv, const PluginState& st, ImVec2 p0, ImVec2 p1, ImU32 col, char* info, size_t infoN) {
+  const auto& C = cv.c;
   const bool ref = val(st, PcModel) >= 0.5f;
-  const bool harm = ref && val(st, PcHarmonize) >= 0.5f, midiT = ref && val(st, PcMidiTargets) >= 0.5f;
+  const double tau = ref ? pitcherGlideMs(val(st, PcCorrSpeed)) : std::max(0.5f, val(st, PcSpeed));
+  const double amount = std::clamp(static_cast<double>(val(st, PcAmount)), 0.0, 1.0);
+  const double span = std::max(20.0, tau * 5.0);
+  const float gx0 = p0.x + cv.d(34), gx1 = p1.x - cv.d(8), top = p0.y + cv.d(22), bot = p1.y - cv.d(16);
+  auto Y = [&](double ct) { return top + static_cast<float>((10.0 - ct) / 70.0) * (bot - top); };  // +10 .. -60 ct
+  ImGui::PushFont(app().fontMono, cv.font(9.0f));
+  for (int ct : {0, -25, -50}) {
+    const float y = std::round(Y(ct)) + 0.5f;
+    cv.dl->AddLine(ImVec2(gx0, y), ImVec2(gx1, y), ct == 0 ? C.gridLine : C.gridSub, 1.0f);
+    char b[8];
+    std::snprintf(b, sizeof b, "%d", ct);
+    const ImVec2 ts = ui::TextSizeExact(b);
+    cv.dl->AddText(ImVec2(gx0 - ts.x - cv.d(5), y - ts.y * 0.5f), C.textDim, b);
+  }
+  ImGui::PopFont();
+  dusk::dashedLine(cv.dl, ImVec2(gx0, Y(-50)), ImVec2(gx1, Y(-50)), C.textDim, cv.d(2.0f), cv.d(3.0f));
+  constexpr int N = 120;
+  ImVec2 pts[N + 1];
+  for (int i = 0; i <= N; ++i) {
+    const double tms = span * i / N;
+    const double shift = 50.0 * amount * (tau <= 0 ? 1.0 : 1.0 - std::exp(-tms / tau));
+    pts[i] = ImVec2(gx0 + (gx1 - gx0) * static_cast<float>(i) / N, Y(-50.0 + shift));
+  }
+  dusk::glowPoly(cv.dl, pts, N + 1, col, cv.d(1.8f), C.dark);
+  std::snprintf(info, infoN, "%s  \xC2\xB7  %.0f%%", tau <= 0 ? "instant" : duskx::fmtCompactSec(tau * 0.001).c_str(), amount * 100.0);
+  duskx::tag(cv, (gx1 - cv.o.x) / cv.s, (bot - cv.o.y) / cv.s + 1, duskx::fmtCompactSec(span * 0.001).c_str(), C.textDim, true);
+  duskx::tag(cv, (gx0 - cv.o.x) / cv.s, (bot - cv.o.y) / cv.s + 1, "0", C.textDim);
+}
+
+// B2: the pitch reference channel and the model on the plugin header row.
+pui::HeaderParts pitcherHeader(App& a, const PluginTarget& t) {
+  pui::HeaderParts p;
+  hb2::Row()
+      .choice(a, t, PcRefChannel, i18n::N_("Detect"), i18n::N_("Detect: the channel the pitch is read from (reference engine)"))
+      .choice(a, t, PcModel, i18n::N_("Engine"), i18n::N_("Engine: the legacy pitch corrector or the reference"))
+      .into(p);
+  return p;
+}
+const pui::HeaderPartsReg kPitcherHeader("gl.pitcher", pitcherHeader);
+
+void editorPitcher(App& a, const PluginTarget& t, float width) {
+  const PluginState* sp = t.state(a.doc.song());
+  if (!sp) return;
+  const PluginState st = *sp;
+  Live lv = live(a, t);
+  constexpr float kW = 940, kH = 600;
+  ImGui::PushID("pitcher");
+  // B2: under the plugin header Detect and the model are on its row (pitcherHeader) and the band is left out.
+  const bool hdr = pui::headerDrawn(t);
+  hb2::trace(t, "gl.pitcher", !hdr);
+  const dusk::Canvas cv = dusk::begin(width, kW, kH, hdr ? 40.0f : 0.0f);
+  const auto& C = cv.c;
+  const ImU32 amber = C.hot, cyan = theme::litRole(theme::role::kPaint), lime = theme::litRole(theme::role::kLoop),
+              violet = theme::litRole(theme::role::kStamp), rose = theme::litRole(theme::role::kMute);
+  const bool ref = val(st, PcModel) >= 0.5f;
+  const bool midiT = ref && val(st, PcMidiTargets) >= 0.5f;
   float pv[PcCount];
   for (int k = 0; k < PcCount; ++k) pv[k] = val(st, k);
   const uint16_t mask = pitcherMask(pv);
-  const float det = lv.v(TvDetected), tgt = lv.v(TvTarget), outp = lv.v(TvOutput);
-  bool held[128] = {};
+  const float det = lv.v(TvDetected), tgt = lv.v(TvTarget), outp = lv.v(TvOutput), conf = lv.v(TvConfidence);
   uint16_t heldPc = 0;
   for (int k = 0; k < 128; ++k)
-    if (lv.fx && lv.fx->tel.wave[static_cast<size_t>(k)].load(std::memory_order_relaxed) > 0) {
-      held[k] = true;
-      heldPc = static_cast<uint16_t>(heldPc | (1 << (k % 12)));
+    if (lv.fx && lv.fx->tel.wave[static_cast<size_t>(k)].load(std::memory_order_relaxed) > 0) heldPc = static_cast<uint16_t>(heldPc | (1 << (k % 12)));
+  uint16_t bypass = 0;
+  if (ref) {
+    if (val(st, PcBypassAll) >= 0.5f) bypass = 0xFFF;
+    for (int k = 0; k < 12; ++k)
+      if (val(st, PcKeyBypass0 + k) >= 0.5f) bypass = static_cast<uint16_t>(bypass | (1 << k));
+  }
+  const uint16_t targets = midiT ? heldPc : mask;
+  PitchHist& hist = pitchHist[t.key()];
+  {
+    const double now = ImGui::GetTime();
+    if (lv.fx && now - hist.last >= 1.0 / 120.0) {
+      hist.det[hist.head] = det;
+      hist.out[hist.head] = det > 0 ? outp : 0.0f;
+      hist.at[hist.head] = static_cast<float>(now);
+      hist.head = (hist.head + 1) % PitchHist::kN;
+      hist.count = std::min(hist.count + 1, PitchHist::kN);
+      hist.last = now;
     }
+  }
 
-  // ---- title strip: name, engine, pitch reference.
-  if (!pui::titleWordmark(dl, "gl.pitcher", F.p(14, 10), F.font(10.0f), K.text))  // J-136: the wordmark
-    text(dl, F, 14, 10, pluginTitle("gl.pitcher").c_str(), K.text, 10.0f);
-  {
-    static const char* models[2] = {"LEGACY", "REFERENCE"};
-    sel(a, t, PcModel, F, 300, 8, 120, 16, K, true, models);
-    static const char* refs[3] = {"L", "L+R", "R"};
-    text(dl, F, 427, 45, "REF", K.textDim, 6.5f);
-    ImGui::BeginDisabled(!ref);
-    sel(a, t, PcRefChannel, F, 447, 42, 66, 17, K, true, refs);
-    ImGui::EndDisabled();
+  // ---- title band: pitch reference channel and the model
+  duskx::titleBand(a, cv, "gl.pitcher", 0, 0, kW, hdr ? 0 : 400);
+  if (!hdr) {
+    static const char* kRef[3] = {"L", "L+R", "R"};
+    duskx::tag(cv, 596, 15, "DETECT", C.textDim, true);
+    duskx::segSwitchTone(a, t, cv, PcRefChannel, 604, 8, 136, 24, kRef, 3, duskx::dimmedCol(cv, cyan, !ref), 9.8f);
+    static const char* kModel[2] = {"Legacy", "Reference"};
+    duskx::segSwitchTone(a, t, cv, PcModel, 752, 8, 180, 24, kModel, 2, amber, 9.8f);
   }
-  // Correction readout (input note, output note, applied correction).
+
+  // ---- pitch history (x 8..660, y 46..290; rows 1 and 3 share the column edge)
   {
-    ImVec2 p0 = F.p(124, 40), p1 = F.p(420, 80);
-    skin::graphWell(dl, p0, p1, K);
-    char buf[48];
-    if (det > 0) noteText(buf, sizeof buf, det);
-    else std::snprintf(buf, sizeof buf, "--");
-    skin::text(dl, F.p(132, 44), K.graphText, "IN", F.font(6.5f));
-    skin::text(dl, F.p(132, 54), K.text, buf, F.font(9.0f));
-    if (det > 0) noteText(buf, sizeof buf, outp);
-    else std::snprintf(buf, sizeof buf, "--");
-    skin::text(dl, F.p(228, 44), K.graphText, "OUT", F.font(6.5f));
-    skin::text(dl, F.p(228, 54), K.fill, buf, F.font(9.0f));
-    float corr = det > 0 ? outp - det : 0.f;
-    std::snprintf(buf, sizeof buf, "%+.0f ct", corr * 100.0f);
-    skin::text(dl, F.p(330, 44), K.graphText, "CORRECTION", F.font(6.5f));
-    skin::text(dl, F.p(330, 54), K.text, buf, F.font(9.0f));
-    // Cents bar (±100 ct).
-    float bx0 = F.p(132, 0).x, bx1 = F.p(412, 0).x, by = F.p(0, 72).y;
-    dl->AddRectFilled(ImVec2(bx0, by), ImVec2(bx1, by + F.u(4)), K.rail, 2);
-    float cx = (bx0 + bx1) * 0.5f, vx = cx + std::clamp(corr, -1.0f, 1.0f) * (bx1 - bx0) * 0.5f;
-    dl->AddRectFilled(ImVec2(std::min(cx, vx), by), ImVec2(std::max(cx, vx) + 1, by + F.u(4)), K.fill, 2);
-    dl->AddLine(ImVec2(cx, by - F.u(2)), ImVec2(cx, by + F.u(6)), K.text);
+    const float x = 8, y = 46, w = 652, h = 244;
+    dusk::card(cv, x, y, w, h);
+    dusk::cardStripe(cv, x, y, w, amber);
+    char b[64];
+    if (det > 0) {
+      char nb[24], ob[24];
+      noteText(nb, sizeof nb, det);
+      noteText(ob, sizeof ob, outp);
+      std::snprintf(b, sizeof b, "in %s  >  out %s", nb, ob);
+    } else {
+      std::snprintf(b, sizeof b, "%s", lv.fx ? "no pitch" : "not playing");
+    }
+    duskx::cardHead(cv, x + 12, y + 12, w - 24, "Pitch", b, det > 0 ? amber : C.textDim);
+    auto [p0, p1] = dusk::well(cv, x + 10, y + 36, w - 20, h - 46);
+    pitchHistoryView(cv, st, hist, targets, bypass, p0, p1, cyan, amber, violet, rose);
+    ImGui::PushFont(nullptr, cv.font(9.4f));
+    const float lx = dusk::legendItem(cv, ImVec2(p0.x + cv.d(40), p0.y + cv.d(5)), cyan, false, "detected", C.textDim);
+    dusk::legendItem(cv, ImVec2(lx, p0.y + cv.d(5)), amber, false, "corrected", C.textDim);
+    ImGui::PopFont();
   }
-  // ---- scale strip: range, scale, A4, key.
-  if (ref) menu(a, t, PcRange6, F, 28, 86, 90, 16, K);
-  else menu(a, t, PcLowest, F, 28, 86, 90, 16, K);
-  if (ImGui::IsItemHovered()) a.setHint("Lowest pitch the detector accepts (also its analysis window)");
-  menu(a, t, PcScale, F, 28, 104, 94, 14, K);
-  skin::digi(a, t, PcReference, F.p(28, 120), F.sz(46, 14), K, nullptr, F.font(7.0f));
-  if (ImGui::IsItemHovered()) a.setHint("Tuning reference: A4 in Hz (drag)");
-  menu(a, t, PcKey, F, 77, 120, 46, 14, K);
-  // ---- 12 note keys with the input / output pitch rails.
+  // ---- correction response and detector (x 668..932)
   {
-    const float kx = 124, ky = 103, kw = 31;
-    ImVec2 r0 = F.p(kx, 92), r1 = F.p(kx + 12 * kw, 100), o0 = F.p(kx, 136), o1 = F.p(kx + 12 * kw, 144);
-    dl->AddRectFilled(r0, r1, K.lcdBg, 2);
-    dl->AddRectFilled(o0, o1, K.lcdBg, 2);
-    skin::text(dl, F.p(kx + 12 * kw + 4, 92), K.textDim, "IN", F.font(6.0f));
-    skin::text(dl, F.p(kx + 12 * kw + 4, 136), K.textDim, "OUT", F.font(6.0f));
+    const float x = 668, y = 46, w = 264, h = 244;
+    dusk::card(cv, x, y, w, h);
+    dusk::cardStripe(cv, x, y, w, violet);
+    char info[64];
+    auto [p0, p1] = dusk::well(cv, x + 10, y + 36, w - 20, 120);
+    correctionResponse(cv, st, p0, p1, amber, info, sizeof info);
+    duskx::cardHead(cv, x + 12, y + 12, w - 24, "Correction response", info, amber);
+    duskx::tag(cv, x + 18, y + 40, "A NOTE SUNG 50 CT FLAT", C.textDim, false, true);
+    // Detector: confidence and the correction applied now (+-100 ct).
+    const float dy = y + 166;
+    char b[64];
+    if (det > 0) std::snprintf(b, sizeof b, "%.1f Hz", 440.0 * std::pow(2.0, (det - 69.0) / 12.0));
+    else std::snprintf(b, sizeof b, "unvoiced");
+    duskx::tag(cv, x + 12, dy, "CONFIDENCE", C.textDim, false, true);
+    duskx::tag(cv, x + w - 12, dy, b, C.text, true);
+    dusk::readout(cv, x + 12, dy + 14, w - 24, 18, "", "", std::clamp(conf, 0.0f, 1.0f), lime);
+    const float corr = det > 0 ? (outp - det) * 100.0f : 0.0f;
+    std::snprintf(b, sizeof b, "%+.0f ct", static_cast<double>(corr));
+    duskx::tag(cv, x + 12, dy + 38, "CORRECTION NOW", C.textDim, false, true);
+    duskx::tag(cv, x + w - 12, dy + 38, b, amber, true);
+    dusk::readout(cv, x + 12, dy + 52, w - 24, 18, "", "", 0.5f + std::clamp(corr / 200.0f, -0.5f, 0.5f), amber, true);
+    if (tgt > 0) {
+      char tb[24];
+      noteText(tb, sizeof tb, tgt);
+      duskx::tag(cv, x + w / 2, dy + 38, (std::string("target ") + tb).c_str(), C.textDim, false);
+    }
+  }
+
+  // ---- scale rail (x 8..932, y 298..406)
+  {
+    const float x = 8, y = 298, w = 924, h = 108;
+    dusk::card(cv, x, y, w, h);
+    dusk::cardStripe(cv, x, y, w, cyan);
+    duskx::cardHead(cv, x + 12, y + 10, 220, "Scale and range");
+    duskx::comboFieldCompact(a, t, cv, PcKey, x + 12, y + 32, 90, 22, "Key", cyan, 9.4f);
+    duskx::comboFieldCompact(a, t, cv, PcScale, x + 108, y + 32, 176, 22, "Scale", cyan, 9.4f);
+    if (ref) duskx::comboFieldCompact(a, t, cv, PcRange6, x + 12, y + 58, 133, 22, "Low", cyan, 9.4f);
+    else duskx::comboFieldCompact(a, t, cv, PcLowest, x + 12, y + 58, 133, 22, "Low", cyan, 9.4f);
+    if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Lowest pitch the detector accepts (also its analysis window)"));
+    duskx::valueBarCompact(a, t, cv, PcReference, x + 151, y + 58, 133, 22, "A4", amber, 9.4f);
+    duskx::toggleTone(a, t, cv, PcBypassAll, x + 12, y + 84, 272, 20, "Bypass all keys", true, duskx::dimmedCol(cv, rose, !ref), 9.0f);
+    // Twelve keys between the input and output pitch rails, the bypass LEDs below.
+    auto [r0, r1] = dusk::well(cv, x + 300, y + 8, w - 310, h - 16);  // starts on row 3's column edge
+    const float kx0 = r0.x + cv.d(30), kx1 = r1.x - cv.d(10), kw = (kx1 - kx0) / 12.0f;
+    const float inY = r0.y + cv.d(4), keyY0 = r0.y + cv.d(14), keyY1 = r0.y + cv.d(58), outY = r0.y + cv.d(62), ledY = r0.y + cv.d(80);
+    ImGui::PushFont(app().fontMono, cv.font(9.0f));
+    cv.dl->AddText(ImVec2(r0.x + cv.d(5), inY - cv.d(1)), C.textDim, "IN");
+    cv.dl->AddText(ImVec2(r0.x + cv.d(5), outY - cv.d(1)), C.textDim, "OUT");
+    cv.dl->AddText(ImVec2(r0.x + cv.d(5), ledY - ImGui::GetFontSize() * 0.5f), C.textDim, "BYP");
+    ImGui::PopFont();
     auto pcX = [&](double midi) {
       double pc = std::fmod(midi, 12.0);
       if (pc < 0) pc += 12;
-      return F.p(kx + static_cast<float>(pc + 0.5) * kw, 0).x;
+      return kx0 + static_cast<float>(pc + 0.5) * kw;
     };
+    cv.dl->AddRectFilled(ImVec2(kx0, inY), ImVec2(kx1, inY + cv.d(7)), C.fieldBg, cv.d(2));
+    cv.dl->AddRectFilled(ImVec2(kx0, outY), ImVec2(kx1, outY + cv.d(7)), C.fieldBg, cv.d(2));
     if (det > 0) {
-      float x = pcX(det);
-      dl->AddTriangleFilled(ImVec2(x - F.u(4), r0.y), ImVec2(x + F.u(4), r0.y), ImVec2(x, r1.y), K.text);
-      float xo = pcX(outp);
-      dl->AddTriangleFilled(ImVec2(xo, o0.y), ImVec2(xo - F.u(4), o1.y), ImVec2(xo + F.u(4), o1.y), K.fill);
+      const float xi = pcX(det), xo = pcX(outp);
+      cv.dl->AddTriangleFilled(ImVec2(xi - cv.d(5), inY), ImVec2(xi + cv.d(5), inY), ImVec2(xi, inY + cv.d(8)), cyan);
+      cv.dl->AddTriangleFilled(ImVec2(xo, outY - cv.d(1)), ImVec2(xo - cv.d(5), outY + cv.d(7)), ImVec2(xo + cv.d(5), outY + cv.d(7)), amber);
     }
-    const uint16_t targets = midiT ? heldPc : mask;
-    const int tpc = tgt > 0 ? ((static_cast<int>(tgt) % 12) + 12) % 12 : -1;
+    const int tpc = tgt > 0 ? ((static_cast<int>(std::lround(tgt)) % 12) + 12) % 12 : -1;
     for (int k = 0; k < 12; ++k) {
-      const bool black = (0x54A >> k) & 1;  // C# D# F# G# A#
-      const bool on = (targets >> k) & 1;
-      ImVec2 p0 = F.p(kx + k * kw + 1.5f, ky), p1 = F.p(kx + (k + 1) * kw - 1.5f, ky + 31);
+      const bool on = (targets >> k) & 1, black = (0x54A >> k) & 1;
+      const ImVec2 p0(kx0 + kw * k + cv.d(2), keyY0), p1(kx0 + kw * (k + 1) - cv.d(2), keyY1);
       ImGui::SetCursorScreenPos(p0);
       ImGui::PushID(400 + k);
       ImGui::InvisibleButton("##key", ImVec2(p1.x - p0.x, p1.y - p0.y));
-      bool hov = ImGui::IsItemHovered();
+      const ParamId pid = t.pid(PcNote0 + k);
+      audit::bindControl(pid);
+      pui::devItemHere(pid);
+      if (auto d = describeParam(a.doc.song(), pid)) pui::paramMenuItem(a, pid, *d);
+      const bool hov = ImGui::IsItemHovered();
       if (ImGui::IsItemClicked()) {
         PluginState ns = st;
         for (int q = 0; q < 12; ++q) ns.params[static_cast<size_t>(PcNote0 + q)] = (mask & (1 << q)) ? 1.f : 0.f;
-        size_t idx = static_cast<size_t>(PcNote0 + k);
+        const size_t idx = static_cast<size_t>(PcNote0 + k);
         ns.params[idx] = ns.params[idx] >= 0.5f ? 0.f : 1.f;
         ns.params[PcScale] = static_cast<float>(kScaleCount - 1);
         setPluginState(a, t, ns, "edit scale notes");
       }
       if (hov)
-        a.setHint(midiT ? "MIDI targets: the lit keys are the held notes (click edits the scale used without MIDI)"
-                        : "Click a key to add it to / remove it from the target notes (switches the scale to Custom)");
+        a.setHint(midiT ? i18n::tr("MIDI targets: the lit keys are the held notes (a click edits the scale used without MIDI)")
+                        : i18n::tr("Click a key to add it to or remove it from the target notes (the scale becomes Custom)"));
       ImGui::PopID();
-      ImU32 bg = black ? (on ? skin::darken(K.fill, 0.25f) : skin::hex(0x101010)) : (on ? K.fill : skin::hex(0xBDBDBD));
-      dl->AddRectFilled(p0, p1, bg, F.u(3));
-      dl->AddRect(p0, p1, hov ? K.text : skin::hex(0x0A0A0A), F.u(3), 0, hov ? 1.5f : 1.0f);
-      if (k == tpc && det > 0) dl->AddCircleFilled(ImVec2((p0.x + p1.x) * 0.5f, p1.y - F.u(7)), F.u(3), on ? skin::hex(0xF2F2F2) : K.fill);
-      skin::text(dl, ImVec2(p0.x + F.u(3), p0.y + F.u(2)), black || on ? skin::hex(0xE8E8E8) : skin::hex(0x202020), kNoteNames[k], F.font(6.0f));
-    }
-  }
-  // ---- key-bypass LEDs (input pass-through while the sung note is that key).
-  {
-    ImGui::BeginDisabled(!ref);
-    auto led = [&](int param, float cx, float cy, const char* lbl, const char* hint) {
-      const bool on = val(st, param) >= 0.5f;
-      ImVec2 c = F.p(cx, cy);
-      float r = F.u(6);
-      ImGui::SetCursorScreenPos(ImVec2(c.x - r - 2, c.y - r - 2));
-      ImGui::PushID(param);
-      ImGui::InvisibleButton("##led", ImVec2(2 * r + 4, 2 * r + 4));
-      if (ImGui::IsItemClicked()) setP(a, t, param, on ? 0.0 : 1.0, false);
-      if (ImGui::IsItemHovered()) a.setHint(hint);
-      ImGui::PopID();
-      skin::ledDot(dl, c, r, on, K, K.accent2C());
-      if (lbl) skin::text(dl, ImVec2(c.x + r + F.u(3), c.y - F.u(4)), K.textDim, lbl, F.font(6.5f));
-    };
-    led(PcBypassAll, 39, 164, "BYPASS ALL", "Bypass all keys: no correction at all");
-    for (int k = 0; k < 12; ++k) {
+      const bool isT = k == tpc && det > 0;
+      const ImU32 face = isT ? amber : on ? theme::mix(C.fieldBg, cyan, C.dark ? 0.55f : 0.45f) : black ? C.wellBg : C.fieldBg;
+      cv.dl->AddRectFilled(p0, p1, face, cv.d(3));
+      cv.dl->AddRect(p0, p1, hov ? C.text : on ? cyan : C.fieldBorder, cv.d(3), 0, hov ? 1.5f : 1.0f);
+      ImGui::PushFont(app().fontBold, cv.font(10.0f));
+      theme::centreText(cv.dl, ImGui::GetFont(), cv.font(10.0f), p0, p1, isT ? C.stageBg : on ? C.textHi : C.textDim, kNoteNames[k]);
+      ImGui::PopFont();
       char hint[96];
       std::snprintf(hint, sizeof hint, "Bypass %s: no correction while the sung note is %s", kNoteNames[k], kNoteNames[k]);
-      led(PcKeyBypass0 + k, 124 + 31 * k + 15.5f, 164, nullptr, hint);
+      ledParam(a, t, cv, PcKeyBypass0 + k, ImVec2(kx0 + kw * (k + 0.5f), ledY), cv.d(5), rose, !ref, hint);
     }
-    ImGui::EndDisabled();
-    if (!ref) dim(dl, F, 26, 154, 490, 22, K);
   }
-  // ---- lower panel.
-  box(dl, F, 8, 186, 507, 164, K, nullptr);
-  if (!harm) {
-    // Correction view.
-    VV(a, t, ref ? PcCorrSpeed : PcSpeed, F, 39, 214, 26, 96, K, "SPEED");
-    if (ref) {
-      char b[32];
-      double ms = pitcherGlideMs(val(st, PcCorrSpeed));
-      if (ms <= 0) std::snprintf(b, sizeof b, "instant");
-      else std::snprintf(b, sizeof b, "%.1f ms", ms);
-      text(dl, F, 26, 330, b, K.textDim, 6.5f);
+
+  // ---- correction (x 8..300, y 414..592)
+  {
+    const float x = 8, y = 414, w = 292, h = 178;
+    dusk::card(cv, x, y, w, h);
+    dusk::cardStripe(cv, x, y, w, amber);
+    duskx::cardHead(cv, x + 12, y + 12, w - 24, "Correction");
+    if (ref) duskx::knobCompact(a, t, cv, PcCorrSpeed, x + 50, y + 38, 44, "Speed", 76, amber, true);
+    else duskx::knobCompact(a, t, cv, PcSpeed, x + 50, y + 38, 44, "Speed", 76, amber, true);
+    duskx::knobCompact(a, t, cv, PcAmount, x + 146, y + 38, 44, "Amount", 76, amber, true);
+    duskx::knobCompact(a, t, cv, PcFormant, x + 242, y + 38, 44, "Gender", 76, violet, false, false, duskx::fmtSt);
+    duskx::knobCompact(a, t, cv, PcFine, x + 50, y + 112, 32, "Fine", 76, cyan, false, !ref);
+    duskx::knobCompact(a, t, cv, PcStereo, x + 146, y + 112, 32, "Stereo", 76, lime, false, !ref);
+    duskx::toggleTone(a, t, cv, PcPreserve, x + 196, y + 120, 88, 22, "Keep formants", true, violet, 9.0f);
+    if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Keep formants: pitch-synchronous resynthesis with the gender control (off: delay-line shifter)"));
+  }
+  // ---- voices (x 308..660)
+  {
+    const float x = 308, y = 414, w = 352, h = 178;
+    dusk::card(cv, x, y, w, h);
+    dusk::cardStripe(cv, x, y, w, cyan);
+    duskx::cardHead(cv, x + 12, y + 12, 100, "Voices");
+    duskx::toggleTone(a, t, cv, PcDiatonic, x + w - 132, y + 9, 120, 22, "Snap to scale", true, lime, 9.0f);
+    struct V {
+      const char* name;
+      int iv, lvl, pan;
+      ImU32 col;
+    };
+    const V vs[4] = {{"Lead", -1, PcLeadLevel, PcLeadPan, amber},
+                     {"Voice 1", PcVoice1, PcVoice1Level, PcVoice1Pan, cyan},
+                     {"Voice 2", PcVoice2, PcVoice2Level, PcVoice2Pan, violet},
+                     {"Voice 3", PcVoice3, PcVoice3Level, PcVoice3Pan, lime}};
+    for (int i = 0; i < 4; ++i) {
+      const float cx = x + 10 + 84.0f * static_cast<float>(i);
+      dusk::subCard(cv, cx, y + 36, 78, 134, vs[i].col);
+      duskx::tag(cv, cx + 39 - 3.0f * static_cast<float>(std::strlen(vs[i].name)), y + 42, vs[i].name, vs[i].col, false, true);
+      if (vs[i].iv >= 0) duskx::valueBarCompact(a, t, cv, vs[i].iv, cx + 6, y + 58, 66, 20, "", vs[i].col, 9.2f, duskx::fmtSt);
+      else duskx::tag(cv, cx + 30, y + 62, "0 st", C.textDim);
+      duskx::vFader(a, t, cv, vs[i].lvl, cx + 39, y + 84, 28, "", 70, vs[i].col, true, duskx::fmtPct01);
+      duskx::valueBarCompact(a, t, cv, vs[i].pan, cx + 6, y + 146, 66, 20, "", vs[i].col, 9.2f, duskx::fmtPan);
     }
-    // Detection confidence + correction display.
-    {
-      ImVec2 p0 = F.p(92, 206), p1 = F.p(196, 282);
-      skin::graphWell(dl, p0, p1, K);
-      skin::text(dl, F.p(98, 210), K.graphText, "DETECTION", F.font(6.0f));
-      float conf = lv.v(TvConfidence);
-      float bx0 = F.p(98, 0).x, bx1 = F.p(190, 0).x;
-      dl->AddRectFilled(ImVec2(bx0, F.p(0, 224).y), ImVec2(bx1, F.p(0, 230).y), K.rail, 2);
-      dl->AddRectFilled(ImVec2(bx0, F.p(0, 224).y), ImVec2(bx0 + (bx1 - bx0) * std::clamp(conf, 0.f, 1.f), F.p(0, 230).y), K.fill, 2);
-      char b[40];
-      if (det > 0) std::snprintf(b, sizeof b, "%.1f Hz", 440.0 * std::pow(2.0, (det - 69.0) / 12.0));
-      else std::snprintf(b, sizeof b, "unvoiced");
-      skin::text(dl, F.p(98, 238), K.text, b, F.font(7.5f));
-      if (tgt > 0) {
-        noteText(b, sizeof b, tgt);
-        skin::text(dl, F.p(98, 256), K.textDim, "TARGET", F.font(6.0f));
-        skin::text(dl, F.p(132, 255), K.fill, b, F.font(7.0f));
-      }
+  }
+  // ---- MIDI and harmonize (x 668..932)
+  {
+    const float x = 668, y = 414, w = 264, h = 178;
+    dusk::card(cv, x, y, w, h);
+    dusk::cardStripe(cv, x, y, w, violet);
+    char b[96] = "";
+    size_t used = 0;
+    for (int k = 0; k < 4 && lv.fx; ++k) {
+      const float vp = lv.fx->tel.wave[static_cast<size_t>(128 + k)].load(std::memory_order_relaxed);
+      if (vp <= 0) continue;
+      const int n = static_cast<int>(std::lround(vp));
+      used += static_cast<size_t>(std::snprintf(b + used, sizeof b - used, "%s%s%d", used ? " " : "", kNoteNames[((n % 12) + 12) % 12], n / 12 - 1));
+      if (used >= sizeof b - 1) break;
     }
-    W(a, t, PcFormant, F, 222, 206, 54, K, "GENDER", skin::WheelBigLine | skin::WheelCentered);
-    ImGui::BeginDisabled(!ref);
-    VV(a, t, PcFine, F, 383, 214, 26, 96, K, "FINE");
-    ImGui::EndDisabled();
-    tog(a, t, PcPreserve, F, 318, 240, 52, 22, K, "FORMANT");
-    if (ImGui::IsItemHovered()) a.setHint("Formant: pitch-synchronous resynthesis with the gender control (off: delay-line shifter)");
-    W(a, t, PcAmount, F, 446, 214, 34, K, "AMOUNT");
-  } else {
-    // Harmonize view: voice pans, stereo, mix / velocity, held notes.
+    duskx::cardHead(cv, x + 12, y + 12, w - 24, "MIDI", used ? b : (ref ? "no voices" : "reference model only"), used ? violet : C.textDim);
+    const ImU32 vc = duskx::dimmedCol(cv, violet, !ref);
+    duskx::toggleTone(a, t, cv, PcMidiTargets, x + 12, y + 34, 76, 22, "Targets", true, vc, 9.0f);
+    duskx::toggleTone(a, t, cv, PcMidiOctaves, x + 94, y + 34, 76, 22, "Octaves", true, vc, 9.0f);
+    duskx::toggleTone(a, t, cv, PcHarmonize, x + 176, y + 34, 76, 22, "Harmony", true, vc, 9.0f);
+    duskx::toggleTone(a, t, cv, PcHarmMix, x + 12, y + 60, 76, 22, "Mix dry", true, vc, 9.0f);
+    duskx::toggleTone(a, t, cv, PcHarmVel, x + 94, y + 60, 76, 22, "Velocity", true, vc, 9.0f);
+    duskx::valueBarCompact(a, t, cv, PcMidiPort, x + 176, y + 60, 76, 22, "Port", violet, 9.0f,
+                           [](double v) { return v < 0 ? std::string("all") : std::to_string(static_cast<int>(std::lround(v))); }, 0, !ref);
     for (int k = 0; k < 4; ++k) {
       char lb[8];
-      std::snprintf(lb, sizeof lb, "V%d", k + 1);
-      text(dl, F, 34, 196 + 20 * k, lb, K.textDim, 7.0f);
-      skin::hslider(a, t, PcHarmPan1 + k, F.p(62, 195 + 20 * k), F.sz(80, 12), K);
+      std::snprintf(lb, sizeof lb, "H%d pan", k + 1);
+      duskx::valueBarCompact(a, t, cv, PcHarmPan1 + k, x + 12 + 122.0f * static_cast<float>(k % 2), y + 90 + 28.0f * static_cast<float>(k / 2), 118, 22,
+                             lb, violet, 9.0f, duskx::fmtPan, 0, !ref);
     }
-    W(a, t, PcStereo, F, 158, 202, 40, K, "STEREO");
-    tog(a, t, PcHarmMix, F, 28, 282, 60, 22, K, "MIX");
-    if (ImGui::IsItemHovered()) a.setHint("Mix: add the dry input to the voices (off: the voices replace it)");
-    chk(a, t, PcHarmVel, F, 100, 286, 54, 14, K, "VEL");
-    if (ImGui::IsItemHovered()) a.setHint("Voice level follows the note velocity (2 v²)");
-    // Held notes and sounding voices.
-    {
-      ImVec2 p0 = F.p(212, 196), p1 = F.p(506, 284);
-      skin::graphWell(dl, p0, p1, K);
-      skin::text(dl, F.p(218, 199), K.graphText, "HELD NOTES / VOICES", F.font(6.0f));
-      bool lit[128] = {};
-      int lo = 48, hi = 83;
-      for (int k = 0; k < 128; ++k) lit[k] = held[k];
-      for (int k = 0; k < 128; ++k)
-        if (held[k]) {
-          while (k < lo) lo -= 12;
-          while (k > hi) hi += 12;
-        }
-      skin::keyboard("##heldkeys", F.p(218, 212), F.sz(282, 52), std::max(0, lo), std::min(127, hi), K, lit);
-      char b[96] = "";
-      size_t used = 0;
-      for (int k = 0; k < 4; ++k) {
-        float vp = lv.fx ? lv.fx->tel.wave[static_cast<size_t>(128 + k)].load(std::memory_order_relaxed) : 0.f;
-        if (vp <= 0) continue;
-        char nb[24];
-        int n = static_cast<int>(std::lround(vp));
-        std::snprintf(nb, sizeof nb, "%s%s%d", used ? "  " : "", kNoteNames[((n % 12) + 12) % 12], n / 12 - 1);
-        used += static_cast<size_t>(std::snprintf(b + used, sizeof b - used, "%s", nb));
-        if (used >= sizeof b - 1) break;
-      }
-      skin::text(dl, F.p(218, 268), K.fill, used ? b : "no voices", F.font(7.0f));
-    }
+    duskx::tag(cv, x + 12, y + 152, ref ? "voices at the held notes" : "the Legacy model has no MIDI", C.textDim);
   }
-  // Mode tabs + MIDI port.
-  {
-    ImGui::BeginDisabled(!ref);
-    tog(a, t, PcMidiTargets, F, 170, 295, 58, 18, K, "MIDI");
-    if (ImGui::IsItemHovered()) a.setHint("Correct to the notes held on the MIDI port instead of the scale");
-    tog(a, t, PcMidiOctaves, F, 233, 295, 56, 18, K, "OCTAVES");
-    if (ImGui::IsItemHovered()) a.setHint("MIDI notes keep their octave (exact notes instead of pitch classes)");
-    tog(a, t, PcHarmonize, F, 293, 295, 76, 18, K, "HARMONIZE");
-    if (ImGui::IsItemHovered()) a.setHint("Voices at the held MIDI notes (up to four)");
-    text(dl, F, 108, 338, "MIDI PORT", K.textDim, 6.5f);
-    char pb[16];
-    int port = static_cast<int>(std::lround(val(st, PcMidiPort)));
-    if (port < 0) std::snprintf(pb, sizeof pb, "ALL");
-    else std::snprintf(pb, sizeof pb, "%d", port);
-    skin::digi(a, t, PcMidiPort, F.p(150, 334), F.sz(34, 15), K, pb, F.font(7.0f));
-    if (ImGui::IsItemHovered()) a.setHint("MIDI port whose held notes are read (a MIDI Out channel set to this port plays them); ALL = every port");
-    ImGui::EndDisabled();
-  }
-  // ---- Gridline strip: lead and interval voices.
-  box(dl, F, 8, 356, 507, 60, K, nullptr);
-  {
-    struct Cell {
-      int param;
-      const char* label;
-      int flags;
-    };
-    const int cf = skin::WheelBigLine | skin::WheelCentered;
-    const Cell cells[] = {{PcLeadLevel, "LEAD", skin::WheelBigLine}, {PcLeadPan, "PAN", cf},
-                          {PcVoice1, "V2 ST", cf},  {PcVoice1Level, "V2 LVL", skin::WheelBigLine}, {PcVoice1Pan, "V2 PAN", cf},
-                          {PcVoice2, "V3 ST", cf},  {PcVoice2Level, "V3 LVL", skin::WheelBigLine}, {PcVoice2Pan, "V3 PAN", cf},
-                          {PcVoice3, "V4 ST", cf},  {PcVoice3Level, "V4 LVL", skin::WheelBigLine}, {PcVoice3Pan, "V4 PAN", cf}};
-    ImGui::BeginDisabled(harm);
-    float x = 18;
-    for (const Cell& c : cells) {
-      W(a, t, c.param, F, x, 362, 26, K, c.label, c.flags);
-      x += 38;
-    }
-    chk(a, t, PcDiatonic, F, 438, 372, 72, 14, K, "IN SCALE");
-    if (ImGui::IsItemHovered()) a.setHint("Snap the interval voices into the scale");
-    ImGui::EndDisabled();
-  }
-  F.end(kW, kH);
+  dusk::end(cv);
+  ImGui::PopID();
 }
 
 // ================================================================ Scratcher
-// Reference scratcher panel (247 × 303): level wheels and switches on the
-// left, the platter in the middle, motor wheels on the right, transport /
-// pattern row and the recorded-input scope at the bottom — widened here to
-// 560 × 330 for Gridline's pattern and crossfader controls.
-const skin::Skin& scratchSkin() {
-  static const skin::Skin k = [] {
-    skin::Skin s = skin::Skin::fl(0x31373B, 0x2A3033, 0x5F696D, 0xEDEFF1, 0x667279, 0xB9BFC3);
-    s.fillPressed = skin::hex(0xFFA830);
-    s.select = skin::hex(0xF8895A);
-    s.lcdBg = skin::hex(0x232829);
-    s.graphBg = skin::hex(0x232829);
-    s.graphGrid = skin::hex(0x30373A);
-    s.handle = skin::hex(0x6A7579);
-    s.accent2 = skin::hex(0xFFA830);
-    return s;
-  }();
-  return k;
+// Turntable FX (old), approved Option B with the spinning platter kept: the title band with Volume and Pan;
+// the platter (drag round it to scratch, as before), the selected pattern's hand motion and fader gate over two
+// cycles and the crossfader curves, all from the engine's own laws (scratchPatternPos / scratchFaderGains in
+// spectral.h); Pattern and Fader cards on the same split as the graphs; Motor and Hand; the recorded input.
+// Every colour comes from the theme. Grid: cards 12 px from the edges and 8 px apart.
+// The band's right slot: Volume and Pan (design x 540..828, y 9, 24 tall); on the B2 header row under the header.
+constexpr float kScW = 840;
+void scratcherSlot(App& a, const PluginTarget& t, const dusk::Canvas& cv) {
+  const ImU32 col = k401fx::familyColour("gl.scratcher");
+  dusk::lg::valueBar(a, t, cv, ScVolume, kScW - 12 - 288, 9, 140, 24, "Volume", col, [](double v) {
+    char b[16];
+    std::snprintf(b, sizeof b, "%+.1f dB", v);
+    return std::string(b);
+  });
+  dusk::lg::valueBar(a, t, cv, ScPan, kScW - 12 - 140, 9, 140, 24, "Pan", col, [](double v) {
+    char b[16];
+    if (std::fabs(v) < 0.005) return std::string("C");
+    std::snprintf(b, sizeof b, "%s %.0f", v < 0 ? "L" : "R", std::fabs(v) * 100.0);
+    return std::string(b);
+  });
 }
+pui::HeaderParts scratcherHeader(App&, const PluginTarget&) {
+  pui::HeaderParts p;
+  hb2::Row().slot(kScW - 12 - 288, kScW - 12, 9, 24, scratcherSlot).into(p);
+  return p;
+}
+const pui::HeaderPartsReg kScratcherHeader("gl.scratcher", scratcherHeader);
 
 void editorScratcher(App& a, const PluginTarget& t, float width) {
-  using namespace flskin;
   const Song& s = a.doc.song();
-  const PluginState st = *t.state(s);
+  const PluginState* sp = t.state(s);
+  if (!sp) return;
+  const PluginState st = *sp;
   Live lv = live(a, t);
-  const skin::Skin& K = scratchSkin();
-  constexpr float kW = 560, kH = 330;
-  skin::Form F = skin::Form::fit(width, kW);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::panel(dl, F.o, F.p(kW, kH), K, 4);
-  skin::Scope scope(K);
-  const ImU32 orange = skin::hex(0xFFA830), check = skin::hex(0xF8895A);
-  // Left column.
-  W(a, t, ScVolume, F, 22, 14, 50, K, "VOLUME");
-  W(a, t, ScPan, F, 22, 88, 50, K, "PAN");
-  chk(a, t, ScMotor, F, 10, 162, 84, 18, K, "MOTOR", check);
-  if (ImGui::IsItemHovered()) a.setHint("Motor on/off: start-up and spin-down follow the start and stop times");
-  chk(a, t, ScGrab, F, 10, 186, 84, 18, K, "HOLD", check);
-  if (ImGui::IsItemHovered()) a.setHint("Hold the platter: the platter control then scratches the record");
-  // Platter.
+  constexpr float kW = kScW, kH = 576;
+  constexpr float kSplit = 588;  // pattern graph and Pattern card right edge; the fader column starts at kSplit + 8
+  ImGui::PushID("gl.scratcher");
+  // B2: under the plugin header Volume and Pan are on its row (scratcherHeader) and the band is left out.
+  const bool hdr = pui::headerDrawn(t);
+  hb2::trace(t, "gl.scratcher", !hdr);
+  const dusk::Canvas cv = dusk::begin(width, kW, kH, hdr ? 40.0f : 0.0f);
+  dusk::lg::traceCanvas(cv);
+  const auto& C = cv.c;
+  ImDrawList* dl = cv.dl;
+  const ImU32 col = k401fx::familyColour("gl.scratcher");
+  const ImU32 liveCol = theme::litRole(theme::role::kPaint);
+  const int pattern = std::clamp(static_cast<int>(std::lround(val(st, ScPattern))), 0, 5);
+  const int rate = std::clamp(static_cast<int>(std::lround(val(st, ScRate))), 0, 3);
+  const int curve = std::clamp(static_cast<int>(std::lround(val(st, ScCurve))), 0, 2);
+  const float fader = std::clamp(val(st, ScFader), 0.0f, 1.0f);
+  k401fx::titleBand(a, cv, "gl.scratcher", kW, hdr ? 0 : 296);
+  if (!hdr) scratcherSlot(a, t, cv);
+
+  // ---- the platter (x 12..224, y 44..256): drag round it to scratch
   {
-    ImVec2 p = F.p(104, 4), p1 = F.p(456, 210);
+    const auto [p, p1] = dusk::well(cv, 12, 44, 212, 212);
     ImGui::SetCursorScreenPos(p);
-    ImGui::InvisibleButton("##platter", ImVec2(p1.x - p.x, p1.y - p.y));
-    ImVec2 c((p.x + p1.x) * 0.5f, (p.y + p1.y) * 0.5f);
-    float R = (p1.y - p.y) * 0.5f - 16;
-    dl->AddCircleFilled(c, R + 6, skin::darken(K.panel, 0.35f), 96);
-    dl->AddCircleFilled(c, R, skin::hex(0x141617), 96);
-    for (float r = R * 0.42f; r < R - 3; r += 5) dl->AddCircle(c, r, theme::withAlpha(K.text, 0.07f), 96);
-    dl->AddCircleFilled(c, R * 0.34f, orange, 64);
-    dl->AddCircleFilled(c, 4, skin::hex(0x141617), 16);
-    float ang = lv.v(TvAngle) * 6.2831853f - 1.5707963f;
-    ImVec2 m0(c.x + std::cos(ang) * R * 0.38f, c.y + std::sin(ang) * R * 0.38f), m1(c.x + std::cos(ang) * (R - 4), c.y + std::sin(ang) * (R - 4));
-    dl->AddLine(m0, m1, K.fill, 3);
-    float hand = std::clamp(lv.fx ? lv.v(TvHandPos) : val(st, ScHand), 0.0f, 1.0f);
-    dl->PathArcTo(c, R + 11, -1.5707963f - 2.4f, -1.5707963f, 48);
-    dl->PathStroke(K.rail, 0, 3.0f);
-    float ha = -1.5707963f - 2.4f * hand;
-    dl->AddCircleFilled(ImVec2(c.x + std::cos(ha) * (R + 11), c.y + std::sin(ha) * (R + 11)), 5, orange);
+    ImGui::InvisibleButton("##platter", ImVec2(std::max(1.0f, p1.x - p.x), std::max(1.0f, p1.y - p.y)));
+    pui::devItemHere(t.pid(ScHand), p, p1);
+    const ImVec2 c((p.x + p1.x) * 0.5f, (p.y + p1.y) * 0.5f - cv.d(4.0f));
+    const float R = (p1.y - p.y) * 0.5f - cv.d(26.0f);
+    dl->AddCircleFilled(c, R + cv.d(4.0f), C.cardBorder, 96);
+    dl->AddCircleFilled(c, R, C.dark ? C.wellBg : theme::mix(C.wellBg, C.text, 0.45f), 96);
+    for (float r = R * 0.42f; r < R - 3; r += cv.d(4.0f)) dl->AddCircle(c, r, theme::withAlpha(C.dark ? C.text : C.wellBg, 0.08f), 96);
+    dl->AddCircleFilled(c, R * 0.34f, col, 64);
+    dl->AddCircleFilled(c, cv.d(3.0f), C.wellBg, 16);
+    const float ang = lv.v(TvAngle) * 6.2831853f - 1.5707963f;
+    dl->AddLine(ImVec2(c.x + std::cos(ang) * R * 0.38f, c.y + std::sin(ang) * R * 0.38f), ImVec2(c.x + std::cos(ang) * (R - 4), c.y + std::sin(ang) * (R - 4)),
+                C.dark ? C.textHi : C.wellBg, cv.d(2.5f));
+    const float hand = std::clamp(lv.fx ? lv.v(TvHandPos) : val(st, ScHand), 0.0f, 1.0f);
+    const float hr = R + cv.d(12.0f);
+    dl->PathArcTo(c, hr, -1.5707963f - 2.4f, -1.5707963f, 48);
+    dl->PathStroke(C.gridLine, 0, cv.d(3.0f));
+    const float ha = -1.5707963f - 2.4f * hand;
+    dl->AddCircleFilled(ImVec2(c.x + std::cos(ha) * hr, c.y + std::sin(ha) * hr), cv.d(4.5f), C.hot);
     char buf[64];
-    std::snprintf(buf, sizeof buf, "SPEED %+4.0f%%", lv.v(TvVelocity) * 100.0f);
-    mono(dl, ImVec2(p.x + 4, p1.y - 14), K.textDim, buf);
-    std::snprintf(buf, sizeof buf, "BEHIND %4.0f ms", lv.v(TvLag) * 1000.0f);
-    mono(dl, ImVec2(p1.x - 4 - monoWidth(buf), p1.y - 14), K.textDim, buf);
+    std::snprintf(buf, sizeof buf, "%+.0f%%", lv.v(TvVelocity) * 100.0f);
+    k401fx::tag(cv, 20, 44 + 212 - 18, buf, C.textDim);
+    std::snprintf(buf, sizeof buf, "%.0f ms", lv.v(TvLag) * 1000.0f);
+    k401fx::tag(cv, 12 + 212 - 8, 44 + 212 - 18, buf, C.textDim, 1);
     static float lastAng = 0;
     static bool grabbedByDrag = false;
     ImGuiIO& io = ImGui::GetIO();
-    float ma = std::atan2(io.MousePos.y - c.y, io.MousePos.x - c.x);
+    const float ma = std::atan2(io.MousePos.y - c.y, io.MousePos.x - c.x);
     if (ImGui::IsItemActivated()) {
       lastAng = ma;
       grabbedByDrag = val(st, ScGrab) < 0.5f;
@@ -1181,670 +1231,217 @@ void editorScratcher(App& a, const PluginTarget& t, float width) {
       if (d > 3.14159f) d -= 6.2831853f;
       if (d < -3.14159f) d += 6.2831853f;
       lastAng = ma;
-      double turns = d / 6.2831853;
-      double rangeS = std::max(0.1f, val(st, ScRange));
-      double nh = std::clamp(val(*t.state(a.doc.song()), ScHand) - turns * 1.8 / rangeS, 0.0, 1.0);
+      const double turns = d / 6.2831853 * (io.KeyShift ? 0.15 : 1.0);  // Shift: a fine scratch
+      const double rangeS = std::max(0.1f, val(st, ScRange));
+      const double nh = std::clamp(val(*t.state(a.doc.song()), ScHand) - turns * 1.8 / rangeS, 0.0, 1.0);
       if (d != 0) setP(a, t, ScHand, nh, true);
-      a.setHint("Scratching: clockwise plays forward, anticlockwise pulls the record back");
+      if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) setP(a, t, ScHand, 0, true);  // back to the live position
     }
     if (ImGui::IsItemDeactivated()) {
       if (grabbedByDrag) setP(a, t, ScGrab, 0, true);
       grabbedByDrag = false;
       a.doc.endGesture();
     }
-    if (ImGui::IsItemHovered() && !ImGui::IsItemActive()) a.setHint("Drag around the platter to scratch");
+    // the wheel nudges the platter (one undo step per run of steps)
+    static double wheelAt = -1;
+    const bool hov = ImGui::IsItemHovered();
+    if (hov && !ImGui::IsItemActive() && io.MouseWheel != 0.0f) {
+      const double nh = std::clamp(static_cast<double>(val(*t.state(a.doc.song()), ScHand)) - io.MouseWheel * (io.KeyShift ? 0.005 : 0.025), 0.0, 1.0);
+      setP(a, t, ScHand, nh, true);
+      wheelAt = a.now;
+    } else if (wheelAt >= 0 && (!hov || a.now - wheelAt > 0.4)) {
+      a.doc.endGesture();
+      wheelAt = -1;
+    }
+    if (hov || ImGui::IsItemActive()) {
+      char h[240];
+      std::snprintf(h, sizeof h, "%s %.0f%%  \xC2\xB7  %s %+.0f%%  \xC2\xB7  %s %.0f ms   (%s)", i18n::tr("platter"),
+                    static_cast<double>(val(*t.state(a.doc.song()), ScHand)) * 100.0, i18n::tr("speed"), static_cast<double>(lv.v(TvVelocity)) * 100.0,
+                    i18n::tr("behind"), static_cast<double>(lv.v(TvLag)) * 1000.0,
+                    ImGui::IsItemActive() ? i18n::tr("clockwise plays forward, anticlockwise pulls the record back")
+                                          : i18n::tr("drag round to scratch, scroll to nudge, Shift: fine, double-click: back to live"));
+      a.setHint(h);
+    }
   }
-  // Right column: motor + hand.
-  // (J-205: on the Volume / Pan rows, captions centred over each pair)
-  cap(dl, F, 510, 6, "MOTOR", K.textDim);
-  W(a, t, ScStart, F, 468, 20, 38, K, "START");
-  W(a, t, ScStop, F, 514, 20, 38, K, "STOP");
-  cap(dl, F, 510, 80, "HAND", K.textDim);
-  W(a, t, ScRange, F, 468, 94, 38, K, "RANGE");
-  W(a, t, ScSmooth, F, 514, 94, 38, K, "SMOOTH");
-  // Transport row: auto-scratch pattern / rate, crossfader + curve.
+
+  // ---- the pattern: hand position and fader gate over two cycles (x 232..588)
+  static const char* const kPats[6] = {"Off", "Baby", "Forward", "Chirp", "Transform", "Tear"};
+  static const char* const kPatsUp[6] = {"OFF", "BABY", "FORWARD", "CHIRP", "TRANSFORM", "TEAR"};
+  static const char* const kRates[4] = {"1/2", "1/4", "1/8", "1/16"};
   {
-    static const char* pats[6] = {"OFF", "BABY", "FWD", "CHIRP", "TRANS", "TEAR"};
-    sel(a, t, ScPattern, F, 6, 216, 300, 20, K, true, pats);
-    static const char* rates[4] = {"1/2", "1/4", "1/8", "1/16"};
-    sel(a, t, ScRate, F, 312, 216, 136, 20, K, true, rates);
-    static const char* curves[3] = {"SMOOTH", "SHARP", "CUT"};
-    sel(a, t, ScCurve, F, 454, 216, 100, 20, K, true, curves);
-  }
-  text(dl, F, 6, 244, "LIVE", K.textDim);
-  text(dl, F, 524, 244, "DECK", K.textDim);
-  skin::hslider(a, t, ScFader, F.p(36, 242), F.sz(484, 16), K, orange);
-  // Recorded input scope.
-  {
-    ImVec2 w0 = F.p(6, 266), w1 = F.p(554, 324);
-    skin::graphWell(dl, w0, w1, K);
-    if (lv.fx) {
-      int wp = lv.fx->tel.wavePos.load(std::memory_order_relaxed);
-      float mid = (w0.y + w1.y) * 0.5f, hh0 = (w1.y - w0.y) * 0.5f - 5;
-      for (int i = 0; i < 256; ++i) {
-        float v = lv.fx->tel.wave[static_cast<size_t>((wp + i) & 255)].load(std::memory_order_relaxed);
-        float x = w0.x + 4 + (w1.x - w0.x - 8) * i / 255.0f;
-        float hh = std::min(1.0f, v) * hh0;
-        dl->AddLine(ImVec2(x, mid - hh), ImVec2(x, mid + hh), theme::withAlpha(K.fill, 0.45f), 2.0f);
+    const auto [g0, g1] = dusk::well(cv, 232, 44, kSplit - 232, 212);
+    char left[48], right[64];
+    std::snprintf(left, sizeof left, "PATTERN  \xC2\xB7  %s", kPatsUp[pattern]);
+    std::snprintf(right, sizeof right, "%s  \xC2\xB7  %s %s", i18n::tr("2 cycles"), kRates[rate], i18n::tr("note each"));
+    k401fx::heading(cv, 242, 53, kSplit - 252, left, right, col);
+    const ImVec2 q0(g0.x + cv.d(10.0f), g0.y + cv.d(30.0f)), q1(g1.x - cv.d(10.0f), g1.y - cv.d(28.0f));
+    const float W = q1.x - q0.x, H = q1.y - q0.y;
+    for (int i = 1; i < 8; ++i) dl->AddLine(ImVec2(q0.x + W * i / 8, q0.y), ImVec2(q0.x + W * i / 8, q1.y), i == 4 ? C.gridLine : C.gridSub, 1.0f);
+    for (int i = 1; i < 4; ++i) dl->AddLine(ImVec2(q0.x, q0.y + H * i / 4), ImVec2(q1.x, q0.y + H * i / 4), C.gridSub, 1.0f);
+    const float gy0 = q1.y + cv.d(9.0f), gy1 = q1.y + cv.d(19.0f);
+    k401fx::tag(cv, 242, 44 + 212 - 22, "gate", C.textDim);
+    const float gx0 = q0.x + cv.d(30.0f);
+    if (pattern > 0) {
+      std::vector<ImVec2> pts;
+      constexpr int kN = 480;
+      for (int i = 0; i <= kN; ++i) {
+        double gate = 1.0;
+        const double h = scratchPatternPos(pattern, 2.0 * i / kN, gate);
+        pts.push_back(ImVec2(q0.x + W * static_cast<float>(i) / kN, q1.y - static_cast<float>(h) * H));
       }
-      float span = std::max(0.1f, lv.v(TvLatency));
-      float lx = w0.x + 4 + (w1.x - w0.x - 8) * (1.0f - std::clamp(lv.v(TvLag) / span, 0.0f, 1.0f));
-      dl->AddLine(ImVec2(lx, w0.y + 4), ImVec2(lx, w1.y - 4), orange, 2);
-    }
-    mono(dl, ImVec2(w0.x + 6, w0.y + 3), K.graphText, "RECORDED INPUT  (last 6 s)");
-  }
-  F.end(kW, kH);
-}
-
-// ============================================================ Band splitter
-// Reference splitter panel 770 × 340: band display on top, crossover wheels
-// left and per-band strips right (band colours red / yellow / lime / green).
-const skin::Skin& splitSkin() {
-  static const skin::Skin k = [] {
-    skin::Skin s = skin::Skin::fl(0x2F3233, 0x272A2B, 0x2B2E2F, 0xFF4E60, 0x383A3F, 0x9CA2A5);
-    s.select = skin::hex(0x83EB43);
-    s.lcdBg = skin::hex(0x282A2B);
-    s.lcdText = skin::hex(0xC9CDD0);
-    s.graphBg = skin::hex(0x1E2021);
-    s.graphGrid = skin::hex(0x2C2F30);
-    s.graphGridStrong = skin::hex(0x434748);
-    s.pillBg = skin::hex(0x383B3C);
-    return s;
-  }();
-  return k;
-}
-
-void editorSplitterLegacy(App& a, const PluginTarget& t, float width) {
-  const Song& s = a.doc.song();
-  const PluginState st = *t.state(s);
-  const auto& P = pal();
-  Live lv = live(a, t);
-  const double sr = a.engine.sampleRate();
-  const int nb = std::clamp(static_cast<int>(val(st, SpBands) + 0.5f), 0, 2) + 2;
-  const int slope = std::clamp(static_cast<int>(val(st, SpSlope) + 0.5f), 0, 2);
-  double f[3] = {val(st, SpFreq1), val(st, SpFreq2), val(st, SpFreq3)};
-  for (int k = 1; k < 3; ++k) f[k] = std::max(f[k], f[k - 1] * 1.01);
-
-  const skin::Skin& K = splitSkin();
-  constexpr float kW = 770, kH = 340;
-  skin::Form F = skin::Form::fit(width, kW);
-  skin::panel(ImGui::GetWindowDrawList(), F.o, F.p(kW, kH), K, 4);
-  skin::Scope scope(K);
-  ImVec2 p = F.p(7, 7);
-  ImVec2 sz = F.sz(755, 212);
-  ImGui::SetCursorScreenPos(p);
-  ImGui::InvisibleButton("##split", sz);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  ImVec2 p1(p.x + sz.x, p.y + sz.y);
-  panel(dl, p, p1);
-  {
-    const int N = 160;
-    float db[N];
-    pui::spectrum(t.tap(a), t.key(), N, db, sr);
-    for (int k = 0; k < N; ++k) {
-      float x0 = p.x + sz.x * k / N, x1 = p.x + sz.x * (k + 1) / N;
-      float hh = std::clamp((db[k] + 90.0f) / 90.0f, 0.0f, 1.0f) * sz.y;
-      dl->AddRectFilled(ImVec2(x0, p1.y - hh), ImVec2(x1, p1.y), theme::withAlpha(P.text, 0.06f));
-    }
-  }
-  for (double dec : {10.0, 100.0, 1000.0, 10000.0})
-    for (int m = 1; m <= 9; ++m) {
-      double fq = dec * m;
-      if (fq < 20 || fq > 20000) continue;
-      float x = pui::freqToX(fq, p.x, sz.x);
-      dl->AddLine(ImVec2(x, p.y), ImVec2(x, p1.y), m == 1 ? P.gridBar : P.gridStep);
-      if (m == 1 || m == 2 || m == 5) {
-        char buf[16];
-        std::snprintf(buf, sizeof buf, fq >= 1000 ? "%gk" : "%g", fq >= 1000 ? fq / 1000 : fq);
-        const float tx = x + 3 + monoWidth(buf) > p1.x - 2 ? x - 3 - monoWidth(buf) : x + 3;  // J-128: the last one inside the display
-        mono(dl, ImVec2(tx, p1.y - 14), P.textFaint, buf);
+      k401fx::curve(cv, pts, q1.y, col, 1.8f, false);
+      for (int i = 0; i < kN; ++i) {  // the gate: lit where the fader is open
+        double gate = 1.0;
+        scratchPatternPos(pattern, 2.0 * (i + 0.5) / kN, gate);
+        const float x0 = std::max(gx0, q0.x + W * static_cast<float>(i) / kN), x1 = q0.x + W * static_cast<float>(i + 1) / kN;
+        if (x1 > x0) dl->AddRectFilled(ImVec2(x0, gy0), ImVec2(x1, gy1), gate > 0.5 ? C.hot : C.fieldBg);
       }
+    } else {  // no pattern: the hand follows the platter
+      const float h = std::clamp(val(st, ScHand), 0.0f, 1.0f);
+      dl->AddLine(ImVec2(q0.x, q1.y - h * H), ImVec2(q1.x, q1.y - h * H), col, cv.d(1.8f));
+      dl->AddRectFilled(ImVec2(gx0, gy0), ImVec2(q1.x, gy1), C.hot);
+      k401fx::tag(cv, (kSplit + 232) * 0.5f, 44 + 96, "no pattern: the platter sets the hand", C.textDim, 0);
     }
-  for (int dbv = -18; dbv <= 18; dbv += 6) {
-    float y = p.y + sz.y * 0.5f - dbv / 24.0f * sz.y * 0.5f;
-    dl->AddLine(ImVec2(p.x, y), ImVec2(p1.x, y), dbv == 0 ? P.lineStrong : P.gridStep);
-    if (dbv != 0) {
-      char buf[8];
-      std::snprintf(buf, sizeof buf, "%+d", dbv);
-      mono(dl, ImVec2(p1.x - 24, y - 12), P.textFaint, buf);
+    ImGui::SetCursorScreenPos(g0);
+    ImGui::InvisibleButton("##patgraph", ImVec2(std::max(1.0f, g1.x - g0.x), std::max(1.0f, g1.y - g0.y)));
+    if (ImGui::IsItemHovered()) {
+      const double ph = std::clamp((ImGui::GetIO().MousePos.x - q0.x) / std::max(1.0f, W), 0.0f, 1.0f) * 2.0;
+      double gate = 1.0;
+      const double h = pattern > 0 ? scratchPatternPos(pattern, ph, gate) : static_cast<double>(val(st, ScHand));
+      char b[160];
+      std::snprintf(b, sizeof b, "%s %.2f  \xC2\xB7  %s %.0f%%  \xC2\xB7  %s %s", i18n::tr("cycle"), ph, i18n::tr("hand"), h * 100.0, i18n::tr("fader"),
+                    gate > 0.5 ? i18n::tr("open") : i18n::tr("closed"));
+      a.setHint(b);
     }
   }
-  // Band shading and per-band responses.
-  float xs[5] = {p.x, 0, 0, 0, 0};
-  for (int k = 0; k < nb - 1; ++k) xs[k + 1] = pui::freqToX(f[k], p.x, sz.x);
-  xs[nb] = p1.x;
-  bool anySolo = false;
-  for (int b = 0; b < nb; ++b) anySolo = anySolo || val(st, splitParam(b, SbSolo)) >= 0.5f;
-  for (int b = 0; b < nb; ++b)
-    dl->AddRectFilled(ImVec2(xs[b], p.y), ImVec2(xs[b + 1], p1.y), theme::withAlpha(P.text, b % 2 ? 0.035f : 0.0f));
-  blk::LrCrossover xo[3];
-  for (int k = 0; k < nb - 1; ++k) xo[k].design(sr, f[k], slope);
-  auto bandMag = [&](int b, double hz) {
-    double m = 1;
-    for (int k = 0; k < nb - 1 && k <= b; ++k) {
-      const blk::LrCrossover& x = xo[k];
-      for (int i = 0; i < x.sections; ++i) m *= k == b ? x.lp[i].magnitude(hz, sr) : x.hp[i].magnitude(hz, sr);
+
+  // ---- the fader curves (x 596..828)
+  static const char* const kCurves[3] = {"Smooth", "Sharp", "Cut"};
+  {
+    const float x = kSplit + 8, w = kW - 12 - x;
+    const auto [g0, g1] = dusk::well(cv, x, 44, w, 212);
+    char left[48];
+    std::snprintf(left, sizeof left, "FADER CURVE  \xC2\xB7  %s", curve == 0 ? "SMOOTH" : curve == 1 ? "SHARP" : "CUT");
+    k401fx::heading(cv, x + 10, 53, w - 20, left);
+    const ImVec2 q0(g0.x + cv.d(10.0f), g0.y + cv.d(30.0f)), q1(g1.x - cv.d(10.0f), g1.y - cv.d(28.0f));
+    const float W = q1.x - q0.x, H = q1.y - q0.y;
+    for (int i = 1; i < 4; ++i) {
+      dl->AddLine(ImVec2(q0.x + W * i / 4, q0.y), ImVec2(q0.x + W * i / 4, q1.y), C.gridSub, 1.0f);
+      dl->AddLine(ImVec2(q0.x, q0.y + H * i / 4), ImVec2(q1.x, q0.y + H * i / 4), C.gridSub, 1.0f);
     }
-    return m;
-  };
-  auto yOf = [&](double dbv) { return p.y + sz.y * 0.5f - static_cast<float>(std::clamp(dbv, -24.0, 24.0) / 24.0) * sz.y * 0.5f; };
-  std::vector<ImVec2> pts;
-  for (int b = 0; b < nb; ++b) {
-    bool audible = val(st, splitParam(b, SbMute)) < 0.5f && (!anySolo || val(st, splitParam(b, SbSolo)) >= 0.5f);
-    double g = audible ? blk::dbGain(val(st, splitParam(b, SbGain))) : 0.0;
-    pts.clear();
+    std::vector<ImVec2> deck, lvp;
     for (int i = 0; i <= 200; ++i) {
-      double hz = 20.0 * std::pow(1000.0, i / 200.0);
-      double m = bandMag(b, hz) * g;
-      pts.push_back(ImVec2(pui::freqToX(hz, p.x, sz.x), yOf(blk::toDb(m))));
+      double gd = 0, gl = 0;
+      scratchFaderGains(curve, i / 200.0, gd, gl);
+      deck.push_back(ImVec2(q0.x + W * static_cast<float>(i) / 200, q1.y - static_cast<float>(gd) * H));
+      lvp.push_back(ImVec2(q0.x + W * static_cast<float>(i) / 200, q1.y - static_cast<float>(gl) * H));
     }
-    dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), audible ? theme::withAlpha(P.text, 0.55f) : theme::withAlpha(P.text, 0.15f), 0, 1.4f);
-    // Band peak meter at the top.
-    float pk = lv.fx ? lv.fx->tel.a[b].load(std::memory_order_relaxed) : -120.f;
-    float mw = std::clamp((pk + 60.0f) / 60.0f, 0.0f, 1.0f) * (xs[b + 1] - xs[b] - 16);
-    if (mw > 1) dl->AddRectFilled(ImVec2(xs[b] + 8, p.y + 6), ImVec2(xs[b] + 8 + mw, p.y + 10), pk > -0.5f ? P.danger : P.textDim, 2);
-  }
-  // Summed response (flat unless band gains differ).
-  pts.clear();
-  for (int i = 0; i <= 200; ++i) {
-    double hz = 20.0 * std::pow(1000.0, i / 200.0);
-    // Magnitude of the complex sum: the bands are phase-aligned, so add magnitudes with their LR polarity.
-    double re = 0;
-    for (int b = 0; b < nb; ++b) {
-      bool audible = val(st, splitParam(b, SbMute)) < 0.5f && (!anySolo || val(st, splitParam(b, SbSolo)) >= 0.5f);
-      if (audible) re += bandMag(b, hz) * blk::dbGain(val(st, splitParam(b, SbGain)));
+    k401fx::curve(cv, lvp, q1.y, liveCol, 1.8f, false);
+    k401fx::curve(cv, deck, q1.y, col, 1.8f, false);
+    const float fxp = q0.x + W * fader;
+    dl->AddLine(ImVec2(fxp, q0.y), ImVec2(fxp, q1.y), C.hot, cv.d(1.5f));
+    k401fx::tag(cv, x + 10, 44 + 212 - 22, "Live", liveCol);
+    k401fx::tag(cv, x + w - 10, 44 + 212 - 22, "Deck", col, 1);
+    ImGui::SetCursorScreenPos(g0);
+    ImGui::InvisibleButton("##fadergraph", ImVec2(std::max(1.0f, g1.x - g0.x), std::max(1.0f, g1.y - g0.y)));
+    if (ImGui::IsItemHovered()) {
+      const double f = std::clamp((ImGui::GetIO().MousePos.x - q0.x) / std::max(1.0f, W), 0.0f, 1.0f);
+      double gd = 0, gl = 0;
+      scratchFaderGains(curve, f, gd, gl);
+      char b[128];
+      std::snprintf(b, sizeof b, "%s %.0f%%  \xC2\xB7  %s %.0f%%  \xC2\xB7  %s %.0f%%", i18n::tr("fader"), f * 100.0, i18n::tr("deck"), gd * 100.0,
+                    i18n::tr("live"), gl * 100.0);
+      a.setHint(b);
     }
-    pts.push_back(ImVec2(pui::freqToX(hz, p.x, sz.x), yOf(blk::toDb(re))));
   }
-  dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), P.paper, 0, 2.0f);
-  // Crossover handles.
-  ImGuiIO& io = ImGui::GetIO();
-  static int dragX = -1;
-  if (ImGui::IsItemActivated()) {
-    dragX = -1;
-    float best = 12;
-    for (int k = 0; k < nb - 1; ++k)
-      if (std::fabs(io.MousePos.x - xs[k + 1]) < best) {
-        best = std::fabs(io.MousePos.x - xs[k + 1]);
-        dragX = k;
-      }
-  }
-  for (int k = 0; k < nb - 1; ++k) {
-    bool hot = dragX == k && ImGui::IsItemActive();
-    dl->AddLine(ImVec2(xs[k + 1], p.y + 14), ImVec2(xs[k + 1], p1.y), hot ? P.accent : P.paper, hot ? 2.5f : 1.5f);
-    char buf[24];
-    std::snprintf(buf, sizeof buf, f[k] >= 1000 ? "%.2fk" : "%.0f", f[k] >= 1000 ? f[k] / 1000 : f[k]);
-    float tw = monoWidth(buf);
-    float tx = std::clamp(xs[k + 1] - tw * 0.5f, p.x + 4, std::max(p.x + 4, p1.x - tw - 4));
-    dl->AddRectFilled(ImVec2(tx - 3, p.y + 14), ImVec2(tx + tw + 3, p.y + 28), P.surface800, 3);
-    mono(dl, ImVec2(tx, p.y + 15), P.text, buf);
-  }
-  if (ImGui::IsItemActive() && dragX >= 0 && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 1))
-    setP(a, t, SpFreq1 + dragX, pui::xToFreq(io.MousePos.x, p.x, sz.x), true);
-  if (ImGui::IsItemDeactivated()) {
-    dragX = -1;
-    a.doc.endGesture();
-  }
-  if (ImGui::IsItemHovered() && !ImGui::IsItemActive()) a.setHint("Drag the split lines to move the crossovers; curves show each band's response");
 
-  // Controls (reference row under the band display): band count + split
-  // wheels + slope on the left, one strip per band on the right.
-  using namespace flskin;
-  static const uint32_t bandCol[4] = {0xFF4E60, 0xF5CC47, 0xCED671, 0x83EB43};
+  // ---- Pattern (y 264..356) and Fader
   {
-    static const char* bands[3] = {"2", "3", "4"};
-    sel(a, t, SpBands, F, 10, 228, 40, 54, K, false, bands);
-    cap(dl, F, 30, 285, "BANDS", K.textDim);
-    for (int k = 0; k < 3; ++k) {
-      ImGui::BeginDisabled(k >= nb - 1);
-      char lb[12];
-      std::snprintf(lb, sizeof lb, "SPLIT %d", k + 1);
-      W(a, t, SpFreq1 + k, F, 60 + k * 58, 228, 46, K, lb, skin::WheelBigLine, skin::hex(bandCol[k == 0 ? 0 : k == 1 ? 1 : 3]));
-      ImGui::EndDisabled();
-      if (k >= nb - 1) dim(dl, F, 58 + k * 58, 226, 50, 70, K);
-    }
-    static const char* slopes[3] = {"12", "24", "48"};
-    sel(a, t, SpSlope, F, 240, 228, 44, 54, K, false, slopes);
-    cap(dl, F, 262, 285, "dB/OCT", K.textDim);
-  }
-  static const char* names[3][4] = {{"LOW", "HIGH", "", ""}, {"LOW", "MID", "HIGH", ""}, {"LOW", "LO MID", "HI MID", "HIGH"}};
-  for (int b = 0; b < 4; ++b) {
-    ImGui::PushID(b);
-    const bool on = b < nb;
-    const float x0 = 296 + b * 118;
-    const char* title = on ? names[nb - 2][b] : "-";
-    box(dl, F, x0, 224, 112, 110, K, title, 16);
-    if (on) dl->AddRectFilled(F.p(x0 + 4, 237), F.p(x0 + 108, 239), skin::hex(bandCol[nb == 2 ? (b ? 3 : 0) : nb == 3 ? (b == 2 ? 3 : b) : b]));
-    ImGui::BeginDisabled(!on);
-    W(a, t, splitParam(b, SbGain), F, x0 + 4, 246, 36, K, "GAIN", skin::WheelBigLine,
-      skin::hex(bandCol[nb == 2 ? (b ? 3 : 0) : nb == 3 ? (b == 2 ? 3 : b) : b]));
-    W(a, t, splitParam(b, SbPan), F, x0 + 42, 250, 30, K, "PAN");
-    W(a, t, splitParam(b, SbWidth), F, x0 + 77, 250, 30, K, "WIDTH");
-    chk(a, t, splitParam(b, SbMute), F, x0 + 8, 304, 44, 16, K, "MUTE", skin::hex(0xA3A3A3));
-    chk(a, t, splitParam(b, SbSolo), F, x0 + 58, 304, 44, 16, K, "SOLO", skin::hex(0xF5CC47));
-    ImGui::EndDisabled();
-    if (!on) dim(dl, F, x0, 224, 112, 110, K);
-    ImGui::PopID();
+    k401fx::section(cv, 12, 264, kSplit - 12, 92, "PATTERN", col);
+    dusk::segSwitch(a, t, cv, ScPattern, 24, 290, kSplit - 36, 24, kPats, 6, 11.0f);
+    dusk::segSwitch(a, t, cv, ScRate, 24, 322, kSplit - 36, 24, kRates, 4, 11.0f);
   }
   {
-    static const char* md[2] = {"LEGACY", "REFERENCE"};
-    sel(a, t, SpModel, F, 10, 306, 140, 20, K, true, md);
+    const float x = kSplit + 8, w = kW - 12 - x;
+    k401fx::section(cv, x, 264, w, 92, "FADER", col);
+    dusk::segSwitch(a, t, cv, ScCurve, x + 12, 290, w - 24, 24, kCurves, 3, 11.0f);
+    dusk::lg::valueBar(a, t, cv, ScFader, x + 12, 322, w - 24, 24, "Crossfader", col, [](double v) {
+      char b[16];
+      std::snprintf(b, sizeof b, "%.0f%% deck", v * 100.0);
+      return std::string(b);
+    });
   }
-  F.end(kW, kH);
-}
 
-// Reference model (J-1): the reference panel's crossover strip (slope menus,
-// crossover wheels, band count, linked mode), MAIN OUT and SENDS groups
-// (level wheel + mute per band, send target digits) and the bottom row
-// (linear phase, precision, speed, graph monitor). Right-click a mute box =
-// solo that band (main group).
-void editorSplitterRef(App& a, const PluginTarget& t, float width) {
-  using namespace flskin;
-  const Song& s = a.doc.song();
-  const PluginState st = *t.state(s);
-  const auto& P = pal();
-  Live lv = live(a, t);
-  const double sr = a.engine.sampleRate();
-  const int nb = std::clamp(static_cast<int>(val(st, SpBands) + 0.5f), 0, 2) + 2;
-  double f[3] = {val(st, SpFreq1), val(st, SpFreq2), val(st, SpFreq3)};
-  if (nb >= 4)
-    std::sort(f, f + 3);
-  else if (nb == 3)
-    std::sort(f, f + 2);
-  int sl[3];
-  for (int k = 0; k < 3; ++k) sl[k] = std::clamp(static_cast<int>(val(st, SpSlopeA + k) + 0.5f), 0, kSplitSlopes - 1);
-  const bool sends = val(st, SpMonitor) >= 0.5f;
-  const bool sumView = val(st, sends ? SpViewSend : SpViewMain) >= 0.5f;
-
-  const skin::Skin& K = splitSkin();
-  constexpr float kW = 770, kH = 340;
-  skin::Form F = skin::Form::fit(width, kW);
-  skin::panel(ImGui::GetWindowDrawList(), F.o, F.p(kW, kH), K, 4);
-  skin::Scope scope(K);
-  static const uint32_t bandCol[4] = {0xFF4E60, 0xF5CC47, 0xCED671, 0x83EB43};
-  auto colOf = [&](int b) { return skin::hex(bandCol[nb == 2 ? (b ? 3 : 0) : nb == 3 ? (b == 2 ? 3 : b) : b]); };
-
-  // ---------------- band graph ----------------
-  ImVec2 p = F.p(7, 7), sz = F.sz(755, 212);
-  ImGui::SetCursorScreenPos(p);
-  ImGui::InvisibleButton("##splitref", sz);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  ImVec2 p1(p.x + sz.x, p.y + sz.y);
-  panel(dl, p, p1);
+  // ---- Motor (y 364..456) and Hand
   {
-    const int N = 160;
-    float db[N];
-    pui::spectrum(t.tap(a), t.key(), N, db, sr);
-    for (int k = 0; k < N; ++k) {
-      float x0 = p.x + sz.x * k / N, x1 = p.x + sz.x * (k + 1) / N;
-      float hh = std::clamp((db[k] + 90.0f) / 90.0f, 0.0f, 1.0f) * sz.y;
-      dl->AddRectFilled(ImVec2(x0, p1.y - hh), ImVec2(x1, p1.y), theme::withAlpha(P.text, 0.06f));
-    }
-  }
-  for (double dec : {10.0, 100.0, 1000.0, 10000.0})
-    for (int m = 1; m <= 9; ++m) {
-      double fq = dec * m;
-      if (fq < 20 || fq > 20000) continue;
-      float x = pui::freqToX(fq, p.x, sz.x);
-      dl->AddLine(ImVec2(x, p.y), ImVec2(x, p1.y), m == 1 ? P.gridBar : P.gridStep);
-      if (m == 1 || m == 2 || m == 5) {
-        char buf[16];
-        std::snprintf(buf, sizeof buf, fq >= 1000 ? "%gk" : "%g", fq >= 1000 ? fq / 1000 : fq);
-        const float tx = x + 3 + monoWidth(buf) > p1.x - 2 ? x - 3 - monoWidth(buf) : x + 3;  // J-128: the last one inside the display
-        mono(dl, ImVec2(tx, p1.y - 14), P.textFaint, buf);
-      }
-    }
-  auto yOf = [&](double dbv) { return p.y + sz.y * 0.5f - static_cast<float>(std::clamp(dbv, -24.0, 24.0) / 24.0) * sz.y * 0.5f; };
-  for (int dbv = -18; dbv <= 18; dbv += 6) {
-    float y = yOf(dbv);
-    dl->AddLine(ImVec2(p.x, y), ImVec2(p1.x, y), dbv == 0 ? P.lineStrong : P.gridStep);
-    if (dbv != 0) {
-      char buf[8];
-      std::snprintf(buf, sizeof buf, "%+d", dbv);
-      mono(dl, ImVec2(p1.x - 24, y - 12), P.textFaint, buf);
-    }
-  }
-  float xs[5] = {p.x, 0, 0, 0, 0};
-  for (int k = 0; k < nb - 1; ++k) xs[k + 1] = pui::freqToX(f[k], p.x, sz.x);
-  xs[nb] = p1.x;
-  for (int b = 0; b < nb; ++b) dl->AddRectFilled(ImVec2(xs[b], p.y), ImVec2(xs[b + 1], p1.y), theme::withAlpha(colOf(b), 0.05f));
-  bool anySolo = false;
-  for (int b = 0; b < nb; ++b) anySolo = anySolo || val(st, splitParam(b, SbSolo)) >= 0.5f;
-  auto bandGain = [&](int b) {
-    if (sends) return val(st, splitParam2(b, SxSendMute)) >= 0.5f ? 0.0 : splitLevelGain(val(st, splitParam2(b, SxSend)));
-    bool audible = val(st, splitParam(b, SbMute)) < 0.5f && (!anySolo || val(st, splitParam(b, SbSolo)) >= 0.5f);
-    return audible ? splitLevelGain(val(st, splitParam2(b, SxMain))) * blk::dbGain(val(st, splitParam(b, SbGain))) : 0.0;
-  };
-  auto bandMag = [&](int b, double hz) {
-    double m = 1;
-    for (int x = 0; x < nb - 1 && x <= b; ++x) {
-      double r = std::tan(blk::kPi * std::min(hz, sr * 0.499) / sr) / std::tan(blk::kPi * std::min(f[x], sr * 0.49) / sr), lp, hp;
-      blk::slopeMag(sl[x], r, lp, hp);
-      m *= x == b ? lp : hp;
-    }
-    return m;
-  };
-  std::vector<ImVec2> pts;
-  if (!sumView)
-    for (int b = 0; b < nb; ++b) {
-      double g = bandGain(b);
-      pts.clear();
-      for (int i = 0; i <= 200; ++i) {
-        double hz = 20.0 * std::pow(1000.0, i / 200.0);
-        pts.push_back(ImVec2(pui::freqToX(hz, p.x, sz.x), yOf(blk::toDb(bandMag(b, hz) * g))));
-      }
-      dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), theme::withAlpha(colOf(b), g > 0 ? 0.9f : 0.25f), 0, 1.6f);
-    }
-  // Summed (magnitude, LR-phase-aligned) response of the shown group.
-  pts.clear();
-  for (int i = 0; i <= 200; ++i) {
-    double hz = 20.0 * std::pow(1000.0, i / 200.0), re = 0;
-    for (int b = 0; b < nb; ++b) re += bandMag(b, hz) * bandGain(b);
-    pts.push_back(ImVec2(pui::freqToX(hz, p.x, sz.x), yOf(blk::toDb(re))));
-  }
-  dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), sumView ? P.paper : theme::withAlpha(P.paper, 0.45f), 0, sumView ? 2.0f : 1.2f);
-  for (int b = 0; b < nb && lv.fx; ++b) {
-    float pk = lv.fx->tel.a[b].load(std::memory_order_relaxed);
-    float mw = std::clamp((pk + 60.0f) / 60.0f, 0.0f, 1.0f) * (xs[b + 1] - xs[b] - 16);
-    if (mw > 1) dl->AddRectFilled(ImVec2(xs[b] + 8, p.y + 6), ImVec2(xs[b] + 8 + mw, p.y + 10), pk > -0.5f ? P.danger : colOf(b), 2);
-  }
-  // Crossover handles (linked mode keeps the ratio between them).
-  ImGuiIO& io = ImGui::GetIO();
-  static int dragX = -1;
-  if (ImGui::IsItemActivated()) {
-    dragX = -1;
-    float best = 12;
-    for (int k = 0; k < nb - 1; ++k)
-      if (std::fabs(io.MousePos.x - xs[k + 1]) < best) {
-        best = std::fabs(io.MousePos.x - xs[k + 1]);
-        dragX = k;
-      }
-  }
-  for (int k = 0; k < nb - 1; ++k) {
-    bool hot = dragX == k && ImGui::IsItemActive();
-    dl->AddLine(ImVec2(xs[k + 1], p.y + 14), ImVec2(xs[k + 1], p1.y), hot ? P.accent : P.paper, hot ? 2.5f : 1.5f);
-    char buf[24];
-    std::snprintf(buf, sizeof buf, f[k] >= 1000 ? "%.2fk" : "%.0f", f[k] >= 1000 ? f[k] / 1000 : f[k]);
-    float tw = monoWidth(buf);
-    float tx = std::clamp(xs[k + 1] - tw * 0.5f, p.x + 4, std::max(p.x + 4, p1.x - tw - 4));
-    dl->AddRectFilled(ImVec2(tx - 3, p.y + 14), ImVec2(tx + tw + 3, p.y + 28), P.surface800, 3);
-    mono(dl, ImVec2(tx, p.y + 15), P.text, buf);
-  }
-  if (ImGui::IsItemActive() && dragX >= 0 && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 1)) {
-    double nf = std::clamp(pui::xToFreq(io.MousePos.x, p.x, sz.x), 20.0, 20000.0);
-    if (val(st, SpLinked) >= 0.5f) {
-      double ratio = nf / std::max(1.0, f[dragX]);
-      for (int k = 0; k < nb - 1; ++k) setP(a, t, SpFreq1 + k, std::clamp(f[k] * ratio, 20.0, 20000.0), true);
-    } else {
-      setP(a, t, SpFreq1 + dragX, nf, true);
-    }
-  }
-  if (ImGui::IsItemDeactivated()) {
-    dragX = -1;
-    a.doc.endGesture();
-  }
-  if (ImGui::IsItemHovered() && !ImGui::IsItemActive())
-    a.setHint(sends ? "Send levels per band (curves); drag the split lines to move the crossovers"
-                    : "Main output per band (curves); drag the split lines to move the crossovers");
-  mono(dl, ImVec2(p.x + 10, p.y + 18), P.textFaint, sends ? "SENDS" : "MAIN");
-
-  // ---------------- crossover strip ----------------
-  menu(a, t, SpSlopeA, F, 12, 241, 48, 23, K);
-  cap(dl, F, 36, 267, "SLOPE", K.textDim);
-  W(a, t, SpFreq1, F, 69, 228, 48, K, nb == 2 ? "LOW/HIGH" : "LOW/MID", skin::WheelBigLine, colOf(0));
-  {
-    static const char* bc[3] = {"2", "3", "4"};
-    sel(a, t, SpBands, F, 124, 240, 44, 18, K, true, bc);
-  }
-  chk(a, t, SpLinked, F, 126, 274, 44, 14, K, "LINK", K.select);
-  ImGui::BeginDisabled(nb < 3);
-  W(a, t, SpFreq2, F, 174, 228, 48, K, "MID/HIGH", skin::WheelBigLine, colOf(nb - 1));
-  menu(a, t, SpSlopeB, F, 232, 241, 48, 23, K);
-  ImGui::EndDisabled();
-  cap(dl, F, 256, 267, "SLOPE", K.textDim);
-  if (nb < 3) dim(dl, F, 170, 226, 114, 60, K);
-  if (nb == 4) {
-    W(a, t, SpFreq3, F, 248, 280, 22, K, nullptr, skin::WheelBigLine, colOf(3));
-    menu(a, t, SpSlopeC, F, 196, 282, 48, 18, K);
-  }
-
-  // ---------------- MAIN OUT / SENDS groups ----------------
-  static const char* names[3][4] = {{"LOW", "HIGH", "", ""}, {"LOW", "MID", "HIGH", ""}, {"LOW", "LO MID", "HI MID", "HIGH"}};
-  const int ncol = nb == 4 ? 4 : 3;
-  auto bandOfCol = [&](int c) { return nb == 2 ? (c == 0 ? 0 : (c == 2 ? 1 : -1)) : c; };
-  box(dl, F, 292, 222, 194, 76, K, nullptr);
-  box(dl, F, 488, 222, 278, 76, K, nullptr);
-  text(dl, F, 298, 288, "MAIN OUT", K.textDim);
-  text(dl, F, 494, 288, "SENDS", K.textDim);
-  for (int c = 0; c < ncol; ++c) {
-    const int b = bandOfCol(c);
-    ImGui::PushID(c);
-    const float mx = 300 + c * (ncol == 4 ? 44.f : 59.f), sx = 492 + c * (ncol == 4 ? 68.f : 89.f);
-    if (b < 0) {
-      dim(dl, F, mx - 4, 226, 52, 56, K);
-      dim(dl, F, sx - 2, 226, 82, 56, K);
-      ImGui::PopID();
-      continue;
-    }
-    cap(dl, F, mx + 18, 224, names[nb - 2][b], K.textDim, 6.5f);
-    W(a, t, splitParam2(b, SxMain), F, mx + 2, 232, 32, K, nullptr, skin::WheelBigLine, colOf(b));
-    chk(a, t, splitParam(b, SbMute), F, mx, 268, 36, 12, K, val(st, splitParam(b, SbSolo)) >= 0.5f ? "SOLO" : "", colOf(b));
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) setP(a, t, splitParam(b, SbSolo), val(st, splitParam(b, SbSolo)) >= 0.5f ? 0 : 1, false);
-    if (ImGui::IsItemHovered()) a.setHint("Band mute (right-click: solo)");
-    {
-      int to = static_cast<int>(std::lround(val(st, splitParam2(b, SxSendTo))));
-      char tb[12];
-      if (to < 0)
-        std::snprintf(tb, sizeof tb, "--");
-      else
-        std::snprintf(tb, sizeof tb, "%d", to);
-      skin::digi(a, t, splitParam2(b, SxSendTo), F.p(sx, 237), F.sz(ncol == 4 ? 30 : 37, 20), K, tb, F.font(9));
-      if (ImGui::IsItemHovered()) a.setHint("Send this band to mixer insert (drag; -- = none)");
-    }
-    const float wx = sx + (ncol == 4 ? 33 : 42);
-    W(a, t, splitParam2(b, SxSend), F, wx, 232, 32, K, nullptr, skin::WheelBigLine, colOf(b));
-    chk(a, t, splitParam2(b, SxSendMute), F, wx - 2, 268, 36, 12, K, "", colOf(b));
-    ImGui::PopID();
-  }
-  {
-    static const char* vw[2] = {"BANDS", "SUM"};
-    sel(a, t, SpViewMain, F, 400, 284, 82, 12, K, true, vw);
-    sel(a, t, SpViewSend, F, 680, 284, 82, 12, K, true, vw);
-  }
-
-  // ---------------- bottom row ----------------
-  tog(a, t, SpLinear, F, 4, 304, 96, 30, K, "LINEAR PHASE");
-  ImGui::BeginDisabled(val(st, SpLinear) < 0.5f);
-  menu(a, t, SpQuality, F, 110, 309, 92, 22, K);
-  cap(dl, F, 156, 333, "PRECISION", K.textDim, 6.5f);
-  skin::hslider(a, t, SpLinSpeed, F.p(214, 309), F.sz(110, 22), K);
-  cap(dl, F, 269, 333, "SPEED", K.textDim, 6.5f);
-  ImGui::EndDisabled();
-  if (val(st, SpLinear) >= 0.5f && lv.fx) {
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%d smp", static_cast<int>(lv.v(TvLatency)));
-    text(dl, F, 330, 316, buf, K.textDim);
-  }
-  {
-    static const char* mo[2] = {"MAIN", "SENDS"};
-    sel(a, t, SpMonitor, F, 379, 309, 96, 20, K, true, mo);
-    cap(dl, F, 427, 331, "GRAPH", K.textDim, 6.5f);
-  }
-  {
-    static const char* md[2] = {"LEGACY", "REFERENCE"};
-    sel(a, t, SpModel, F, 640, 309, 124, 20, K, true, md);
-  }
-  F.end(kW, kH);
-}
-
-void editorSplitter(App& a, const PluginTarget& t, float width) {
-  const PluginState* st = t.state(a.doc.song());
-  if (st && val(*st, SpModel) >= 0.5f)
-    editorSplitterRef(a, t, width);
-  else
-    editorSplitterLegacy(a, t, width);
-}
-
-
-// ================================================================= Spreader
-// Reference spreader panel 540 × 255: enable switch, the spread /
-// separation / low-bypass wheels and the mono switch in the left column, the
-// vectorscope (input trace dimmed, output trace in the accent) with the pre-
-// and post-correlation bars and their monitor switches filling the rest.
-// Gridline's stage options (method, L/R offset, pan, volume, polarity, order,
-// mono check, DC removal, engine) in a strip underneath (540 × 300).
-const skin::Skin& spreadSkin() {
-  static const skin::Skin k = [] {
-    skin::Skin s = skin::Skin::fl(0x3E4244, 0x35393B, 0x959595, 0xFFFFFF, 0x42474A, 0xC4C4C4);
-    s.fillPressed = skin::hex(0xFFA830);
-    s.select = skin::hex(0xDB592A);
-    s.lcdBg = skin::hex(0x26292A);
-    s.graphBg = skin::hex(0x222527);
-    s.graphGrid = skin::hex(0x33373A);
-    s.graphGridStrong = skin::hex(0x4A4F52);
-    s.accent2 = skin::hex(0xC0A74E);
-    return s;
-  }();
-  return k;
-}
-
-void editorSpread(App& a, const PluginTarget& t, float width) {
-  using namespace flskin;
-  const Song& s = a.doc.song();
-  const PluginState st = *t.state(s);
-  Live lv = live(a, t);
-  const skin::Skin& K = spreadSkin();
-  constexpr float kW = 540, kH = 300;
-  skin::Form F = skin::Form::fit(width, kW);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::panel(dl, F.o, F.p(kW, kH), K, 4);
-  skin::Scope scope(K);
-  const auto& P = pal();
-  const ImU32 orange = skin::hex(0xDB592A);
-  const bool ref = val(st, SrModel) >= 0.5f;
-  const bool enabled = !ref || val(st, SrEnabled) >= 0.5f;
-  const bool split = ref ? (val(st, SrLowBypass) >= 0.5f || val(st, SrBassMono) >= 0.5f) : val(st, SrBassMono) >= 0.5f;
-  const bool showPre = ref && val(st, SrPreMonitor) >= 0.5f, showPost = !ref || val(st, SrPostMonitor) >= 0.5f;
-  // Left column.
-  ImGui::BeginDisabled(!ref);
-  chk(a, t, SrEnabled, F, 12, 6, 60, 16, K, "ON", orange);
-  ImGui::EndDisabled();
-  W(a, t, SrSpread, F, 16, 33, 44, K, "SPREAD");
-  W(a, t, SrSeparation, F, 16, 101, 44, K, "SEPARATE", skin::WheelBigLine | skin::WheelCentered);
-  ImGui::BeginDisabled(!split);
-  W(a, t, ref ? SrLowFreq : SrBassFreq, F, 16, 167, 44, K, ref ? "LOW BYPASS" : "BASS HZ");
-  ImGui::EndDisabled();
-  if (ref) {
-    chk(a, t, SrLowBypass, F, 6, 230, 66, 14, K, "LOW", orange);
-    if (ImGui::IsItemHovered()) a.setHint("Lows below the split keep their original stereo (they bypass the widener)");
-  }
-  chk(a, t, SrBassMono, F, 6, ref ? 248 : 232, 66, 14, K, "MONO", orange);
-  if (ImGui::IsItemHovered()) a.setHint("Mono below the split frequency");
-  // Vectorscope + correlation bars.
-  {
-    ImVec2 p = F.p(80, 6), p1 = F.p(534, 214);
-    skin::graphWell(dl, p, p1, K);
-    const float w = p1.x - p.x, h = p1.y - p.y;
-    const float R = std::min(w * 0.5f - 14, h - 44);
-    ImVec2 c(p.x + w * 0.5f, p1.y - 10);
-    // Half-disc scope: mid up, sides left/right.
-    dl->PathArcTo(c, R, static_cast<float>(blk::kPi), static_cast<float>(2 * blk::kPi), 48);
-    dl->PathStroke(P.gridBar, 0, 1.0f);
-    dl->AddLine(ImVec2(c.x - R, c.y), ImVec2(c.x + R, c.y), P.gridBar);
-    dl->AddLine(ImVec2(c.x, c.y), ImVec2(c.x, c.y - R), P.gridStep);
-    dl->AddLine(c, ImVec2(c.x - R * 0.7071f, c.y - R * 0.7071f), P.gridStep);
-    dl->AddLine(c, ImVec2(c.x + R * 0.7071f, c.y - R * 0.7071f), P.gridStep);
-    mono(dl, ImVec2(c.x - R * 0.7071f - 12, c.y - R * 0.7071f - 12), K.graphText, "L");
-    mono(dl, ImVec2(c.x + R * 0.7071f + 4, c.y - R * 0.7071f - 12), K.graphText, "R");
-    mono(dl, ImVec2(c.x - 3, c.y - R - 13), K.graphText, "M");
-    if (lv.fx) {
-      float l[128], r[128], il[128], ir[128];
-      float mx = 1e-4f;
-      for (int i = 0; i < 128; ++i) {
-        l[i] = lv.fx->tel.wave[static_cast<size_t>(i * 2)].load(std::memory_order_relaxed);
-        r[i] = lv.fx->tel.wave[static_cast<size_t>(i * 2 + 1)].load(std::memory_order_relaxed);
-        il[i] = showPre ? lv.fx->tel.a[static_cast<size_t>(i)].load(std::memory_order_relaxed) : 0.f;
-        ir[i] = showPre ? lv.fx->tel.b[static_cast<size_t>(i)].load(std::memory_order_relaxed) : 0.f;
-        if (std::fabs(il[i]) > 50) il[i] = 0;  // unwritten slots
-        if (std::fabs(ir[i]) > 50) ir[i] = 0;
-        mx = std::max({mx, std::fabs(l[i]), std::fabs(r[i]), std::fabs(il[i]), std::fabs(ir[i])});
-      }
-      const float k = R * 0.9f / std::max(0.05f, mx);
-      auto dot = [&](float a1, float b1, ImU32 col) {
-        float m = (a1 + b1) * 0.7071f, sd = (b1 - a1) * 0.7071f;
-        dl->AddCircleFilled(ImVec2(c.x + sd * k, c.y - std::fabs(m) * k), 1.6f, col);
-      };
-      if (showPre)
-        for (int i = 0; i < 128; ++i) dot(il[i], ir[i], theme::withAlpha(K.textDim, 0.45f));
-      if (showPost)
-        for (int i = 0; i < 128; ++i) dot(l[i], r[i], theme::withAlpha(K.fillPressed, 0.8f));
-    }
-    auto bar = [&](float x0, float x1, float corr, bool on, const char* label) {
-      float y = F.p(0, 30).y, xa = F.p(x0, 0).x, xb = F.p(x1, 0).x;
-      dl->AddRectFilled(ImVec2(xa, y), ImVec2(xb, y + F.u(6)), K.lcdBg, 2);
-      float cx = (xa + xb) * 0.5f;
-      dl->AddLine(ImVec2(cx, y - F.u(2)), ImVec2(cx, y + F.u(8)), P.lineStrong);
-      if (on) {
-        float vx = cx + std::clamp(corr, -1.0f, 1.0f) * (xb - xa) * 0.5f;
-        dl->AddRectFilled(ImVec2(std::min(cx, vx), y + 1), ImVec2(std::max(cx, vx), y + F.u(6) - 1), corr < 0 ? P.danger : K.accent2C(), 2);
-      }
-      skin::text(dl, F.p(x0, 38), K.graphText, label, F.font(6.0f));
+    const float hw = (kW - 24 - 8) * 0.5f;
+    auto secs = [](double v) {
+      char b[16];
+      std::snprintf(b, sizeof b, "%.2f s", v);
+      return std::string(b);
     };
-    float post = lv.fx ? lv.v(TvCorrelation) : 1.0f, pre = lv.fx ? lv.v(TvSrPreCorr) : 1.0f;
-    bar(94, 274, pre, showPre, "PRE");
-    bar(290, 470, post, showPost, "POST");
-    if (ref) {
-      chk(a, t, SrPreMonitor, F, 86, 10, 50, 13, K, "IN", orange);
-      chk(a, t, SrPostMonitor, F, 476, 10, 54, 13, K, "OUT", orange);
+    k401fx::section(cv, 12, 364, hw, 92, "MOTOR", col);
+    k401fx::cellToggle(a, t, cv, ScMotor, k401fx::cellX(16, hw - 8, 0, 3), 390, 96, "Motor", col);
+    k401fx::knob(a, t, cv, ScStart, k401fx::cellX(16, hw - 8, 1, 3), 390, "Start", col, 120, secs);
+    k401fx::knob(a, t, cv, ScStop, k401fx::cellX(16, hw - 8, 2, 3), 390, "Stop", col, 120, secs);
+    const float x = 12 + hw + 8;
+    k401fx::section(cv, x, 364, hw, 92, "HAND", col);
+    k401fx::cellToggle(a, t, cv, ScGrab, k401fx::cellX(x + 4, hw - 8, 0, 3), 390, 96, "Hold", col);
+    k401fx::knob(a, t, cv, ScRange, k401fx::cellX(x + 4, hw - 8, 1, 3), 390, "Range", col, 120, secs);
+    k401fx::knob(a, t, cv, ScSmooth, k401fx::cellX(x + 4, hw - 8, 2, 3), 390, "Smooth", col, 120, [](double v) {
+      char b[16];
+      std::snprintf(b, sizeof b, "%.0f ms", v);
+      return std::string(b);
+    });
+  }
+
+  // ---- the recorded input (y 464..564), live
+  {
+    const auto [w0, w1] = dusk::well(cv, 12, 464, kW - 24, kH - 12 - 464);
+    k401fx::heading(cv, 22, 473, kW - 44, "RECORDED INPUT", i18n::tr("last 6 s"), col);
+    const ImVec2 q0(w0.x + cv.d(10.0f), w0.y + cv.d(28.0f)), q1(w1.x - cv.d(10.0f), w1.y - cv.d(8.0f));
+    if (lv.fx) {
+      const int wp = lv.fx->tel.wavePos.load(std::memory_order_relaxed);
+      const float mid = (q0.y + q1.y) * 0.5f, hh0 = (q1.y - q0.y) * 0.5f;
+      for (int i = 0; i < 256; ++i) {
+        const float v = lv.fx->tel.wave[static_cast<size_t>((wp + i) & 255)].load(std::memory_order_relaxed);
+        const float x = q0.x + (q1.x - q0.x) * static_cast<float>(i) / 255.0f;
+        const float hh = std::min(1.0f, v) * hh0;
+        dl->AddLine(ImVec2(x, mid - hh), ImVec2(x, mid + hh), theme::withAlpha(col, 0.75f), cv.d(2.0f));
+      }
+      const float span = std::max(0.1f, lv.v(TvLatency));
+      const float lx = q0.x + (q1.x - q0.x) * (1.0f - std::clamp(lv.v(TvLag) / span, 0.0f, 1.0f));
+      dl->AddLine(ImVec2(lx, q0.y), ImVec2(lx, q1.y), C.hot, cv.d(2.0f));
+    } else {
+      k401fx::tag(cv, kW * 0.5f, 464 + 56, "the input shows here while the effect runs on a mixer track", C.textDim, 0);
     }
-    char buf[64];
-    std::snprintf(buf, sizeof buf, "CORR %+.2f   WIDTH %.2f", post, lv.v(TvWidth));
-    mono(dl, ImVec2(p.x + (w - monoWidth(buf)) * 0.5f, p.y + F.u(46)), K.graphText, buf);
-    if (!enabled) mono(dl, ImVec2(p.x + (w - monoWidth("BYPASSED")) * 0.5f, p.y + F.u(60)), orange, "BYPASSED");
+    ImGui::SetCursorScreenPos(w0);
+    ImGui::InvisibleButton("##recorded", ImVec2(std::max(1.0f, w1.x - w0.x), std::max(1.0f, w1.y - w0.y)));
+    if (ImGui::IsItemHovered()) a.setHint(i18n::tr("The last 6 seconds of input the deck plays from; the line is where the deck is reading now"));
   }
-  // Gridline strip: method, offsets, output, polarity, order, checks, engine.
-  box(dl, F, 80, 220, 454, 74, K, nullptr);
-  {
-    static const char* modes[4] = {"COMPLEMENT", "HAAS", "CHORUS", "MID/SIDE"};
-    sel(a, t, SrMode, F, 86, 226, 92, 62, K, false, modes);
-  }
-  W(a, t, SrOffset, F, 186, 228, 32, K, "OFFSET", skin::WheelBigLine | skin::WheelCentered);
-  W(a, t, SrPan, F, 226, 228, 32, K, "PAN", skin::WheelBigLine | skin::WheelCentered);
-  W(a, t, SrVolume, F, 266, 228, 32, K, "VOLUME", skin::WheelBigLine | skin::WheelCentered);
-  text(dl, F, 308, 224, "POLARITY", K.textDim, 6.5f);
-  {
-    static const char* inv[4] = {"NORM", "L", "R", "BOTH"};
-    sel(a, t, SrInvert, F, 306, 234, 120, 16, K, true, inv);
-  }
-  text(dl, F, 308, 256, "SEPARATION", K.textDim, 6.5f);
-  {
-    static const char* pos[2] = {"BEFORE", "AFTER"};
-    sel(a, t, SrPosition, F, 306, 266, 120, 16, K, true, pos);
-  }
-  chk(a, t, SrMonoCheck, F, 436, 226, 92, 14, K, "MONO CHECK", orange);
-  chk(a, t, SrDcBlock, F, 436, 244, 92, 14, K, "NO DC", orange);
-  {
-    static const char* models[2] = {"LEGACY", "REF"};
-    sel(a, t, SrModel, F, 436, 266, 92, 16, K, true, models);
-  }
-  F.end(kW, kH);
+  dusk::end(cv);
+  ImGui::PopID();
 }
+
+
 
 }  // namespace
 
 void editorTurntable(App& a, const PluginTarget& t, float width);  // turntable_ui.cpp
+void editorPitchK401(App& a, const PluginTarget& t, float width);  // pitch_ui.cpp
+void editorSpreadK401(App& a, const PluginTarget& t, float width);  // spread_ui.cpp
 
 bool drawEditor(App& a, const PluginTarget& t, float width) {
   const PluginState* st = t.state(a.doc.song());
   if (!st) return false;
   const std::string& ty = st->type;
   if (ty == "gl.vocoder") editorVocoder(a, t, width);
-  else if (ty == "gl.pitch") editorPitch(a, t, width);
+  else if (ty == "gl.pitch") editorPitchK401(a, t, width);
   else if (ty == "gl.pitcher") editorPitcher(a, t, width);
   else if (ty == "gl.scratcher") editorScratcher(a, t, width);
   else if (ty == "gl.turntable" || ty == "gl.turntablefx") editorTurntable(a, t, width);  // K-23: the effect and the 0.7.1 instrument
-  else if (ty == "gl.splitter") editorSplitter(a, t, width);
-  else if (ty == "gl.spread") editorSpread(a, t, width);
+  else if (ty == "gl.splitter") editorSplitterB21(a, t, width);
+  else if (ty == "gl.spread") editorSpreadK401(a, t, width);
   else return false;
   return true;
 }

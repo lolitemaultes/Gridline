@@ -110,6 +110,7 @@ struct St {
   bool modalOpen = false;
   int toEntry = -1;         // 0.7.8: the used entry To entry asks to replace
   ObjectId convertCh = kNoId;  // K-391: the Sampler Convert to Tracker Sampler asks about
+  ObjectId effectsCh = kNoId;  // K-467: the channel whose plugin window asked for the Effects box
   // K-436: the Effects box (the chain is kept for the next sample while the program runs; never saved).
   struct FxRow {
     PluginState st;
@@ -645,7 +646,7 @@ void effectsModal(App& a, Ctx& c) {
   float y = o.y + 2;
   const tp::Span sel = rangeOf(c);
   dl->AddText(a.fontRegular, fs, ImVec2(x0, y), P.textDim,
-              i18n::tr(sel.empty() ? "Gridline's effects over the whole sample, in order from the top" : "Gridline's effects over the range, in order from the top"));
+              sel.empty() ? i18n::tr("Gridline's effects over the whole sample, in order from the top") : i18n::tr("Gridline's effects over the range, in order from the top"));
   y += fs + 6;
   // ---- the chain ----
   if (s.fxSel >= static_cast<int>(s.fx.size())) s.fxSel = std::max(0, static_cast<int>(s.fx.size()) - 1);
@@ -657,7 +658,7 @@ void effectsModal(App& a, Ctx& c) {
     St::FxRow& row = s.fx[static_cast<size_t>(i)];
     const PluginInfo* info = findPlugin(row.st.type);
     ImGui::PushID(i);
-    char num[8];
+    char num[12];  // any int fits
     std::snprintf(num, sizeof num, "%d", i + 1);
     if (bevelButton(a, "##fxn", num, ImVec2(x0, y), ImVec2(x0 + numW, y + rh), i == s.fxSel, "Show this effect's settings")) s.fxSel = i, s.fxScroll = 0;
     if (bevelButton(a, "##fxname", info ? info->name.c_str() : row.st.type.c_str(), ImVec2(nameX, y), ImVec2(nameX + nameW, y + rh), false,
@@ -775,7 +776,7 @@ void effectsModal(App& a, Ctx& c) {
     if (const int d = stepper(a, "##fxtail", "Tail", tb, ImVec2(x0, y), tw, rh, "Time after the sound for echoes and reverb to ring out", std::round(fs * 3.2f), true))
       s.fxTail = std::clamp(s.fxTail + d * (ImGui::GetIO().KeyShift ? 10 : 1), 0, static_cast<int>(tp::kMaxEffectTail * 10));
     dl->AddText(a.fontRegular, fs, ImVec2(x0 + tw + space::kGroup + 2, std::round(y + (rh - fs) * 0.5f)), P.textFaint,
-                i18n::tr(sel.empty() ? "the sample grows to hold it" : "it plays over what follows the range"));
+                sel.empty() ? i18n::tr("the sample grows to hold it") : i18n::tr("it plays over what follows the range"));
   }
   // ---- Preview, Apply, Cancel ----
   const float bw = std::round(fs * 7), by = std::round(o.y + h - rh - 28 - fs);
@@ -3485,7 +3486,8 @@ void clipScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1) {
     // Every row in the column at once: Waveform, the tabs, Play and Edit audio..., Exit; tighter rows
     // (never under the text's height) when the band is short.
     const int rows = 2 + static_cast<int>(tabs.size()) + (s.clipWave ? 0 : in.clip != kNoId ? 2 : 1);
-    const float avail = c1.y - c0.y - 2 * space::kPad - space::kGroup;
+    // (the gap above Exit counted too: without it a band of just the rows' height dropped Exit)
+    const float avail = c1.y - c0.y - 2 * space::kPad - space::kGroup - space::kGap;
     const float rh = std::max(std::round(fs + 3), std::min(rowH, std::floor(avail / static_cast<float>(rows)) - space::kLine));
     const float grp = rh < rowH ? space::kGap : space::kGroup;
     if (radioRow(a, "##cpwave", "Waveform", ImVec2(rx0, y), ImVec2(rx1, y + rh), s.clipWave, "The clip's waveform: trim, fades, the volume line, warp markers, the selection")) {
@@ -3810,6 +3812,21 @@ void askConvert(App& a, ObjectId channel) {
   if (!c || c->plugin.type != "gl.sampler" || c->plugin.data.empty()) return;
   St& s = st();
   s.modal = Modal::Convert, s.modalOpen = true, s.convertCh = channel;
+}
+
+void openEffectsFor(App& a, ObjectId channel) {
+  St& s = st();
+  s.effectsCh = channel;
+  if (!context(a, channel).have()) return;
+  openModal(Modal::Effects);
+}
+
+void pluginWindowBoxes(App& a, ObjectId channel) {
+  St& s = st();
+  if (s.modal != Modal::Effects || s.effectsCh != channel) return;
+  Ctx c = context(a, channel);
+  modals(a, c);
+  if (s.modal != Modal::Effects) s.effectsCh = kNoId;
 }
 
 bool host(App& a, ObjectId channel) {

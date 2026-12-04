@@ -7,7 +7,7 @@ item, every window, every setting and every plugin. Open it, type a few letters,
 
 | Shortcut set | Opens the palette |
 |---|---|
-| Studio, Clips | Ctrl+K (Cmd+K on macOS), or Ctrl+Shift+P |
+| Studio, Clips, Tracker | Ctrl+K (Cmd+K on macOS), or Ctrl+Shift+P |
 | Smooth | Ctrl+Shift+P (Cmd+Shift+P on macOS) |
 
 It is also the first item of the **View** menu, and it can be given any other key in
@@ -58,7 +58,8 @@ The same shortcut, or Esc, closes it. Clicking outside it closes it too.
 
 ## Recent
 
-With nothing typed, the rows you ran last are listed first, newest first (up to eight). The list
+With nothing typed, your [pinned commands](workspaces.md#pinned-commands) come first, then the
+rows you ran last, newest first (up to eight). The list
 is your own setting, kept with your other settings; projects never store it.
 
 ## For developers

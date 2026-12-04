@@ -62,7 +62,8 @@ std::string format(const Chord& c);
 Chord parse(const std::string& text);
 
 // Waveform (K-248): the views that edit a sample's waveform (the audio clip editor, the sampler, Kerf, pads, Loupe).
-enum class Context : uint8_t { Global, Playlist, PianoRoll, ChannelRack, Mixer, Automation, Stage, Waveform, Count };
+// Notes (c080): the Notes page editor while it has the keyboard (app/NoteEdit; keys::pressedInText).
+enum class Context : uint8_t { Global, Playlist, PianoRoll, ChannelRack, Mixer, Automation, Stage, Waveform, Notes, Count };
 const char* contextName(Context c);  // English, for the shortcut editor ("Piano roll", ...)
 
 struct Command {

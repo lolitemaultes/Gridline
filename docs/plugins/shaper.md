@@ -6,19 +6,21 @@ It is in the plugin picker under Filter.
 
 ## Units
 
-- **IN:** input gain, and **Band** (Full, Lows, Highs) with its **Split** frequency: with Lows or
+- **INPUT:** input gain, and **Band** (Full, Lows, Highs) with its **Split** frequency: with Lows or
   Highs only that part of the sound is shaped and the rest passes untouched.
 - **FILTER:** the filter type (off, low pass, band pass, high pass, notch, shelves, peak, all pass),
   its range (**Min** and **Max**), resonance, shelf gain, how far the cutoff lane moves it
   (**Env amt**) and the slope.
-- **DRIVE** and **OUT:** saturation, output gain and the dry and wet mix.
-- **MODULATION:** an envelope follower and a synced LFO on the cutoff, and the smoothing of the
-  lanes (short smoothing gives hard gates, long smoothing soft swells).
+- **DRIVE** and **OUTPUT:** saturation, output gain and the dry and wet mix.
+- **FOLLOWER** and **LFO TO CUTOFF** (the column on the right): an envelope follower and a synced
+  LFO on the cutoff.
 
 ## Lanes
 
 Pick a lane with **Volume**, **Cutoff** or **Pan** and drag across the steps to draw it.
 
+- **Smooth** sets the smoothing of the lanes (short smoothing gives hard gates, long smoothing soft
+  swells).
 - **Length** sets how long 16 steps last (1/4 bar to 4 bars) for lanes whose step size is Auto.
 - **Curve** bends the line between steps (0: hard steps).
 - **Steps** is the lane's own length, 1 to 64 steps. Lanes of different lengths run against each
@@ -56,7 +58,7 @@ Which pattern plays:
 - **The chain:** turn **Chain** on and click the 16 slots to fill them with patterns (or roll the
   wheel over a slot). Each slot plays for one Length, in order, and the chain loops. An empty slot
   plays the chosen pattern.
-- **Notes:** under **PATTERN NOTES** choose **MIDI Out ports** (notes from MIDI Out channels, on one
+- **Notes:** under **PATTERN NOTES** pick a **Source**: **MIDI Out ports** (notes from MIDI Out channels, on one
   **Port** or any) or **MIDI input** (your controller). The note set in **From** picks pattern 1 and the
   seven notes above it pick patterns 2 to 8, from the note's own sample. A note's pattern stays until
   another note, a change of the Pattern control or a jump of the song position.

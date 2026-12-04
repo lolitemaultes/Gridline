@@ -34,7 +34,10 @@ terminal and `gridline` is the command line tool.
 The package also installs Gridline as a VST3 and CLAP plugin for other programs, and the Gridline
 Suite, in `/usr/lib/vst3` and `/usr/lib/clap`.
 
-To update, install the newer `.deb` the same way. To remove Gridline:
+Gridline updates itself: when a new version is out, the start screen downloads the new `.deb`,
+checks it, and the system asks for your password once to install it (see
+[Automatic updates on the start screen](updates.md#automatic-updates-on-the-start-screen)). You can
+also install a newer `.deb` by hand the same way as above. To remove Gridline:
 
     sudo apt remove gridline
 
@@ -55,7 +58,8 @@ when you can.
 
 The AppImage and the `.tar.gz` from the same release run on the same systems. The AppImage needs
 FUSE 2 (`sudo apt install libfuse2`, or `libfuse2t64` on Debian 13 and Ubuntu 24.04), or start it
-with `--appimage-extract-and-run`. The `.tar.gz` needs SDL2 and ALSA from the system
+with `--appimage-extract-and-run`. The AppImage carries its own, newer audio layer, which talks to
+the system's PipeWire, PulseAudio, ALSA or JACK directly. The `.tar.gz` needs SDL2 and ALSA from the system
 (`sudo apt install libsdl2-2.0-0 libasound2`, or `libasound2t64` on Debian 13 and Ubuntu 24.04); its
 `install.sh` adds Gridline to your menus.
 

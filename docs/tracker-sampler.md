@@ -5,6 +5,25 @@ pattern numbers its instruments. Each entry is a sound with its own volume, pan,
 transpose, loop and start and end points; the instrument's key map says which entry each key plays.
 The patterns name the instrument only, so the entries never change a pattern's instrument numbers.
 
+## The editor in Studio, Smooth and Clips
+
+Outside the Tracker layout, the Tracker Sampler's window has a rail down its left side with all 16
+entries. Click an entry to pick it and hear it (click again to stop), double-click it for the
+**Sample** page, and right-click it to copy, exchange, give it keys or clear it. An empty entry
+takes a click to load a sample, or an audio file dropped on it. Under the rail a card for the
+picked entry loads a file into it, loads one from a URL, duplicates it to the next free entry,
+exchanges it with the source entry, removes it and saves it as a WAV file.
+
+Two pages sit beside the rail:
+
+- **Sample** shows the waveform of the picked entry with every tool as a button: the range, the
+  loop and its handles, and the sample's edits.
+- **Instrument** shows the volume and panning envelopes at full width, the key map (drag across
+  the keys to give them the picked entry) and the fade and vibrato curves.
+
+Every edit is one undo step and reaches everyone in a collaboration session. The Tracker layout
+keeps its own editor, described in the rest of this page.
+
 ## The entry list
 
 In the Tracker layout the header band shows the current instrument's entries beside the instrument

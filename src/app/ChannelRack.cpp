@@ -20,6 +20,7 @@
 #include "CursorAnchor.h"
 #include "../core/I18n.h"
 #include "../core/ExternalDrop.h"
+#include "../core/PluginParams.h"
 #include "../core/RackLayout.h"
 #include "../core/RackSelect.h"
 #include "../core/WheelRoute.h"
@@ -207,13 +208,75 @@ LaneGeo laneGeo(const racklayout::Layout& L, const Pattern& p, ObjectId ch) {
   return g;
 }
 
+// Display group filter of the rack (-1 = all channels, kAudioClipsFilter = the audio clip channels).
+// Groups and membership are saved with the project (Song::channelGroups, Channel::group).
+constexpr int kAudioClipsFilter = -2;
+int groupFilter = -1;
+
+// The payloads the rack's drop targets look at.
+bool rackPayload(const ImGuiPayload* cur) {
+  return cur && (cur->IsDataType("GL_FILE") || cur->IsDataType("GL_ITEM") || cur->IsDataType("GL_FILES") || cur->IsDataType("GL_PLUGIN") ||
+                 cur->IsDataType("GL_CLIPSRC") ||  // J-110: audio clip sources (recordings) from the playlist picker
+                 cur->IsDataType(browserui::kAudioClipPayload));  // arrangement audio clips carried onto the rack
+}
+
+// The bottom of the last channel row drawn this frame (where the free space's drop line goes).
+struct LastRow {
+  ImVec2 p;
+  float w = 0, gap = 0;
+  int frame = -1;
+} gLastRow;
+// The free space's drop area as last drawn (dev "rackdrop": where scripted drops go).
+ImVec4 gFreeRect(0, 0, 0, 0);
+
+// A drop's insertion line across the rack's rows at `y`, with its badge.
+void insertLine(float x, float y, float w, float badgeX, const std::string& badge) {
+  const auto& P = pal();
+  ImDrawList* dl = ImGui::GetForegroundDrawList();
+  const ImU32 hot = P.hot;
+  y = std::round(y);
+  dl->AddLine(ImVec2(x + 2, y), ImVec2(x + w - 2, y), hot, 3.0f);
+  dl->AddCircleFilled(ImVec2(x + 4, y), 4.0f, hot);
+  ImFont* font = ImGui::GetFont();
+  const float fs = theme::kFontCaption + 1;
+  const ImVec2 ts = font->CalcTextSizeA(fs, 1e9f, 0, badge.c_str());
+  const float bh = ts.y + 4;
+  const ImVec2 b0(std::round(x + badgeX), std::round(y - bh * 0.5f)), b1(b0.x + ts.x + 12, b0.y + bh);
+  dl->AddRectFilled(b0, b1, hot, bh * 0.5f);
+  dl->AddText(font, fs, ImVec2(b0.x + 6, b0.y + 2), theme::contrastText(hot), badge.c_str());
+}
+
+// The free space below the rows: new channels after the last one, in the display group shown.
+browserui::DropPlace freePlace() {
+  browserui::DropPlace p;
+  p.append = true;
+  p.group = groupFilter >= 0 ? groupFilter : -1;
+  return p;
+}
+
+// Files and carried clips dropped on the free space: an insertion line after the last row.
+void freeFileDrop(App& a, float badgeX) {
+  browserui::DropFeedback fb;
+  fb.highlight = gLastRow.frame != ImGui::GetFrameCount();  // (no rows drawn: the area lights up)
+  browserui::acceptFileDrop(a, browse::DropTarget::Rack, freePlace(), &fb);
+  if (fb.hovering && !fb.highlight) {
+    const browserui::HoverPlan* hp = browserui::hoverPlan(browse::DropTarget::Rack);
+    const bool channels = hp && !hp->plan.steps.empty() && (hp->plan.steps.front().action == browse::DropAction::NewSamplerChannel ||
+                                                           hp->plan.steps.front().action == browse::DropAction::NewChannelFromPreset);
+    // (the rows scrolled past their end: the line stays at the window's edge, where the free space is)
+    const ImRect in = ImGui::GetCurrentWindow()->InnerRect;
+    const float y = std::clamp(gLastRow.p.y + gLastRow.gap * 0.5f, in.Min.y + 2, std::max(in.Min.y + 2, gFreeRect.y > 0 ? std::min(in.Max.y, gFreeRect.y) - 2 : in.Max.y - 2));
+    if (channels) insertLine(gLastRow.p.x, y, gLastRow.w, badgeX, i18n::tr("Add after the last channel"));
+  }
+}
+
 // Accepts instruments and audio files dropped from the browser on the rack's
 // free area (new channels; rows replace / insert, see rowDropTarget).
-void acceptDrops(App& a) {
+void acceptDrops(App& a, float badgeX) {
   if (ImGui::BeginDragDropTarget()) {
     browserui::acceptPluginDrop(a, browse::DropTarget::Rack, {});  // instruments: a new channel
-    // Browser files: samples, MIDI, channel presets, projects (J-16).
-    browserui::acceptFileDrop(a, browse::DropTarget::Rack, {});
+    // Browser files: samples, MIDI, channel presets, projects (J-16); audio clips from the arrangement.
+    freeFileDrop(a, badgeX);
     ImGui::EndDragDropTarget();
   }
 }
@@ -224,10 +287,9 @@ void acceptDrops(App& a) {
 // insert new channels there. Draws the row highlight with a "Replace <name>"
 // badge, or an insertion line.
 void rowDropTarget(App& a, const Channel& c, int index, ImVec2 rp, float rowW, float rowH, float rowGap, float badgeX) {
+  gLastRow = LastRow{ImVec2(rp.x, rp.y + rowH), rowW, rowGap + ImGui::GetStyle().ItemSpacing.y, ImGui::GetFrameCount()};
   const ImGuiPayload* cur = ImGui::GetDragDropPayload();
-  if (!cur || !(cur->IsDataType("GL_FILE") || cur->IsDataType("GL_ITEM") || cur->IsDataType("GL_FILES") || cur->IsDataType("GL_PLUGIN") ||
-                cur->IsDataType("GL_CLIPSRC")))  // J-110: audio clip sources (recordings) from the playlist picker
-    return;
+  if (!rackPayload(cur)) return;
   rowGap += ImGui::GetStyle().ItemSpacing.y;  // the rows' pitch: no dead band between two rows
   const ImRect r(ImVec2(rp.x, rp.y - rowGap * 0.5f), ImVec2(rp.x + rowW, rp.y + rowH + rowGap * 0.5f));
   if (!ImGui::BeginDragDropTargetCustom(r, ImGui::GetID("##rowdrop"))) return;
@@ -238,6 +300,7 @@ void rowDropTarget(App& a, const Channel& c, int index, ImVec2 rp, float rowW, f
   browserui::DropPlace place;
   if (zone == xdrop::RowZone::Replace) place.channel = cid;
   else place.insertAt = zone == xdrop::RowZone::Before ? index : index + 1;
+  place.group = groupFilter >= 0 ? groupFilter : -1;  // new channels join the display group shown
   browserui::DropFeedback fb;
   fb.highlight = false;
   browserui::acceptFileDrop(a, browse::DropTarget::Rack, place, &fb);
@@ -252,6 +315,7 @@ void rowDropTarget(App& a, const Channel& c, int index, ImVec2 rp, float rowW, f
     return std::string(buf);
   };
   std::string badge;
+  bool keeps = false;  // the row's instrument stays: the new channel goes right below it
   if (replace) {
     badge = named(i18n::tr("Replace %s"));
     if (const browserui::HoverPlan* hp = browserui::hoverPlan(browse::DropTarget::Rack); hp && !hp->plan.steps.empty()) {
@@ -261,6 +325,7 @@ void rowDropTarget(App& a, const Channel& c, int index, ImVec2 rp, float rowW, f
       } else if (act == browse::DropAction::NewSamplerChannel || act == browse::DropAction::NewChannelFromPreset) {
         replace = false;
         below = true;
+        keeps = true;
       }
     }
   }
@@ -277,7 +342,7 @@ void rowDropTarget(App& a, const Channel& c, int index, ImVec2 rp, float rowW, f
     const float y = std::round(below ? rp.y + rowH + rowGap * 0.5f : rp.y - rowGap * 0.5f);
     dl->AddLine(ImVec2(rp.x + 2, y), ImVec2(rp.x + rowW - 2, y), hot, 3.0f);
     dl->AddCircleFilled(ImVec2(rp.x + 4, y), 4.0f, hot);
-    badge = i18n::tr("Insert new channel here");
+    badge = keeps ? named(i18n::tr("New channel below %s")) : std::string(i18n::tr("Insert new channel here"));
   }
   const ImVec2 ts = font->CalcTextSizeA(fs, 1e9f, 0, badge.c_str());
   const float bh = ts.y + 4, by = replace ? std::round(rp.y + (rowH - bh) * 0.5f) : std::round((below ? rp.y + rowH : rp.y) - bh * 0.5f);
@@ -286,12 +351,7 @@ void rowDropTarget(App& a, const Channel& c, int index, ImVec2 rp, float rowW, f
   dl->AddText(font, fs, ImVec2(b0.x + 6, b0.y + 2), theme::contrastText(hot), badge.c_str());
 }
 
-// Display group filter of the rack (-1 = all channels, kAudioClipsFilter = the audio clip channels).
-// Groups and membership are saved with the project (Song::channelGroups, Channel::group).
-constexpr int kAudioClipsFilter = -2;
-int groupFilter = -1;
 char newGroupName[64] = "";
-
 // K-349: the channel passes the rack's display filter.
 bool filterShows(const Channel& c, const std::set<ObjectId>& audioClips) {
   if (groupFilter == kAudioClipsFilter) return audioClips.count(c.id) > 0;
@@ -455,8 +515,46 @@ std::string laneText(uint8_t vel, const StepProps& p, tools::StepLane l) {
 
 }  // namespace
 
+void rackRowDropTarget(App& a, const Channel& c, int index, ImVec2 rp, float rowW, float rowH, float rowGap, float badgeX) {
+  rowDropTarget(a, c, index, rp, rowW, rowH, rowGap, badgeX);
+}
+
+void rackFreeDropTarget(App& a, ImVec2 min, ImVec2 max, float badgeX) {
+  gFreeRect = ImVec4(min.x, min.y, max.x, max.y);
+  if (!rackPayload(ImGui::GetDragDropPayload()) || max.y - min.y < 1 || max.x - min.x < 1) return;
+  if (ImGui::BeginDragDropTargetCustom(ImRect(min, max), ImGui::GetID("##rackfree"))) {
+    browserui::acceptPluginDrop(a, browse::DropTarget::Rack, {});
+    freeFileDrop(a, badgeX);
+    ImGui::EndDragDropTarget();
+  }
+}
+
+void rackDropDevDump(App& a, int frame) {
+  const Song& s = a.doc.song();
+  const browserui::HoverPlan* hp = browserui::hoverPlan(browse::DropTarget::Rack);
+  const ImGuiPayload* pl = ImGui::GetDragDropPayload();
+  std::printf("rackdrop frame %d: channels %zu undo %zu filter %d carried %zu drag %s hover \"%s\" lastrow %.1f %.1f %.1f shown %d\n", frame,
+              s.channels.size(), a.doc.history().position(), groupFilter, browserui::carriedClips().size(), pl ? pl->DataType : "-",
+              hp ? hp->plan.label.c_str() : "", static_cast<double>(gLastRow.p.x), static_cast<double>(gLastRow.p.y),
+              static_cast<double>(gLastRow.w), gLastRow.frame >= ImGui::GetFrameCount() - 1 ? 1 : 0);
+  std::printf("  free %.1f %.1f %.1f %.1f\n", static_cast<double>(gFreeRect.x), static_cast<double>(gFreeRect.y), static_cast<double>(gFreeRect.z),
+              static_cast<double>(gFreeRect.w));
+  for (size_t i = 0; i < s.channels.size(); ++i) {
+    const Channel& c = s.channels[i];
+    auto p = [&c](int k, float d) { return c.plugin.params.size() > static_cast<size_t>(k) ? static_cast<double>(c.plugin.params[static_cast<size_t>(k)]) : static_cast<double>(d); };
+    const bool smp = c.plugin.type == "gl.sampler";
+    std::printf("  rdchan %zu id %u type %s group %d start %.4f end %.4f reverse %d pitch %.1f stretch %.3f mode %.0f fit %.2f file %s name %s\n", i,
+                static_cast<unsigned>(c.id), c.plugin.type.c_str(), c.group, smp ? p(pp::SmpStart, 0) : 0.0, smp ? p(pp::SmpEnd, 1) : 1.0,
+                smp && p(pp::SmpReverse, 0) >= 0.5 ? 1 : 0, smp ? p(pp::SmpPitchShift, 0) : 0.0, smp ? p(pp::SmpTimeStretch, 1) : 1.0,
+                smp ? p(pp::SmpStretchMode, 0) : 0.0, smp ? p(pp::SmpFitTempo, 0) : 0.0,
+                std::filesystem::path(c.plugin.data.substr(0, c.plugin.data.find('\n'))).filename().string().c_str(), c.name.c_str());
+  }
+  std::fflush(stdout);
+}
+
 void drawChannelRack(App& a) {
   noteNewChannels(a);  // K-349: every frame, the rack shown or not
+  browserui::carryFrame(a);  // audio clips carried from the playlist onto the rack
   if (!a.showRack) return;
   // K-136: a floating rack is never taller than its content (docked, the dock node sets the size).
   // A rack popped out into an OS window of its own (or being placed outside the main window this
@@ -472,6 +570,10 @@ void drawChannelRack(App& a) {
   if (!ui::BeginDockWindow("Channel rack", &a.showRack, ImVec2(760, 360))) {
     ui::EndDockWindow();
     return;
+  }
+  {  // where a clip moved from the playlist turns into a drop on the rack
+    const ImGuiWindow* rw = ImGui::GetCurrentWindow();
+    browserui::noteRackArea(rw->InnerRect.Min, rw->InnerRect.Max, rw->RootWindow);
   }
   if (trackerpages::active(a)) {  // K-106: the Tracker's Steps page (the same steps, its own look)
     trackerpages::steps(a);
@@ -1500,11 +1602,11 @@ void drawChannelRack(App& a) {
                        (rw->ScrollbarX ? ImGui::GetStyle().ScrollbarSize : 0.0f);
   }
   ImGui::EndChild();
-  acceptDrops(a);
+  acceptDrops(a, stepsX + 6);
   pat = s.pattern(a.curPattern);  // a drop on the free area may have imported notes (a whole-song edit)
   // Bottom bar: add-channel button under the names, time scroller under the
   // steps (bar ticks, the playing position and a thumb for the visible part).
-  float restTop = 0;  // K-136: the top of the space under the add button bar
+  float dropTop = 0;  // K-136: the add button bar and the space under it take drops like the free space below the rows
   if (showBar) {
     ImDrawList* bdl = ImGui::GetWindowDrawList();
     const ImVec2 b0(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y);  // flush under the rows (no item spacing)
@@ -1561,17 +1663,18 @@ void drawChannelRack(App& a) {
       bdl->AddRect(ImVec2(t0.x + th0, t0.y), ImVec2(t0.x + th0 + thw, t1.y), theme::withAlpha(P.paper, 0.18f), 3);
       ui::Hint("Steps: drag to scroll the pattern (Shift+wheel or a sideways swipe over the steps also scrolls)");
     }
-    restTop = b0.y + kBarH;
+    dropTop = b0.y;
     ImGui::SetCursorScreenPos(b0);  // the bar is the window's last item (its content ends under the add button)
     ImGui::Dummy(ImVec2(bw, kBarH));
   }
   // K-136: below the add button (a docked rack taller than its content) the rest is plain
   // background that still takes drops from the browser (no item there: the window's size is the dock node's).
-  if (const ImGuiWindow* rw = ImGui::GetCurrentWindow(); restTop > 0 && rw->InnerRect.Max.y - restTop > 1) {
-    const ImRect r(ImVec2(rw->InnerRect.Min.x, restTop), rw->InnerRect.Max);
+  if (const ImGuiWindow* rw = ImGui::GetCurrentWindow(); dropTop > 0 && rw->InnerRect.Max.y - dropTop > 1) {
+    const ImRect r(ImVec2(rw->InnerRect.Min.x, dropTop), rw->InnerRect.Max);
+    gFreeRect = ImVec4(r.Min.x, r.Min.y, r.Max.x, r.Max.y);
     if (ImGui::BeginDragDropTargetCustom(r, ImGui::GetID("##rackrest"))) {
       browserui::acceptPluginDrop(a, browse::DropTarget::Rack, {});
-      browserui::acceptFileDrop(a, browse::DropTarget::Rack, {});
+      freeFileDrop(a, stepsX + 6);
       ImGui::EndDragDropTarget();
     }
   }

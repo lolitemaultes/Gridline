@@ -53,6 +53,10 @@ class Document {
   bool editPlaylistTrack(int index, const std::string& label, const std::function<void(PlaylistTrack&)>& fn);
   // Whole-song edit (snapshot) for rare global operations.
   void editSong(const std::string& label, const std::function<void(Song&)>& fn);
+  // K-102: an edit of the song's harmony (key and chord tracks) as one step. `fn` edits a copy and may
+  // hand out ids from `ids` (Song::allocateId with this song's id partition); a non-zero mergeKey folds
+  // consecutive edits with the same key (a chord drag). False when nothing changed.
+  bool editHarmony(const std::string& label, const std::function<void(Harmony& h, Song& ids)>& fn, uint64_t mergeKey = 0);
   // K-18: records a ready-made command (applied now), e.g. one that also moves files on disk
   // (fileops::FileMoveCommand). Never joined with a pointer gesture.
   void execute(CommandPtr cmd) { exec(std::move(cmd), false); }

@@ -25,4 +25,9 @@ enum PocketParam {
 };
 static_assert(PkCount == 43, "reference layout");
 
+// The oscillator kind's reader stack (pocket_dsp.cpp, used by the voices and the editor's picture): for kind
+// 0..9, mod position m and base frequency f, fills each reader's frequency, level (a negative level is an
+// inverted saw) and phase offset to reader 0 in cycles (< 0: free running); returns the reader count (1..8).
+int oscStack(int kind, double m, double f, double* fr, float* lv, double* off);
+
 }  // namespace gl::packs::synths::pocket

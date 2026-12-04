@@ -35,19 +35,20 @@ ONLY = sys.argv[3] if len(sys.argv) > 3 else ""
 failures = []
 
 # At 1440 x 900 (logical px), Smooth's new project: the Library's rows, the tracks area's tool menu and
-# grid (bar 1 at x 763, 0.17 px per tick, track 1's row from y 178, 36 px), the lower pane's piano roll.
-LIB_ACID_LINE = (60, 297)
-TOOL_MENU, TOOL_POINTER, TOOL_PENCIL = (818, 105), (846, 133), (846, 151)
-EDITORS_BUTTON = (190, 56)
-PIANO_TOOL_MENU, PIANO_DRAW = (925, 539), (958, 567)
-PIANO_RULER_Y = 583
-INSPECTOR_INSTRUMENT = (261, 216)
+# grid (bar 1 at x 772, 0.17 px per tick, track 1's row from y 166, 44 px; Studio's look since the layout's restyle), the lower pane's piano roll
+# (c080: the window's full width, its tools from x 493), the inspector's channel card (its instrument row at y 286).
+LIB_ACID_LINE = (60, 256)
+TOOL_MENU, TOOL_POINTER, TOOL_PENCIL = (840, 93), (868, 120), (868, 138)  # (c080-pads-polish: no main-area switch at the bar's right end)
+EDITORS_BUTTON = (236, 48)  # (after the main-view button's capsule at the bar's start)
+PIANO_TOOL_MENU, PIANO_DRAW = (493, 553), (523, 580)
+PIANO_RULER_Y = 597
+INSPECTOR_INSTRUMENT = (268, 286)
 MISC_TAB_DX, MISC_TAB_DY = 189, 95
-APP_MENU = (41, 12)
-VEL_SLIDER = (443, 613, 812)  # the piano roll side panel Velocity slider: track ends, handle row
-SETTINGS_KEY_ROW = (120, 222, 92, 106)  # the app menu's Settings... row, right of its name
-X0, PPT, BAR = 763.0, 0.17, 384
-TRACK1_Y = 196
+APP_MENU = (19, 12)  # the Gridline mark
+VEL_SLIDER = (14, 184, 841)  # the piano roll side panel Velocity slider: track ends, handle row
+SETTINGS_KEY_ROW = (120, 215, 92, 106)  # the app menu's Settings... row, right of its name
+X0, PPT, BAR = 772.0, 0.17, 384
+TRACK1_Y = 188
 
 
 def bar_x(bar):
@@ -253,8 +254,8 @@ def check_ruler():
     pick_tool(sc, TOOL_PENCIL)
     sc.click(bar_x(3) + 4, TRACK1_Y, settle=8)  # a region at bar 3
     pick_tool(sc, TOOL_POINTER)
-    sc.dclick(bar_x(3) + 30, TRACK1_Y, settle=20)  # its piano roll: the region's bar from x 689 to 1289
-    sc.click(689 + 600 * 0.5, PIANO_RULER_Y, settle=6)  # the ruler, half way through the region
+    sc.dclick(bar_x(3) + 30, TRACK1_Y, settle=20)  # its piano roll: the region's bar from x 255 to 1220 (c080: full width)
+    sc.click(255 + 965 * 0.5, PIANO_RULER_Y, settle=6)  # the ruler, half way through the region
     sc.at("transport", 2)
     # The song plays in real time while the frames take as long as the machine needs: the song (it ends with
     # the region, at bar 4) has about a second left from the ruler's spot, which a few frames of a loaded,

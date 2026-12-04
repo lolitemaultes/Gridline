@@ -158,6 +158,71 @@ void testRetry(const std::string& dir) {
   expect(host::scanStatus().classes == 0, "retry: (its plugins are forgotten before the next test)");
 }
 
+// GitHub #92: plugins that loaded only after the Plugin Manager's Retry. A plugin whose first load
+// ends with an error (not a crash or a timeout), or lists only some of its plugins, is tried again
+// alone in the same scan; one that fails a whole scan is tried again by the next scan pass (an app
+// start), and one that fails every time stops being tried after kAutoRescanLimit scans.
+void testRetryLater(const std::string& dir) {
+  const fs::path root = fs::path(dir) / "retrylater";
+  for (int i = 0; i < 4; ++i) fakePlugin(root / "plugins", "plug" + std::to_string(i), "clap");
+  fakePlugin(root / "plugins", "firstfail", "clap");
+  fakePlugin(root / "plugins", "partial", "clap");
+  fakePlugin(root / "plugins", "twice", "clap");
+  fakePlugin(root / "plugins", "junk", "clap");
+  host::initHosting((root / "config").string());
+  onlyFolders({{"clap", {(root / "plugins").string()}}});
+  platform::setEnv("GRIDLINE_SCAN_TIMEOUT", "3");
+  platform::unsetEnv("GRIDLINE_SCAN_RETRY");
+  auto scan = [] {
+    host::startScan(gScanner, false);
+    const auto t0 = Clock::now();
+    while (host::scanStatus().running && since(t0) < 60) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    return host::scanStatus();
+  };
+  struct Seen {
+    bool ok = false;
+    std::string error;
+  };
+  auto entry = [](const char* name) {
+    Seen s;
+    for (const auto& e : host::cacheEntries())
+      if (e.plugin.empty() && fs::path(e.entry).filename().string().find(name) != std::string::npos) {
+        s.ok = e.ok;
+        s.error = e.error;
+      }
+    return s;
+  };
+  host::ScanStatus st = scan();
+  const int classesFirst = st.classes;
+  std::printf("retry later: first scan done %d of %d, failed %d, %d plugins; firstfail %d partial %d twice %d ('%s') junk %d\n", st.done, st.total,
+              st.failed, st.classes, entry("firstfail").ok ? 1 : 0, entry("partial").ok ? 1 : 0, entry("twice").ok ? 1 : 0, entry("twice").error.c_str(),
+              entry("junk").ok ? 1 : 0);
+  expect(!st.running && st.total == 8 && st.done == 8, "retry later: the first scan ends, each plugin counted once");
+  expect(entry("firstfail").ok, "GitHub #92: a plugin whose first load ends with an error is tried again alone, and listed");
+  // partial: 4 plain + firstfail + partial's two = 7 plugins.
+  expect(classesFirst == 7, "GitHub #92: a plugin file that listed only some of its plugins is tried again, and lists them all");
+  expect(!entry("twice").ok && entry("twice").error.find("initialize") != std::string::npos,
+         "GitHub #92: a plugin that fails twice in the first scan is listed as failed, with its reason");
+  expect(st.failed == 2, "retry later: (twice and junk failed)");
+  st = scan();
+  std::printf("retry later: next scan scanned %d, failed %d, %d plugins\n", st.total, st.failed, st.classes);
+  expect(st.total == 2, "GitHub #92: the next scan (an app start) tries the failed plugins again, nothing else");
+  expect(entry("twice").ok && st.failed == 1 && st.classes == 8, "GitHub #92: a plugin that loads on a later start is listed then");
+  st = scan();
+  std::printf("retry later: third scan scanned %d, failed %d\n", st.total, st.failed);
+  expect(st.total == 0 && !entry("junk").ok && st.failed == 1,
+         "GitHub #92: a plugin that fails every time is not tried again after two scans (until it changes or Retry)");
+  host::ScanCache disk((root / "config" / "plugin-cache.json").string());
+  bool kept = false;
+  if (disk.load())
+    for (const auto& e : disk.entries())
+      if (e.bundle.find("junk") != std::string::npos) kept = !e.ok && e.transient && e.failedScans == host::kAutoRescanLimit;
+  expect(kept, "GitHub #92: the cache keeps how many scans in a row failed");
+  onlyFolders({});
+  scan();
+  expect(host::scanStatus().classes == 0, "retry later: (its plugins are forgotten before the next test)");
+}
+
 // ---- 2. VST3 discovery
 void testVst3Search(const std::string& dir) {
   const fs::path root = fs::path(dir) / "vst3";
@@ -380,6 +445,7 @@ int main(int argc, char** argv) {
   testShellAndHang(dir);
   testAfterResult(dir);
   testRetry(dir);
+  testRetryLater(dir);
   testCollection(dir);
   return finish();
 }

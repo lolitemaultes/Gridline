@@ -20,7 +20,7 @@
 //           RAMP_DEBUG=1 prints every slice of both.
 //   slow    a 2x slower worker on a fresh file (cold warp cache), a steep ramp and a step every bar:
 //           every slice after the first two of a tempo within 10 cents, or no further off than the
-//           nearest render there when it started (+2 cents)
+//           nearest render covering it that was there when it started (+2 cents)
 //   spike   K-464b: the same rule for the steps with the region renders 0.4 s late after the first
 //   lateramp K-464b: the same rule for the steep ramp with every focused render 60 ms late
 //           (manual only: run it by name or with RESTRETCH_HOOKS=1; ctest does not run it)
@@ -28,7 +28,9 @@
 //           whose long stretches end late; before, the slices from the fourth of each bar until the
 //           region render landed played the plain source, 165 cents off, on every run)
 // RESTRETCH_BARS=<n> renders n bars (equal, ramp: 4, speed: 16); RESTRETCH_DUMP=<dir> writes each
-// render there as raw floats (to compare builds).
+// render there as raw floats (to compare builds). slow, late, spike: RESTRETCH_SLOWDOWN=<x> slows
+// the worker x times more, RESTRETCH_REGION_DELAY=<s> sets the region renders' delay (another
+// machine's speed, by hand; RAMP_DEBUG=1 also prints every render's tempo and beats).
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -442,6 +444,19 @@ double rmsDb(const std::vector<float>& x, size_t a, size_t b) {
   return 10 * std::log10(std::max(1e-20, s / static_cast<double>(std::max<size_t>(1, b - a))));
 }
 
+// How far off (cents, from `tempo`) the nearest render there by `startedAt` that covers source
+// beats [b0, b1] is: a voice plays only a render that covers its whole slice, so one that covers
+// only part of it is no render the voice had (1e9: none).
+double nearestCoveringThere(const std::vector<sm::WarpLogEntry>& made, double startedAt, double tempo, double b0, double b1) {
+  double nearest = 1e9;
+  for (const auto& m : made)
+    if (m.at <= startedAt && b0 >= m.beatA - 1e-6 && b1 <= m.beatB + 1e-6) nearest = std::min(nearest, std::fabs(1200 * std::log2(tempo / m.tempo)));
+  return nearest;
+}
+// The source beats the held pattern's k-th slice starts at (a two-bar region of sixteenths, in order).
+constexpr int kRegionSlices = 32;
+double sliceBeat(size_t k) { return static_cast<double>(k % kRegionSlices) * 0.25; }
+
 struct SliceAt {
   double tempo = 0, hz = 0, cents = 0, db = 0;
 };
@@ -511,8 +526,9 @@ void rampCase(const Sample& src, int bars, double from, double to, bool stepped 
     fallback += std::fabs(rt1[k].cents) > 10 && !late[k];
   }
   // How far off the renders made in this run that were there when each slice started let it be
-  // (cents): a slice plays the render nearest the tempo of the block it starts in, at that tempo
-  // over the render's (faster or slower), to its end. (Renders of the cases before, still held, are
+  // (cents): a slice plays the render nearest the tempo of the block it starts in that covers the
+  // whole slice, at that tempo over the render's (faster or slower), to its end (one that covers
+  // only part of the slice is not one it can play: the voice plays the plain source). (Renders of the cases before, still held, are
   // not in the log: a slice playing one of them is nearer than this, never further.)
   TempoMap tm;
   tm.build(s);
@@ -520,8 +536,7 @@ void rampCase(const Sample& src, int bars, double from, double to, bool stepped 
   for (size_t k = 0; k < ex1.size() && !madeAt.empty(); ++k) {
     const auto block = std::min(madeAt.size() - 1, static_cast<size_t>(tm.secondsAt(static_cast<double>(k) * s.ppq / 4.0) * kRate) / 64);
     const double startedAt = madeAt[block], tempo = tm.bpmAt(tm.tickAtSeconds(static_cast<double>(block * 64) / kRate));
-    for (const auto& m : made)
-      if (m.at <= startedAt) nearestThere[k] = std::min(nearestThere[k], std::fabs(1200 * std::log2(tempo / m.tempo)));
+    nearestThere[k] = nearestCoveringThere(made, startedAt, tempo, sliceBeat(k), sliceBeat(k) + 0.25);
   }
   for (size_t k = 0; k < ex1.size(); ++k) {
     const auto& e = ex1[k];
@@ -556,7 +571,7 @@ void rampCase(const Sample& src, int bars, double from, double to, bool stepped 
   // late, a stretch that takes longer than the ones before (another program, a shared virtual
   // machine's other guests), the test's own thread late and then catching up. On a shared test
   // machine (CI set) a slice over the 10 cents is judged by the renders that were there when it
-  // started: it may be off by as much as the one it plays, the nearest of them (+2 cents: the pitch
+  // started and cover it: it may be off by as much as the one it plays, the nearest of them (+2 cents: the pitch
   // measured over a slice's zero crossings), never more (a voice playing a render further off than
   // one that was there is off by more than that on any machine). Anywhere else,
   // the 10 cents. The worker's own figures for the machine's delays (worstLateSeconds) and the
@@ -597,7 +612,7 @@ void rampCase(const Sample& src, int bars, double from, double to, bool stepped 
 // and a stepped one (100 -> 140 bpm, a step every bar). The worker is slowed for real, so how late
 // its renders come still depends on the machine: after the first two slices of each tempo a slice
 // is within 10 cents (the instrument aims kLiveCents), or, when the machine held the render back,
-// no further off than the nearest render that was there when the slice started (+2 cents, the
+// no further off than the nearest render covering it that was there when it started (+2 cents, the
 // pitch measured over a slice's zero crossings). A voice playing a render further off than one it
 // had fails on any machine.
 void testSlowMachineRamp(bool late = false, bool lateRamp = false, bool spike = false) {
@@ -615,6 +630,10 @@ void testSlowMachineRamp(bool late = false, bool lateRamp = false, bool spike = 
                      double regionDelay = 0.0, double focusDelay = 0.0, int delayFrom = 0) {
     auto [path, src] = makeFreshSine(filename);
     if (!src) return;
+    // (a slower or quicker machine, by hand: RESTRETCH_SLOWDOWN scales the worker's slowdown,
+    // RESTRETCH_REGION_DELAY sets the region renders' delay where a case has one)
+    if (const char* e = std::getenv("RESTRETCH_SLOWDOWN")) slowdown = std::max(1.0, slowdown * std::atof(e));
+    if (const char* e = std::getenv("RESTRETCH_REGION_DELAY"); e && regionDelay > 0) regionDelay = std::max(0.0, std::atof(e));
     const int bars = barsFromEnv(4);
     Song s = heldProject(*src, bars, from, to, stepped);
     s.channels.front().plugin.data = sm::formatData(path, modelAt(*src, 0));
@@ -650,8 +669,7 @@ void testSlowMachineRamp(bool late = false, bool lateRamp = false, bool spike = 
       if (!madeAt.empty()) {
         const auto block = std::min(madeAt.size() - 1, static_cast<size_t>(map.secondsAt(static_cast<double>(k) * s.ppq / 4.0) * kRate) / 64);
         const double startedAt = madeAt[block], tempo = map.bpmAt(map.tickAtSeconds(static_cast<double>(block * 64) / kRate));
-        for (const auto& m : made)
-          if (m.at <= startedAt) nearest = std::min(nearest, std::fabs(1200 * std::log2(tempo / m.tempo)));
+        nearest = nearestCoveringThere(made, startedAt, tempo, sliceBeat(k), sliceBeat(k) + 0.25);
       }
       worstPastThere = std::max(worstPastThere, c - (nearest + 2));
     }
@@ -660,7 +678,8 @@ void testSlowMachineRamp(bool late = false, bool lateRamp = false, bool spike = 
         const auto block = std::min(madeAt.size() - 1, static_cast<size_t>(map.secondsAt(static_cast<double>(k) * s.ppq / 4.0) * kRate) / 64);
         std::printf("#   slice %3zu  at %6.3f s  %6.2f bpm  %+7.1f c\n", k, madeAt[block] - madeAt[0], rt1[k].tempo, rt1[k].cents);
       }
-      for (const auto& m : made) std::printf("#   render at %6.3f s  %7.3f bpm\n", m.at - madeAt[0], m.tempo);
+      for (const auto& m : made)
+        std::printf("#   render at %6.3f s  %7.3f bpm  beats %6.2f - %6.2f\n", m.at - madeAt[0], m.tempo, m.beatA, m.beatB);
     }
     std::printf("# %-28s worst after the first 2 slices: %.2f cents (%d over 10; the most one was further off than the render there: %.1f cents), renders %d, throttled %d, a render up to %.3f s late\n",
                 (prefix + label).c_str(), worstLate, overTen, overTen ? worstPastThere : 0.0, w1.renders - w0.renders, w1.throttled - w0.throttled,

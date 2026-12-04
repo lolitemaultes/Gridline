@@ -19,6 +19,7 @@
 #include "AudioRecordUi.h"
 #include "ClipEditor.h"
 #include "DialogLayout.h"
+#include "SampleToMidiUi.h"
 #include "Theme.h"
 #include "Widgets.h"
 
@@ -382,6 +383,12 @@ void clipMenu(App& a, ObjectId clip) {
     ui::Hint(r.hint);
     if (sepAfter(r.kind)) ImGui::Separator();
   }
+  ImGui::Separator();
+  if (ImGui::MenuItem(i18n::tr("Convert to MIDI..."))) {
+    a.later([&a, clip] { s2mui::openForClip(a, clip); });
+  }
+  noteRect("s2m");
+  ui::Hint("Extract melody, chords or rhythm from this clip into Piano Roll MIDI notes");
   ImGui::EndMenu();
 }
 

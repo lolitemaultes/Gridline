@@ -92,6 +92,17 @@ void autoMap(std::vector<Zone>& zones);
 void mapAsDrumKit(std::vector<Zone>& zones, int base);
 // New zone for a sample file, root from its name.
 Zone zoneForFile(const std::string& path);
+// A Multisampler still as it was created: it plays the factory set it opens with (no zone data) and
+// every parameter is at its default (no preset loaded, nothing edited). Read from the state itself,
+// so it holds across save / load, undo and collaboration. Any other type: false.
+bool isUntouchedFactory(const PluginState& st);
+// The zone map after adding `files` (the editor's Add, a drop on the zone list or a key, Import from
+// URL). `replace` (Folder) starts from no zones; so does an untouched instance (isUntouchedFactory),
+// where the first file takes the factory set's place and the rest join it. `atKey` >= 0 puts each
+// file on that key. Files that cannot be decoded are left out and listed in `failed`; `firstNew` is
+// the index of the first added zone. `added` (optional) counts the files that went in.
+ZoneMap zoneMapAfterAdd(const PluginState& cur, const std::vector<std::string>& files, bool replace, bool automap, int atKey,
+                        size_t* firstNew = nullptr, std::vector<std::string>* failed = nullptr, size_t* added = nullptr);
 
 // ---------------------------------------------------------------- SoundFont 2
 // The file reader (parseSf2, loadSf2, Sf2File) is shared with the Patch Player: sf2/Sf2File.h.

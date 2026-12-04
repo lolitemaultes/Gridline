@@ -15,8 +15,11 @@ struct KeyAt {
   int root = 0;   // 0..11
   int scale = 0;  // tools::scales() index
   int marker = -1;  // index of the key marker in effect, -1 = none
+  ObjectId key = kNoId;  // K-102: the song's key track item in effect (Song::harmony.keys), kNoId = none
+  bool found() const { return marker >= 0 || key != kNoId; }
 };
-// The key in effect at song tick `t`: the last key marker at or before it.
+// The key in effect at song tick `t`: the last key change at or before it, from the key markers and
+// the song's key track (K-102; at the same position the key track's wins).
 KeyAt keyAt(const Song& s, Tick t);
 std::string keyName(int root, int scale);  // "A Natural minor"
 // Adds a key marker (current arrangement); returns its index.

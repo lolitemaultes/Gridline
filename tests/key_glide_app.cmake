@@ -46,10 +46,14 @@ function(run tag type size script)
 endfunction()
 
 set(checked 0)
+# (gl.fmduo, gl.warmsynth: their Option A redraws play the shared audition keyboard, reported as iskin)
+# (gl.tracker: the Tracker Sampler's window outside the Tracker layout has its key map on the Instrument page)
 # editor type | keyboard name in the keybeds report | set-up command ("-": none) | window size
-foreach(entry "gl.matrixfm|iskin|-|1600x1100" "gl.twinva|iskin|-|1600x1100" "gl.fmduo|fmduo|-|1600x1100" "gl.warmsynth|warmsynth|-|1600x1100"
-              "gl.slicer|kerf|-|1600x1100" "gl.tracker|tracker|scroll|1600x1100" "gl.multisampler|multisampler|-|1600x1100"
-              "gl.scratch|scratch|-|1600x1100" "gl.hat|chstrip|strip on|1600x1100")
+foreach(entry "gl.matrixfm|iskin|-|1600x1100" "gl.twinva|iskin|-|1600x1100" "gl.fmduo|iskin|-|1600x1100" "gl.warmsynth|iskin|-|1600x1100"
+              "gl.slicer|kerf|-|1600x1100" "gl.tracker|tracker|tsam page instrument|1600x1100" "gl.multisampler|multisampler|-|1600x1100"
+              "gl.scratch|scratch|-|1600x1100" "gl.hat|chstrip|strip on|1600x1100"
+              "gl.kick|drumkeys|-|1600x1100" "gl.snare|drumkeys|-|1600x1100" "gl.hat|drumkeys|-|1600x1100"
+              "gl.clap|drumkeys|-|1600x1100")
   string(REPLACE "|" ";" f "${entry}")
   list(GET f 0 type)
   if(ONLY AND NOT type STREQUAL ONLY)

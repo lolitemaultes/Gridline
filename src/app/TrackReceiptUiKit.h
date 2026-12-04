@@ -36,8 +36,11 @@ struct State {
   std::string lastFile;
   double demoProgress = -1;  // screenshots: a frozen progress page
   int demoScrollAreas = 0;   // screenshots ("areas"): frames left to scroll the results to the areas
+  std::string docJson;       // Song::trackReceipt as `saved` last took it up (a change elsewhere is taken up)
 };
 State& S();  // (TrackReceiptUi.cpp)
+// The song pages of the Tracklib samples are being read (core/TracklibLookup.h).
+bool lookingUp();
 
 // The typed fields changed: saved in the project (one undo step) and the reports rebuilt.
 void commit(App& a);

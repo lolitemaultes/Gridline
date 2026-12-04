@@ -425,7 +425,11 @@ ImRect mainRect() {
 }
 place::Rect workArea() {
   const ImRect r = mainRect();
-  return place::Rect{r.Min.x, r.Min.y + theme::kTopBarH, std::max(1.0f, r.GetWidth()), std::max(1.0f, r.GetHeight() - theme::kTopBarH - theme::kStatusBarH)};
+  // clips-audit: between the bars as the layout draws them (Clips' menu row and control bar are 70 px, Studio's bar 48)
+  ImVec2 a0, a1;
+  ui::WorkArea(a0, a1);
+  const float top = std::clamp(a0.y, r.Min.y, r.Max.y), bottom = std::clamp(a1.y, top + 1.0f, r.Max.y);
+  return place::Rect{r.Min.x, top, std::max(1.0f, r.GetWidth()), std::max(1.0f, bottom - top)};
 }
 bool nodeInMain(ImGuiDockNode* n) {
   ImGuiDockNode* r = n ? ImGui::DockNodeGetRootNode(n) : nullptr;
@@ -572,7 +576,7 @@ void popOut(ImGuiWindow* w) {
     r = place::recoverOnScreen(place::Rect{p.x, p.y, it->second.w / S.scale, it->second.h / S.scale}, mons);
   } else {
     const ImRect m = mainRect();
-    r = place::popOutPlace(size.x, size.y, std::max(m.Min.y + theme::kTopBarH, w->Pos.y), place::Rect{m.Min.x, m.Min.y, m.GetWidth(), m.GetHeight()}, mons,
+    r = place::popOutPlace(size.x, size.y, std::max(workArea().y, w->Pos.y), place::Rect{m.Min.x, m.Min.y, m.GetWidth(), m.GetHeight()}, mons,
                            24.0f, kOsTitle / S.scale);
   }
   size = ImVec2(r.w, r.h);

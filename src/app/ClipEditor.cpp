@@ -67,6 +67,7 @@
 #include "MixerHideUi.h"
 #include "PlaylistWarp.h"
 #include "PluginUI.h"
+#include "SampleToMidiUi.h"
 #include "StemsUi.h"
 #include "DevSignal.h"
 #include "Theme.h"
@@ -540,8 +541,8 @@ void headerMenu(App& a, const Clip* c, const Channel& ch) {
   pluginWindowMenu(a, ch.id, -1, false, true);
   ImGui::Separator();
   const ObjectId chId = ch.id;
-  reach("menu.rack");
-  if (ImGui::MenuItem(i18n::tr("Show in the channel rack"))) {
+  if (!livelook::active(a)) reach("menu.rack");
+  if (!livelook::active(a) && ImGui::MenuItem(i18n::tr("Show in the channel rack"))) {  // clips-audit (F1): Clips has no rack
     a.selectChannel(chId);
     a.showRack = true;
     a.focusWindow = "Channel rack";
@@ -556,16 +557,25 @@ void headerMenu(App& a, const Clip* c, const Channel& ch) {
     ui::Hint("This clip gets its own copy of the sample's channel, so the sample's settings change it alone");
     reach("menu.audiotools");
     cliptoolsui::clipMenu(a, id);  // the Audio tools submenu (Loupe's tools on a new copy, one undo step)
+  } else if (!ch.plugin.data.empty()) {
+    if (ImGui::MenuItem(i18n::tr("Convert to MIDI..."))) a.later([&a, chId] { s2mui::openForChannel(a, chId); });
+    ui::Hint("Extract melody, chords or rhythm from this sample into Piano Roll MIDI notes");
   }
 }
 
-void header(App& a, const Clip* c, const Channel& ch, ImVec2 p0, float w, float h, Host host) {
-  const bool views = host == Host::Window;  // (the window: its Main | Advanced pair)
+// B2: the Audio clip window's plugin header row (under the clip's row: colour, name, sample, output), as
+// every plugin window has it: menu | sampler | presets | compare ... Main / Advanced.
+constexpr float kB2RowH = 34.0f;
+float headerHeight(Host host, bool compact) { return (compact ? 36.0f : 44.0f) + (host == Host::Window ? kB2RowH : 0.0f); }
+
+void header(App& a, const Clip* c, const Channel& ch, ImVec2 p0, float w, float hAll, Host host) {
+  const bool views = host == Host::Window;  // (the window: its Main | Advanced pair, on the B2 row)
+  const float h = views ? hAll - kB2RowH : hAll;  // the clip's row
   const auto& P = pal();
   const Song& s = a.doc.song();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), P.surface800);
-  dl->AddLine(ImVec2(p0.x, p0.y + h - 0.5f), ImVec2(p0.x + w, p0.y + h - 0.5f), P.line);
+  dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + hAll), P.surface800);
+  dl->AddLine(ImVec2(p0.x, p0.y + hAll - 0.5f), ImVec2(p0.x + w, p0.y + hAll - 0.5f), P.line);
   float x = p0.x + 12;
   const float cy = std::round(p0.y + h * 0.5f);
   ImGui::SetCursorScreenPos(ImVec2(x, cy - 8));
@@ -582,11 +592,11 @@ void header(App& a, const Clip* c, const Channel& ch, ImVec2 p0, float w, float 
   const float bh = std::min(24.0f, h - 8);
   // The right side: the sampler's presets (and A/B) when they fit, else previous / next; the menu.
   const PluginInfo* pinfo = findPlugin(ch.plugin.type);
-  const bool fullPresets = pinfo && !pluginHeaderTwoRows(a) && pluginHeaderWidth(a, *pinfo) < w * 0.45f;
+  const bool fullPresets = !views && pinfo && !pluginHeaderTwoRows(a) && pluginHeaderWidth(a, *pinfo) < w * 0.45f;
   // The channel's mixer track box and the free track's button, as the plugin windows' header has them.
   const float routeW = std::floor(std::clamp(w * 0.15f, 120.0f, 190.0f)), routeBtn = bh;
-  const float rightW = 12 + bh + 12 + (fullPresets ? pluginHeaderWidth(a, *pinfo) : 2 * 22 + 2) + 16 + routeW + 4 + routeBtn + 16 +
-                       (views ? viewToggleW() + 16 : 0.0f);
+  const float rightW = views ? 12 + routeW + 4 + routeBtn + 16
+                             : 12 + bh + 12 + (fullPresets ? pluginHeaderWidth(a, *pinfo) : 2 * 22 + 2) + 16 + routeW + 4 + routeBtn + 16;
   const float nameRoom = std::max(24.0f, p0.x + w - rightW - x - 4);
   const float base = headerBaseline(cy);
   ImFont* uiFont = ImGui::GetFont();
@@ -621,11 +631,38 @@ void header(App& a, const Clip* c, const Channel& ch, ImVec2 p0, float w, float 
 
   // Right side, from the right edge: the menu, Open in Loupe, the mixer track (and a free one), the
   // channel's volume, pan and pitch.
-  float rx = p0.x + w - 12 - bh;
+  float rx = views ? p0.x + w - 12 + 16 : p0.x + w - 12 - bh;
+  State& S = st(host);
+  if (views) {  // B2: the menu, presets and Main / Advanced are on the plugin header row below
+    const float ry = p0.y + h, rcy = std::round(ry + kB2RowH * 0.5f);
+    const float mx = p0.x + 12;
+    ImGui::SetCursorScreenPos(ImVec2(mx, rcy - 11));
+    reach("menu");
+    const bool menuClick = ui::IconButton("##cemenu", ui::Icon::Menu, false, 22, "Channel menu: presets, state, rename, clone, replace or delete the channel",
+                                          theme::rgb(theme::role::kMenu), theme::rgb(theme::role::kMenu, 0.85f));
+    if (menuClick || S.menuDev) {
+      S.menuDev = false;
+      ImGui::OpenPopup("##cemenupop");
+    }
+    ImGui::SetNextWindowPos(ImVec2(mx, rcy + 13), ImGuiCond_Appearing);  // under the button
+    if (ImGui::BeginPopup("##cemenupop")) {
+      headerMenu(a, c, ch);
+      ImGui::EndPopup();
+    }
+    reach("presets");
+    if (pinfo) {
+      ImGui::SetCursorScreenPos(ImVec2(mx + 22 + 8, ry + std::round((kB2RowH - 30.0f) * 0.5f)));
+      PluginHeaderOptions ho;
+      ho.rule = false;
+      ho.width = std::max(120.0f, p0.x + w - 12 - (mx + 22 + 8));
+      ho.windowItemsW = viewToggleW();
+      ho.windowItems = [&a](float ih) { viewToggle(a, ImGui::GetCursorScreenPos(), ih); };
+      drawPluginHeader(a, PluginTarget{ch.id, -1}, ho);
+    }
+  } else {
   ImGui::SetCursorScreenPos(ImVec2(rx, cy - bh * 0.5f));
   reach("menu");
   const bool menuClick = ui::IconButton("##cemenu", ui::Icon::Menu, false, bh, "Channel menu: presets, state, rename, clone, replace or delete the channel");
-  State& S = st(host);
   if (menuClick || S.menuDev) {
     S.menuDev = false;
     ImGui::OpenPopup("##cemenupop");
@@ -656,6 +693,7 @@ void header(App& a, const Clip* c, const Channel& ch, ImVec2 p0, float w, float 
       if (ui::IconButton("##cepprev", ui::Icon::Left, false, pb, "Previous preset")) stepPluginPreset(a, t, -1);
     }
   }
+  }
   rx -= 16;
   // The mixer track the channel plays through: the box (click: the mixer's tracks, a free one
   // first), then the free track's button; where a plugin window's header has them.
@@ -672,11 +710,7 @@ void header(App& a, const Clip* c, const Channel& ch, ImVec2 p0, float w, float 
     if (chanroute::box(a, chId, "##ceroute", routeW, "ceroute")) a.later([&a, chId] { chanroute::routeToFree(a, chId); });
     rx -= 16;
   }
-  if (views) {  // Main | Advanced
-    rx -= viewToggleW();
-    viewToggle(a, ImVec2(rx, std::round(cy - bh * 0.5f)), bh);
-    rx -= 16;
-  }
+
   // "and N more selected" (edits of the clip's own settings change them all).
   if (c) {
     reach("selcount");
@@ -1690,7 +1724,7 @@ void waveArea(App& a, State& S, Host host, const Clip& c0, const Channel& ch, Im
           }
           setField(a, c.id, kind == 1 ? clipfields::Field::FadeIn : clipfields::Field::FadeOut, v);
           char b[64];
-          std::snprintf(b, sizeof b, "%s: %.0f ms", i18n::tr(kind == 1 ? "Fade in" : "Fade out"), v * 1000.0);
+          std::snprintf(b, sizeof b, "%s: %.0f ms", kind == 1 ? i18n::tr("Fade in") : i18n::tr("Fade out"), v * 1000.0);
           ImGui::SetTooltip("%s", b);
           break;
         }
@@ -1730,7 +1764,7 @@ void waveArea(App& a, State& S, Host host, const Clip& c0, const Channel& ch, Im
   // The selection's menu.
   if (ImGui::BeginPopup("##cesel")) {
     const double a0 = std::min(S.selT0, S.selT1), a1 = std::max(S.selT0, S.selT1);
-    ImGui::TextDisabled("%s", i18n::tr(a1 > a0 ? "Selection" : "Whole clip"));
+    ImGui::TextDisabled("%s", a1 > a0 ? i18n::tr("Selection") : i18n::tr("Whole clip"));
     using clipedit::Op;
     struct Row {
       Op op;
@@ -3323,12 +3357,14 @@ Mod macrosModule(App& a, const Channel& ch) {
   return m;
 }
 
-// A clip of the clip grid: its launch settings (mode, quantisation, legato), then its follow action.
-Mod launchModule(App& a, const Clip& c, bool follow) {
-  Mod m(follow ? "follow" : "launch", follow ? "Follow action" : "Launch", MScope::Clip, 4, 0, TabClip);
-  m.body = [&a, &c, follow](Cx&) {
+// A clip of the clip grid: its launch settings (mode, quantisation, legato) with its follow action under
+// them, one card as the MIDI clip view's Launch column (c080-clips-c: the band is tall enough, and the two
+// 4-cell cards left the clip's own card past the band's edge, clips-audit P10).
+Mod launchModule(App& a, const Clip& c) {
+  Mod m("launch", "Launch", MScope::Clip, 3, 0, TabClip);
+  m.body = [&a, &c](Cx&) {
     reach("launch");
-    livelook::clipLaunchParts(a, c.id, follow ? livelook::kLaunchPartFollow : livelook::kLaunchPartLaunch);
+    livelook::clipLaunchParts(a, c.id, livelook::kLaunchPartLaunch | livelook::kLaunchPartFollow);
   };
   m.free = true;
   return m;
@@ -3340,8 +3376,7 @@ std::vector<Mod> modulesOf(App& a, const Clip* c, const Channel& ch) {
   const Song& s = a.doc.song();
   if (c) {
     if (clipsLayout() && c->start < s.live.areaEnd) {
-      v.push_back(launchModule(a, *c, false));
-      v.push_back(launchModule(a, *c, true));
+      v.push_back(launchModule(a, *c));
     }
     v.push_back(clipModule(a, *c, ch));
     v.push_back(fadesModule(a, *c));
@@ -3466,9 +3501,18 @@ void editAudioItems(App& a, State& S, const Clip* c, const Channel& ch) {
     }
     ImGui::EndMenu();
   }
-  if (!c) return;
+  if (!c) {
+    if (!ch.plugin.data.empty()) {
+      ImGui::Separator();
+      if (ImGui::MenuItem(i18n::tr("Convert to MIDI..."))) a.later([&a, chId] { s2mui::openForChannel(a, chId); });
+      ui::Hint("Extract melody, chords or rhythm from this sample into Piano Roll MIDI notes");
+    }
+    return;
+  }
   ImGui::Separator();
   if (ImGui::BeginMenu(i18n::tr("Send and split"))) {
+    if (ImGui::MenuItem(i18n::tr("Convert to MIDI..."))) a.later([&a, clipId] { s2mui::openForClip(a, clipId); });
+    ui::Hint("Extract melody, chords or rhythm from this clip into Piano Roll MIDI notes");
     // K-447: the selection when there is one (as every tool here), else the whole clip
     if (ImGui::MenuItem(i18n::tr("Split stems...")))
       stemsui::openForClip(a, clipId, a1 > a0 ? static_cast<Tick>(std::llround(a0)) : 0, a1 > a0 ? static_cast<Tick>(std::llround(a1)) : 0);
@@ -4037,7 +4081,10 @@ void bandTools(App& a, State& S, const Clip* cp, const Channel& ch, ImVec2 p0, f
     S.toolRects.clear();
     S.toolA = p0, S.toolB = ImVec2(p0.x + w, p0.y + h);
   }
-  editAudioButton(a, S, cp, ch, ImVec2(editX, p0.y + std::round((h - bs) * 0.5f)), bs);
+  // K-452: centred by the button's own height when a layout's fields are taller than the icons (Studio's
+  // padding in Smooth), so it stays inside the row
+  const float editH = std::max(bs, ImGui::GetFrameHeight());
+  editAudioButton(a, S, cp, ch, ImVec2(editX, p0.y + std::round((h - editH) * 0.5f)), bs);
   if (!cp) {
     analysisReadout(a, S, nullptr, ch, p0.x, editX - 12, cy);
     return;
@@ -4250,6 +4297,96 @@ void headCard(App& a, State& S, Host host, const Clip* c, const Channel& ch, ImV
 // its channel), the sample display with the tools, then a card per module (the clip's, the
 // sample's, the channel's), scrolling sideways inside the band when they do not all fit. Nothing
 // opens over the band or the views above it.
+// c080-clips-c: the clip band in the Clips layout never scrolls sideways (clips-audit P10). Its first row
+// holds the head card, the sample display and the cards that fit beside it, edge to edge (the display
+// takes the width the cards leave, at least kRowsWaveMin); the other cards follow in rows of the band's
+// height, under it, which the wheel or the scroll bar at the band's right bring up. Every card is whole.
+constexpr float kRowsWaveMin = 280.0f;
+struct BandRows {
+  float rowW = 0, waveW = 0, total = 0;
+  std::vector<ImVec2> at;  // each module's card, from the band's content origin
+  int rows = 1;
+};
+BandRows layBandRows(const std::vector<Mod>& mods, float rowW, float h) {
+  BandRows r;
+  r.rowW = rowW;
+  float used = headCardW() + kBandGap + kRowsWaveMin;
+  size_t first = 0;
+  while (first < mods.size() && used + kBandGap + bandCardW(mods[first]) <= rowW + 0.5f) used += kBandGap + bandCardW(mods[first]), ++first;
+  float cards = 0;
+  for (size_t i = 0; i < first; ++i) cards += kBandGap + bandCardW(mods[i]);
+  r.waveW = std::floor(std::max(kRowsWaveMin, rowW - headCardW() - kBandGap - cards));
+  float x = headCardW() + kBandGap + r.waveW + kBandGap, y = 0;
+  for (size_t i = 0; i < mods.size(); ++i) {
+    const float w = bandCardW(mods[i]);
+    if (i >= first && x > 0.5f && x + w > rowW + 0.5f) x = 0, y += h + kBandGap, ++r.rows;
+    r.at.emplace_back(std::round(x), y);
+    x += w + kBandGap;
+  }
+  r.total = y + h;
+  return r;
+}
+
+void clipsBandRows(App& a, State& S, Host host, const Clip* cp, const Channel& ch, ImVec2 p0, ImVec2 size, std::vector<Mod>& mods, Measure& meas) {
+  const auto& P = pal();
+  const float pad = 4, sbW = 8;
+  const float innerW = std::max(1.0f, size.x - 2 * pad);
+  const float h = std::max(kBandCompactMinH, std::floor(size.y - 2 * pad));
+  BandRows L = layBandRows(mods, innerW, h);
+  if (L.rows > 1) L = layBandRows(mods, innerW - sbW - pad, h);  // (room for the scroll bar)
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+  ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, sbW);
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::vec(P.surface900));
+  ImGui::GetWindowDrawList()->AddRectFilled(p0, ImVec2(p0.x + size.x, p0.y + size.y), P.surface900);
+  ImGui::SetCursorScreenPos(ImVec2(p0.x + pad, p0.y));
+  ImGui::BeginChild("##cenative", ImVec2(innerW, size.y), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollWithMouse);
+  ImGui::PopStyleColor();
+  ImGui::PopStyleVar(2);
+  // (a tab asked for, Channel settings or the dev: the row of its first card in view)
+  if (S.scrollTab >= 0) {
+    for (size_t i = 0; i < mods.size(); ++i)
+      if (onTab(mods[i], S.scrollTab, cp != nullptr) || (S.scrollTab == TabChannel && std::string(mods[i].id) == "channel")) {
+        ImGui::SetScrollY(L.at[i].y);
+        break;
+      }
+    if (S.scrollTab == TabEdit || S.scrollTab == TabAnalysis) ImGui::SetScrollY(0);
+    S.scrollTab = -1;
+  }
+  const ImVec2 o = ImGui::GetCursorScreenPos();
+  const float visT = ImGui::GetWindowPos().y, visB = visT + size.y;
+  gLaidHost = static_cast<int>(host);
+  gLaid[gLaidHost].clear();
+  S.cardRects.clear();
+  S.tabRects.clear();
+  const float y0 = o.y + pad;
+  headCard(a, S, host, cp, ch, ImVec2(o.x, y0), h);
+  S.cardRects.push_back({"head", {ImVec2(o.x, y0), ImVec2(o.x + headCardW(), y0 + h)}});
+  const float wx = o.x + headCardW() + kBandGap;
+  waveSection(a, S, host, cp, ch, ImVec2(wx, y0), L.waveW, h);
+  S.cardRects.push_back({"wave", {ImVec2(wx, y0), ImVec2(wx + L.waveW, y0 + h)}});
+  int cards = 2;
+  for (size_t i = 0; i < mods.size(); ++i) {
+    Mod& m = mods[i];
+    const float cw = bandCardW(m);
+    const ImVec2 at(o.x + L.at[i].x, y0 + L.at[i].y);
+    // (a card out of view is left out: the dev's checklist draws them all)
+    if (gReachOn || (at.y + h >= visT && at.y <= visB)) bandCard(a, m, at, h);
+    S.cardRects.push_back({m.id, {at, ImVec2(at.x + cw, at.y + h)}});
+    ++cards;
+  }
+  ImGui::SetCursorScreenPos(o);
+  ImGui::Dummy(ImVec2(L.rowW, L.total + 2 * pad));
+  // The wheel over the band (not taken by a knob) moves through its rows.
+  const ImGuiIO& io = ImGui::GetIO();
+  if (L.rows > 1 && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && io.MouseWheel != 0 && !ui::wheelTaken() && !io.KeyCtrl)
+    ImGui::SetScrollY(std::clamp(ImGui::GetScrollY() - io.MouseWheel * 60.0f, 0.0f, ImGui::GetScrollMaxY()));
+  S.panelScrolls = false;  // (never sideways)
+  S.panelA = p0, S.panelB = ImVec2(p0.x + size.x, p0.y + size.y);
+  S.tabsA = S.panelA, S.tabsB = S.panelB;
+  ImGui::EndChild();
+  meas.end(cards);
+}
+
 void nativeBand(App& a, State& S, Host host, const Clip* cp, const Channel& ch, ImVec2 p0, ImVec2 size) {
   const auto& P = pal();
   S.chipsMode = false;
@@ -4260,6 +4397,7 @@ void nativeBand(App& a, State& S, Host host, const Clip* cp, const Channel& ch, 
   // `pad` short of the band's edge, its controls clear of it)
   const float pad = 4;
   const float innerW = std::max(1.0f, size.x - 2 * pad);
+  if (host == Host::Clips) return clipsBandRows(a, S, host, cp, ch, p0, size, mods, meas);  // c080-clips-c: rows, never sideways
   float total = headCardW() + kBandGap;
   const float waveW = std::floor(std::clamp(size.x * 0.42f, 420.0f, 760.0f));
   total += waveW + kBandGap;
@@ -4652,7 +4790,7 @@ namespace {
 // Each group sits in a box as the old window had them, its name in capitals, a row of boxes per page.
 // The page fits the window while it can (its knobs a little smaller first), then scrolls.
 namespace mainv {
-enum class K { Knob, Toggle, Seg, Engine, Fit, ChanKnob, Loupe, Replace };
+enum class K { Knob, Toggle, Seg, Engine, Fit, ChanKnob, Loupe, Replace, SampleToMidi };
 struct C {
   K k;
   int idx = 0;
@@ -4775,6 +4913,7 @@ float chipW(const C& c) {
     case K::Fit: return 150;
     case K::Loupe: return std::ceil(labelNeed(i18n::tr("Open in Loupe")) + 16);
     case K::Replace: return std::ceil(labelNeed(i18n::tr("Replace sample...")) + 16);
+    case K::SampleToMidi: return std::ceil(labelNeed(i18n::tr("Convert to MIDI...")) + 16);
     default: return 0;
   }
 }
@@ -4899,6 +5038,17 @@ void drawChip(Ctx& x, const C& c, ImVec2 at, float w, int id) {
       if (ui::TextButton(i18n::tr("Replace sample..."), false, w, "Choose another audio file for the sample; or drop a file on the waveform")) replaceSampleDialog(a, ch);
       need = labelNeed(i18n::tr("Replace sample..."));
       break;
+    case K::SampleToMidi: {
+      const bool hasSmp = !samplePath(ch).empty();
+      ImGui::BeginDisabled(!hasSmp);
+      if (ui::TextButton(i18n::tr("Convert to MIDI..."), false, w, "Extract melody, chords or rhythm from this sample into Piano Roll MIDI notes")) {
+        if (x.c) s2mui::openForClip(a, x.c->id);
+        else s2mui::openForChannel(a, ch.id);
+      }
+      ImGui::EndDisabled();
+      need = labelNeed(i18n::tr("Convert to MIDI..."));
+      break;
+    }
     default: break;
   }
   laid(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), need);
@@ -5150,7 +5300,7 @@ std::string spacingReport() {
 void mainPage(App& a, State& S, Host host, const Clip* cp, const Channel& chan, ImVec2 p0, ImVec2 size) {
   const auto& P = pal();
   const bool compactHead = size.y < 430;
-  const float headH = compactHead ? 36.0f : 44.0f;
+  const float headH = headerHeight(host, compactHead);
   header(a, cp, chan, p0, size.x, headH, host);
   // (fresh copies: an edit in the header may have moved the song's clips)
   const Song& s = a.doc.song();
@@ -5227,11 +5377,16 @@ void mainPage(App& a, State& S, Host host, const Clip* cp, const Channel& chan, 
       line += b;
     }
     ImFont* mono = a.fontMono ? a.fontMono : ImGui::GetFont();
-    label(dl, mono, kTextFs, ImVec2(s0.x, std::round(ry + (rh - mono->CalcTextSizeA(kTextFs, 1e9f, 0, "0").y) * 0.5f)), P.textDim, line.c_str());
     const float rw = chipW(C{K::Replace});
     const float uw = std::ceil(labelNeed(i18n::tr("Import from URL...")) + 16.0f);
+    const float sw = chipW(C{K::SampleToMidi});
+    // The sample line, then (right to left) Replace, Import from URL and Convert to MIDI.
+    const float btnsX = s1.x - rw - kGap - uw - kGap - sw;
+    const float textMaxW = std::max(40.0f, btnsX - s0.x - 12.0f);
+    theme::textEllipsis(dl, mono, kTextFs, ImVec2(s0.x, std::round(ry + (rh - mono->CalcTextSizeA(kTextFs, 1e9f, 0, "0").y) * 0.5f)), textMaxW, P.textDim, line.c_str());
     gLaid[gLaidHost].emplace_back();
     gLaid[gLaidHost].back().id = "sampleline", gLaid[gLaidHost].back().a = ImVec2(s0.x, ry), gLaid[gLaidHost].back().b = ImVec2(s1.x, ry + rh);
+    drawChip(x, C{K::SampleToMidi}, ImVec2(btnsX, ry), sw, 899);
     ImGui::SetCursorScreenPos(ImVec2(s1.x - rw - kGap - uw, ry));
     if (ui::TextButton(i18n::tr("Import from URL..."), false, uw, "Import audio from a web link directly into this sample"))
       urlimportui::openForPlugin(a, PluginTarget{ch.id, -1, 0});
@@ -5281,7 +5436,7 @@ void drawTarget(App& a, State& S, Host host, const Clip* cp, const Channel& chan
     return;
   }
   const bool compactHead = size.y < 430;
-  const float headH = compactHead ? 36.0f : 44.0f, toolH = 34.0f, ovH = compactHead ? 22.0f : 32.0f;
+  const float headH = headerHeight(host, compactHead), toolH = 34.0f, ovH = compactHead ? 22.0f : 32.0f;
   header(a, cp, chan, p0, size.x, headH, host);
   // The tabs under the waveform, the shown tab's modules under them: full modules, or compact ones
   // (their titles and knobs) in a short pane or band until the divider gives them the room. The
@@ -6169,8 +6324,10 @@ bool devCommand(App& a, const std::string& cmd, const std::vector<std::string>& 
     const Clip* c = S.clip != kNoId ? s.clip(S.clip) : nullptr;
     const bool launch = c && clipsLayout() && c->start < s.live.areaEnd;
     // ("checklist main": the old sampler window's controls the Main view must show)
-    const std::vector<std::string> miss = args.size() > 1 && args[1] == "main" ? clipwin::missingMain(gReached, c != nullptr)
-                                                                               : clipwin::missing(gReached, c != nullptr, launch);
+    std::vector<std::string> miss = args.size() > 1 && args[1] == "main" ? clipwin::missingMain(gReached, c != nullptr)
+                                                                         : clipwin::missing(gReached, c != nullptr, launch);
+    if (clipsLayout())  // clips-audit (F1, user decision): Clips has no channel rack, so its "Show in the channel rack" has no home there
+      miss.erase(std::remove(miss.begin(), miss.end(), std::string("menu.rack")), miss.end());
     std::string list;
     for (const std::string& k : miss) list += " " + k;
     std::printf(args.size() > 1 && args[1] == "main" ? "clipeditor checklist main reached %d missing %d%s\n" : "clipeditor checklist reached %d missing %d%s\n", static_cast<int>(gReached.size()), static_cast<int>(miss.size()), list.c_str());

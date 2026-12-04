@@ -66,7 +66,7 @@ void sourceField(Ctx& c, int k, float x, float y, float w, float h, int slot) {
         int out = -1;
         if (sourceMenuItems(c, out)) setv(c, k, out < 0 ? 0 : out);
       },
-      false, nullptr, src <= SrcNone);
+      false, nullptr, src <= SrcNone, T(12));
   // accept a source dragged from a tab / macro
   if (ImGui::BeginDragDropTarget()) {
     if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("PLASMA_SRC")) {
@@ -89,7 +89,7 @@ void destField(Ctx& c, int s, float x, float y, float w, float h) {
         int out = -2;
         if (destMenuItems(c, out)) setv(c, modP(s, M_Dest), out < 0 ? 0 : out + 1);
       },
-      false, nullptr, d <= 0);
+      false, nullptr, d <= 0, T(12));
 }
 void clearSlot(Ctx& c, int s) {
   std::vector<std::pair<int, double>> ps;
@@ -964,7 +964,7 @@ void setupView(Ctx& c) {
         c.m.tuningName.clear();
         commit(c, "Clear tuning");
       }
-    });
+    }, false, nullptr, false, T(12));
   }
   {  // About this sound
     const float h = row1H + gap + row2H;
@@ -1043,7 +1043,7 @@ void setupView(Ctx& c) {
     {
       MonoText mono;
       const int hit = segPick(c, "detail", ix + col - M(100), y + M(7), M(100), M(22), {"Simple", "Full"}, c.u.full ? 1 : 0, true, T(10.5f));
-      if (hit >= 0 && (hit == 1) != c.u.full) c.u.full = hit == 1, c.a.settings.set("ui.plasmaFull", c.u.full);
+      if (hit >= 0 && (hit == 1) != c.u.full) setFullView(c, hit == 1);
     }
     y += M(46);
     setupRow(c, ix, y, M(36), "Window size", "use the plugin window's size menu");

@@ -329,7 +329,8 @@ PluginInfo sampleKeysInfo() {
       {"Tremolo", {{SkPanTrem, 500.f}, {SkLfoRate, 42000.f}}},
   };
   PluginInfo p{"gl.samplekeys", "Sample Keys", "Synth", PluginKind::Generator, std::move(q), false, std::move(presets)};
-  p.editorWidth = 620;
+  p.editorWidth = 640;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   return p;
 }
 

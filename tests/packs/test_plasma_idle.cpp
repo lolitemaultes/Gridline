@@ -139,7 +139,7 @@ double run(std::vector<Inst>& v, int blocks, float* peak = nullptr) {
   if (peak) *peak = pk;
   return threadSeconds() - t0;
 }
-void chord(Inst& i, bool on) {
+void playChord(Inst& i, bool on) {
   for (int k = 0; k < 4; ++k) {
     if (on) i.g->noteOn(static_cast<uint32_t>(k + 1), 48 + k * 4, 0.8f, 0);
     else i.g->noteOff(static_cast<uint32_t>(k + 1), 0);
@@ -161,9 +161,9 @@ Cost measure(int count, double settleSecs, double idleSecs, int kind = 0) {
     v.push_back(make(kind == 1   ? defaultPluginState(pl::kType)
                      : kind == 2 ? presetState(*info, static_cast<size_t>(1 + i) % info->presets.size())
                                  : complexPatch(static_cast<size_t>(1 + i))));
-  for (auto& i : v) chord(i, true);
+  for (auto& i : v) playChord(i, true);
   run(v, blocksFor(0.5));
-  for (auto& i : v) chord(i, false);
+  for (auto& i : v) playChord(i, false);
   Cost c;
   const int tailBlocks = blocksFor(0.25);
   c.awakeUs = run(v, tailBlocks) / tailBlocks / count * 1e6;  // release tails: everything running
@@ -198,9 +198,9 @@ void idleInstancesSleep() {
   const int n = 6;
   std::vector<Inst> v;
   for (int i = 0; i < n; ++i) v.push_back(make(complexPatch(static_cast<size_t>(1 + i))));
-  for (auto& i : v) chord(i, true);
+  for (auto& i : v) playChord(i, true);
   run(v, blocksFor(0.5));
-  for (auto& i : v) chord(i, false);
+  for (auto& i : v) playChord(i, false);
   const int tail = blocksFor(0.5);
   const double awakeUs = run(v, tail) / tail / n * 1e6;
   const double took = settle(v, 90) * kBlock / kSr;
@@ -217,9 +217,9 @@ void idleInstancesSleep() {
   // the default patch (no effects) sleeps a quarter of a second after its note
   std::vector<Inst> d;
   d.push_back(make(defaultPluginState(pl::kType)));
-  chord(d[0], true);
+  playChord(d[0], true);
   run(d, blocksFor(0.2));
-  chord(d[0], false);
+  playChord(d[0], false);
   expect(settle(d, 5) <= blocksFor(3), "the default patch sleeps within seconds of its release");
   // offline renders never sleep (exports stay what they always were)
   std::vector<float> L(kBlock), R(kBlock);
@@ -260,8 +260,8 @@ void compare(Inst& a, Inst& b, double secs, double onAt, double& worst, double& 
   worst = 0, peak = 0;
   const int on = blocksFor(onAt), off = blocksFor(onAt + 1);
   for (int k = 0; k < blocksFor(secs); ++k) {
-    if (k == on) chord(a, true), chord(b, true);
-    if (k == off) chord(a, false), chord(b, false);
+    if (k == on) playChord(a, true), playChord(b, true);
+    if (k == off) playChord(a, false), playChord(b, false);
     std::fill(aL.begin(), aL.end(), 0.f), std::fill(aR.begin(), aR.end(), 0.f);
     std::fill(bL.begin(), bL.end(), 0.f), std::fill(bR.begin(), bR.end(), 0.f);
     a.g->process(a.st, a.aux, c, aL.data(), aR.data(), kBlock);
@@ -322,7 +322,7 @@ void complexWakeSameSound() {
       const ProcessContext c = stopped();
       double ea = 0, eb = 0, worst = 0;
       for (int k = 0; k < blocksFor(12); ++k) {
-        if (k == blocksFor(10)) chord(a, true), chord(b, true);
+        if (k == blocksFor(10)) playChord(a, true), playChord(b, true);
         std::fill(aL.begin(), aL.end(), 0.f), std::fill(aR.begin(), aR.end(), 0.f);
         std::fill(bL.begin(), bL.end(), 0.f), std::fill(bR.begin(), bR.end(), 0.f);
         a.g->process(a.st, a.aux, c, aL.data(), aR.data(), kBlock);
@@ -357,7 +357,7 @@ void parameterWakes() {
   settle(v, 10);
   expect(pl::asleep(v[0].g.get()), "and it sleeps again");
   // a note wakes it in the block it starts in
-  chord(v[0], true);
+  playChord(v[0], true);
   float pk = 0;
   run(v, 1, &pk);
   expect(!pl::asleep(v[0].g.get()) && pk > 1e-3f, "a note wakes it and sounds in its first block");
@@ -532,9 +532,9 @@ int main(int argc, char** argv) {
     std::printf("preset %s\n", info->presets[pi % info->presets.size()].name.c_str());
     std::vector<Inst> v;
     v.push_back(std::move(i));
-    chord(v[0], true);
+    playChord(v[0], true);
     run(v, blocksFor(0.5));
-    chord(v[0], false);
+    playChord(v[0], false);
     for (int sec = 0; sec < 60; ++sec) {
       float worst = 0;
       for (int b = 0; b < blocksFor(1); ++b) {

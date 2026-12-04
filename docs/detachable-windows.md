@@ -1,4 +1,4 @@
-# Detachable windows (J-113, J-114, J-116: detached with the button only, live resize; J-117: elastic edges inside)
+# Detachable windows (detached with the button only, live resize, elastic edges inside)
 
 Gridline's panels (mixer, channel rack, playlist, piano roll, browser, automation and event
 editors, undo history, …) and Gridline's own plugin editors can live in OS windows of their own,
@@ -6,15 +6,26 @@ on any monitor. The code is `src/app/Viewports.*`, `src/app/LiveResize.*`,
 `src/core/WindowPlacement.h`, `src/core/LiveResize.h` and small hooks in `main.cpp`,
 `DialogLayout.cpp` and `Shell.cpp`.
 
-## The model (J-116)
+## Where some windows open
+
+- **Pads** in Studio opens as a tab beside the Playlist and the Piano roll. Drag its tab out to let
+  it float, or back into that area, like any other window; a layout you saved keeps the place you
+  gave it.
+- **Note Script's editor** and **the Note Sequencer** also open in a window of their own from the
+  note processor row, the same editor scaled to the window.
+- **Plugin windows in Clips** open in the room above the clip and device band. One that does not
+  fit there uses the whole height, in front of the band, so it opens at its full size instead of its
+  smallest with its lower rows cut off.
+
+## The model
 
 - **Only the title-bar button detaches.** Every dockable panel and Gridline editor has a pop-out
   button; that is the only way out of the main window.
 - **Dragging is exactly as without detaching.** A window dragged by its title bar or tab docks
   (dock targets, centre = tab, sides = split), Shift keeps it floating, and it stays a part of the
-  main window wherever the pointer goes, including past the edge (J-117: held by the elastic
+  main window wherever the pointer goes, including past the edge (held by the elastic
   boundary below, never more than a few dozen pixels out). Releasing it outside does nothing
-  special: it springs back inside the main window. (J-114's "detach on drop" is gone.)
+  special: it springs back inside the main window. (An earlier "detach on drop" is gone.)
 - **A detached window is an ordinary OS window**, decorated by the OS: its OS title bar moves it,
   its edges and corner resize it (never below the panel's minimum size, `style.WindowMinSize`
   enforced as the OS minimum and by ImGui's constraints; fixed-size editors, `AlwaysAutoResize`,
@@ -25,7 +36,7 @@ on any monitor. The code is `src/app/Viewports.*`, `src/app/LiveResize.*`,
   bar does not move a detached window at all (ImGui's move is dropped every frame; clicking it
   still focuses the window); the panel name stays visible there.
 - **The ways back in**: the dock-back button ("Dock back into Gridline"), the window's OS close
-  button (below), View > Layout > "Bring all windows back into Gridline", Reset layout, and turning
+  button (below), View > "Bring all windows back into Gridline", View > "Reset window layout", and turning
   "Allow windows outside the main window" off.
 - **Closing a detached window docks it back.** The OS close button (macOS red button, Windows /
   Linux X, Cmd+W while it has the focus: SDL's Window menu "Close" is `performClose:`) docks the
@@ -71,7 +82,7 @@ last frame is left alone (popped out stays popped out). One about to appear lose
 flag and is put in the main viewport, centred in the work area (it then centres itself as it
 appears); one not created yet in this run has its saved window settings pointed at the main
 viewport instead. Its last place outside (`[Out:]`) is kept: the pop-out button puts it back
-there. The X of a popped-out plugin window docks it back like a panel's (J-116); closing it
+there. The X of a popped-out plugin window docks it back like a panel's; closing it
 otherwise (View > Close plugin windows, for example) closes it. While it stays open
 it stays where it is, also when it switches to another channel or slot (the same window). Panels are unchanged: a panel
 left detached comes back detached. An installed plugin's interface inside Gridline (0.7.8, the
@@ -86,7 +97,7 @@ this does not apply to them.
   bar as ImGui laid it out and drew it this frame (`laidOutTitleBar`: `InnerRect` less the
   decorations, which `SetWindowPos` never moves), not from `window->Pos`.
 
-### J-117: the button that came away from the title bar
+### The button that came away from the title bar
 
 Dragging the floating channel rack past the main window's edge drew its pop-out button up to
 ~60 px to the right of its close button, over whatever was beside it. The rack had a clamp of its
@@ -98,26 +109,26 @@ back under the pointer, so the drawn window never followed the clamp while the b
 Fixed twice over: the late clamp is gone (the elastic boundary below replaces it, before layout),
 and the button is placed from where the title bar was actually laid out.
 
-## Inside the main window: the elastic boundary (J-117)
+## Inside the main window: the elastic boundary
 
 Floating windows inside the main window stay in its work area (between the top bar and the
-status bar) with an elastic ("rubber") edge, the feel of J-67's elastic overscroll:
+status bar) with an elastic ("rubber") edge, the feel of the elastic overscroll of Gridline's lists:
 
 - **Which windows**: every floating panel or editor (anything that docks or pops out: the channel
   rack, the mixer or piano roll undocked, Gridline's plugin editors), a floating dock node holding
-  several of them, and the J-91 tracked windows (dialogs, channel settings, ...). Not popups,
+  several of them, and the tracked windows (dialogs, channel settings, ...). Not popups,
   menus, tooltips, combo lists, docked windows, fixed (`NoMove`) windows, Gridline's chrome, nor
   detached windows (the OS moves those). The same with "Allow windows outside the main window" on
   or off.
-- **While dragged** past an edge, the part of the drag past it is damped by J-67's rubber band,
+- **While dragged** past an edge, the part of the drag past it is damped by the same rubber band as the overscroll,
   `rubber(s) = M·a / (a + M)` with `a = 0.55·s` and `M = 48 px`: 100 px past gives ~26 px, 400 px
   ~39 px, never 48. It is recomputed from the pointer every frame (ImGui puts the window under the
   pointer, Gridline damps the overshoot), so nothing accumulates and moving back unwinds it 1:1.
   Dock targets follow the pointer, not the window, so docking (also on the targets by the main
-  window's edges) works as before; the J-113 late-create filter still keeps the dragged window
+  window's edges) works as before; the late-create filter (below) still keeps the dragged window
   from getting an OS window of its own.
 - **Let go** (or when the work area shrinks under a window: the main window resized), it springs
-  back: each frame leaves `exp(-dt / 0.055 s)` of the distance (J-67's spring-back constant), so
+  back: each frame leaves `exp(-dt / 0.055 s)` of the distance (the overscroll's spring-back constant), so
   the motion is the same at any frame rate; the last half pixel snaps (40 px out: ~0.25 s). The
   spring keeps its own unrounded position (ImGui truncates window positions; a spring stepping
   from those could stall a pixel short).
@@ -140,7 +151,7 @@ status bar) with an elastic ("rubber") edge, the feel of J-67's elastic overscro
   windows of their own (`PluginWindow.cpp`), not inside an ImGui window of the main window; they
   are not affected and nothing follows an ImGui window.
 
-## Live resize (J-116)
+## Live resize
 
 While a window is resized, some window systems run a modal loop inside the event pump: the main
 loop is blocked there, nothing is drawn, and the OS shows the window's last frame stretched until
@@ -166,9 +177,9 @@ gate in `src/core/LiveResize.h`, unit-tested in `j113_window_placement`):
   is passed to it as `RESIZED`): a detached viewport reads its new size, the main window reads
   `SDL_GetWindowSize` / `SDL_GL_GetDrawableSize` as every frame does, so the frame uses the new
   framebuffer size and the Retina density of each window.
-- A frame drawn from the watch skips the J-66 frame-clock wait. Audio is untouched (the audio
+- A frame drawn from the watch skips the frame-clock wait. Audio is untouched (the audio
   thread never waits for the interface; the frame only does what a main-loop frame does).
-- `GRIDLINE_NO_LIVE_RESIZE=1` turns the watch off (the behaviour before J-116, for comparisons).
+- `GRIDLINE_NO_LIVE_RESIZE=1` turns the watch off (the earlier behaviour, for comparisons).
 
 | Platform | What blocks (SDL 2.30 / 2.32 source) | What Gridline does |
 |---|---|---|
@@ -177,9 +188,9 @@ gate in `src/core/LiveResize.h`, unit-tested in `j113_window_placement`):
 | Linux / BSD X11 | Nothing: `ConfigureNotify` arrives in the pump (`RESIZED` / `MOVED`), which returns. SDL2 has no `_NET_WM_SYNC_REQUEST` support, so the window manager does not wait for a frame of the new size either. | The gate never draws from the watch (pump not blocked, no modal loop): the main loop draws the latest size right after the pump, one frame per loop, no double frames. Verified from the source and the gate test. |
 | Linux Wayland | Nothing: `xdg_toplevel` / libdecor configure events are handled in the pump (`Wayland_HandleResize`: `RESIZED` + `EXPOSED`, then `ack_configure`); the compositor shows the new size when the next frame is committed. | Same as X11 (detaching is unavailable there; the main window). Verified from the source. |
 
-## Why J-113's live tear-off broke on macOS (investigation, J-114)
+## Why an earlier live tear-off broke on macOS (investigation)
 
-J-113 let ImGui tear a window off *while dragging*: the frame a dragged window stopped fitting the
+An earlier version let ImGui tear a window off *while dragging*: the frame a dragged window stopped fitting the
 main window, ImGui created its OS window, and from then on moved that OS window under the pointer.
 Driven on a real (non-hidden) Mac with synthetic Cocoa mouse events dispatched to the main window
 (`nsmouse` dev command, `[NSWindow sendEvent:]`), logging SDL's events, SDL's keyboard / mouse
@@ -198,15 +209,15 @@ focus and the real cursor (`SDL_GetGlobalMouseState`) every frame (`GRIDLINE_VP_
    its OS window stuck at OS x 1651 while the pointer was at 1840, keyboard focus on the new
    window. To the user: "it still treats it as the same window".
 5. Hidden test runs never show or focus windows and the scripted pointer bypasses SDL, so the
-   J-113 tests could not see it.
+   tests of that version could not see it.
 
-J-114 therefore never created an OS window during a drag; J-116 never creates one because of a
+The next version therefore never created an OS window during a drag; Gridline now never creates one because of a
 drag at all: the platform window appears only from the button, or at start-up from `layout.ini`,
 and an OS window is never moved by ImGui while the mouse is down.
 
 ## Mechanism
 
-Approach (a) of the J-113 brief: ImGui multi-viewports stay (`ImGuiConfigFlags_ViewportsEnable`,
+The approach: ImGui multi-viewports stay (`ImGuiConfigFlags_ViewportsEnable`,
 the vendored `imgui_impl_sdl2` + `imgui_impl_opengl3`), but a platform window is created only when
 a window is detached.
 
@@ -217,17 +228,17 @@ a window is detached.
   a panel docked into the main window never carries it (or it would tear off the moment it is
   next undocked). Windows restored detached from `layout.ini` get it again on their first frame.
 - **No tear-off by dragging.** One small patch in the vendored ImGui (`GRIDLINE PATCH (J-113)`,
-  `ImGuiContext::ViewportLateCreateFilter`; J-116 still needs it, unchanged): a window that stops
+  `ImGuiContext::ViewportLateCreateFilter`): a window that stops
   fitting the main window gets its own OS window only if it is a popup / menu / tooltip of a
   detached window, or if it was opened outside on purpose (centre outside the main window within the frames it takes to
   appear and centre itself: a dialog opened from a detached window). Dragged, released or grown
-  windows stay in the main window. J-158: the filter also guards ImGui's fallback for a window's
+  windows stay in the main window. The filter also guards ImGui's fallback for a window's
   first frame in a run (`GRIDLINE PATCH (J-158)` in `WindowSelectViewport`): a window restored
   from `layout.ini` with a size or place saved on a larger main window (a big plugin editor
   saved while the main window was maximised) used to get an OS window of its own the moment it
   opened. A window centred with a pivot is judged by where it is being centred, not by the
   rectangle it had before it was centred.
-- **Popups of the main window stay in it** (K-72, issue 15). A popup, menu or tooltip belongs to
+- **Popups of the main window stay in it.** A popup, menu or tooltip belongs to
   the viewport of the window it was opened from (a tooltip: the one under the pointer). One that
   belongs to the main window never gets an OS window, and `GRIDLINE PATCH (K-72)` in
   `WindowSelectViewport` places it within the main window rather than on the whole monitor
@@ -284,7 +295,7 @@ a window is detached.
 
 ## Input
 
-- Keys: SDL key events carry the detached window's id; Gridline's shortcuts (Space / the J-112
+- Keys: SDL key events carry the detached window's id; Gridline's shortcuts (Space / the
   play rule, undo, save, …), the typing keyboard and text fields work from every window.
   A typed key held while the focus moves between Gridline's windows stays held: where the system
   lets go of it and reports it down again in the new window (SDL on X11), the two cancel out in that
@@ -294,7 +305,7 @@ a window is detached.
   the main window (one step per gesture: `Document::beginPointerGesture`, opened by
   `pointerGestureFrame` after `ImGui::NewFrame` and closed after the frame of the release; the
   detached windows share the main window's ImGui context, so a press there is the same gesture).
-- Drag and drop: ImGui payloads are global (browser → rack, J-97 drop-to-replace, playlist
+- Drag and drop: ImGui payloads are global (browser → rack, drop-to-replace, playlist
   drags across windows). Files from other applications arrive through `SDL_DROPFILE` on any
   Gridline window; the macOS native drop target (hover highlight, promises, links) stays on the
   main window.
@@ -312,7 +323,7 @@ a window is detached.
   window managers and Windows raise a clicked owned window themselves). Dev: `zorder` prints the
   floating windows back to front and the focused one; `GRIDLINE_NO_RAISE_ON_PRESS=1` turns the
   rule off for comparison (test `k221_focus_app`).
-- J-109 focus rule: live keys are released only when **the whole application** loses the focus:
+- Focus rule: live keys are released only when **the whole application** loses the focus:
   a focus loss is acted on only if no Gridline window gains it within 80 ms.
 
 ## Persistence
@@ -337,8 +348,8 @@ a window is detached.
   monitor it overlaps most (or the nearest) and fitted inside it (`place::recoverOnScreen`).
 - Settings > Interface > "Allow windows outside the main window" (`ui.detachWindows`, on by
   default). Off: every window is brought back, the pop-out buttons are hidden and viewports are
-  disabled, exactly as before J-113; started with it off, windows saved outside open inside.
-- `layout.ini` is read once the main window has its final position (J-113 fix: it used to be
+  disabled, exactly as before detaching existed; started with it off, windows saved outside open inside.
+- `layout.ini` is read once the main window has its final position (a fix: it used to be
   written but never read). The dev layout options (`--show`, `--hide`) start from the default
   layout as before.
 
@@ -392,7 +403,7 @@ says so ("Start Gridline with SDL_VIDEODRIVER=x11 to use it through XWayland"). 
   windows back"; no button with detaching off.
 - `j113_detach_app` (real app, hidden): Space and the typing keyboard from a detached window,
   focus moving between Gridline windows keeps held keys, focus lost to another application
-  releases them; J-97 drops into a detached rack; dialogs over the window they come from;
+  releases them; drops into a detached rack; dialogs over the window they come from;
   `layout.ini` persistence (including Home / Out), re-anchoring, recovery, the setting off;
   plugin windows (the channel window, an effect editor) popped out, closed and opened again
   (`plugwin close`, `plugwin chan <i>`, `plugwin fx <m> <s>`) open inside, and saved outside they
@@ -444,7 +455,7 @@ says so ("Start Gridline with SDL_VIDEODRIVER=x11 to use it through XWayland"). 
 6. With the mixer and the rack detached: Space starts / stops playback from each; Cmd+Z / Cmd+S
    work; typing in a text field types. Typing keyboard on: hold Z, click between the main window
    and the detached rack: the note keeps sounding; switch to another app: it stops.
-7. Drag a sample from the browser onto a detached rack row: it replaces the row's sound (J-97).
+7. Drag a sample from the browser onto a detached rack row: it replaces the row's sound.
 8. Click the main window: the detached windows stay above it. Move the main window: they stay
    where they are. Minimise the main window: they hide; restore: they come back.
 9. Quit with windows detached (closing the main window), restart: they reopen where they were.
@@ -452,6 +463,6 @@ says so ("Start Gridline with SDL_VIDEODRIVER=x11 to use it through XWayland"). 
    channel's window or an effect editor left popped out opens inside the main window after the
    restart, and so does one closed while popped out and opened again; its pop-out button puts it
    back where it last was outside.
-10. View > Layout > Bring all windows back into Gridline: everything docks back.
+10. View > Bring all windows back into Gridline: everything docks back.
 11. Settings > Interface: turn "Allow windows outside the main window" off: everything is inside,
     no pop-out buttons, dragging past the edge is elastic as with it on.

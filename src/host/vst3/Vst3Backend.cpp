@@ -8,6 +8,7 @@
 #include "Vst3Editor.h"
 #include "Vst3Plugin.h"
 #include "Vst3Scan.h"
+#include "../ara/AraSdk.h"
 #include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 
@@ -160,6 +161,8 @@ class Backend final : public host::Backend {
     if (flags & host::kRestartParamInfo) readParams();
   }
   int latency() const override { return p_->latency(); }
+  int latencyNow() override { return p_->latencyNow(); }
+  int tailNow() override { return p_->tailNow(); }
   int tailSamples() const override { return p_->tailSamples(); }
   bool getState(std::string& data) override {
     std::string comp, ctrl;
@@ -348,6 +351,22 @@ class Backend final : public host::Backend {
     p_->inputParams().clear();
     p_->inputEvents().clear();
   }
+  // ---- K-91: ARA 2 ----
+  const void* araFactory() override {
+    if (auto ep = Ptr<ARA::IPlugInEntryPoint>::query<ARA::IPlugInEntryPoint>(p_->componentUnknown())) return ep->getFactory();
+    return nullptr;
+  }
+  const void* araBind(const void* dc, uint32_t known, uint32_t assigned) override {
+    if (araBound_ || p_->active()) return nullptr;
+    araBound_ = true;
+    auto ref = static_cast<ARA::ARADocumentControllerRef>(const_cast<void*>(dc));
+    if (auto ep2 = Ptr<ARA::IPlugInEntryPoint2>::query<ARA::IPlugInEntryPoint2>(p_->componentUnknown()))
+      return ep2->bindToDocumentControllerWithRoles(ref, static_cast<ARA::ARAPlugInInstanceRoleFlags>(known),
+                                                    static_cast<ARA::ARAPlugInInstanceRoleFlags>(assigned));
+    return nullptr;  // only the ARA 1 entry point (no roles): not hosted, Gridline needs ARA 2
+  }
+  void suspendProcessing() override { p_->suspend(); }
+  bool araBound_ = false;
   bool process(int n, const host::Transport& t) override {
     double prog = pendingProgram_.exchange(-1.0);
     if (prog >= 0 && p_->programParam() >= 0) addParamChange(static_cast<uint32_t>(p_->programParam()), prog, 0);
@@ -374,7 +393,7 @@ class Backend final : public host::Backend {
     out.timeSigDenominator = t.tsDen;
     out.projectTimeMusic = t.projectQn;
     out.barPositionMusic = t.barQn;
-    out.projectTimeSamples = t.projectSamples;
+    out.projectTimeSamples = t.projectSeconds >= 0 ? static_cast<sb::int64>(std::llround(t.projectSeconds * t.sampleRate)) : t.projectSamples;
     out.continousTimeSamples = t.continuousSamples;
     return p_->process(n, out);
   }
@@ -406,6 +425,7 @@ std::unique_ptr<host::Backend> create(const std::string& bundle, const std::stri
   auto mod = Module::shared(bundle, err);
   if (!mod) return nullptr;
   auto p = Plugin::create(mod, uid, err);
+  if (!p) p = Plugin::create(mod, uid, err);  // GitHub #92: plugins that fail their first instance (as in the scan)
   if (!p) return nullptr;
   return std::make_unique<Backend>(std::move(p));
 }

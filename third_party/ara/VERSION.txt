@@ -1,0 +1,18 @@
+ARA Audio Random Access SDK 2.3.0 (2.3.001), Celemony Software GmbH, Apache License 2.0.
+
+Sources (downloaded as tarballs of the main branches on 2026-11-29):
+  ARA_API       https://github.com/Celemony/ARA_API       commit 65ec5c43b943a48cb5446f448a0492db6af8534b
+  ARA_Library   https://github.com/Celemony/ARA_Library   commit d18a6a5e489816316be84a9de0eaf7307bc1abe4
+  ARA_Examples  https://github.com/Celemony/ARA_Examples  commit abd7c8aa5854591995e1fbf16f854c65b0998e8d
+
+What is kept here, unmodified:
+  ARA_API/        the C interface headers (ARAInterface.h, ARAVST3.h, ARACLAP.h, ...), licence, readme, change log
+                  (the 1.9 MB API reference PDF is left out: see the upstream repository).
+  ARA_Library/    Debug/, Dispatch/, PlugIn/, Utilities/ and the licence. Gridline links the host side
+                  (Dispatch/ARAHostDispatch.cpp, Debug/ARADebug.c) into its host code.
+  examples/       ARA_Examples' TestPlugIn (common sources and the CLAP entry) and the one ExamplesCommon
+                  header it includes, with the examples' LICENSE.txt and NOTICE.txt. Built only for
+                  Gridline's tests (gridline_ara_testplugin), never shipped. The TestPlugIn includes none of
+                  the bundled third-party code the NOTICE lists (cpp-base64, pugixml, ICST AudioFile).
+
+Not changed. The Apache License 2.0 is compatible with Gridline's GPL-3.0.

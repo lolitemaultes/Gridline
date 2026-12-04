@@ -53,6 +53,7 @@ struct Btn {
   bool* right = nullptr;  // set on a right click
   bool flat = false;      // no face at rest (menu words)
   bool mark = true;       // lit: a short bar under the glyph
+  ImU32 text = 0;         // label colour at rest (0: the skin's)
 };
 
 // Icon button over the screen rect [a, b] (whole pixels). True on a left click.

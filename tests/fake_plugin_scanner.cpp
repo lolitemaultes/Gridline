@@ -7,6 +7,7 @@
 //            each one (<out>.progress grows), so a scan that takes longer than the timeout still ends;
 //   *junk*   exits with an error and writes nothing (a file that is not a plugin);
 //   *once*   crashes the first time it is scanned, answers the next time (K-267);
+//   *firstfail*, *twice*, *partial*: load only on a later try (GitHub #92, below);
 //   *linger* answers, then never ends; *exitcrash* answers, then crashes (K-267);
 //   else     one plugin after 20 ms.
 // Every plugin it reports has 120 parameters, so the cache grows like a real collection's.
@@ -94,7 +95,32 @@ int main(int argc, char** argv) {
   }
   if (name.find("crash") != std::string::npos && name.find("exitcrash") == std::string::npos) std::abort();
   if (name.find("junk") != std::string::npos) return 2;
+  // GitHub #92: plugins that load only on a later try (their scans counted in a file beside them):
+  //   *firstfail*  its first load ends with an error (a result saying so), then it loads;
+  //   *twice*      its first two loads end with an error (a whole scan, retry included), then it loads;
+  //   *partial*    its first load lists one of its two plugins (the other fails), then both.
+  int tries = 0;
+  if (name.find("firstfail") != std::string::npos || name.find("twice") != std::string::npos || name.find("partial") != std::string::npos) {
+    std::ifstream(entry + ".count") >> tries;
+    std::ofstream(entry + ".count") << tries + 1;
+  }
+  const bool failing = (name.find("firstfail") != std::string::npos && tries < 1) || (name.find("twice") != std::string::npos && tries < 2);
+  if (failing) {
+    std::ofstream f(out, std::ios::binary);
+    f << "{\"format\":\"" << escape(format) << "\",\"bundle\":\"" << escape(entry)
+      << "\",\"ok\":false,\"error\":\"component initialize failed (first start)\",\"classes\":[]}";
+    return 2;
+  }
   std::string classes;
+  if (name.find("partial") != std::string::npos) {
+    classes = pluginJson(format, name + "#a", name + " A", false);
+    if (tries >= 1) classes += "," + pluginJson(format, name + "#b", name + " B", false);
+    std::ofstream f(out, std::ios::binary);
+    f << "{\"format\":\"" << escape(format) << "\",\"bundle\":\"" << escape(entry) << "\",\"ok\":true,\"classes\":[" << classes << "]";
+    if (tries < 1) f << ",\"failed\":[{\"uid\":\"b\",\"name\":\"" << escape(name) << " B\",\"error\":\"cannot create the component\"}]";
+    f << "}";
+    return 0;
+  }
   if (name.find("shell") != std::string::npos) {
     for (int i = 0; i < 120; ++i) {
       sleepMs(40);

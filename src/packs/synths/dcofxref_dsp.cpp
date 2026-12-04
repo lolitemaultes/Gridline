@@ -311,6 +311,11 @@ void RefSaturation::set(double amount, bool hq) {
   hq_ = hq;
   if (!started_) g_ = target_, started_ = true;
 }
+double RefSaturation::curve(double x, double amount) {
+  const double g = std::tan(1.55 * std::cbrt(std::clamp(amount, 0.0, 1.0)));
+  if (g < 1e-4) return x;
+  return pade(3.0 * g * x) / (3.0 * pade(g));
+}
 void RefSaturation::process(float* L, float* R, int n) {
   float* io[2] = {L, R};
   for (int s = 0; s < n; ++s) {

@@ -5,6 +5,7 @@
 #include "../../core/PluginBrand.h"
 #include "../../core/ThreadName.h"
 #include "../../core/I18n.h"
+#include "../../app/EditorZoomUi.h"
 #include "../../app/AudioRecordUi.h"
 #include "../../app/ClipEditor.h"
 #include "../../app/ClipRenderUi.h"
@@ -35,12 +36,22 @@
 #include "edison_dock.h"
 #include "edison_ui.h"
 #include "../../core/SafeFs.h"
+#include "../dynamics/hb2_parts.h"
 
 namespace gl::packs::edison {
 
 namespace fs = std::filesystem;
 
-ImU32 C(uint32_t rgb, float a) { return skin::hex(rgb, a); }
+ImU32 C(uint32_t rgb, float a) {  // K-457: the editor's colours follow the theme (identity in Dark); the display text is ink at 4.5:1
+  if (!theme::pal().dark) {
+    // c080: the waveform in Light from the theme's roles: the selection a tint of the accent on the
+    // well (not a dark slate), the selected audio the waveform colour taken toward the ink.
+    const theme::Palette& P = theme::pal();
+    if (rgb == col::SelBg) return theme::withAlpha(theme::mix(P.well, P.accent, 0.16f), a);
+    if (rgb == col::WaveSel) return theme::withAlpha(theme::mix(skin::lhex(col::Wave), P.ink, 0.38f), a);
+  }
+  return rgb == col::LcdText ? skin::light::ink(skin::hex(rgb, a)) : skin::lhex(rgb, a);
+}  // K-457: the editor's colours follow the theme (identity in Dark)
 
 namespace {
 
@@ -1225,6 +1236,7 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
   ImGuiWindow* w = ImGui::GetCurrentWindow();
   const ImVec2 avail = ImGui::GetContentRegionAvail();
   const float sc = uiScale(a);
+  const float top = ImGui::GetCursorScreenPos().y;  // B2 dev trace: where the editor starts under the header
   if (w && !(w->Flags & ImGuiWindowFlags_AlwaysAutoResize) && avail.x > 100.0f && avail.y > 100.0f) {
     // K-421: freely resizable effect window — leave room for the Track Macros row below.
     const float h = std::max(240.0f, avail.y - 28.0f);
@@ -1232,11 +1244,18 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
     dockDev() = {avail.x, h, lo.compact, lo.scale, lo.formW, lo.headH, lo.waveH};
     drawFormLayout(a, s, lo);
   } else {
-    const float maxH = ImGui::GetMainViewport()->WorkSize.y - 170.0f;
+    // cleanup-079 round 2: in a plugin window that fits its editor (the channel window) the waveform stretches with
+    // the room the window may take, from its smallest height (the window's zoom is fitted to that); elsewhere the
+    // work area less the window's rows, as before.
+    float maxH = ImGui::GetMainViewport()->WorkSize.y - 170.0f;
+    const float room = edzoomui::roomBelow();
+    if (room > 0) maxH = std::floor(room - 2.0f);
     const dock::Layout lo = dock::scaledLayout(std::max(width, 660.0f), maxH, sc);
+    if (room > 0) edzoomui::stretched(std::max(0.0f, lo.waveH - lo.minWaveH));
     dockDev() = {std::max(width, 660.0f), maxH, lo.compact, lo.scale, lo.formW, lo.headH, lo.waveH};
     drawFormLayout(a, s, lo);
   }
+  hb2::trace(t, kType, top, ImGui::GetCursorScreenPos().y);
   return true;
 }
 

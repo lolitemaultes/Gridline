@@ -86,6 +86,8 @@ bool keysBorrowedFromPattern();
 void keepKeysHere();
 // R3-06: the cursor to the channel's track, the keys back to the pattern (an instrument picked).
 void cursorToChannel(App& a, ObjectId channel);
+// K-433: jumps the pattern cursor to a specific pattern, channel, and row (Compatibility Check jump-to-fix).
+void cursorToRow(App& a, ObjectId pattern, ObjectId channel, int row);
 // The editor was drawn on the last frame (it is the pattern page: PAT does not bring the rack forward over it).
 bool shown();
 

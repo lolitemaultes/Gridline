@@ -71,6 +71,7 @@ const InertDoc kInert[] = {
     {"gl.tuner", "*", "display setting of the tuner (no audio path)"},
     {"gl.clock", "*", "display setting of the clock (no audio path)"},
     {"gl.notes", "Page", "notebook page shown (no audio path)"},
+    {"gl.scribe", "Bypass edits", "plays the audio without its note edits; a fresh instance has no edits, so it acts only after notes are edited (test_scribe_edit)"},
     // Editor views and tools.
     {"gl.eq", "Histogram", "analyzer display in the editor"},
     {"gl.eq", "Histogram range", "analyzer display in the editor"},
@@ -84,6 +85,7 @@ const InertDoc kInert[] = {
     {"gl.bankeq", "Edit master", "editor tool: which curve the mouse edits"},
     {"gl.bankeq", "Draw tool", "editor tool"},
     {"gl.limiter", "View", "editor page"},
+    {"gl.autox", "View", "editor display: Graph or Needle view"},
     {"gl.maximizer", "Edit stage", "editor page: the stage being edited"},
     {"gl.splitter", "Graph shows", "editor display"},
     {"gl.splitter", "Main view", "editor display"},
@@ -159,6 +161,10 @@ const InertDoc kInert[] = {
     {"gl.platter", "Sync to", "what a synced deck follows: the other deck needs a second track (covered by test_platter)"},
     {"gl.transplit", "Transient send route", "send destination (routing)"},
     {"gl.transplit", "Sustain send route", "send destination (routing)"},
+    {"gl.autox", "Keep MIDI octave", "MIDI targets keep their octave (needs MIDI input; covered by test_autox)"},
+    {"gl.autox", "MIDI port", "MIDI input port for the target notes (routing; covered by test_autox)"},
+    {"gl.autox", "Vibrato delay", "start of the added vibrato within a note (needs Add vibrato on a held note; covered by test_autox)"},
+    {"gl.autox", "Vibrato formant", "formants moved by the added vibrato (needs Add vibrato and the Live HQ or Studio engine; covered by test_autox)"},
     {"gl.pitcher", "MIDI port", "MIDI input port for the harmony notes (routing)"},
     {"gl.vocoder", "Carrier MIDI port", "MIDI input port for the carrier notes (routing)"},
     {"gl.hall", "Sidechain source", "sidechain input route (routing)"},
@@ -225,7 +231,17 @@ const InertDoc kInert[] = {
     {"gl.slicer", "Layer B slice * *", "slices 33..64 exist only when a sample has more than 32 slices (the test sample has 4 hits)"},  // K-217
     {"gl.amprack", "Module * automation block", "kept for the FL round trip; the engine does not use it"},
     {"gl.amprack", "Module * smoothing", "smooths changes of the filter cutoff / resonance; no effect on fixed settings"},
-    {"gl.amprack", "Board value *", "pedal-board slot not read by any pedal type (kept for the FL round trip)"},
+    // The pedal board's reserved slots (J-35 study: the reference engine reads none of them; the editor hides them).
+    {"gl.amprack", "Board value 12", "reserved: padding after the cabinet slot, never read (kept for the FL round trip)"},
+    {"gl.amprack", "Board value 38", "reserved: padding after the box knobs, never read (kept for the FL round trip)"},
+    {"gl.amprack", "Board value 44", "reserved: padding after the box switches, never read (kept for the FL round trip)"},
+    {"gl.amprack", "Board value 17", "reserved: box 1's fifth knob, no pedal type has one, never read (kept for the FL round trip)"},
+    {"gl.amprack", "Board value 22", "reserved: box 2's fifth knob, no pedal type has one, never read (kept for the FL round trip)"},
+    {"gl.amprack", "Board value 27", "reserved: box 3's fifth knob, no pedal type has one, never read (kept for the FL round trip)"},
+    {"gl.amprack", "Board value 32", "reserved: box 4's fifth knob, no pedal type has one, never read (kept for the FL round trip)"},
+    {"gl.amprack", "Board value 37", "reserved: box 5's fifth knob, no pedal type has one, never read (kept for the FL round trip)"},
+    {"gl.amprack", "Board value 2", "the board EQ switch: the eight bands are flat by default, so it acts only with a band moved"},
+    {"gl.amprack", "Board value 3", "EQ band 1 (125 Hz): acts with the board EQ switch on; the condition search uses it as the other bands' condition"},
     {"gl.membranekit", "Ch * reserved", "reserved slot, never read"},
     {"gl.membranekit", "Reserved *", "reserved slot, never read"},
     {"gl.chater", "Reserved *", "reserved slot, never read"},
@@ -427,12 +443,6 @@ const InertDoc kInert[] = {
     {"gl.harmor", "Comp high", "GAP: not implemented"},
     {"gl.harmor", "EQ curve mix", "GAP: not implemented"},
     {"gl.alloy", "Delay offset", "GAP: not implemented"},
-    {"gl.alloy", "Reverb low cut", "GAP: not implemented"},
-    {"gl.alloy", "Reverb high cut", "GAP: not implemented"},
-    {"gl.alloy", "Reverb predelay", "GAP: not implemented"},
-    {"gl.alloy", "Reverb tempo", "GAP: not implemented"},
-    {"gl.alloy", "Reverb diffusion", "GAP: not implemented"},
-    {"gl.alloy", "Reverb damping", "GAP: not implemented"},
     {"gl.alloy", "Chorus spread", "GAP: not implemented"},
     {"gl.alloy", "Chorus cross", "GAP: not implemented"},
     {"gl.alloy", "Velocity to attack *", "GAP: not implemented"},
@@ -822,6 +832,66 @@ const Stim& stim() {
   return s;
 }
 
+// K-466 round 4: a sung voice for the pitch correctors (their input instead of the mix above). The first
+// period holds one note for 0.45 s, 35 ct sharp, drifting slowly and with a little vibrato (Humanize
+// slows the retune only on a note held longer than 0.12 s, and only shows while the pitch keeps moving),
+// then an "s" and a short note; the second glides up an octave and a half (every note of the scale is
+// passed, so every per-note setting has a note to act on), then an "s" and a short low note.
+std::vector<float> makeVoice() {
+  const int P = kPeriod;
+  std::vector<float> v(static_cast<size_t>(2 * P), 0.f);
+  uint32_t sn = 0x51ED2700u;
+  double ph = 0;
+  for (int i = 0; i < 2 * P; ++i) {
+    const double t = static_cast<double>(i % P) / kSr, len = static_cast<double>(P) / kSr;
+    const bool first = i < P;
+    double midi = -1, noise = 0;
+    if (first) {
+      if (t >= 0.03 && t < 0.48) midi = 57.35 + 0.25 * std::sin(2 * kPi * 2.3 * t) + 0.12 * std::sin(2 * kPi * 5.5 * t);
+      else if (t >= 0.48 && t < 0.51) noise = 0.15;
+      else if (t >= 0.51 && t < len - 0.01) midi = 62.3;
+    } else {
+      if (t >= 0.02 && t < 0.42) midi = 52.2 + 18.0 * (t - 0.02) / 0.4;
+      else if (t >= 0.42 && t < 0.46) noise = 0.15;
+      else if (t >= 0.46 && t < len - 0.01) midi = 48.6;
+    }
+    double y = 0;
+    if (midi > 0) {
+      const double f0 = 440.0 * std::exp2((midi - 69.0) / 12.0);
+      ph += 2 * kPi * f0 / kSr;
+      if (ph > 2 * kPi) ph -= 2 * kPi;
+      for (int h = 1; h <= 30 && h * f0 < 6000; ++h) {  // an open vowel: formants near 700, 1100 and 2500 Hz
+        const double fh = h * f0;
+        const double e = 0.06 + std::exp(-std::pow((fh - 700) / 220, 2)) + 0.5 * std::exp(-std::pow((fh - 1100) / 260, 2)) +
+                         0.25 * std::exp(-std::pow((fh - 2500) / 380, 2));
+        y += 0.25 * e * std::sin(h * ph) / std::sqrt(static_cast<double>(h));
+      }
+    }
+    if (noise > 0) y += noise * nz(sn);
+    v[static_cast<size_t>(i)] = static_cast<float>(y);
+  }
+  // 10 ms fades at every start and end, so the cuts between sections are not clicks of their own
+  std::vector<float> g(v.size(), 0.f);
+  const int F = static_cast<int>(0.01 * kSr);
+  for (size_t i = 0; i < v.size(); ++i) {
+    const bool on = v[i] != 0.f;
+    int a = 0, b = 0;
+    if (on) {
+      while (a < F && i >= static_cast<size_t>(a + 1) && v[i - static_cast<size_t>(a + 1)] != 0.f) ++a;
+      while (b < F && i + static_cast<size_t>(b + 1) < v.size() && v[i + static_cast<size_t>(b + 1)] != 0.f) ++b;
+      g[i] = static_cast<float>(std::min({1.0, (a + 1.0) / F, (b + 1.0) / F}));
+    }
+  }
+  for (size_t i = 0; i < v.size(); ++i) v[i] *= g[i];
+  return v;
+}
+// The types that hear the voice above instead of the mix.
+bool takesVoice(const std::string& type) { return type == "gl.autox"; }
+const std::vector<float>& voiceStim() {
+  static const std::vector<float> v = makeVoice();
+  return v;
+}
+
 // ------------------------------------------------------------- rendering
 
 struct Out {
@@ -916,6 +986,7 @@ Out render(const PluginInfo& info, const RenderSpec& rs) {
   } else if (kind == Kind::Fx) {
     auto fx = createEffect(cur.type);
     o.L.assign(S.inL.begin(), S.inL.begin() + total), o.R.assign(S.inR.begin(), S.inR.begin() + total);
+    if (takesVoice(cur.type)) o.L.assign(voiceStim().begin(), voiceStim().begin() + total), o.R = o.L;
     if (!fx) return o;
     ChannelAux aux;
     packs::prepareAux(cur, aux);

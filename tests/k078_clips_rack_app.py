@@ -2,7 +2,7 @@
 # Gridline - clipsrack (0.7.8): the channel a playlist audio clip plays from is listed in the channel rack
 # like any other sample channel: its name button, mute, pan and volume, and a row of steps that can be
 # sequenced (it used to show the sound's outline instead of steps). In the real app (hidden, isolated
-# config folder and HOME, SDL's dummy audio driver), in each layout (Studio, Clips, Smooth, Tracker):
+# config folder and HOME, SDL's dummy audio driver), in each layout with a rack (Studio, Smooth, Tracker):
 #   - audio dropped on the playlist makes an audio clip channel; the rack draws it in view as a row of
 #     steps with the row's step geometry;
 #   - a click on its first step sets the step, as one undo step;
@@ -10,6 +10,8 @@
 #     the one saved before it renders the same pattern silent; the playlist audio clip is still there
 #     and still plays from the same channel;
 #   - the saved project loads back with the step.
+# Clips has no channel rack (user decision, clips-audit F1): there the rack never opens, not even when asked
+# for by name, and the mixer strip menu's "Channels routed to this track" (which opened it) is not offered.
 # The Tracker shows the channels on its own Steps page (every channel a row of steps, audio clip channels
 # too): there the audio is dropped, the Steps page shown, then the layout switched to Studio for the rack.
 #   python3 k078_clips_rack_app.py <gridline-app> <gridline cli> <song.gridline.json> <wav> <out dir>
@@ -57,9 +59,16 @@ for p in song["patterns"]:
 quiet = os.path.join(OUT, "quiet.gridline.json")
 with open(quiet, "w") as f:
     json.dump(song, f)
+# c080-clips-c: for Clips' mixer track menu, the Bass track plays the Bass channel (its mixer track 8): its
+# header's meter row has the menu (a track with no mixer track of its own has none).
+song["tracks"][1]["mode"] = 2
+song["tracks"][1]["channel"] = 25
+quiet_clips = os.path.join(OUT, "quiet_clips.gridline.json")
+with open(quiet_clips, "w") as f:
+    json.dump(song, f)
 
 
-def run(tag, layout, script, frames, extra=()):
+def run(tag, layout, script, frames, extra=(), song_path=None):
     cfg = os.path.join(OUT, "cfg_" + tag)
     shutil.rmtree(cfg, ignore_errors=True)
     os.makedirs(os.path.join(cfg, "gridline"))
@@ -71,7 +80,7 @@ def run(tag, layout, script, frames, extra=()):
         f.write(script)
     env = dict(os.environ, SDL_AUDIODRIVER="dummy", GRIDLINE_NO_PLUGIN_SCAN="1", GRIDLINE_HIDE_PLUGINS="all", GRIDLINE_CONFIG_HOME=cfg,
                HOME=os.path.join(cfg, "home"))
-    r = subprocess.run([APP, quiet, "--hidden", "--no-ui-sounds", "--no-update-check", "--fixed-dt", "16", "--size", "1440x900", "--layout", layout,
+    r = subprocess.run([APP, song_path or quiet, "--hidden", "--no-ui-sounds", "--no-update-check", "--fixed-dt", "16", "--size", "1440x900", "--layout", layout,
                         "--dev-input", sp, "--frames", str(frames)] + list(extra), env=env, capture_output=True, text=True, timeout=600)
     with open(os.path.join(OUT, tag + ".log"), "w") as f:
         f.write(r.stdout + "\n---- stderr ----\n" + r.stderr)
@@ -114,7 +123,22 @@ def render_pattern(project, index, tag):
     return peak(out)
 
 
-for layout, name in (("live", "Clips"), ("studio", "Studio"), ("logic", "Smooth"), ("tracker", "Tracker")):
+# Clips: the rack is unreachable.
+out = run("live_norack", "live", '20 audio "%s" 3 2\n40 layout open Channel rack\n56 windows\n60 channels\n'
+          '64 move 200 118\n65 down 1\n66 up 1\n70 atitem "Routing"\n76 atitem "Select"\n84 atitem "Channels routed to this track"\n90 quit discard\n' % tone, 96,
+          song_path=quiet_clips)
+# (c080-clips-c: the mixer track's menu is a right-click on the Bass header's meter row; the strips under the grid are gone)
+ok(re.search(r"\n  channel \d+ tone loop type gl\.sampler ", block(out, "channels frame 60:")) is not None,
+   "Clips: audio dropped on the arrangement makes its channel")
+wins = block(out, "windows frame ")  # (one windows dump, at frame 56 or the next)
+ok(wins != "" and '"Channel rack"' not in wins, "Clips: the channel rack does not open, even asked for by name")
+# (atitem prints only when the item is not drawn; c080-clips-c: the check read the opposite and could not pass)
+ok('atitem frame 76: "Select" not shown' not in out and 'atitem frame 70: "Routing" not shown' not in out,
+   "Clips: the mixer strip menu's Select submenu is there")
+ok(re.search(r'atitem frame 84: "Channels routed to this track" not shown', out) is not None,
+   "Clips: the strip menu does not offer \"Channels routed to this track\" (it opened the rack)")
+
+for layout, name in (("studio", "Studio"), ("logic", "Smooth"), ("tracker", "Tracker")):
     DROP = '20 audio "%s" 3 2\n40 layout open Channel rack\n' % tone
     extra = ()
     if layout == "tracker":

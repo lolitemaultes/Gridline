@@ -31,6 +31,7 @@
 #include <string>
 #include <vector>
 #include "ScriptUi.h"
+#include "HistoryTimelineUi.h"
 #include "UndoUi.h"
 #include "Keys.h"
 #include "J31Ui.h"
@@ -61,6 +62,7 @@
 #include "RenderSheetUi.h"
 #include "StemsUi.h"
 #include "ClipToolsUi.h"
+#include "SampleToMidiUi.h"
 #include "TrackReceiptUi.h"
 #include "../core/ProjectInterop.h"
 #include "Theme.h"
@@ -72,6 +74,7 @@
 #include "OscUi.h"
 #include "TemplateUi.h"
 #include "FlpExportUi.h"
+#include "XmExportUi.h"
 #include "J59Ui.h"
 #include "SuiteUi.h"
 #include "UpdateUi.h"
@@ -87,6 +90,8 @@
 #include "../core/WheelRoute.h"
 #include "../core/Platform.h"
 #include "ZoneKeysUi.h"
+#include "HarmonyUi.h"
+#include "MelodyUi.h"
 
 namespace gl {
 
@@ -840,7 +845,7 @@ void settingsWindow(App& a) {
   if (!a.showSettings) return;
   // K-112c (round 29): Live's settings window is a little larger, so the value column can sit about
   // a third across the page (427, 073, 428) and the longest rows still fit.
-  centerNext(livelook::active(a) ? ImVec2(980, 600) : ImVec2(860, 560), ImVec2(660, 360));
+  centerNext(ImVec2(860, 560), ImVec2(660, 360));  // K-452: one size in every layout (Clips' was 980 x 600)
   if (gDevSettingsSize.x > 0) ImGui::SetNextWindowSize(gDevSettingsSize, ImGuiCond_Always);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS4, theme::kS3));
   bool vis = ImGui::Begin(ui::windowTitle("Settings").c_str(), &a.showSettings, layoutui::dockFlags("Settings", ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse));
@@ -897,7 +902,7 @@ void settingsWindow(App& a) {
   pageScroll = ImGui::GetScrollY();
   // K-112: Live starts at the first group's name (the list rows say what each page holds); checkpoint 28: so does
   // the Tracks layout, whose icon tabs and sub-tabs name the page (no reference page has a description line).
-  if (!livelook::active(a) && !iconTabs) {
+  if (!iconTabs) {  // K-452: Clips too (one Settings window)
     ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr(blurbs[page]));
     ImGui::Dummy(ImVec2(0, theme::kS1));
   }
@@ -1139,6 +1144,7 @@ void aboutWindow(App& a) {
     centred(a.fontRegular, theme::kFontCaption, theme::rgb(0x707070), "Dear ImGui (MIT) \xC2\xB7 SDL2 (zlib) \xC2\xB7 RtMidi (MIT) \xC2\xB7 dr_libs (MIT-0)");
     centred(a.fontRegular, theme::kFontCaption, theme::rgb(0x707070), "Signalsmith Stretch (MIT) \xC2\xB7 Rubber Band Library (GPL-2.0-or-later)");
     centred(a.fontRegular, theme::kFontCaption, theme::rgb(0x707070), "Inter and JetBrains Mono (SIL Open Font License)");
+    centred(a.fontRegular, theme::kFontCaption, theme::rgb(0x707070), "Mixxx 2.4.2 jog wheel scratch code (GPL-2.0-or-later) \xC2\xB7 mixxx.org");
   }
   ImGui::End();
   ImGui::PopStyleColor(5);
@@ -1265,9 +1271,10 @@ void confirmPrompt(App& a) {
 
 // K-325: the Settings window's frame (navigation, Smooth's page panel, the form's columns), shared
 // with the other paged windows (the Record window) so they look the same in every layout.
+// K-452: one navigation in every layout, Studio's tab row (Clips' page list and Smooth's icon row stay
+// drawable for a later option; nothing picks them now).
 SettingsNav settingsNav(App& a) {
-  if (livelook::active(a)) return SettingsNav::List;
-  if (layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic)) return SettingsNav::Icons;
+  (void)a;
   return SettingsNav::Tabs;
 }
 
@@ -1336,11 +1343,7 @@ void settingsPagePanel(float barTop, float reserveH) {
 float settingsFormBegin(App& a) {
   float fieldW = std::max(160.0f, std::min(320.0f, ImGui::GetContentRegionAvail().x - 176 - 2 * theme::kS2 - 12));
   float liveCol = 0;
-  if (livelook::active(a)) {  // K-112c (round 28): values about halfway across the page (427, 073, 428)
-    const float avail = ImGui::GetContentRegionAvail().x;
-    liveCol = std::clamp(std::round(avail * 0.34f), 168.0f, 280.0f);
-    fieldW = std::clamp(std::min(std::round(avail * 0.32f), avail - liveCol - 16.0f), 160.0f, 260.0f);  // choosers about a third of the page wide
-  }
+  (void)a;  // K-452: Studio's form in every layout (Clips' value column a third across is gone)
   ui::SetFormColumn(settingsNav(a) == SettingsNav::Icons ? 168.0f : 0.0f);  // formLabel's column
   ui::SetSettingsColumn(liveCol);
   ui::SectionMarksReset();
@@ -1614,18 +1617,23 @@ void drawDialogs(App& a) {
   drawTemplateDialogs(a);  // J-24: new project from template, save as template
   j59::drawDialogs(a);     // J-59: loop starter, render to sampled instrument
   flpexport::draw(a);      // J-80: FL Studio export progress and report
+  xmexportui::draw(a);     // K-433: FastTracker II (.xm) export & compatibility check
   updatePerformance(a);
   drawPerformance(a);
   grooveui::drawEditor(a);  // K-151
   meterui::drawEditor(a);   // K-179: meter change editor
+  harmonyui::drawWindows(a);  // K-102: the chord popover, typing field and key editor
+  melodyui::drawWindow(a);    // K-102: the melody generator's phrase card
   settingsWindow(a);
   infoWindow(a);
   exportui::draw(a);
   renderui::draw(a);  // K-254: render to audio
   stemsui::draw(a);  // J-191: Split stems
   cliptoolsui::draw(a);  // the clip menus' Audio tools
+  s2mui::draw(a);  // K-259: Sample to MIDI preview dialog
   receiptui::draw(a);  // J-219: Track Receipt
   historyWindow(a);
+  historyui::draw(a);  // K-98: project history timeline & checkpoints
   newtracks::draw(a);  // K-112b: the Tracks layout's New tracks dialog
   aboutWindow(a);
   shortcutsWindow(a);
@@ -2042,7 +2050,7 @@ void handleGlobalShortcuts(App& a) {
     if (typed("view.playlist")) {
       // K-112B: in the Tracks layout the key (Cmd+1) brings the main window to the front, as the
       // reference's Open Main Window does; the tracks area there never closes.
-      if (layoutui::active() == layout::Preset::Logic) a.showPlaylist = true, a.focusWindow = "Playlist";
+      if (layoutui::active() == layout::Preset::Logic) layoutui::showPlaylist(a);  // (c080-pads-polish: in front of the Pads too)
       else toggle(a.showPlaylist, "Playlist");
     }
     if (typed("view.channelRack")) toggle(a.showRack, "Channel rack");
@@ -2052,7 +2060,10 @@ void handleGlobalShortcuts(App& a) {
     if (typed("view.lfoBoard")) lfoui::toggle(a);  // K-247
     if (typed("view.patternEditor") && layoutui::active() != layout::Preset::Live)  // N46-09: not in Clips
       if (bool* f = layoutui::windowOpenFlag(a, "Pattern editor")) toggle(*f, "Pattern editor");
-    if (typed("view.pads")) toggle(a.showLivePads, "Live pads");
+    if (typed("view.pads")) {  // c080-pads-polish: Smooth's main area shows the Pads (its switch goes back to the tracks)
+      if (layoutui::active() == layout::Preset::Logic) layoutui::showPads(a);
+      else toggle(a.showLivePads, "Live pads");
+    }
   }
   if (typed("view.browser") && !smoothPanes) toggle(a.showBrowser, "Browser");
   if (typed("view.channelSettings") && layoutui::active() != layout::Preset::Tracker) a.settingsChannel = a.settingsChannel != kNoId ? kNoId : a.selChannel;

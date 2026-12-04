@@ -5,6 +5,7 @@
 #include "FreezeUi.h"
 #include "ClipRenderUi.h"
 #include "RenderSheetUi.h"
+#include "SampleToMidiUi.h"
 #include "SilenceUi.h"
 #include "EditorZoomUi.h"
 #include "../packs/modulation/modulation_ui.h"
@@ -17,6 +18,9 @@
 #include "J31Ui.h"
 #include "HostedUi.h"
 #include "../host/HostedPlugins.h"
+#include "../host/PresetFormats.h"
+#include "../packs/plasma/plasma.h"
+#include "../core/flp/FlpPresets.h"
 #include "ContextMenus.h"
 #include "CollabUi.h"
 #include "CollabChatUi.h"
@@ -47,6 +51,7 @@
 #include "../core/Json.h"
 #include "../core/MenuOpsExtra.h"
 #include "../core/Project.h"
+#include "../core/XmCompat.h"
 #include "../core/TrackModes.h"
 #include "../core/Timeline.h"
 #include "../core/Presets.h"
@@ -90,6 +95,8 @@
 #include "../core/Platform.h"
 #include "../core/MeterEdit.h"
 #include "MeterUi.h"
+#include "HarmonyUi.h"
+#include "NoteRefs.h"
 #include "imgui_hooks/ImGuiItemHook.h"
 
 namespace gl {
@@ -911,6 +918,11 @@ ObjectId menus::addInstrumentPick(App& a, const std::string& type, ObjectId afte
 }
 
 bool menus::replaceInstrumentPick(App& a, ObjectId channel, const std::string& type) {
+  std::string xmWhy;
+  if (!xm::canUseInstrument(a.doc.song(), type, &xmWhy)) {
+    a.notify(xmWhy, true);
+    return false;
+  }
   if (!a.doc.setChannelPlugin(channel, type)) return false;
   pui::pluginReplaced(PluginTarget{channel, -1});  // J-213: renamed, preset selector reset
   a.showNewInstrument(channel);
@@ -993,6 +1005,7 @@ void channelContextMenu(App& a, ObjectId id) {
       a.rack.showGraph = true, a.rack.graphLane = static_cast<int>(tools::StepLane::Pitch), a.selectChannel(id);
   }
   if (hasSample && ImGui::MenuItem(i18n::tr("Edit sample in Loupe"))) packs::openAudioEditor(a, kerfmarks::pathOf(c->plugin.data), id);
+  if (hasSample && ImGui::MenuItem(i18n::tr("Convert to MIDI..."))) a.later([&a, id] { s2mui::openForChannel(a, id); });
   if (hasSample && silence::channelHasSample(*c) && ImGui::BeginMenu(i18n::tr("Silence"))) {  // K-253: trim / remove, side by side
     const bool done = silenceui::channelItems(a, id);
     ImGui::EndMenu();
@@ -1477,11 +1490,14 @@ TrackSource trackSequenceSource(const App& a, int track) {
     out.clip = k.id, out.pattern = k.pattern;
     return out;
   };
+  // clips-audit (F4): from Clips' clip grid, the grid's clips only (the arrangement's lie out of sight there)
+  const bool gridOnly = livelook::active(a) && livelook::gridView(a);
+  const auto inView = [&](const Clip& k) { return !gridOnly || !livelook::arrangementClip(a, k); };
   for (ObjectId id : a.playlist.selected)
-    if (const Clip* k = s.clip(id); k && k->track == track && k->kind == ClipKind::Pattern && has(k->pattern)) return take(*k);
+    if (const Clip* k = s.clip(id); k && k->track == track && k->kind == ClipKind::Pattern && has(k->pattern) && inView(*k)) return take(*k);
   const Clip *first = nullptr, *current = nullptr;
   for (const Clip& k : s.playlist)
-    if (k.track == track && k.kind == ClipKind::Pattern && has(k.pattern)) {
+    if (k.track == track && k.kind == ClipKind::Pattern && has(k.pattern) && inView(k)) {
       if (k.pattern == a.curPattern && (!current || k.start < current->start)) current = &k;
       if (!first || k.start < first->start) first = &k;
     }
@@ -1518,9 +1534,14 @@ void trackNotesRows(App& a, int track, bool room) {
   if (ImGui::MenuItem(i18n::tr("Duplicate without notes"), nullptr, false, room)) menus::trackDuplicateWithoutNotes(a, track);
   devMenuItem("trmenu dupempty");
   ui::Hint("A copy of the track with its instrument, effects and settings, and no clips or notes");
-  if (ImGui::MenuItem(i18n::tr("Copy to a new pattern"), nullptr, false, menus::trackCanCopyToNewPattern(a, track))) menus::trackCopyToNewPattern(a, track);
+  // clips-audit (F4): Clips has clips, not patterns
+  const bool clipsWords = livelook::active(a);
+  if (ImGui::MenuItem(clipsWords ? i18n::tr("Copy to a new clip") : i18n::tr("Copy to a new pattern"), nullptr, false,
+                      menus::trackCanCopyToNewPattern(a, track)))
+    menus::trackCopyToNewPattern(a, track);
   devMenuItem("trmenu newpattern");
-  ui::Hint("A new pattern holding just this track's notes and steps from its clip, placed on the track where that clip is");
+  ui::Hint(clipsWords ? "A new clip holding just this track's notes from its clip, in the slot under it"
+                      : "A new pattern holding just this track's notes and steps from its clip, placed on the track where that clip is");
 }
 
 }  // namespace
@@ -1541,7 +1562,8 @@ void trackCopyToNewPattern(App& a, int track) {
     if (np == kNoId) return;
     a.selectPattern(np);
     if (placed != kNoId) a.playlist.selected = {placed};
-    if (const Pattern* p = a.doc.song().pattern(np)) a.notify(std::string(i18n::tr("Copied to a new pattern:")) + " " + p->name);
+    if (const Pattern* p = a.doc.song().pattern(np))
+      a.notify(std::string(ownSlot ? i18n::tr("Copied to a new clip:") : i18n::tr("Copied to a new pattern:")) + " " + p->name);
   });
 }
 }  // namespace menus
@@ -1797,6 +1819,22 @@ void playlistTrackMenu(App& a, int track) {
       a.later([&a, track] { livelook::newTrackAfter(a, false, track); });
     if (ImGui::MenuItem(i18n::tr("New return track"), keys::label("track.newReturn")))
       a.later([&a] { a.doc.editSong("new return track", [](Song& x) { trackmodes::addReturnTrack(x, "Return"); }); });
+    ImGui::Separator();
+    {  // K-452: Studio's lock and order rows, in Clips' words (the clip grid's tracks are columns)
+      if (ImGui::MenuItem(i18n::tr("Lock"), nullptr, t.locked)) ops::setTrackLocked(a.doc, track, !t.locked);
+      devMenuItem("trmenu lock");
+      const std::vector<int> sel = playlistTrackSelection(a, track);
+      const std::set<int> moving = trackorder::withGroups(s, sel);
+      const bool up = !moving.empty() && *moving.begin() > 0, down = !moving.empty() && *moving.rbegin() + 1 < n;
+      const bool cols = livelook::gridView(a);
+      // clips-audit (F8): Alt+Up / Alt+Down move the arrangement's rows; the grid's columns have no key of their own
+      if (ImGui::MenuItem(cols ? i18n::tr("Move left") : i18n::tr("Move up"), cols ? nullptr : keys::label("playlist.moveTrackUp"), false, up))
+        a.later([&a, sel] { stepPlaylistSelection(a, sel, -1); });
+      devMenuItem("trmenu moveup");
+      if (ImGui::MenuItem(cols ? i18n::tr("Move right") : i18n::tr("Move down"), cols ? nullptr : keys::label("playlist.moveTrackDown"), false, down))
+        a.later([&a, sel] { stepPlaylistSelection(a, sel, 1); });
+      devMenuItem("trmenu movedown");
+    }
     ImGui::Separator();
     {  // the colour palette in the menu itself, as the reference's
       uint32_t col;
@@ -2541,7 +2579,7 @@ void playlistOptionsMenu(App& a, int part) {
       for (size_t i = 0; i < x.tracks.size(); ++i) {
         bool used = false;
         for (const auto& c : x.playlist) used = used || c.track == static_cast<int>(i);
-        if (!used) x.tracks[i] = PlaylistTrack{};
+        if (!used) trackmodes::resetTrack(x.tracks[i]);
       }
     });
   }
@@ -2610,6 +2648,7 @@ void rulerMenu(App& a, Tick pos) {
   if (ImGui::MenuItem(i18n::tr("Add loop marker here"))) addLoopMarker(a, pos);
   if (ImGui::MenuItem(i18n::tr("Add marker here"))) ops::addMarker(a.doc, pos, ops::nextMarkerName(s));
   if (ImGui::MenuItem(i18n::tr("Add meter change here..."))) meterui::addAndEdit(a, pos);  // K-179
+  harmonyui::rulerItems(a, pos);  // K-102: chords and the key from here
   ImGui::Separator();
   if (ImGui::MenuItem(i18n::tr("Move the song position here"))) {
     if (a.engine.mode() != PlayMode::Song) a.engine.setMode(PlayMode::Song);
@@ -2725,7 +2764,9 @@ void pianoRollMenu(App& a, int part) {
                  [&a](const std::string& p) { exportui::importMidiAtCursor(a, p); });
     if (ImGui::MenuItem(i18n::tr("Import MIDI file as new channels..."), nullptr, false, true))
       fileDialog(a, "Import MIDI file", false, {".mid", ".midi", ".rmi"}, "", [&a](const std::string& p) { exportui::importMidiFile(a, p); });
-    if (ImGui::MenuItem(i18n::tr("Export pattern as MIDI..."), nullptr, false, ok)) exportui::exportMidiDialog(a, 1);
+    // clips-audit (F2): Clips' notes editor edits a clip (its pattern underneath)
+    if (ImGui::MenuItem(livelook::active(a) ? i18n::tr("Export the clip as MIDI...") : i18n::tr("Export pattern as MIDI..."), nullptr, false, ok))
+      exportui::exportMidiDialog(a, 1);
     ImGui::EndMenu();
   }
   if (in(1) && open("Edit")) {
@@ -2771,10 +2812,12 @@ void pianoRollMenu(App& a, int part) {
     scriptsMenuItems(a);
     ImGui::EndMenu();
   }
-  if (in(2) && ImGui::MenuItem(i18n::tr("Double pattern"), nullptr, false, a.doc.song().pattern(a.curPattern) != nullptr)) {  // K-424
+  const bool clipsWords = livelook::active(a);  // clips-audit (F2): a clip there, not a pattern
+  if (in(2) && ImGui::MenuItem(clipsWords ? i18n::tr("Double the clip") : i18n::tr("Double pattern"), nullptr, false,
+                               a.doc.song().pattern(a.curPattern) != nullptr)) {  // K-424
     if (ops::doublePattern(a.doc, a.curPattern)) {
       if (const Pattern* np = a.doc.song().pattern(a.curPattern))
-        a.notify("Pattern doubled to " + std::to_string(np->bars) + " bars");
+        a.notify((clipsWords ? "Clip doubled to " : "Pattern doubled to ") + std::to_string(np->bars) + " bars");
     }
   }
   if (part == 0) ImGui::Separator();
@@ -2822,7 +2865,7 @@ void pianoRollMenu(App& a, int part) {
       ImGui::EndMenu();
     }
     ImGui::MenuItem(i18n::tr("Ghost notes"), nullptr, &a.piano.ghostNotes);
-    if (ImGui::BeginMenu(i18n::tr("Ghost channels"), a.piano.ghostNotes)) {
+    if (ImGui::BeginMenu(livelook::active(a) ? i18n::tr("Ghost tracks") : i18n::tr("Ghost channels"), a.piano.ghostNotes)) {  // clips-audit (F2)
       if (ImGui::MenuItem(i18n::tr("All other channels"), nullptr, a.piano.ghostChannels.empty())) a.piano.ghostChannels.clear();
       ImGui::Separator();
       for (const auto& c : a.doc.song().channels) {
@@ -3045,7 +3088,7 @@ void mixerTrackMenu(App& a, size_t index) {
   }
   if (changed()) return;
   if (subMenu(i18n::tr("Routing"), "mixmenu routing")) {  // K-158: the rest of the routing section
-    if (ImGui::BeginMenu(i18n::tr("Channel routing"))) {
+    if (!livelook::active(a) && ImGui::BeginMenu(i18n::tr("Channel routing"))) {  // clips-audit (F9): a track is its channel in Clips
       if (ImGui::MenuItem(i18n::tr("Route selected channels to this track"), keys::label("mixer.routeHere"), false, !chans.empty())) ops::routeChannels(a.doc, chans, id, false);
       if (ImGui::MenuItem(i18n::tr("Route selected channels starting from this track"), keys::label("mixer.routeFromHere"), false, !chans.empty() && !master))
         ops::routeChannels(a.doc, chans, id, true);
@@ -3082,7 +3125,8 @@ void mixerTrackMenu(App& a, size_t index) {
       ImGui::EndMenu();
     }
     if (ImGui::BeginMenu(i18n::tr("Select"))) {
-      if (ImGui::MenuItem(i18n::tr("Channels routed to this track"), keys::label("mixer.selectRoutedChannels")))
+      if (!livelook::active(a) &&  // clips-audit (F1): Clips has no channel rack (a track is its channel there)
+          ImGui::MenuItem(i18n::tr("Channels routed to this track"), keys::label("mixer.selectRoutedChannels")))
         mixerSelectRoutedChannels(a, id);
       if (ImGui::MenuItem(i18n::tr("Tracks this one is routed to"))) {
         auto v = mixops::routedFrom(s, id);
@@ -3221,7 +3265,7 @@ void mixerTrackMenu(App& a, size_t index) {
     mixhideui::trackItems(a, id, selIds);
     if (changed()) return;
   }
-  if (ImGui::BeginMenu(i18n::tr("Dock to"), !master)) {
+  if (!livelook::active(a) && ImGui::BeginMenu(i18n::tr("Dock to"), !master)) {  // clips-audit (F9): Studio's mixer docking, not Clips' strips
     static const char* docks[] = {i18n::N_("Left"), i18n::N_("Middle"), i18n::N_("Right")};
     for (int k = 0; k < 3; ++k)
       if (ImGui::MenuItem(i18n::tr(docks[k]), nullptr, t.dock == k - 1)) mixops::setDock(a.doc, selIds, static_cast<MixerDock>(k - 1));
@@ -3283,6 +3327,11 @@ void mixerSlotMenu(App& a, ObjectId track, int slot) {
   if (!info) {  // an empty slot: Insert alone
     if (ImGui::BeginMenu(i18n::tr("Insert"))) {
       effectItems([&a, track, slot](const std::string& type) {
+        std::string xmWhy;
+        if (!type.empty() && !xm::canAddMixerEffect(a.doc.song(), &xmWhy)) {
+          a.notify(xmWhy, true);
+          return;
+        }
         a.doc.setSlotPlugin(track, slot, type);
         a.fxEditor = {track, slot};
       }, es.plugin.type);
@@ -3296,6 +3345,11 @@ void mixerSlotMenu(App& a, ObjectId track, int slot) {
   ImGui::Separator();
   if (ImGui::BeginMenu(i18n::tr("Replace"))) {
     effectItems([&a, track, slot](const std::string& type) {
+      std::string xmWhy;
+      if (!type.empty() && !xm::canAddMixerEffect(a.doc.song(), &xmWhy)) {
+        a.notify(xmWhy, true);
+        return;
+      }
       a.doc.setSlotPlugin(track, slot, type);
       a.fxEditor = {track, slot};
     }, es.plugin.type);
@@ -3377,6 +3431,7 @@ void knobContextMenu(App& a, ParamId pid) {
   }
   if (ImGui::MenuItem(i18n::tr("Copy value"))) valueClip = d->toNormalized(*v), hasClip = true;
   if (ImGui::MenuItem(i18n::tr("Paste value"), nullptr, false, hasClip)) a.doc.setParam(pid, d->fromNormalized(valueClip), false);
+  if (ImGui::MenuItem(i18n::tr("Copy note reference"))) noteref::copyParamRef(a, pid);  // c080: paste it into a note
   if (d->kind == ParamKind::Continuous && ImGui::BeginMenu(i18n::tr("Set to"))) {
     if (ImGui::MenuItem(i18n::tr("Minimum"))) a.doc.setParam(pid, d->min, false);
     if (ImGui::MenuItem(i18n::tr("Centre"))) a.doc.setParam(pid, d->fromNormalized(0.5), false);
@@ -3408,13 +3463,29 @@ PluginState stateClip;
 
 // K-435: the whole state, as a library preset holds it (its data too: a sampler's samples, a Tracker
 // Sampler's instrument), with the samples Gridline made for it carried beside the file. Before, only
-// the parameters were written and a loaded file kept the current sound.
-bool writePresetFile(const std::string& path, const PluginState& st, int* carried) { return savePresetFile(path, st, "", true, carried); }
+// the parameters were written and a loaded file kept the current sound. An installed plugin's own
+// preset formats (.vstpreset, .aupreset, .fxp, ...) are written in that format.
+bool writePresetFile(const std::string& path, const PluginState& st, int* carried) {
+  if (isHostedType(st.type) && host::presets::isPluginPresetExtension(path)) return host::presets::exportToFile(st, path);
+  return savePresetFile(path, st, "", true, carried);
+}
 
 bool readPresetFile(const std::string& path, const std::string& type, PluginState& out) {
-  if (!loadPreset(path, type, out)) return false;
-  normalizePluginState(out);
-  return true;
+  if (loadPreset(path, type, out)) {
+    normalizePluginState(out);
+    return true;
+  }
+  std::string ext = fs::u8path(path).extension().u8string();
+  for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  if (ext == ".fst") {
+    flp::PresetResult r;
+    if (flp::importFlPreset(path, r, flp::defaultFactoryData()) && r.kind == flp::PresetResult::Plugin && r.state.type == type) {
+      out = r.state;
+      normalizePluginState(out);
+      return true;
+    }
+  }
+  return false;
 }
 }  // namespace
 
@@ -3424,13 +3495,51 @@ void savePresetDialog(App& a, ObjectId owner, int slot) {
   const PluginInfo* info = t.info(a.doc.song());
   if (!st || !info) return;
   PluginState copy = *st;
-  fileDialog(a, "Save preset", true, {".json"}, info->name + " preset.json", [&a, copy](const std::string& p) {
-    std::string path = fs::path(p).extension().empty() ? p + ".json" : p;
+  if (isHostedType(info->type)) {
+    if (host::HostedInstance* hi = hostedInstanceFor(a, t); hi && !hi->crashed()) {
+      std::string liveData;
+      if (hi->captureState(liveData) && !liveData.empty()) copy.data = liveData;
+    }
+  }
+  std::vector<std::string> exts = {".json"};
+  std::string defExt = ".json";
+  if (isHostedType(info->type)) {
+    const host::presets::Format nf = host::presets::nativeFormatForType(info->type);
+    const char* ne = host::presets::formatExtension(nf);
+    if (ne && *ne) {
+      defExt = ne;
+      exts = {ne, ".json", ".vstpreset", ".aupreset", ".fxp", ".fxb", ".clap-preset"};
+    }
+  }
+  fileDialog(a, "Save preset", true, exts, info->name + " preset" + defExt, [&a, copy, defExt](const std::string& p) {
+    std::string path = fs::u8path(p).extension().empty() ? p + defExt : p;
     int carried = 0;
     const bool ok = writePresetFile(path, copy, &carried);
     std::string msg = ok ? std::string(i18n::tr("Saved preset ")) + fs::u8path(path).filename().u8string() : std::string(i18n::tr("Could not save preset"));
     if (ok && carried > 0) msg += std::string(" ") + i18n::tr("(its samples are in the folder beside it)");
     a.notify(msg, !ok);
+  });
+}
+
+void loadPresetDialog(App& a, ObjectId owner, int slot) {
+  const PluginTarget t{owner, slot};
+  const PluginInfo* info = t.info(a.doc.song());
+  if (!info) return;
+  const std::string type = info->type;
+  std::vector<std::string> exts = {".json", ".fst"};
+  if (type == packs::plasma::kType) exts = {".json", ".plasmapreset", ".serumpreset", ".fxp", ".fst"};
+  else if (isHostedType(type)) exts = {".vstpreset", ".aupreset", ".fxp", ".fxb", ".clap-preset", ".clappreset", ".json", ".fst"};
+  fileDialog(a, "Load preset", false, exts, "", [&a, t, type](const std::string& p) {
+    PluginState ns;
+    const PluginState* cur = t.state(a.doc.song());
+    if (!cur || !readPresetFile(p, type, ns)) {
+      a.notify("That file is not a preset for this plugin", true);
+      return;
+    }
+    // (a file with no data of its own, or an installed plugin's .json preset of an older Gridline: the current sound stays)
+    if (ns.data.empty() || (isHostedType(type) && !host::presets::isPluginPresetExtension(p))) ns.data = cur->data;
+    setPluginState(a, t, ns, "load preset");
+    pui::presetLoaded(t, type, fs::u8path(p).stem().u8string());  // the header shows the file's name
   });
 }
 
@@ -3452,13 +3561,27 @@ void pluginWindowMenu(App& a, ObjectId owner, int slot) { pluginWindowMenu(a, ow
 void pluginWindowMenu(App& a, ObjectId owner, int slot, bool clipsDevice) { pluginWindowMenu(a, owner, slot, clipsDevice, false); }
 
 void pluginWindowMenu(App& a, ObjectId owner, int slot, bool clipsDevice, bool clipWindow) {
+  // clips-audit (F5): in Clips a device's floating window has the device band's menu (no piano roll,
+  // channel routing or rack rows of Studio's channel window)
+  if (livelook::active(a) && !clipWindow) clipsDevice = true;
   const Song& s = a.doc.song();
   PluginTarget t{owner, slot};
   const PluginState* st = t.state(s);
   const PluginInfo* info = t.info(s);
   if (!st || !info) return;
   menuTitle(info->name.c_str());
-  if (ImGui::BeginMenu(i18n::tr("Presets"), !info->presets.empty())) {
+  // The library's presets of this plugin, read from disk when the menu opens (not every frame it is
+  // drawn): a save, import or delete shows the next time the menu opens.
+  static std::vector<PresetEntry> presetCache;
+  static std::string presetCacheKey;
+  {
+    const std::string key = a.configDir() + "\n" + info->type;
+    if (key != presetCacheKey || ImGui::IsWindowAppearing()) presetCache = listPresets(presetRoot(a.configDir()), info->type), presetCacheKey = key;
+  }
+  const auto& userPresets = presetCache;
+  const bool hasPresets = !info->presets.empty() || !userPresets.empty() ||
+                          (info->type == packs::plasma::kType && !packs::plasma::factoryDataPresets().empty());
+  if (ImGui::BeginMenu(i18n::tr("Presets"), hasPresets)) {
     for (size_t i = 0; i < info->presets.size(); ++i)
       if (ImGui::MenuItem(info->presets[i].name.c_str())) {
         if (isHostedType(info->type)) {  // the plugin's own programs
@@ -3469,22 +3592,34 @@ void pluginWindowMenu(App& a, ObjectId owner, int slot, bool clipsDevice, bool c
         setPluginState(a, t, ns, "load preset");
         pui::presetLoaded(t, info->type, info->presets[i].name, static_cast<int>(i));  // the header shows it and steps on from it
       }
+    if (info->type == packs::plasma::kType) {
+      for (const auto& dp : packs::plasma::factoryDataPresets())
+        if (ImGui::MenuItem(dp.name.c_str())) {
+          PluginState ns = defaultPluginState(packs::plasma::kType);
+          for (const auto& [k, v] : dp.values)
+            if (k >= 0 && static_cast<size_t>(k) < ns.params.size()) ns.params[static_cast<size_t>(k)] = v;
+          ns.data = dp.data;
+          setPluginState(a, t, ns, "load preset");
+          pui::presetLoaded(t, info->type, dp.name);
+        }
+    }
+    if (!userPresets.empty()) {
+      ImGui::SeparatorText(i18n::tr("Library"));
+      for (size_t i = 0; i < userPresets.size() && i < 120; ++i) {
+        const std::string lbl = userPresets[i].folder.empty() ? userPresets[i].name : userPresets[i].folder + "/" + userPresets[i].name;
+        if (ImGui::MenuItem((lbl + "##u" + std::to_string(i)).c_str())) {
+          PluginState ns;
+          if (loadPreset(userPresets[i].file, info->type, ns)) {
+            if (ns.data.empty()) ns.data = st->data;
+            setPluginState(a, t, ns, "load preset");
+            pui::presetLoaded(t, info->type, userPresets[i].name);
+          }
+        }
+      }
+    }
     ImGui::EndMenu();
   }
-  if (ImGui::MenuItem(i18n::tr("Load preset from file..."))) {
-    std::string type = info->type;
-    fileDialog(a, "Load preset", false, {".json"}, "", [&a, t, type](const std::string& p) {
-      PluginState ns;
-      const PluginState* cur = t.state(a.doc.song());
-      if (!cur || !readPresetFile(p, type, ns)) {
-        a.notify("That file is not a preset for this plugin", true);
-        return;
-      }
-      if (ns.data.empty() || isHostedType(type)) ns.data = cur->data;  // (a file with no data of its own, an older one: the current sound stays)
-      setPluginState(a, t, ns, "load preset");
-      pui::presetLoaded(t, type, fs::u8path(p).stem().u8string());  // the header shows the file's name
-    });
-  }
+  if (ImGui::MenuItem(i18n::tr("Load preset from file..."))) loadPresetDialog(a, owner, slot);
   if (ImGui::MenuItem(i18n::tr("Save preset to file..."))) savePresetDialog(a, owner, slot);
   // K-408: Import from URL directly into any audio-loading plugin (plus URL source metadata).
   if (urlimportui::pluginLoadsAudio(info->type)) {

@@ -1,7 +1,7 @@
 // Gridline: "modulation" pack: editor dispatch, the knob menu's Modulate
 // submenu and the live modulation marker. The editors live in
-// modulation_ctl_ui.cpp (controllers), modulation_route_ui.cpp (surface,
-// routing, sidechain) and modulation_patcher_ui.cpp (patch host).
+// the controller files (modulation_g2ctl_ui.cpp, _envctl, _keyctl, _cvout, _cvin, _duck), modulation_route_ui.cpp,
+// modulation_g2route_ui.cpp (routing) and modulation_patcher_ui.cpp (patch host).
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -9,6 +9,7 @@
 #include "../../core/PluginParams.h"
 #include "../PacksUi.h"
 #include "../../app/MacroUi.h"
+#include "../../app/CurveUi.h"
 #include "../../app/LfoUi.h"
 #include "modulation.h"
 #include "modulation_dsp.h"
@@ -131,13 +132,18 @@ void drawLinkSettings(App& a, ParamId pid, const ModLink& link) {
     uint64_t key = pid.packed() ^ 0x4C494E4B00000000ull;
     bool en = l.enabled;
     if (ImGui::Checkbox(i18n::tr("Enabled"), &en)) a.doc.editModLink(pid, "toggle controller link", [&](ModLink& x) { x.enabled = en; });
-    int curve = static_cast<int>(l.curve);
-    ImGui::SetNextItemWidth(200);
-    if (ImGui::BeginCombo("Mapping", modCurveName(l.curve))) {
-      for (int c = 0; c < static_cast<int>(ModCurve::Count); ++c)
-        if (ImGui::Selectable(modCurveName(static_cast<ModCurve>(c)), c == curve))
-          a.doc.editModLink(pid, "change link mapping", [&](ModLink& x) { x.curve = static_cast<ModCurve>(c); });
-      ImGui::EndCombo();
+    {
+      // 0.7.9: the curve as a picture with the controller's position on it; a click opens the curve popover.
+      curveui::Options co;
+      co.formula = true;
+      co.place = "link";
+      const curveui::Commit commit = [&a, pid](const char* lb, const curveui::Edit& fn, uint64_t mk) {
+        a.doc.editModLink(pid, std::string("link: ") + lb, [&](ModLink& x) { fn(x.curve, x.curveShape); }, mk);
+      };
+      curveui::chip(a, "##mapping", key ^ 0x43555256ull, l.curve, l.curveShape, curveui::linkInput(a, l), ImVec2(200, ImGui::GetFrameHeight()), commit, co);
+      ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted(i18n::tr("Mapping"));
     }
     float mn = l.min * 100, mx = l.max * 100;
     ImGui::SetNextItemWidth(200);
@@ -195,19 +201,19 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
   EditTarget e = targetFor(a, t, width);
   ImGui::PushID("modpack");
   bool handled = true;
-  if (ty == "gl.peakctl") peakEditor(e);
-  else if (ty == "gl.xyctl") xyEditor(e);
-  else if (ty == "gl.xyzctl") xyzEditor(e);
-  else if (ty == "gl.formulactl") formulaEditor(e);
-  else if (ty == "gl.envctl") envEditor(e);
-  else if (ty == "gl.keyctl") keyEditor(e);
-  else if (ty == "gl.cvctl") cvEditor(e);
-  else if (ty == "gl.cvin") cvInEditor(e);
-  else if (ty == "gl.surface") surfaceEditor(e);
-  else if (ty == "gl.send") sendEditor(e);
-  else if (ty == "gl.bussend") busEditor(e, true);
-  else if (ty == "gl.busreturn") busEditor(e, false);
-  else if (ty == "gl.scduck") duckEditor(e);
+  if (ty == "gl.peakctl") peakEditorB(a, t, width);
+  else if (ty == "gl.xyctl") xyEditorB(a, t, width);
+  else if (ty == "gl.xyzctl") xyzEditorB(a, t, width);
+  else if (ty == "gl.formulactl") formulaEditorB(a, t, width);
+  else if (ty == "gl.envctl") envEditorB(a, t, width);
+  else if (ty == "gl.keyctl") keyEditorB(a, t, width);
+  else if (ty == "gl.cvctl") cvOutEditorB(a, t, width);
+  else if (ty == "gl.cvin") cvInEditorB(a, t, width);
+  else if (ty == "gl.surface") surfaceEditorB(a, t, width);
+  else if (ty == "gl.send") sendEditorB(a, t, width);
+  else if (ty == "gl.bussend") busEditorB(a, t, width, true);
+  else if (ty == "gl.busreturn") busEditorB(a, t, width, false);
+  else if (ty == "gl.scduck") duckEditorB(a, t, width);
   else if (ty == "gl.patcher" || ty == "gl.patcherfx") drawPatchHostEditor(e);
   else handled = false;
   ImGui::PopID();

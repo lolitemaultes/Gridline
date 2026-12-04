@@ -10,4 +10,13 @@ struct GridlineVst3Probe {
   Steinberg::int32 blocks = 0;
   int views = 0;  // interfaces attached now (macOS)
   GridlineNoteLog notes;  // what the synth received
+  // GitHub #92: the gain effect's own view: its process calls, the last context and mode it got,
+  // its last setupProcessing, and the latency changes it announced (0: from process(), 1: from
+  // another thread, its interface's).
+  Steinberg::int32 gainBlocks = 0;
+  Steinberg::Vst::ProcessContext gainContext{};
+  Steinberg::int32 gainMode = -1;
+  double setupRate = 0;
+  Steinberg::int32 setupMode = -1;
+  int latencyRestarts[2] = {0, 0};
 };

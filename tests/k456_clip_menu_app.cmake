@@ -22,7 +22,7 @@
 cmake_minimum_required(VERSION 3.19)
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
-set(kMaxTop 22)  # the longest (an audio clip in each layout) has 21
+set(kMaxTop 23)  # the longest (an audio clip in each layout) has 23 (K-84 added one row: the "Note edits" submenu)
 get_filename_component(src "${DEMO}" DIRECTORY)
 configure_file("${src}/../../assets/sounds/classic/startup.wav" "${OUT}/Take.wav" COPYONLY)
 file(READ "${DEMO}" demo)  # a copy: never the fixture itself

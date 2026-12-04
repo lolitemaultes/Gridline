@@ -19,7 +19,11 @@ many slices it has. Its tags (for example `#rex`, `#apple loop`, `#loop` or `#on
 Apple Loop's category, genre and descriptors) appear with the automatic tags and are searchable,
 so `tag:drums bpm:118-122 key:Am` finds what you expect. A loop file's own tempo wins over a
 tempo in its name; a one-shot (an Apple Loop without a beat count) has no tempo at all. With
-tempo sync on, the preview plays at the song's tempo.
+tempo sync on, a loop previews locked to the song's tempo and beat (one-shots play as they are).
+Click the preview waveform to play from that point, or drag across it to scrub. The pitch knob
+beside it transposes the preview by up to 12 semitones either way (double-click resets it); its
+right-click menu has **Carry pitch when dragging into project**, so the file keeps that pitch when
+you drag it in.
 
 ## Dropping a loop
 

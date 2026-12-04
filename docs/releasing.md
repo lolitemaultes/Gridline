@@ -4,15 +4,19 @@ Releases are built and published by `.github/workflows/release.yml` when a tag `
 pushed. It builds every download (macOS disk image, Windows setup and zip, Linux AppImage,
 tar.gz, .deb and .rpm, FreeBSD, OpenBSD and NetBSD tarballs), checks the versions inside them,
 starts the programs on their own systems, writes `Gridline-<version>-SHA256SUMS` and creates the
-GitHub release "Gridline <version>" with the CHANGELOG.md section `## <version>` as its notes.
+GitHub release "Gridline <version>". Its notes are `docs/releases/<version>.md` when that file
+exists, otherwise the CHANGELOG.md section `## <version>` (the section must exist either way, and
+the notes may not contain em or en dashes). When the repository has the signing key, the workflow
+also signs `SHA256SUMS` for automatic updates ([updates.md](updates.md#release-signing)).
 "Run workflow" with `dry_run` (the default) builds and checks everything without publishing.
 
 The `media-tools` job first fetches yt-dlp and builds FFmpeg for Import from URL
 (`tools/release/fetch-media-tools.py`, pinned in `tools/release/media-tools.json`); the macOS,
 Windows and Linux packages carry them, and `Gridline-<version>-media-tools-<system>.zip` is a
 release file of its own that Gridline installs on first use where a package has none
-(`docs/import-url.md`). To move to newer versions, change the manifest's versions, URLs and
-SHA-256 values.
+(`docs/import-url.md`), and from which installed copies update their FFmpeg when a newer
+release carries a newer one ([updates.md](updates.md#yt-dlp-and-ffmpeg)). To move to newer
+versions, change the manifest's versions, URLs and SHA-256 values.
 
 ## Where the version is set
 
@@ -78,7 +82,9 @@ version, raise `project(VERSION)` and start again with a label or without one.
 The Linux packages (`.deb`, `.rpm`, AppImage, `.tar.gz`, x86_64 and aarch64) are built in a
 `debian:11` container (glibc 2.31, GCC 10, the system's SDL2 2.0.14, and Kitware's CMake 3.31,
 which `tools/ci/install-deps.sh` adds there because the app tests need CMake 3.19), so they run on
-every system with glibc 2.31 or later. The AppImage also carries `libgpg-error`, which linuxdeploy
+every system with glibc 2.31 or later. The AppImage carries its own SDL 2.30.9, built in the same
+container with its audio and window backends loaded at run time, so it talks to the host's PipeWire,
+PulseAudio, ALSA and JACK directly instead of through Debian 11's SDL. It also carries `libgpg-error`, which linuxdeploy
 leaves out but minimal Debian 13 systems do not have. The Import from URL tools (ffmpeg) are built in the same container.
 `tools/release/check-glibc.sh` fails the build when anything in the AppImage or the `.tar.gz` needs
 a newer glibc, and `tools/release/deb-depends.sh` adds the names Debian 13 and Ubuntu 24.04 gave

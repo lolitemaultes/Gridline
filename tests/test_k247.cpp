@@ -20,8 +20,8 @@
 //     lines); the engine plays the table with no allocation. Presets: factory, save, list, load, delete.
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
-#include <unistd.h>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -1156,10 +1156,15 @@ void testPresets() {
   d.undo();
   expect(d.song().lfo(id)->shape == LfoShape::Sine, "loading a preset is one undo step");
   // Save, list, load, delete in a scratch preset folder.
-  char tmpl[] = "/tmp/gl_lfo_presets_XXXXXX";
-  const char* dir = mkdtemp(tmpl);
-  expect(dir != nullptr, "a scratch folder");
-  if (!dir) return;
+  std::error_code mkEc;
+  const std::filesystem::path scratch =
+      std::filesystem::temp_directory_path(mkEc) /
+      ("gl_lfo_presets_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  const bool made = !mkEc && std::filesystem::create_directories(scratch, mkEc) && !mkEc;
+  expect(made, "a scratch folder");
+  if (!made) return;
+  const std::string dirText = scratch.u8string();
+  const char* dir = dirText.c_str();
   SongLfo mine;
   mine.shape = LfoShape::Drawn;
   mine.points = {{0, 1, 0, kLfoPointStep}, {0.75f, -1, 0, kLfoPointStep}};
@@ -1172,7 +1177,7 @@ void testPresets() {
   mine.id = 99;
   std::string path, err;
   expect(lfo::saveUserPreset(dir, mine, "Gates/Long gate", &path, &err), "save a user preset into a folder");
-  expect(path.find("/lfos/Gates/Long gate.json") != std::string::npos, "it lands in the user preset folder (lfos)");
+  expect(std::filesystem::u8path(path).generic_u8string().find("/lfos/Gates/Long gate.json") != std::string::npos, "it lands in the user preset folder (lfos)");
   const auto user = lfo::listUserPresets(dir);
   expect(user.size() == 1 && user[0].name == "Long gate" && user[0].folder == "Gates" && !user[0].factory, "the user preset lists with its folder");
   if (user.size() == 1) {

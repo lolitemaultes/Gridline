@@ -92,6 +92,7 @@ PluginInfo octaFilter() {
   p.params[OfModel] = ch("Engine", {"Legacy", "Reference"}, 1);
   p.legacyModelParam = OfModel;
   p.editorWidth = 1000;
+  p.ownTitleBand = true;
   return p;
 }
 

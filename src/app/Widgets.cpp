@@ -5,6 +5,7 @@
 #include "PluginIcons.h"
 #include "LayoutStyleUi.h"
 #include "DialogLayout.h"
+#include "LayoutPresets.h"
 #include "../core/WindowPlacement.h"
 #include <algorithm>
 #include <cctype>
@@ -30,6 +31,7 @@
 #include "LfoUi.h"
 #include "icons/IconTexture.h"
 #include "../core/I18n.h"
+#include "../core/LayoutPreset.h"
 #include "../core/LevelMeter.h"
 #include "../core/ParamText.h"
 #include "../core/TimeKnob.h"
@@ -155,6 +157,49 @@ void Tooltip(const char* text) {
   }
 }
 
+namespace {
+float betaFontSize(float h) { return std::max(9.0f, std::min(theme::kFontLabel, h - 5.0f)); }
+}  // namespace
+
+float BetaBadgeWidth(float h) {
+  ImFont* f = app().fontRegular ? app().fontRegular : ImGui::GetFont();
+  const float padX = std::round(std::max(5.0f, h * 0.4f));
+  return std::round(f->CalcTextSizeA(betaFontSize(h), FLT_MAX, 0, tr(layout::betaTag())).x + 2 * padX);
+}
+
+float BetaBadge(ImDrawList* dl, ImVec2 p, float h) {
+  const auto& P = pal();
+  ImFont* f = app().fontRegular ? app().fontRegular : ImGui::GetFont();
+  const float fs = betaFontSize(h), w = BetaBadgeWidth(h);
+  p = ImVec2(std::round(p.x), std::round(p.y));
+  const ImVec2 p1(p.x + w, p.y + h);
+  const float r = std::floor(h * 0.5f);
+  dl->AddRectFilled(p, p1, theme::withAlpha(P.accent, P.dark ? 0.16f : 0.10f), r);
+  dl->AddRect(ImVec2(p.x + 0.5f, p.y + 0.5f), ImVec2(p1.x - 0.5f, p1.y - 0.5f), theme::withAlpha(P.accent, P.dark ? 0.50f : 0.40f), r, 0, 1.0f);
+  const char* tag = tr(layout::betaTag());
+  const float tw = f->CalcTextSizeA(fs, FLT_MAX, 0, tag).x;
+  dl->AddText(f, fs, ImVec2(std::round(p.x + (w - tw) * 0.5f), theme::textTop(f, fs, p.y, h)), theme::mix(P.accent, P.text, P.dark ? 0.40f : 0.50f), tag);
+  // Pointing at it: the hint bar at once, the tooltip after the usual delay (no item, so it takes no click
+  // from a card or a bar it sits on).
+  static ImVec2 sAt(-1e9f, -1e9f);
+  static double sSince = 0;
+  static int sFrame = -1;
+  const int frame = ImGui::GetFrameCount();
+  if (ImGui::IsMouseHoveringRect(p, p1, false) &&
+      ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
+    if (sFrame < frame - 1 || sAt.x != p.x || sAt.y != p.y) sSince = ImGui::GetTime();
+    sAt = p, sFrame = frame;
+    app().setHint(tr(layout::betaHint()));
+    if (ImGui::GetTime() - sSince >= static_cast<double>(ImGui::GetStyle().HoverDelayNormal) && ImGui::BeginTooltip()) {
+      ImGui::PushTextWrapPos(ImGui::GetFontSize() * 24.0f);
+      ImGui::TextUnformatted(tr(layout::betaHint()));
+      ImGui::PopTextWrapPos();
+      ImGui::EndTooltip();
+    }
+  }
+  return w;
+}
+
 void FocusRing() {
   if (!ImGui::IsItemActive()) return;
   ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
@@ -264,8 +309,6 @@ struct StyledButtonFace {
     // K-112c (round 23): in Live an unlit text button outside a dialog footer is the plain flat
     // frame with its 1 px rim (as the clip column's - and +), the face every ref draws (038, 041,
     // 045, 112, 211); no raised control-style face.
-    if (layoutui::styled() && !layoutui::inBaseStyle() && layoutui::style().preset == layout::Preset::Live && !lit && !primary && !InDialogFooter())
-      return;
     on = true;
     const ImGuiStyle& st = ImGui::GetStyle();
     const ImVec2 ts = ImGui::CalcTextSize(text, nullptr, true);
@@ -276,7 +319,7 @@ struct StyledButtonFace {
     const int dis = (g.CurrentItemFlags & ImGuiItemFlags_Disabled) ? look::Disabled : 0;
     // K-112c: in Live a chosen option is filled in the lit colour with dark text, square cornered
     // (the layout's own rounding), as every ref draws a switch that is on.
-    const bool live = layoutui::styled() && !layoutui::inBaseStyle() && layoutui::style().preset == layout::Preset::Live;  // a plugin body keeps its look
+    const bool live = false;  // K-452: Studio's buttons in Clips too (its flat frames, square fills and footer pills are gone)
     const bool filled = primary || (live && lit);
     const float r = live ? ImGui::GetStyle().FrameRounding : theme::kRadius;
     if (live && InDialogFooter()) {  // a dialog's footer buttons are pills with a rim (each ref dialog's Cancel / OK row)
@@ -320,17 +363,10 @@ bool IconButton(const char* id, Icon icon, bool active, float size, const char* 
   if (dy > 0) p.y += dy, ImGui::SetCursorScreenPos(p);
   bool pressed = ImGui::InvisibleButton("##ib", ImVec2(size, size), onPress ? static_cast<ImGuiButtonFlags>(ImGuiButtonFlags_PressedOnClick) : static_cast<ImGuiButtonFlags>(ImGuiButtonFlags_None));  bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  const auto& P = pal();
   // Studio look (both themes): an active button keeps a quiet raised face and
   // lights its glyph in the tool's role colour (activeCol) or the lit-glyph orange.
-  const ImU32 glyph = activeCol ? theme::lit(activeCol) : P.hot;
-  ImU32 bg = held ? P.surface600 : active ? theme::mix(hov ? P.surface700 : P.surface800, glyph, P.dark ? 0.10f : 0.14f) : hov ? P.surface700 : 0;
-  ImU32 fg = active ? glyph : hov ? P.text : idleCol ? theme::tint(idleCol) : P.whiteGlyphs ? P.text : P.textDim;  // K-177: white glyphs option
-  if (look::styled()) {  // J-129 control style
-    look::hookFace(dl, p, ImVec2(p.x + size, p.y + size), theme::kRadius, faceState(hov, held, active), active ? glyph : 0, false);
-  } else {
-    if (bg) dl->AddRectFilled(p, ImVec2(p.x + size, p.y + size), bg, theme::kRadius);
-  }
+  IconFace(dl, p, ImVec2(p.x + size, p.y + size), hov, held, active, activeCol);  // (J-129: the control style's face when styled)
+  const ImU32 fg = IconInk(hov, active, activeCol, idleCol);  // K-177: white glyphs option
   drawIcon(dl, icon, ImVec2(std::round(p.x + size * 0.5f), std::round(p.y + size * 0.5f)), std::round(size * 0.56f), fg);
   if (hint) {
     Hint(hint);
@@ -338,6 +374,50 @@ bool IconButton(const char* id, Icon icon, bool active, float size, const char* 
   }
   ImGui::PopID();
   return pressed;
+}
+
+void IconFace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, bool hov, bool held, bool on, ImU32 activeCol) {
+  const auto& P = pal();
+  const ImU32 glyph = activeCol ? theme::lit(activeCol) : P.hot;
+  if (look::styled()) {
+    look::hookFace(dl, p0, p1, theme::kRadius, faceState(hov, held, on), on ? glyph : 0, false);
+    return;
+  }
+  const ImU32 bg = held ? P.surface600 : on ? theme::mix(hov ? P.surface700 : P.surface800, glyph, P.dark ? 0.10f : 0.14f) : hov ? P.surface700 : 0;
+  if (bg) dl->AddRectFilled(p0, p1, bg, theme::kRadius);
+}
+
+ImU32 IconInk(bool hov, bool on, ImU32 activeCol, ImU32 idleCol) {
+  const auto& P = pal();
+  const ImU32 glyph = activeCol ? theme::lit(activeCol) : P.hot;
+  return on ? glyph : hov ? P.text : idleCol ? theme::tint(idleCol) : P.whiteGlyphs ? P.text : P.textDim;
+}
+
+void SegmentWell(ImDrawList* dl, ImVec2 p0, ImVec2 p1) {
+  const auto& P = pal();
+  if (look::styled()) {
+    look::hookInset(dl, p0, p1, theme::kRadius, P.field);
+    return;
+  }
+  dl->AddRectFilled(p0, p1, P.field, theme::kRadius);
+  if (!P.dark) dl->AddRect(p0, p1, P.line, theme::kRadius);
+}
+
+void SegmentFace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, bool on, bool hov) {
+  const auto& P = pal();
+  const float r = std::max(1.0f, theme::kRadius - 1);
+  if (look::styled()) {
+    if (on || hov) look::hookFace(dl, p0, p1, r, on ? look::On : look::Hover, P.hot, false);
+  } else if (on) {
+    dl->AddRectFilled(p0, p1, theme::mix(P.dark ? P.surface700 : P.surface800, P.hot, 0.14f), r);
+  } else if (hov) {
+    dl->AddRectFilled(p0, p1, P.surface700, r);
+  }
+}
+
+ImU32 SegmentInk(bool on, bool hov) {
+  const auto& P = pal();
+  return on ? P.hot : hov ? P.text : P.textDim;
 }
 
 bool ToggleIcon(const char* id, Icon icon, bool on, float size, const char* hint, float mirror) {
@@ -1280,6 +1360,8 @@ int gFaderTickCount = 0;
 }  // namespace
 static bool gFaderLocked = false;  // R05-04
 void setFaderLocked(bool on) { gFaderLocked = on; }
+static FaderFace gNextHFader = nullptr;  // c080: the next fader lies horizontally, drawn by this
+void SetNextFaderHorizontal(FaderFace face) { gNextHFader = face; }
 static double gFaderDbUnity = -1;  // R05-15: > 0: the fader's value reads in dB (its unity position)
 void setFaderDb(double unity) { gFaderDbUnity = unity; }
 
@@ -1353,6 +1435,8 @@ bool ParamFader(const char* id, ParamId pid, ImVec2 size) {
   App& a = app();
   auto d = describeParam(a.doc.song(), pid);
   auto v = getParam(a.doc.song(), pid);
+  const FaderFace hface = gNextHFader;  // c080: this call only
+  gNextHFader = nullptr;
   if (!d || !v) return false;
   audit::bindControl(pid);  // J-92 binding audit
   ImGui::PushID(id);
@@ -1369,10 +1453,11 @@ bool ParamFader(const char* id, ParamId pid, ImVec2 size) {
   ImGuiIO& io = ImGui::GetIO();
   double n = d->toNormalized(shownNow);
   bool changed = false;
-  float capH = 18.0f, travel = size.y - capH;
+  float capH = 18.0f, travel = hface ? std::max(1.0f, size.x - 12.0f) : size.y - capH;
+  const float dragDelta = hface ? io.MouseDelta.x : -io.MouseDelta.y;
   KnobDragPos(n);  // K-148: the shared drag path
-  if (act && wg.dragOk && io.MouseDelta.y != 0 && !gFaderLocked) {
-    const double nn = KnobDragMove(-io.MouseDelta.y / travel * (io.KeyShift ? 0.15 : 1.0));
+  if (act && wg.dragOk && dragDelta != 0 && !gFaderLocked) {
+    const double nn = KnobDragMove(dragDelta / travel * (io.KeyShift ? 0.15 : 1.0));
     a.doc.setParam(pid, d->fromNormalized(nn), true);
     changed = true;
     NoteHeldEdit(fid);
@@ -1408,7 +1493,8 @@ bool ParamFader(const char* id, ParamId pid, ImVec2 size) {
   ParamTypePopup(pid, *d);
   double shown = *getParam(a.doc.song(), pid);
   if (double live = 0; (gFaderLocked || ShowsLiveValue(fid)) && liveMixerValue(a, pid, live)) shown = live;  // automation playing
-  DrawFader(ImGui::GetWindowDrawList(), p, size, static_cast<float>(d->toNormalized(shown)), static_cast<float>(d->toNormalized(d->def)), hov, act);
+  if (hface) hface(ImGui::GetWindowDrawList(), p, size, static_cast<float>(d->toNormalized(shown)), static_cast<float>(d->toNormalized(d->def)), hov, act);
+  else DrawFader(ImGui::GetWindowDrawList(), p, size, static_cast<float>(d->toNormalized(shown)), static_cast<float>(d->toNormalized(d->def)), hov, act);
   if (ImU32 fc = 0; const float fl = collabui::hasFlash(a) ? collabui::flash(a, collabchat::paramFlashKey(pid), &fc) : 0.0f) {
     ImDrawList* fdl = ImGui::GetWindowDrawList();
     fdl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), theme::withAlpha(fc, 0.20f * fl), theme::kRadiusSm);
@@ -1541,6 +1627,8 @@ bool BeginCombo(const char* id, const char* preview, float width) {
 std::string windowTitle(const char* english) {
   // ImHashStr restarts at "###", so "Mixer" and "Mischpult###Mixer" share one id.
   if (std::strstr(english, "###")) return i18n::tr(english);  // a shown name of its own: "Pads###Live pads"
+  // clips-audit (F7): Clips' clip band shows the piano roll as its notes editor
+  if (std::strcmp(english, "Piano roll") == 0 && layoutui::active() == layout::Preset::Live) return std::string(i18n::tr("Notes editor")) + "###Piano roll";
   return std::string(i18n::tr(english)) + "###" + english;
 }
 
@@ -1598,7 +1686,35 @@ void EmptyState(ImDrawList* dl, ImVec2 mn, ImVec2 mx, const char* title, const c
   if (body) body = tr(body);
   float mark = 80.0f;
   bool showMark = h >= 190 && w >= 160;
-  float titleH = title ? theme::kFontBody + 2 : 0, bodyH = body ? theme::kFontCaption + 2 : 0;
+  float maxW = w - theme::kS6 * 2;
+  // Smooth audit (L8): a body wider than the room wraps at word breaks (up to three lines, the last cut
+  // with an ellipsis) instead of one line cut short (a narrow pane's hint lost its meaning).
+  std::vector<std::string> bodyLines;
+  if (body) {
+    const std::string b = body;
+    auto widthOf = [&](const std::string& s) { return a.fontRegular->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, s.c_str()).x; };
+    if (widthOf(b) <= maxW) {
+      bodyLines.push_back(b);
+    } else {
+      std::string cur;
+      size_t i = 0;
+      while (i < b.size()) {
+        size_t j = b.find(' ', i);
+        if (j == std::string::npos) j = b.size();
+        const std::string word = b.substr(i, j - i);
+        const std::string next = cur.empty() ? word : cur + " " + word;
+        if (!cur.empty() && widthOf(next) > maxW && bodyLines.size() < 2) {
+          bodyLines.push_back(cur);
+          cur = word;
+        } else {
+          cur = next;
+        }
+        i = j + 1;
+      }
+      if (!cur.empty()) bodyLines.push_back(cur);
+    }
+  }
+  float titleH = title ? theme::kFontBody + 2 : 0, bodyH = static_cast<float>(bodyLines.size()) * (theme::kFontCaption + 2);
   float total = (showMark ? mark + theme::kS4 : 0) + titleH + (body ? theme::kS1 + bodyH : 0);
   float y = std::round(mn.y + (h - total) * 0.5f);
   float cx = mn.x + w * 0.5f;
@@ -1606,11 +1722,10 @@ void EmptyState(ImDrawList* dl, ImVec2 mn, ImVec2 mx, const char* title, const c
     theme::drawMark(dl, ImVec2(std::round(cx - mark * 0.5f), y), mark, P.logo, P.surface900, 0.5f);
     y += mark + theme::kS4;
   }
-  float maxW = w - theme::kS6 * 2;
   {  // text plate: keeps the message readable over editor grids (studio hint-panel look)
     float tw = 0;
     if (title) tw = std::max(tw, a.fontBold->CalcTextSizeA(theme::kFontBody, 1e9f, 0, title).x);
-    if (body) tw = std::max(tw, a.fontRegular->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, body).x);
+    for (const std::string& l : bodyLines) tw = std::max(tw, a.fontRegular->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, l.c_str()).x);
     tw = std::min(tw, maxW);
     const float th = titleH + (body ? theme::kS1 + bodyH : 0);
     if (tw > 0) {
@@ -1628,7 +1743,7 @@ void EmptyState(ImDrawList* dl, ImVec2 mn, ImVec2 mx, const char* title, const c
   if (title) line(a.fontBold, theme::kFontBody, P.textDim, title);
   if (body) {
     y += theme::kS1;
-    line(a.fontRegular, theme::kFontCaption, P.textFaint, body);
+    for (const std::string& l : bodyLines) line(a.fontRegular, theme::kFontCaption, P.textFaint, l.c_str());
   }
 }
 
@@ -1651,10 +1766,6 @@ bool gBoldCaptions = false;
 
 // K-112: a caption written in capitals ("FILE NAME AND LOCATION") as a sentence ("File name and
 // location"), keeping the names and abbreviations that are always written so.
-// K-112: a Live settings row's switch: an On / Off field, lit while on (as the refs draw them).
-void drawToggleFieldHook(ImDrawList* dl, const ImVec2& a, const ImVec2& b, int state, bool hovered, bool held) {
-  ui::drawToggleField(dl, a, b, state, hovered, held);
-}
 
 std::string sentenceCase(const std::string& in) {
   bool caps = false;
@@ -1741,10 +1852,10 @@ void BeginSection(const char* caption, float width) {
   if (livelook::active(app()) && !layoutui::inBaseStyle()) {
     // K-112: as the Live refs draw a group of settings: its name, then a rule to the right edge;
     // the rows under it on the window's own face, flush with the name.
+    // K-452: with Studio's check boxes (Clips' On / Off fields are gone).
     f->live = true;
     f->toggleW = GImGuiGridlineToggleW;
-    GImGuiGridlineToggleDraw = drawToggleFieldHook;
-    GImGuiGridlineToggleW = layoutui::inBaseStyle() ? 0.0f : kToggleFieldW;
+    GImGuiGridlineToggleW = 0.0f;
     w->WorkRect.Max.x = w->ContentRegionRect.Max.x = f->right;
     ImGui::BeginGroup();
     if (!f->caption.empty()) {
@@ -2044,6 +2155,12 @@ void Lcd(ImDrawList* dl, ImVec2 p, ImVec2 size, const char* text, bool hovered, 
               P.text, text);
 }
 
+ImU32 LcdWell() {
+  const auto& P = pal();
+  return look::styled() ? look::lcdWell() : P.dark ? P.field : P.surface950;
+}
+ImU32 LcdInk() { return look::styled() ? look::lcdInk() : pal().text; }
+
 float LcdCharX(ImVec2 p, ImVec2 size, const char* text, int index) {
   App& a = app();
   float fs = std::min(theme::kFontLcd, size.y - 8);
@@ -2107,8 +2224,11 @@ bool ColorSwatch(const char* id, uint32_t* rgb, ImVec2 size) {
 
 ImVec2 EditorArea() {
   ImGuiViewport* vp = ImGui::GetMainViewport();
-  return ImVec2(std::max(240.0f, vp->WorkSize.x - 2 * theme::kS2),
-                std::max(200.0f, vp->WorkSize.y - theme::kTopBarH - theme::kStatusBarH - 2 * theme::kS2));
+  // clips-audit: the bars as this layout draws them (Clips' menu row and control bar are 21 px taller than
+  // Studio's top bar: an editor sized by Studio's bar reached under the status line there).
+  ImVec2 a0, a1;
+  EditorRoom(a0, a1);  // (above Clips' clip and device band)
+  return ImVec2(std::max(240.0f, vp->WorkSize.x - 2 * theme::kS2), std::max(200.0f, a1.y - a0.y - 2 * theme::kS2));
 }
 
 int NextFloatingWindowSize(float width) {

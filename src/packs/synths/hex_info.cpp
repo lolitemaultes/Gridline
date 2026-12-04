@@ -307,7 +307,8 @@ bool parseHexData(const std::string& text, HexData& d) {
 
 PluginInfo hexSynthInfo() {
   PluginInfo p{"gl.hexsynth", "Hex Synth", "Synth", PluginKind::Generator, hexParams(), false, hexPresets()};
-  p.editorWidth = 980;
+  p.editorWidth = 1080;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   return p;
 }
 

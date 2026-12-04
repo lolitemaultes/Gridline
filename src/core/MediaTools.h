@@ -1,31 +1,44 @@
 // Gridline - J-192: the two programs Import from URL runs (yt-dlp, ffmpeg): where they are,
-// installing them on first use and keeping yt-dlp current.
+// installing them on first use and keeping both current.
 //
 // Where they come from, first match wins:
 //   yt-dlp   GRIDLINE_YTDLP > the copy Gridline installed or updated (data folder) > the copy
 //            inside the app > the system's (PATH, Homebrew, ...)
-//   ffmpeg   GRIDLINE_FFMPEG > the copy inside the app > the copy Gridline installed > the system's
-// (yt-dlp's updated copy comes before the one inside the app: sites change often and the app's
-// own folder is read-only and signed; ffmpeg is not updated.)
+//   ffmpeg   GRIDLINE_FFMPEG > the copy Gridline installed or updated (data folder), unless the
+//            app carries a newer ffmpeg > the copy inside the app > the system's
+// (The updated copies come before the ones inside the app: the app's own folder is read-only and
+// signed, so updates go to <data folder>/gridline/tools. An ffmpeg there without a version record,
+// such as one installed by an older Gridline, comes after the app's own.)
 //
 // The copy inside the app: release packages carry both in a "tools" folder
 // (macOS Gridline.app/Contents/Resources/tools, Windows <install folder>/tools, Linux
 // share/gridline/tools), made by tools/release/fetch-media-tools.py from pinned, checked sources.
-// The automatic install (builds without that folder): yt-dlp from yt-dlp's GitHub releases,
-// checked against that release's SHA2-256SUMS; ffmpeg from the newest Gridline release's
-// "media-tools" archive for this computer, checked against Gridline's SHA256SUMS. Both into
-// <data folder>/gridline/tools. Nothing is replaced until the new file is checked and runs.
+// The automatic install (builds without that folder) and the updates: yt-dlp from yt-dlp's GitHub
+// releases, checked against that release's SHA2-256SUMS; ffmpeg from the newest Gridline release's
+// "media-tools" archive for this computer, checked against Gridline's SHA256SUMS (and its minisign
+// signature when this build carries a release key, as for the app's own updates). Both into
+// <data folder>/gridline/tools, with size limits. Nothing is replaced until the new file is
+// checked and runs (--version / -version); the old copy is kept as <name>.previous and the new one
+// is put in place with a rename.
 // BSD systems (no official binaries): the system's programs, else yt-dlp's Python zipapp run by
-// the system's python3; ffmpeg from the system's packages.
+// the system's python3; ffmpeg from the system's packages. The system's copies and the ones an
+// environment variable names are never updated by Gridline.
+//
+// Updates: at most once a day, at start-up behind the splash screen (Settings > General > Check
+// for updates and Settings > Files > Keep yt-dlp and FFmpeg up to date both on; ToolsUpdater, in the
+// background with a time limit, never holding up the start) and when Import from URL is used.
+// A failed update keeps the copies in use and is tried again at the next start. docs/updates.md.
 //
 // The network is injected (update::Fetcher / update::Downloader), so the tests run offline.
 #pragma once
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 #include "Update.h"
+#include "UpdateVerify.h"
 
 namespace gl::mediatools {
 
@@ -50,6 +63,8 @@ std::string exeName(const std::string& base);  // "yt-dlp" / "yt-dlp.exe"
 std::string findOnSystem(const std::string& name);
 
 // `installed` / `bundled` default to installDir() / bundledDir(); `system` false skips the search.
+// ffmpeg: the installed copy comes first when it has a version record (ffmpeg.version) that is at
+// least the version of the app's own copy (or that version is not known); otherwise the app's own.
 struct Search {
   std::string installed, bundled;
   bool system = true;
@@ -70,9 +85,17 @@ inline constexpr const char* kYtdlpLatest = "https://api.github.com/repos/yt-dlp
 
 using Progress = std::function<void(int64_t got, int64_t total)>;
 struct Net {
+  Net() = default;
+  Net(update::Fetcher f, update::Downloader d) : fetch(std::move(f)), download(std::move(d)) {}
   update::Fetcher fetch;
   update::Downloader download;
+  // When any is set, Gridline's SHA256SUMS must carry a valid minisign signature by one of these
+  // (this build's release keys by default, as for the app's own updates; tests set their own).
+  std::vector<update::MinisignKey> keys = update::releaseKeys();
 };
+// Size limits: a download bigger than this is refused (by its listed size, and while it arrives).
+inline constexpr int64_t kMaxYtdlpBytes = 200ll * 1024 * 1024;
+inline constexpr int64_t kMaxMediaToolsBytes = 400ll * 1024 * 1024;
 // Runs `<tool> --version` (up to `seconds`); its first line, "" when it does not run.
 std::string runVersion(const std::vector<std::string>& argv, double seconds = 60);
 
@@ -89,8 +112,12 @@ InstallResult installYtdlp(const Net& net, const std::string& dir, const Progres
 // this computer (`asset` "" = mediaToolsAsset(<that release>, currentTarget())).
 InstallResult installFfmpeg(const Net& net, const std::string& dir, const Progress& progress, const std::atomic<bool>* cancel,
                             const update::Target& target);
-// Daily yt-dlp update: due when on and the last check is a day old (or the clock went back).
+// Daily update: due when on and the last check is a day old (or the clock went back).
 bool updateDue(bool on, int64_t lastCheck, int64_t now);
+// The start-up check behind the splash: Check for updates (update.auto) and Keep yt-dlp and FFmpeg
+// up to date (import.urlAutoUpdate) both on, not turned off for this run (`disabled`), and a day
+// since the last complete check (import.urlLastUpdateCheck).
+bool startupDue(bool updateAuto, bool toolsAuto, int64_t lastCheck, int64_t now, bool disabled);
 struct UpdateResult {
   bool checked = false, updated = false;
   std::string version, error;
@@ -98,11 +125,88 @@ struct UpdateResult {
 // Asks for the newest yt-dlp release; when its tag differs from `currentVersion`, installs it into
 // `dir` (installYtdlp). Never touches the copy inside the app.
 UpdateResult updateYtdlp(const Net& net, const std::string& dir, const std::string& currentVersion, const std::atomic<bool>* cancel,
-                         const std::string& asset = "");
+                         const std::string& asset = "", const Progress& progress = nullptr);
 // The version a folder's yt-dlp.version file names ("" when none).
 std::string recordedVersion(const std::string& dir);
+
+// ---- ffmpeg's version ----
+// <dir>/ffmpeg.version (written by installFfmpeg / updateFfmpeg), one "key value" per line:
+// "ffmpeg 9.0.2", "release 0.7.9" (the Gridline release whose archive it came from), "checked
+// 0.8.0" (the newest release already looked at). The app's own folder has no such file: there the
+// version comes from its SOURCES.txt ("FFmpeg 9.0.2 (...)").
+struct FfmpegRecord {
+  std::string version;  // ffmpeg's own ("9.0.2"); "" = not known
+  std::string release;  // the Gridline release it came with ("0.7.9"); "" = not known
+  std::string checked;  // the newest Gridline release whose archive was looked at ("" = none)
+};
+FfmpegRecord readFfmpegRecord(const std::string& dir);
+void writeFfmpegRecord(const std::string& dir, const FfmpegRecord& r);
+// The version in ffmpeg's -version line ("ffmpeg version n9.0.2-static ..." -> "9.0.2"); "" when
+// it names no release version (a git build: "N-12345-g...").
+std::string ffmpegVersionOf(const std::string& versionLine);
+// The ffmpeg in use, for the update check: an installed copy's record; the app's own copy's
+// SOURCES.txt version with `appVersion` (the release it came with). `checked` from `installDir`.
+FfmpegRecord currentFfmpeg(const Tool& ff, const std::string& installDir, const std::string& appVersion);
+// Asks for Gridline's releases. When the newest one with a media-tools archive for `target` is
+// newer than the release the current ffmpeg came with (and than the last one checked), downloads
+// that archive, checks it, runs the new ffmpeg, and puts it into `dir` when it is newer than
+// `current.version` (or no version is known). Otherwise that release is noted as checked and
+// nothing changes. The old copy is kept as ffmpeg.previous.
+UpdateResult updateFfmpeg(const Net& net, const std::string& dir, const FfmpegRecord& current, const std::atomic<bool>* cancel,
+                          const update::Target& target, const Progress& progress = nullptr);
+
+// ---- both at once (the start-up check, Settings > Update now) ----
+// Gridline keeps only its own copies current (installed in the data folder, or inside the app);
+// never one an environment variable names, never the system's, never a missing one (that one is
+// set up on first use).
+struct ToolsPlan {
+  bool ytdlp = false, ffmpeg = false;
+  std::string dir;           // where the updated copies go (installDir())
+  std::string ytdlpVersion;  // the version of the yt-dlp in use ("" = unknown)
+  FfmpegRecord ffmpegNow;    // the ffmpeg in use
+  update::Target target;
+  std::string ytdlpAsset;  // "" = ytdlpAsset(target)
+};
+ToolsPlan planToolsUpdate(const Tool& yt, const Tool& ff, const std::string& installDir, const std::string& appVersion,
+                          const update::Target& target);
+struct ToolsResult {
+  bool ranYtdlp = false, ranFfmpeg = false;
+  UpdateResult ytdlp, ffmpeg;
+  bool cancelled = false, timedOut = false;
+  // Every check that ran finished without an error: the day's check is done (else the next
+  // start tries again).
+  bool complete() const;
+  std::string summary() const;  // one plain line: "yt-dlp updated to 2026.11.20. FFmpeg is up to date."
+};
+using ToolsProgress = std::function<void(int step, int64_t got, int64_t total)>;  // step 0 yt-dlp, 1 ffmpeg
+ToolsResult updateTools(const Net& net, const ToolsPlan& plan, const std::atomic<bool>* cancel, const ToolsProgress& progress = nullptr);
+
+// updateTools on a thread of its own. start() returns at once and nobody waits for the job (the
+// splash screen goes on). `timeoutSeconds` (> 0) ends a job that runs longer: a download in
+// progress is cancelled and nothing is replaced. The destructor cancels and waits up to two
+// seconds, then leaves the thread to end by itself (the state it uses is shared, not owned).
+class ToolsUpdater {
+ public:
+  ToolsUpdater() = default;
+  ~ToolsUpdater();
+  ToolsUpdater(const ToolsUpdater&) = delete;
+  ToolsUpdater& operator=(const ToolsUpdater&) = delete;
+  void start(const Net& net, const ToolsPlan& plan, double timeoutSeconds);
+  bool started() const { return s_ != nullptr; }
+  bool finished() const;
+  bool waitFor(double seconds) const;  // true when it finished within `seconds`
+  void cancel();
+  int step() const;  // 0 yt-dlp, 1 ffmpeg
+  int64_t got() const;
+  int64_t total() const;
+  ToolsResult result() const;  // once finished
+ private:
+  struct Shared;
+  std::shared_ptr<Shared> s_;
+};
+
 // Tests and screenshots (no network): answers as GitHub does for yt-dlp's newest release and
-// Gridline's release list; every download is `toolPath` (a program that acts as yt-dlp and as
+// Gridline's release list (one release, 9.9.9); every download is `toolPath` (a program that acts as yt-dlp and as
 // ffmpeg; the media-tools archive holds it as ffmpeg), written in 10 steps of `stepMs`.
 Net fakeNet(const std::string& toolPath, int stepMs = 0);
 

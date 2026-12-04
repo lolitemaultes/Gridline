@@ -11,6 +11,7 @@
 #include "../core/I18n.h"
 #include "../core/Macros.h"
 #include "App.h"
+#include "CurveUi.h"
 #include "Theme.h"
 #include "Widgets.h"
 
@@ -172,7 +173,7 @@ void targetRows(App& a, ObjectId owner, int k, float width) {
   std::vector<ModLink> rows;
   for (const ModLink* l : ls) rows.push_back(*l);
   const float h = ImGui::GetFrameHeight();
-  const float sliderW = 104, curveW = 112, ctrlW = sliderW * 2 + curveW + h + theme::kS2 * 3;
+  const float sliderW = 104, curveW = 136, ctrlW = sliderW * 2 + curveW + h + theme::kS2 * 3;
   const float nameW = std::max(80.0f, width - ctrlW - theme::kS2);
   std::vector<ParamId> remove;
   for (const ModLink& ml : rows) {
@@ -194,16 +195,16 @@ void targetRows(App& a, ObjectId owner, int k, float width) {
     if (ImGui::IsItemDeactivated()) a.doc.endGesture();
     ui::Hint("Where the control is with the macro at its top (lower than the start: the control moves the other way)");
     ImGui::SameLine(0, theme::kS2);
-    ImGui::SetNextItemWidth(curveW);
-    if (ImGui::BeginCombo("##curve", i18n::tr(modCurveName(ml.curve)))) {
-      for (int c = 0; c < static_cast<int>(ModCurve::Count); ++c) {
-        if (static_cast<ModCurve>(c) == ModCurve::Formula) continue;  // (the link settings menu edits formulas)
-        if (ImGui::Selectable(i18n::tr(modCurveName(static_cast<ModCurve>(c))), c == static_cast<int>(ml.curve)))
-          a.doc.editModLink(t, "change macro curve", [&](ModLink& x) { x.curve = static_cast<ModCurve>(c); });
-      }
-      ImGui::EndCombo();
+    {
+      // 0.7.9: the curve as a picture with the macro's position on it; a click opens the curve popover.
+      curveui::Options co;
+      co.formula = ml.curve == ModCurve::Formula;  // (the link settings menu edits formulas)
+      co.place = "macro";
+      const curveui::Commit commit = [&a, t](const char* lb, const curveui::Edit& fn, uint64_t mk) {
+        a.doc.editModLink(t, std::string("macro: ") + lb, [&](ModLink& x) { fn(x.curve, x.curveShape); }, mk);
+      };
+      curveui::chip(a, "##curve", key ^ 0x43555256ull, ml.curve, ml.curveShape, curveui::linkInput(a, ml), ImVec2(curveW, h), commit, co);
     }
-    ui::Hint("How the macro's travel maps onto the control's range");
     ImGui::SameLine(0, theme::kS2);
     if (ui::IconButton("##rm", ui::Icon::Close, false, h, "Unlink this control from the macro")) remove.push_back(t);
     ImGui::SetCursorScreenPos(ImVec2(q.x, q.y + h + 4));
@@ -236,10 +237,16 @@ std::vector<ObjectId> layersOf(const Song& s, ObjectId owner) {
       if (c.id != owner && std::find(c.layer.begin(), c.layer.end(), owner) != c.layer.end()) layers.push_back(c.id);
   return layers;
 }
+// K-100: a control a performance macro (the Pads view's, kSongId) can drive: any channel or mixer
+// parameter (not the song's own, not the performance macros).
+bool perfTarget(const Song& s, ParamId pid) {
+  return pid.owner != kNoId && pid.owner != kSongId && describeParam(s, pid).has_value();
+}
 }  // namespace
 
 bool linkMenuAvailable(App& a, ParamId pid) {
   const Song& s = a.doc.song();
+  if (perfTarget(s, pid)) return true;
   const ObjectId owner = macro::ownerFor(s, pid);
   if (owner == kNoId) return false;
   return !macro::isMacroParam(pid) || !layersOf(s, owner).empty();  // a macro knob is not linked to its own set
@@ -257,13 +264,18 @@ void linkMenu(App& a, ParamId pid) {
 void linkMenuItems(App& a, ParamId pid) {
   const Song& s = a.doc.song();
   const ObjectId owner = macro::ownerFor(s, pid);
-  if (owner == kNoId) return;
-  const std::vector<ObjectId> layers = layersOf(s, owner);
+  const bool perf = perfTarget(s, pid);
+  if (owner == kNoId && !perf) return;
+  const std::vector<ObjectId> layers = owner != kNoId ? layersOf(s, owner) : std::vector<ObjectId>{};
   const bool ownMacro = macro::isMacroParam(pid);
   ObjectId curOwner = kNoId;
   int curK = -1;
   const bool linked = macro::linkedMacro(s, pid, &curOwner, &curK);
-  if (!ownMacro) {
+  if (perf) {  // K-100: the song's performance macros (the Pads view's rail) first
+    ownerItems(a, pid, kSongId, i18n::tr("Pads \xC2\xB7 performance macros"));
+    if (owner != kNoId) ImGui::Separator();
+  }
+  if (owner != kNoId && !ownMacro) {
     const int free = macro::firstFree(s, owner);
     if (ImGui::MenuItem(i18n::tr("New macro"), nullptr, false, free >= 0)) linkTo(a, pid, owner, free);
     ui::Hint(free >= 0 ? "Links this control to the next macro that drives nothing yet" : "All eight macros are in use: pick one below");

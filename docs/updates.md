@@ -17,7 +17,7 @@ changed: the updater replaces the program only.
 | AppImage | The new AppImage is downloaded next to the old one, test-run, and swapped in place in one step. |
 | The `.tar.gz` folder (Linux) | Unpacked next to the folder, test-run, and the whole folder is swapped in one step. |
 | macOS app (`Gridline.app` in a folder you can write to) | The disk image is opened in the background, the app is copied out, its code signature, bundle id and minimum macOS version are checked, and the app is swapped in one step. |
-| The `.deb` or `.rpm` package | Downloaded and checked, then the system asks for your password at once and its package manager installs it. The start screen says "Installing Gridline 0.7.9: your system will ask for your password". |
+| The `.deb` or `.rpm` package | Downloaded and checked, then the system asks for your password at once (through `pkexec`) and its package manager installs it. The start screen says "Installing Gridline 0.7.9: your system will ask for your password". Without `pkexec` it is shown once as "Couldn't update" (this system has no way to ask for your password); install the new package by hand. |
 | Windows setup | Downloaded and checked, then Gridline closes, Windows asks for permission and the setup runs silently. The start screen says "Installing Gridline 0.7.9: Windows will ask for permission". |
 | Flatpak, snap, Homebrew, Scoop, Chocolatey, winget, AUR, COPR, FreeBSD ports, a distribution's own package | Updated by that store or package manager. Gridline only tells you (the popup below) and Settings shows the command, for example `brew upgrade --cask gridline`. |
 | macOS app run from the disk image, or from a quarantined copy macOS moved (App Translocation), or in a folder you can't write to | Not updated in place. Move Gridline to Applications first; the popup still tells you about new versions. |
@@ -64,6 +64,45 @@ start-up as "Couldn't update to Gridline 0.7.9" with **Details** (the update log
 again**. After a failure the next tries wait 1 hour, 4 hours, then a day, then only when you ask.
 A cut-off download is resumed where it stopped. Everything is written to `updates/update.log` in
 Gridline's settings folder.
+
+## yt-dlp and FFmpeg
+
+The two programs Import from URL runs (docs/import-url.md) are kept up to date at the same time,
+in the background, without holding up the start:
+
+* **When**: at most once a day, while the start screen is up, when **Check for updates**
+  (Settings > General > Updates) and **Keep yt-dlp and FFmpeg up to date automatically**
+  (Settings > Files > Import from URL) are both on; also the first time Import from URL is used on
+  a day, and whenever you press **Update now** there. Gridline starts as usual while the check
+  runs; the job stops by itself after 15 minutes, and quitting Gridline stops it too.
+* **What**: only Gridline's own copies, the ones that came with the app and the ones it installed.
+  A program it has not set up yet is set up on first use, not at start-up. Copies named by
+  `GRIDLINE_YTDLP` / `GRIDLINE_FFMPEG`, and the system's own copies (a package manager's yt-dlp or
+  ffmpeg, the BSD packages), are never replaced; Settings says that the system updates them.
+* **Where from**: yt-dlp from yt-dlp's newest GitHub release (`yt-dlp_macos`, `yt-dlp.exe` /
+  `yt-dlp_arm64.exe`, `yt-dlp_linux` / `yt-dlp_linux_aarch64`; the Python zipapp `yt-dlp` with the
+  system's python3 on FreeBSD, OpenBSD and NetBSD). FFmpeg from the newest Gridline release that
+  has a media-tools archive for this computer (`Gridline-<version>-media-tools-macos-universal.zip`,
+  `-windows-x64.zip` / `-windows-arm64.zip`, `-linux-x86_64.zip` / `-linux-aarch64.zip`), built by
+  the release workflow from the official FFmpeg source. Systems without such an archive (the BSDs)
+  use the system's FFmpeg. FFmpeg is downloaded only when a Gridline release newer than the one
+  your copy came with appears, and is used only when its own version is newer than the one you
+  have; a release with the same FFmpeg is noted and not downloaded again.
+* **Checks**: every file must match its published SHA-256 (yt-dlp's `SHA2-256SUMS`, Gridline's
+  `SHA256SUMS`, which must also carry a valid signature when this build has a release key, as
+  above) and the size its release lists, with an upper limit (200 MB for yt-dlp, 400 MB for the
+  FFmpeg archive). The new program must run (`--version` / `-version`) before it replaces
+  anything; the old one is kept beside it as `<name>.previous` and the new one is put in place in
+  one rename. FFmpeg is also run again from its new place and the old one is put back if it does
+  not start there.
+* **Where to**: `gridline/tools` in the system's application data folder (the app's own folder is
+  signed and read-only and is never changed). An updated copy there is used from then on, for
+  FFmpeg as long as the app does not carry a newer one. The versions are kept beside the programs
+  in `yt-dlp.version` and `ffmpeg.version`.
+* **When it fails**: no connection, GitHub limiting requests, a checksum or signature that does
+  not match, a program that does not run: the copies in use stay as they are, nothing is shown at
+  start-up, and the next start tries again. Settings > Files > Import from URL shows the versions,
+  when they were last checked and the result of the last check.
 
 ## When it checks
 
@@ -143,7 +182,9 @@ Settings > General > Updates:
   updates... still works.
 * The command line option `--no-update-check`, the environment variable
   `GRIDLINE_NO_UPDATE_CHECK` (any value) or `CI` (set by build servers) turn checking off
-  completely: no request is made, and the manual check says that checks are turned off.
+  completely: no request is made, and the manual check says that checks are turned off. They stop
+  the start-up check of yt-dlp and FFmpeg too; "Keep yt-dlp and FFmpeg up to date automatically"
+  stops only that one.
 
 Automated runs (`--hidden`, `--screenshot`, `--profile-frames`, scripted input) and the test suite
 never make a network request. `--fake-update <version>` shows the popup for a made-up release
@@ -180,7 +221,9 @@ system details or usage statistics are sent, and Gridline has no telemetry. Coll
 (docs/collaboration.md) make the same request for their version check, at most once an hour. No cookies are kept.
 GitHub sees the request like any visit to its website, including your IP address; see GitHub's
 privacy statement. "Download installer" fetches the release's `SHA256SUMS` file and the installer
-from GitHub the same way.
+from GitHub the same way. The daily yt-dlp and FFmpeg check asks yt-dlp's latest release
+(`https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest`) and Gridline's release list with
+the same generic headers, and downloads from those releases only when there is something newer.
 
 Only HTTPS is used, including for redirects, with timeouts (15 seconds for a check; a download
 fails after a minute without data). When GitHub limits requests (HTTP 403 or 429), the startup check
@@ -194,7 +237,8 @@ stays quiet and the manual check says to try again later.
 * The running version is compared with the release tag (`v<major>.<minor>.<patch>`) as semantic
   versions, so 0.10.0 is newer than 0.6.0 and 0.7.0-beta.1 is older than 0.7.0.
 * What is stored, in `settings.json`: `update.auto`, `update.autoInstall`, `update.beta`,
-  `update.lastCheck`, `update.lastResult`, `update.skipVersion` and `update.remindAfter`. The
+  `update.lastCheck`, `update.lastResult`, `update.skipVersion` and `update.remindAfter`; for yt-dlp
+  and FFmpeg `import.urlAutoUpdate` and `import.urlLastUpdateCheck` (the last complete check). The
   automatic install keeps its state in the `updates` folder next to it: `journal.json` (an update
   in progress), `failures.json` (the wait after a failure), `cache.json` (the last answer, sent back
   with its ETag so a repeated check costs nothing) and `update.log`.

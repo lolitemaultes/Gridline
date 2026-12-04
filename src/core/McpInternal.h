@@ -88,5 +88,9 @@ Json noteJson(const Song& s, const Note& n);
 
 // ---- the tools of McpMore.cpp (generic object access, batches, discovery, the app's commands)
 void addMoreTools(std::vector<Tool>& v);
+// ---- K-483, McpSong.cpp: chord lane, notes, layout, library
+void addSongTools(std::vector<Tool>& v);
+// An audio file an assistant may load (project folder, export folder, the browser's library folders).
+bool readableAudio(const Environment& env, const std::string& requested, std::string& out, std::string& err);
 
 }  // namespace gl::mcp::detail

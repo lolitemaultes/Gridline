@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(gridline VERSION 0.7.8 LANGUAGES C CXX)
+project(gridline VERSION 0.7.9 LANGUAGES C CXX)
 # Prerelease label: "beta.1" makes this Gridline 0.7.0-beta.1 (published as a GitHub pre-release);
 # empty ("") for a release. The version is set only here (cmake/GridlineVersion.cmake, docs/releasing.md).
 set(GRIDLINE_VERSION_PRE "")
@@ -292,6 +292,12 @@ if(GRIDLINE_COLLAB)
     target_link_libraries(gridline_plum PUBLIC ws2_32 iphlpapi bcrypt)
   endif()
 endif()
+# K-91: ARA 2 hosting. The Celemony ARA SDK 2.3 (Apache-2.0, vendored unmodified in third_party/ara,
+# see VERSION.txt there): its host dispatch, built without our warnings; Gridline's host is src/host/ara.
+add_library(gridline_ara_host STATIC third_party/ara/ARA_Library/Dispatch/ARAHostDispatch.cpp third_party/ara/ARA_Library/Debug/ARADebug.c)
+target_include_directories(gridline_ara_host SYSTEM PUBLIC third_party/ara third_party/vst3 third_party/clap/include)
+target_compile_options(gridline_ara_host PRIVATE ${GL_NOWARN})
+set_target_properties(gridline_ara_host PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(gridline_core STATIC ${GRIDLINE_CORE_SRC})
 set_target_properties(gridline_core PROPERTIES POSITION_INDEPENDENT_CODE ON)  # also linked into the plugin bundles (PH-09)
 target_include_directories(gridline_core PUBLIC src)
@@ -318,7 +324,7 @@ target_include_directories(gridline_core SYSTEM PUBLIC third_party/clap/include)
 target_include_directories(gridline_core SYSTEM PUBLIC third_party/lv2/include)
 if(APPLE)
   target_link_libraries(gridline_core PUBLIC "-framework AudioToolbox" "-framework CoreAudio" "-framework CoreAudioKit"
-                        "-framework AppKit" "-framework Foundation" "-framework Security"
+                        "-framework AppKit" "-framework CoreGraphics" "-framework Foundation" "-framework Security"
                         "-framework Accelerate")  # J-191: stem splitter matrix products
 elseif(WIN32)
   # Winsock (MCP server), Credential Manager (advapi32), process / memory statistics, windows,
@@ -334,6 +340,7 @@ endif()
 target_compile_options(gridline_core PRIVATE ${GL_WARN})
 find_package(Threads REQUIRED)
 target_link_libraries(gridline_core PUBLIC Threads::Threads vst3_pluginterfaces gridline_lua gridline_monocypher gridline_stbimage gridline_rubberband ${CMAKE_DL_LIBS})
+target_link_libraries(gridline_core PUBLIC gridline_ara_host)  # K-91
 if(GRIDLINE_COLLAB)
   target_link_libraries(gridline_core PUBLIC gridline_juice gridline_plum)
   target_compile_definitions(gridline_core PUBLIC GRIDLINE_COLLAB_NET=1)
@@ -411,6 +418,13 @@ target_include_directories(gridline_tests_k253_silence PRIVATE src tests)
 target_compile_options(gridline_tests_k253_silence PRIVATE ${GL_WARN})
 add_test(NAME k253_silence COMMAND gridline_tests_k253_silence WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
+# K-259 (GitHub #58): Sample-to-MIDI tool in Sampler linked to Piano Roll.
+add_executable(gridline_tests_k259_sample_to_midi tests/test_k259_sample_to_midi.cpp)
+target_link_libraries(gridline_tests_k259_sample_to_midi PRIVATE gridline_core)
+target_include_directories(gridline_tests_k259_sample_to_midi PRIVATE src tests)
+target_compile_options(gridline_tests_k259_sample_to_midi PRIVATE ${GL_WARN})
+add_test(NAME k259_sample_to_midi COMMAND gridline_tests_k259_sample_to_midi WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
 # K-249: the audio clip editor's fields (multi-select deltas, one undo step) and shared gestures.
 add_executable(gridline_tests_k249_fields tests/test_k249_fields.cpp)
 target_link_libraries(gridline_tests_k249_fields PRIVATE gridline_core)
@@ -470,6 +484,22 @@ target_link_libraries(gridline_tests_k239_kerf_keep_pitch PRIVATE gridline_core)
 target_include_directories(gridline_tests_k239_kerf_keep_pitch PRIVATE src tests)
 target_compile_options(gridline_tests_k239_kerf_keep_pitch PRIVATE ${GL_WARN})
 add_test(NAME k239_kerf_keep_pitch COMMAND gridline_tests_k239_kerf_keep_pitch WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# The new Kerf editor: old states load and play as before (C-080).
+add_executable(gridline_tests_c080_kerf_compat tests/test_c080_kerf_compat.cpp)
+target_link_libraries(gridline_tests_c080_kerf_compat PRIVATE gridline_core)
+target_include_directories(gridline_tests_c080_kerf_compat PRIVATE src tests)
+target_compile_options(gridline_tests_c080_kerf_compat PRIVATE ${GL_WARN})
+add_test(NAME c080_kerf_compat COMMAND gridline_tests_c080_kerf_compat WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# c080 safety fixes: failed writes keep the old file, backups keyed by the project's path and backing
+# off when they fail; whole-song undo steps share the song's large members (memory per step, exact
+# undo and redo of 500 seeded edits).
+foreach(t c080_safety c080_undo_memory)
+  add_executable(gridline_tests_${t} tests/test_${t}.cpp)
+  target_link_libraries(gridline_tests_${t} PRIVATE gridline_core)
+  target_include_directories(gridline_tests_${t} PRIVATE src tests)
+  target_compile_options(gridline_tests_${t} PRIVATE ${GL_WARN})
+  add_test(NAME ${t} COMMAND gridline_tests_${t} WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+endforeach()
 
 add_executable(gridline_tests_command_palette tests/test_command_palette.cpp)  # K-93
 target_link_libraries(gridline_tests_command_palette PRIVATE gridline_core)
@@ -564,6 +594,19 @@ target_link_libraries(gridline_tests_k106_tracker_grid PRIVATE gridline_core)
 target_include_directories(gridline_tests_k106_tracker_grid PRIVATE src tests)
 target_compile_options(gridline_tests_k106_tracker_grid PRIVATE ${GL_WARN})
 add_test(NAME k106_tracker_grid COMMAND gridline_tests_k106_tracker_grid WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# K-433 (GitHub #81): Strict FastTracker II (.xm) compatibility mode, live validator, guards, and v0x0104 binary exporter round-trip.
+add_executable(gridline_tests_k433_xm_compat_export tests/test_k433_xm_compat_export.cpp)
+target_link_libraries(gridline_tests_k433_xm_compat_export PRIVATE gridline_core)
+target_include_directories(gridline_tests_k433_xm_compat_export PRIVATE src tests)
+target_compile_options(gridline_tests_k433_xm_compat_export PRIVATE ${GL_WARN})
+add_test(NAME k433_xm_compat_export COMMAND gridline_tests_k433_xm_compat_export WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# 0.7.9 review of the .xm export: the playlist as it plays (clip offsets, gaps, loops, layers, mutes),
+# one channel layout for the validator and the export, key offs, transpose, note delays, imported speed.
+add_executable(gridline_tests_c080_xm_review tests/test_c080_xm_review.cpp)
+target_link_libraries(gridline_tests_c080_xm_review PRIVATE gridline_core)
+target_include_directories(gridline_tests_c080_xm_review PRIVATE src tests)
+target_compile_options(gridline_tests_c080_xm_review PRIVATE ${GL_WARN})
+add_test(NAME c080_xm_review COMMAND gridline_tests_c080_xm_review WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 # K-315: the Tracker About banner's meshes, morph correspondences and timing (pure geometry, no UI).
 add_executable(gridline_tests_k315_banner tests/test_k315_banner.cpp src/app/ChromeBannerGeom.cpp)
 target_include_directories(gridline_tests_k315_banner PRIVATE src tests)
@@ -614,6 +657,8 @@ if(Python3_Interpreter_FOUND)
   # K-308: release file names and the release page's download sections (tools/release/downloads.py).
   add_test(NAME k308_release_downloads COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/release/downloads.py --self-test
            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  # K-452: Studio's menu rows reachable in Smooth and Clips (or on the test's written keep list).
+  add_test(NAME k452_menu_reach COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k452_menu_reach.py ${CMAKE_SOURCE_DIR}/tests/k112)
   # K-308: the all-plugins zip per system (tools/release/package-plugins.py; single-plugin bundles for tests only).
   add_test(NAME k308_package_plugins COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/release/package-plugins.py --self-test
            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
@@ -700,6 +745,18 @@ add_executable(gridline_tests_midi_workflow tests/test_midi_workflow.cpp)
 target_link_libraries(gridline_tests_midi_workflow PRIVATE gridline_core)
 target_compile_options(gridline_tests_midi_workflow PRIVATE ${GL_WARN})
 add_test(NAME midi_workflow COMMAND gridline_tests_midi_workflow WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-98: Project History Timeline & Named Checkpoints.
+add_executable(gridline_tests_k98_history_timeline tests/test_k98_history_timeline.cpp)
+target_link_libraries(gridline_tests_k98_history_timeline PRIVATE gridline_core)
+target_include_directories(gridline_tests_k98_history_timeline PRIVATE src tests)
+target_compile_options(gridline_tests_k98_history_timeline PRIVATE ${GL_WARN})
+add_test(NAME test_k98_history_timeline COMMAND gridline_tests_k98_history_timeline WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# K-99: Full MPE zones, MCM RPN 0x0006, 2-note pitch/timbre/pressure isolation, zero audio-thread allocs.
+add_executable(gridline_tests_k99_mpe_full tests/test_k99_mpe.cpp)
+target_link_libraries(gridline_tests_k99_mpe_full PRIVATE gridline_core)
+target_include_directories(gridline_tests_k99_mpe_full PRIVATE src tests)
+target_compile_options(gridline_tests_k99_mpe_full PRIVATE ${GL_WARN})
+add_test(NAME test_k99_mpe_full COMMAND gridline_tests_k99_mpe_full WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 # k078-linkctl: Link to controller takes the control moved on purpose (noise ignored, latest wins,
 # surface ports, NRPN / RPN, 14-bit CCs, pickup), and decoded links drive their targets.
 add_executable(gridline_tests_k078_linkctl tests/test_k078_linkctl.cpp)
@@ -766,6 +823,8 @@ add_executable(gridline_tests_keycaps_texts tests/test_keycaps_texts.cpp)
 target_link_libraries(gridline_tests_keycaps_texts PRIVATE gridline_core)
 target_compile_options(gridline_tests_keycaps_texts PRIVATE ${GL_WARN})
 add_test(NAME keycaps_texts COMMAND gridline_tests_keycaps_texts WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-452: sentences read as written in the text notation (macOS shows glyphs; keycaps::glyphNotation)
+set_property(TEST keycaps_texts APPEND PROPERTY ENVIRONMENT GRIDLINE_DEV_KEY_TEXT=1)
 add_executable(gridline_tests_pdc tests/test_pdc.cpp)
 target_link_libraries(gridline_tests_pdc PRIVATE gridline_core)
 target_compile_options(gridline_tests_pdc PRIVATE ${GL_WARN})
@@ -1067,6 +1126,14 @@ target_include_directories(gridline_tests_k380_categories PRIVATE tests)
 target_compile_options(gridline_tests_k380_categories PRIVATE ${GL_WARN})
 add_test(NAME k380_categories COMMAND gridline_tests_k380_categories WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
+# K-410 Part 2: Linux native pinch-to-zoom gestures (Wayland zwp_pointer_gestures_v1 + X11 XI 2.4).
+add_executable(gridline_tests_k410_linux_gestures tests/test_k410_linux_gestures.cpp src/app/LinuxGestures.cpp)
+target_link_libraries(gridline_tests_k410_linux_gestures PRIVATE gridline_core)
+target_include_directories(gridline_tests_k410_linux_gestures PRIVATE src tests)
+target_compile_definitions(gridline_tests_k410_linux_gestures PRIVATE GRIDLINE_LINUX_GESTURES_NO_SDL=1)
+target_compile_options(gridline_tests_k410_linux_gestures PRIVATE ${GL_WARN})
+add_test(NAME test_k410_linux_gestures COMMAND gridline_tests_k410_linux_gestures WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
 # GitHub #73: the guide to the instruments covers every instrument the pickers offer, in the page's order, each with a picture.
 add_executable(gridline_tests_instrument_guide tests/test_instrument_guide.cpp)
 target_link_libraries(gridline_tests_instrument_guide PRIVATE gridline_core)
@@ -1160,6 +1227,8 @@ foreach(t update_verify update_install update_apply update_flow)
   add_test(NAME ${t} COMMAND gridline_tests_${t} WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
   set_tests_properties(${t} PROPERTIES ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1" TIMEOUT 600)
 endforeach()
+# (the flow's offline, slow-server and stall cases are timed in seconds against a local server)
+set_tests_properties(update_flow PROPERTIES RUN_SERIAL TRUE)
 # J-125: the forms of the version (0.7.0-beta.1, 0.7.0, 0.7.0~beta.1, rpm Release) agree in CMake,
 # tools/release/version.sh, GridlineVersion.h, `gridline --version`, the Info.plists and .rc files.
 add_test(NAME version_forms COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DBIN=${CMAKE_BINARY_DIR} -DCLI=$<TARGET_FILE:gridline>
@@ -1398,6 +1467,11 @@ add_executable(gridline_tests_shortcuts_i18n tests/test_shortcuts_i18n.cpp)
 target_link_libraries(gridline_tests_shortcuts_i18n PRIVATE gridline_core)
 target_compile_options(gridline_tests_shortcuts_i18n PRIVATE ${GL_WARN})
 add_test(NAME shortcuts_i18n COMMAND gridline_tests_shortcuts_i18n WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-88: bundled multi-language .po catalogs (UTF-8, printf specifier parity, live lookup, English fallback).
+add_executable(gridline_tests_k88_i18n_languages tests/test_k88_i18n_languages.cpp)
+target_link_libraries(gridline_tests_k88_i18n_languages PRIVATE gridline_core)
+target_compile_options(gridline_tests_k88_i18n_languages PRIVATE ${GL_WARN})
+add_test(NAME k88_i18n_languages COMMAND gridline_tests_k88_i18n_languages WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_executable(gridline_tests_menu_parity tests/test_menu_parity.cpp)
 target_link_libraries(gridline_tests_menu_parity PRIVATE gridline_core)
 target_compile_options(gridline_tests_menu_parity PRIVATE ${GL_WARN})
@@ -1529,6 +1603,108 @@ target_compile_definitions(gridline_tests_k411_semitone_pitch PRIVATE GRIDLINE_C
 add_dependencies(gridline_tests_k411_semitone_pitch gridline_clap_testplug gridline_vst2_testplug gridline_vst3_testplug)
 add_test(NAME test_k411_semitone_pitch COMMAND gridline_tests_k411_semitone_pitch WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_tests_properties(test_k411_semitone_pitch PROPERTIES TIMEOUT 300)
+# K-91: ARA 2. The ARA SDK's own test plug-in (ARATestPlugIn: analysis, rendering from the host's audio
+# sources, archives), built from the vendored example sources as a CLAP (the SDK's entry) and as a VST3
+# (Gridline's own entry over the same document controller, tests/ara/AraTestVst3.cpp, since the SDK's
+# VST3 entry needs Steinberg's public.sdk). Tests only, never installed. API validation is on, reporting
+# through the host's assert hook.
+set(GL_ARA_TESTPLUG_SRC
+    third_party/ara/examples/TestPlugIn/ARATestAudioSource.cpp third_party/ara/examples/TestPlugIn/ARATestDocumentController.cpp
+    third_party/ara/examples/TestPlugIn/ARATestPlaybackRenderer.cpp third_party/ara/examples/TestPlugIn/TestAnalysis.cpp
+    third_party/ara/examples/TestPlugIn/TestPersistency.cpp third_party/ara/ARA_Library/PlugIn/ARAPlug.cpp
+    third_party/ara/ARA_Library/Dispatch/ARAPlugInDispatch.cpp third_party/ara/ARA_Library/Utilities/ARAChannelFormat.cpp
+    third_party/ara/ARA_Library/Utilities/ARAPitchInterpretation.cpp third_party/ara/ARA_Library/Debug/ARADebug.c)
+add_library(gridline_ara_testplug_clap MODULE third_party/ara/examples/TestPlugIn/CLAP/TestCLAPPlugIn.cpp ${GL_ARA_TESTPLUG_SRC})
+add_library(gridline_ara_testplug_vst3 MODULE tests/ara/AraTestVst3.cpp ${GL_ARA_TESTPLUG_SRC})
+target_link_libraries(gridline_ara_testplug_vst3 PRIVATE vst3_pluginterfaces)
+foreach(t gridline_ara_testplug_clap gridline_ara_testplug_vst3)
+  target_include_directories(${t} SYSTEM PRIVATE third_party/ara third_party/ara/examples third_party/ara/examples/TestPlugIn
+                             third_party/clap/include third_party/vst3)
+  target_compile_definitions(${t} PRIVATE ARA_MAJOR_VERSION=2 ARA_MINOR_VERSION=3 ARA_PATCH_VERSION=0 ARA_BUILD_VERSION=1
+                             ARA_VALIDATE_API_CALLS=1 ARA_ENABLE_DEBUG_OUTPUT=1)
+  target_compile_options(${t} PRIVATE ${GL_NOWARN})
+  set_target_properties(${t} PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden)
+  if(UNIX AND NOT APPLE)
+    target_link_options(${t} PRIVATE -Wl,-Bsymbolic)
+  endif()
+endforeach()
+set(GRIDLINE_ARA_CLAP ${CMAKE_BINARY_DIR}/test-ara/ARATestPlugIn.clap)
+set(GRIDLINE_ARA_VST3 ${CMAKE_BINARY_DIR}/test-ara/ARATestPlugIn.vst3)
+if(APPLE)
+  set_target_properties(gridline_ara_testplug_clap PROPERTIES PREFIX "" SUFFIX "" OUTPUT_NAME ARATestPlugIn
+                        LIBRARY_OUTPUT_DIRECTORY ${GRIDLINE_ARA_CLAP}/Contents/MacOS)
+  set_target_properties(gridline_ara_testplug_vst3 PROPERTIES PREFIX "" SUFFIX "" OUTPUT_NAME ARATestPlugIn
+                        LIBRARY_OUTPUT_DIRECTORY ${GRIDLINE_ARA_VST3}/Contents/MacOS)
+  foreach(_b ${GRIDLINE_ARA_CLAP} ${GRIDLINE_ARA_VST3})
+    file(WRITE ${_b}/Contents/Info.plist
+         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>CFBundleExecutable</key><string>ARATestPlugIn</string>\n<key>CFBundleIdentifier</key><string>org.gridline.ara.test</string>\n<key>CFBundlePackageType</key><string>BNDL</string>\n</dict></plist>\n")
+  endforeach()
+else()
+  set(GRIDLINE_ARA_CLAP ${CMAKE_BINARY_DIR}/test-ara/ARATestPlugIn.clap)
+  set_target_properties(gridline_ara_testplug_clap PROPERTIES PREFIX "" SUFFIX ".clap" OUTPUT_NAME ARATestPlugIn
+                        LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test-ara)
+  if(WIN32)
+    set(_aravst3suffix ".vst3")
+  else()
+    set(_aravst3suffix ".so")
+  endif()
+  set_target_properties(gridline_ara_testplug_vst3 PROPERTIES PREFIX "" SUFFIX "${_aravst3suffix}" OUTPUT_NAME ARATestPlugIn
+                        LIBRARY_OUTPUT_DIRECTORY ${GRIDLINE_ARA_VST3}/Contents/${GRIDLINE_VST3_ARCH})
+  foreach(_cfg Debug Release RelWithDebInfo MinSizeRel)
+    string(TOUPPER ${_cfg} _CFG)
+    set_target_properties(gridline_ara_testplug_vst3 PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${_CFG} ${GRIDLINE_ARA_VST3}/Contents/${GRIDLINE_VST3_ARCH})
+    set_target_properties(gridline_ara_testplug_clap PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${_CFG} ${CMAKE_BINARY_DIR}/test-ara)
+  endforeach()
+endif()
+# K-102: the song's harmony (key and chord tracks), chord symbols, file, undo, MIDI, collaboration.
+add_executable(gridline_tests_k102_harmony tests/test_k102_harmony.cpp)
+target_link_libraries(gridline_tests_k102_harmony PRIVATE gridline_core)
+target_include_directories(gridline_tests_k102_harmony PRIVATE src tests)
+target_compile_options(gridline_tests_k102_harmony PRIVATE ${GL_WARN})
+add_test(NAME k102_harmony COMMAND gridline_tests_k102_harmony WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_tests_properties(k102_harmony PROPERTIES TIMEOUT 600)
+
+add_executable(gridline_tests_k102_read tests/test_k102_read.cpp)
+target_link_libraries(gridline_tests_k102_read PRIVATE gridline_core)
+target_include_directories(gridline_tests_k102_read PRIVATE src tests)
+target_compile_options(gridline_tests_k102_read PRIVATE ${GL_WARN})
+add_test(NAME k102_read COMMAND gridline_tests_k102_read WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_tests_properties(k102_read PROPERTIES TIMEOUT 600)
+add_test(NAME k102_tools_app COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k102_tools_app
+                                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/k102_tools_app.cmake)
+set_tests_properties(k102_tools_app PROPERTIES TIMEOUT 900 LABELS gui)
+add_test(NAME k102_collab_app COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k102_collab_app
+                                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/k102_collab_app.cmake)
+set_tests_properties(k102_collab_app PROPERTIES TIMEOUT 600 LABELS gui)
+add_test(NAME k102_lane_app COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k102_lane_app
+                                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/k102_lane_app.cmake)
+set_tests_properties(k102_lane_app PROPERTIES TIMEOUT 900 LABELS gui)
+# c080-hype-bugs: marker chips at one place, the song's key, the load meter's first reading (unit), and the
+# Clips key box, the Tracker's chord column and the dummy driver's CPU readout in the real app.
+add_executable(gridline_tests_c080_hype_bugs tests/test_c080_hype_bugs.cpp)
+target_link_libraries(gridline_tests_c080_hype_bugs PRIVATE gridline_core)
+target_include_directories(gridline_tests_c080_hype_bugs PRIVATE src tests)
+target_compile_options(gridline_tests_c080_hype_bugs PRIVATE ${GL_WARN})
+add_test(NAME c080_hype_bugs COMMAND gridline_tests_c080_hype_bugs WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+add_test(NAME c080_hype_bugs_app COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DSRC=${CMAKE_CURRENT_SOURCE_DIR}
+                                        -DOUT=${CMAKE_BINARY_DIR}/c080_hype_bugs_app -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/c080_hype_bugs_app.cmake)
+set_tests_properties(c080_hype_bugs_app PROPERTIES TIMEOUT 900 LABELS gui)
+
+add_executable(gridline_tests_k91_ara tests/test_k91_ara.cpp)
+target_link_libraries(gridline_tests_k91_ara PRIVATE gridline_core)
+target_include_directories(gridline_tests_k91_ara PRIVATE src tests)
+target_compile_options(gridline_tests_k91_ara PRIVATE ${GL_WARN})
+target_compile_definitions(gridline_tests_k91_ara PRIVATE GRIDLINE_ARA_CLAP="${GRIDLINE_ARA_CLAP}" GRIDLINE_ARA_VST3="${GRIDLINE_ARA_VST3}")
+add_dependencies(gridline_tests_k91_ara gridline_ara_testplug_clap gridline_ara_testplug_vst3)
+add_test(NAME k91_ara COMMAND gridline_tests_k91_ara WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_tests_properties(k91_ara PROPERTIES TIMEOUT 300)
+# K-465: ARA 2 against a real installed ARA plug-in (Melodyne 5, VST3 and AU); skips (77) where none is installed.
+add_executable(gridline_tests_k465_ara_real tests/test_k465_ara_real.cpp)
+target_link_libraries(gridline_tests_k465_ara_real PRIVATE gridline_core)
+target_include_directories(gridline_tests_k465_ara_real PRIVATE src tests)
+target_compile_options(gridline_tests_k465_ara_real PRIVATE ${GL_WARN})
+add_test(NAME k465_ara_real COMMAND gridline_tests_k465_ara_real WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_tests_properties(k465_ara_real PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 # K-211: strict instruments (no input, three stereo outputs, main output not always on bus 0,
 # latency, a boot delay, MIDI-only notes) that report every hosting call out of order. Their own
 # folders, so the other tests' folder scans do not see them.
@@ -1636,7 +1812,8 @@ target_include_directories(gridline_tests_scan_stress PRIVATE src tests)
 target_compile_options(gridline_tests_scan_stress PRIVATE ${GL_WARN})
 add_dependencies(gridline_tests_scan_stress gridline_fake_plugin_scanner)
 add_test(NAME k73_scan_stress COMMAND gridline_tests_scan_stress $<TARGET_FILE:gridline_fake_plugin_scanner> WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-set_tests_properties(k73_scan_stress PROPERTIES TIMEOUT 600)
+# (RUN_SERIAL: it times the interface's reads during the scan; a test beside it on a two-CPU VM stalls them)
+set_tests_properties(k73_scan_stress PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
 # K-267 / K-268: the platform-independent parts of the Windows plugin fixes (scan timeouts, scan log,
 # PE check, VST3 bundle binaries and search, UTF-8 paths).
 add_executable(gridline_tests_win_plugins tests/test_win_plugins.cpp)
@@ -1761,6 +1938,13 @@ target_include_directories(gridline_tests_k281_mcp PRIVATE tests src)
 target_compile_options(gridline_tests_k281_mcp PRIVATE ${GL_WARN})
 add_test(NAME k281_mcp COMMAND gridline_tests_k281_mcp WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
+# K-308 / K-309: the Suite and Suite Mini members' product data (vendor, brand, version, category).
+add_executable(gridline_tests_k308_suite_products tests/test_k308_suite_products.cpp)
+target_link_libraries(gridline_tests_k308_suite_products PRIVATE gridline_core)
+target_include_directories(gridline_tests_k308_suite_products PRIVATE tests src)
+target_compile_options(gridline_tests_k308_suite_products PRIVATE ${GL_WARN})
+add_test(NAME test_k308_suite_products COMMAND gridline_tests_k308_suite_products WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
 # OSC: codec, server (UDP, TCP), address space, links, feedback, loopback.
 add_executable(gridline_tests_k201 tests/test_k201_osc.cpp)
 target_link_libraries(gridline_tests_k201 PRIVATE gridline_core)
@@ -1814,6 +1998,12 @@ add_executable(gridline_tests_k430_linux_recording tests/test_k430_linux_recordi
 target_link_libraries(gridline_tests_k430_linux_recording PRIVATE gridline_core)
 target_compile_options(gridline_tests_k430_linux_recording PRIVATE ${GL_WARN})
 add_test(NAME k430_linux_recording COMMAND gridline_tests_k430_linux_recording WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# K-215: MIDI 2.0 Universal MIDI Packet (UMP) Foundation (bit-scaling, Type 0/2/4 round-trips, stream parser, engine bridge).
+add_executable(gridline_tests_k215_midi2_ump tests/test_k215_midi2_ump.cpp)
+target_link_libraries(gridline_tests_k215_midi2_ump PRIVATE gridline_core)
+target_include_directories(gridline_tests_k215_midi2_ump PRIVATE src tests)
+target_compile_options(gridline_tests_k215_midi2_ump PRIVATE ${GL_WARN})
+add_test(NAME test_k215_midi2_ump COMMAND gridline_tests_k215_midi2_ump WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 # J-20: export & interop (render scopes, tails, dither, stems, MIDI, zipped projects, relinking).
 add_executable(gridline_tests_export tests/test_export.cpp)
 target_link_libraries(gridline_tests_export PRIVATE gridline_core)
@@ -2157,6 +2347,13 @@ target_link_libraries(gridline_tests_k245 PRIVATE gridline_core)
 target_include_directories(gridline_tests_k245 PRIVATE tests src)
 target_compile_options(gridline_tests_k245 PRIVATE ${GL_WARN})
 add_test(NAME k245_macros COMMAND gridline_tests_k245 WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+add_executable(gridline_tests_k460 tests/test_k460_curves.cpp)  # 0.7.9: response curves for macro, LFO and controller links
+target_link_libraries(gridline_tests_k460 PRIVATE gridline_core)
+target_include_directories(gridline_tests_k460 PRIVATE tests src)
+target_compile_options(gridline_tests_k460 PRIVATE ${GL_WARN})
+target_compile_definitions(gridline_tests_k460 PRIVATE GL_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME k460_mod_curves COMMAND gridline_tests_k460 WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_tests_properties(k460_mod_curves PROPERTIES TIMEOUT 300)
 add_executable(gridline_tests_k247 tests/test_k247.cpp)  # the LFO board: model, file, undo, engine (K-247)
 target_link_libraries(gridline_tests_k247 PRIVATE gridline_core)
 target_include_directories(gridline_tests_k247 PRIVATE tests src)
@@ -2188,6 +2385,145 @@ target_link_libraries(gridline_tests_k311 PRIVATE gridline_core)
 target_include_directories(gridline_tests_k311 PRIVATE tests src)
 target_compile_options(gridline_tests_k311 PRIVATE ${GL_WARN})
 add_test(NAME k311_typein COMMAND gridline_tests_k311 WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# K-401: Dusk Grid Option B makeovers for Tercet, Compressor, and Distortion.
+add_executable(gridline_tests_k401_makeovers_tcd tests/test_k401_makeovers_tcd.cpp)
+target_link_libraries(gridline_tests_k401_makeovers_tcd PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_makeovers_tcd PRIVATE tests src)
+target_compile_options(gridline_tests_k401_makeovers_tcd PRIVATE ${GL_WARN})
+add_test(NAME k401_makeovers_tcd COMMAND gridline_tests_k401_makeovers_tcd WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-401 review: plugin states saved by main before the editor makeovers load with every value.
+add_executable(gridline_tests_k401_state_compat tests/test_k401_state_compat.cpp)
+target_link_libraries(gridline_tests_k401_state_compat PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_state_compat PRIVATE tests src)
+target_compile_options(gridline_tests_k401_state_compat PRIVATE ${GL_WARN})
+add_test(NAME k401_state_compat COMMAND gridline_tests_k401_state_compat WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-401 review: a control edit in every reviewed plugin and its undo reach a collaborator.
+add_executable(gridline_tests_k401_collab_params tests/test_k401_collab_params.cpp)
+target_link_libraries(gridline_tests_k401_collab_params PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_collab_params PRIVATE tests src)
+target_compile_options(gridline_tests_k401_collab_params PRIVATE ${GL_WARN})
+add_test(NAME k401_collab_params COMMAND gridline_tests_k401_collab_params WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# The plugin header (B2) with a collaborator: a preset or A/B switch on one side reaches the other.
+add_executable(gridline_tests_c080_header_collab tests/test_c080_header_collab.cpp)
+target_link_libraries(gridline_tests_c080_header_collab PRIVATE gridline_core)
+target_include_directories(gridline_tests_c080_header_collab PRIVATE tests src)
+target_compile_options(gridline_tests_c080_header_collab PRIVATE ${GL_WARN})
+add_test(NAME c080_header_collab COMMAND gridline_tests_c080_header_collab WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# Suite Mini editors (Strip layout): a knob, every option and the display controls of all 35 reach a
+# collaborator, and one undo takes each back.
+add_executable(gridline_tests_k401_mini_collab tests/test_k401_mini_collab.cpp)
+target_link_libraries(gridline_tests_k401_mini_collab PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_mini_collab PRIVATE tests src)
+target_compile_options(gridline_tests_k401_mini_collab PRIVATE ${GL_WARN})
+add_test(NAME k401_mini_collab COMMAND gridline_tests_k401_mini_collab WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# K-401 Batch 3: Dusk Grid Option A makeovers for Acid Bass (gl.acid) and Sampler (gl.sampler).
+add_executable(gridline_tests_k401_acid_sampler tests/test_k401_acid_sampler.cpp)
+target_link_libraries(gridline_tests_k401_acid_sampler PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_acid_sampler PRIVATE tests src)
+target_compile_options(gridline_tests_k401_acid_sampler PRIVATE ${GL_WARN})
+add_test(NAME k401_acid_sampler COMMAND gridline_tests_k401_acid_sampler WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-401 Batch 3: Dusk Grid Option A makeovers for Flanger and Phaser.
+add_executable(gridline_tests_k401_flanger_phaser tests/test_k401_flanger_phaser.cpp)
+target_link_libraries(gridline_tests_k401_flanger_phaser PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_flanger_phaser PRIVATE tests src)
+target_compile_options(gridline_tests_k401_flanger_phaser PRIVATE ${GL_WARN})
+add_test(NAME k401_flanger_phaser COMMAND gridline_tests_k401_flanger_phaser WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-401 Batch 4: Dusk Grid Option A makeovers for Bitcrusher (gl.bitcrush) and Multiband Compressor (gl.multiband).
+add_executable(gridline_tests_k401_bitcrush_multiband tests/test_k401_bitcrush_multiband.cpp)
+target_link_libraries(gridline_tests_k401_bitcrush_multiband PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_bitcrush_multiband PRIVATE tests src)
+target_compile_options(gridline_tests_k401_bitcrush_multiband PRIVATE ${GL_WARN})
+add_test(NAME k401_bitcrush_multiband COMMAND gridline_tests_k401_bitcrush_multiband WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-401 Batch 4: Dusk Grid Option A makeovers for Gate (gl.gate) and Transient Shaper (gl.transient).
+add_executable(gridline_tests_k401_gate_transient tests/test_k401_gate_transient.cpp)
+target_link_libraries(gridline_tests_k401_gate_transient PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_gate_transient PRIVATE tests src)
+target_compile_options(gridline_tests_k401_gate_transient PRIVATE ${GL_WARN})
+add_test(NAME k401_gate_transient COMMAND gridline_tests_k401_gate_transient WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-401 Batch 6: Dusk Grid Option A makeovers for Core Drum Synths (Kick & Snare).
+add_executable(gridline_tests_k401_kick_snare tests/test_k401_kick_snare.cpp)
+target_link_libraries(gridline_tests_k401_kick_snare PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_kick_snare PRIVATE tests src)
+target_compile_options(gridline_tests_k401_kick_snare PRIVATE ${GL_WARN})
+add_test(NAME k401_kick_snare COMMAND gridline_tests_k401_kick_snare WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-401 Batch 6: Dusk Grid Option A makeovers for Hi-Hat (gl.hat) and Clap (gl.clap).
+add_executable(gridline_tests_k401_hat_clap tests/test_k401_hat_clap.cpp)
+target_link_libraries(gridline_tests_k401_hat_clap PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_hat_clap PRIVATE tests src)
+target_compile_options(gridline_tests_k401_hat_clap PRIVATE ${GL_WARN})
+add_test(NAME k401_hat_clap COMMAND gridline_tests_k401_hat_clap WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-401 Batch 7: Dusk Grid Option A makeovers for Clipper and Stereo Width.
+add_executable(gridline_tests_k401_clipper_stereo tests/test_k401_clipper_stereo.cpp)
+target_link_libraries(gridline_tests_k401_clipper_stereo PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_clipper_stereo PRIVATE tests src)
+target_compile_options(gridline_tests_k401_clipper_stereo PRIVATE ${GL_WARN})
+add_test(NAME k401_clipper_stereo COMMAND gridline_tests_k401_clipper_stereo WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-401 Batch 7: Dusk Grid Option A makeovers for Maximizer (gl.maximizer) and Auto Pan (gl.autopan).
+add_executable(gridline_tests_k401_maximizer_autopan tests/test_k401_maximizer_autopan.cpp)
+target_link_libraries(gridline_tests_k401_maximizer_autopan PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_maximizer_autopan PRIVATE tests src)
+target_compile_options(gridline_tests_k401_maximizer_autopan PRIVATE ${GL_WARN})
+add_test(NAME k401_maximizer_autopan COMMAND gridline_tests_k401_maximizer_autopan WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-401 Batch 8: Dusk Grid Option A makeovers for Pluck (gl.pluck) and Granular (gl.granular).
+add_executable(gridline_tests_k401_pluck_granular tests/test_k401_pluck_granular.cpp)
+target_link_libraries(gridline_tests_k401_pluck_granular PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_pluck_granular PRIVATE tests src)
+target_compile_options(gridline_tests_k401_pluck_granular PRIVATE ${GL_WARN})
+add_test(NAME k401_pluck_granular COMMAND gridline_tests_k401_pluck_granular WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-401 Batch 8: Dusk Grid Option A makeovers for Shuttle and Sub Focus.
+add_executable(gridline_tests_k401_shuttle_subfocus tests/test_k401_shuttle_subfocus.cpp)
+target_link_libraries(gridline_tests_k401_shuttle_subfocus PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_shuttle_subfocus PRIVATE tests src)
+target_compile_options(gridline_tests_k401_shuttle_subfocus PRIVATE ${GL_WARN})
+add_test(NAME k401_shuttle_subfocus COMMAND gridline_tests_k401_shuttle_subfocus WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-401 Batch 9: Dusk Grid Option A makeovers for Graphic EQ and Freq Shifter.
+add_executable(gridline_tests_k401_geq_freqshift tests/test_k401_geq_freqshift.cpp)
+target_link_libraries(gridline_tests_k401_geq_freqshift PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_geq_freqshift PRIVATE tests src)
+target_compile_options(gridline_tests_k401_geq_freqshift PRIVATE ${GL_WARN})
+add_test(NAME k401_geq_freqshift COMMAND gridline_tests_k401_geq_freqshift WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-401 Batch 9: Dusk Grid Option A makeovers for Analyzer and Tuner.
+add_executable(gridline_tests_k401_analyzer_tuner tests/test_k401_analyzer_tuner.cpp)
+target_link_libraries(gridline_tests_k401_analyzer_tuner PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_analyzer_tuner PRIVATE tests src)
+target_compile_options(gridline_tests_k401_analyzer_tuner PRIVATE ${GL_WARN})
+add_test(NAME k401_analyzer_tuner COMMAND gridline_tests_k401_analyzer_tuner WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-401 review: states saved before the editor redesigns load with every parameter unchanged.
+add_executable(gridline_tests_k401_review_b_states tests/test_k401_review_b_states.cpp)
+target_link_libraries(gridline_tests_k401_review_b_states PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_review_b_states PRIVATE tests src)
+target_compile_options(gridline_tests_k401_review_b_states PRIVATE ${GL_WARN})
+add_test(NAME k401_review_b_states COMMAND gridline_tests_k401_review_b_states WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-401 Batch 5: Dusk Grid Option A makeovers for Waveshaper and Filter.
+add_executable(gridline_tests_k401_waveshaper_filter tests/test_k401_waveshaper_filter.cpp)
+target_link_libraries(gridline_tests_k401_waveshaper_filter PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_waveshaper_filter PRIVATE tests src)
+target_compile_options(gridline_tests_k401_waveshaper_filter PRIVATE ${GL_WARN})
+add_test(NAME k401_waveshaper_filter COMMAND gridline_tests_k401_waveshaper_filter WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-401 Batch 5: Dusk Grid Option A makeovers for Keys (gl.keys) and Abacus (gl.pads).
+add_executable(gridline_tests_k401_keys_abacus tests/test_k401_keys_abacus.cpp)
+target_link_libraries(gridline_tests_k401_keys_abacus PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_keys_abacus PRIVATE tests src)
+target_compile_options(gridline_tests_k401_keys_abacus PRIVATE ${GL_WARN})
+add_test(NAME k401_keys_abacus COMMAND gridline_tests_k401_keys_abacus WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-401 Batch 2: Dusk Grid Option A makeovers for Analog Synth and Saw Swarm.
+add_executable(gridline_tests_k401_analog_sawswarm tests/test_k401_analog_sawswarm.cpp)
+target_link_libraries(gridline_tests_k401_analog_sawswarm PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_analog_sawswarm PRIVATE tests src)
+target_compile_options(gridline_tests_k401_analog_sawswarm PRIVATE ${GL_WARN})
+add_test(NAME k401_analog_sawswarm COMMAND gridline_tests_k401_analog_sawswarm WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# K-401 Batch 2: Dusk Grid makeovers for FM Synth (Option A) and Chorus (Option C).
+add_executable(gridline_tests_k401_fm_chorus tests/test_k401_fm_chorus.cpp)
+target_link_libraries(gridline_tests_k401_fm_chorus PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_fm_chorus PRIVATE tests src)
+target_compile_options(gridline_tests_k401_fm_chorus PRIVATE ${GL_WARN})
+add_test(NAME k401_fm_chorus COMMAND gridline_tests_k401_fm_chorus WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# The Kick and Snare pictures use the instruments' own maths (engine/DrumModels.h).
+add_executable(gridline_tests_k401_drum_model tests/test_k401_drum_model.cpp)
+target_link_libraries(gridline_tests_k401_drum_model PRIVATE gridline_core)
+target_include_directories(gridline_tests_k401_drum_model PRIVATE tests src)
+target_compile_options(gridline_tests_k401_drum_model PRIVATE ${GL_WARN})
+add_test(NAME k401_drum_model COMMAND gridline_tests_k401_drum_model WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # K-308: the update check shared by the app and the plugins, and the plugin installer picked from a release.
 add_executable(gridline_tests_k308 tests/test_k308_update_shared.cpp)
 target_link_libraries(gridline_tests_k308 PRIVATE gridline_core)
@@ -2392,7 +2728,8 @@ target_link_libraries(gridline_tests_k142e_audio_sleep PRIVATE gridline_core)
 target_include_directories(gridline_tests_k142e_audio_sleep PRIVATE tests src)
 target_compile_options(gridline_tests_k142e_audio_sleep PRIVATE ${GL_WARN})
 add_test(NAME k142e_audio_sleep COMMAND gridline_tests_k142e_audio_sleep WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-set_tests_properties(k142e_audio_sleep PROPERTIES TIMEOUT 300 LABELS k142)
+# (RUN_SERIAL: it times microseconds a block and wakeups; NetBSD ran it beside k142_engine_rest)
+set_tests_properties(k142e_audio_sleep PROPERTIES TIMEOUT 300 LABELS k142 RUN_SERIAL TRUE)
 # K-142 (0.7.8) slice D: background services sleep until there is work.
 add_executable(gridline_tests_k142_midi_send tests/test_k142_midi_send.cpp)
 target_link_libraries(gridline_tests_k142_midi_send PRIVATE gridline_core)
@@ -2407,7 +2744,7 @@ target_link_libraries(gridline_tests_k142_wake PRIVATE gridline_core)
 target_include_directories(gridline_tests_k142_wake PRIVATE tests src)
 target_compile_options(gridline_tests_k142_wake PRIVATE ${GL_WARN})
 add_test(NAME k142_wake COMMAND gridline_tests_k142_wake WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-set_tests_properties(k142_wake PROPERTIES TIMEOUT 120 LABELS k142)
+set_tests_properties(k142_wake PROPERTIES TIMEOUT 120 LABELS k142 RUN_SERIAL TRUE)  # (times wakeups, as k142e)
 # K-142 (0.7.8): every built-in instrument plays its next note after a rest exactly as if it never rested.
 add_executable(gridline_tests_k142_rested tests/test_k142_rested.cpp)
 target_link_libraries(gridline_tests_k142_rested PRIVATE gridline_core)
@@ -2488,6 +2825,12 @@ target_link_libraries(gridline_tests_k349_audio_rack PRIVATE gridline_core)
 target_include_directories(gridline_tests_k349_audio_rack PRIVATE tests src)
 target_compile_options(gridline_tests_k349_audio_rack PRIVATE ${GL_WARN})
 add_test(NAME k349_audio_rack COMMAND gridline_tests_k349_audio_rack WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# Audio dropped on the channel rack: the drop table and plan, and an audio clip as a Sampler channel.
+add_executable(gridline_tests_rack_audio_drop tests/test_rack_audio_drop.cpp)
+target_link_libraries(gridline_tests_rack_audio_drop PRIVATE gridline_core)
+target_include_directories(gridline_tests_rack_audio_drop PRIVATE tests src)
+target_compile_options(gridline_tests_rack_audio_drop PRIVATE ${GL_WARN})
+add_test(NAME rack_audio_drop COMMAND gridline_tests_rack_audio_drop WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 # J-173: automation clips inside patterns (model, playback, undo, files, FL / MIDI, collaboration).
 add_executable(gridline_tests_pattern_automation_clips tests/test_pattern_automation_clips.cpp)
 target_link_libraries(gridline_tests_pattern_automation_clips PRIVATE gridline_core)
@@ -2783,12 +3126,6 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
   target_include_directories(gridline_tests_dialog_layout PRIVATE src tests)
   target_compile_options(gridline_tests_dialog_layout PRIVATE ${GL_WARN})
   add_test(NAME dialog_layout COMMAND gridline_tests_dialog_layout WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-  # Smooth's radio buttons: the selected one filled with the layout's blue (headless, rasterised).
-  add_executable(gridline_tests_smooth_radio tests/test_smooth_radio.cpp src/app/SmoothToggles.cpp src/app/Theme.cpp)
-  target_link_libraries(gridline_tests_smooth_radio PRIVATE imgui)
-  target_include_directories(gridline_tests_smooth_radio PRIVATE src tests)
-  target_compile_options(gridline_tests_smooth_radio PRIVATE ${GL_WARN})
-  add_test(NAME smooth_radio COMMAND gridline_tests_smooth_radio WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
   # K-357 step zero: the system audio streams are named Gridline / Playback / Recording (SDL hints, headless).
   add_executable(gridline_tests_k357_sdlname tests/test_k357_sdlname.cpp)
   target_link_libraries(gridline_tests_k357_sdlname PRIVATE imgui)
@@ -2817,7 +3154,8 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
   add_executable(gridline_tests_k177_colour_audit tests/test_k177_colour_audit.cpp)
   target_include_directories(gridline_tests_k177_colour_audit PRIVATE tests)
   target_compile_options(gridline_tests_k177_colour_audit PRIVATE ${GL_WARN})
-  add_test(NAME k177_colour_audit COMMAND gridline_tests_k177_colour_audit ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/tests/theme_colour_allowlist.tsv)
+  add_test(NAME k177_colour_audit COMMAND gridline_tests_k177_colour_audit ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/tests/theme_colour_allowlist.tsv
+           ${CMAKE_SOURCE_DIR}/tests/k457_dark_literal_allowlist.tsv)  # K-457: and no unmapped dark literal fills in plugin editors
 
   # K-404: Studio inline Device chain layout math, height-fit scaling, culling, Junction FX & undo.
   add_executable(gridline_tests_k404_device_chain tests/test_k404_device_chain.cpp)
@@ -2825,6 +3163,24 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
   target_include_directories(gridline_tests_k404_device_chain PRIVATE src tests)
   target_compile_options(gridline_tests_k404_device_chain PRIVATE ${GL_WARN})
   add_test(NAME k404_device_chain COMMAND gridline_tests_k404_device_chain WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+  # K-457: the Light mapping of the plugin editors (Dark untouched, Light roles, 9 pt captions).
+  add_executable(gridline_tests_k457_light_roles tests/test_k457_light_roles.cpp src/app/PluginSkinLight.cpp src/app/Theme.cpp)
+  target_link_libraries(gridline_tests_k457_light_roles PRIVATE imgui gridline_core)
+  target_include_directories(gridline_tests_k457_light_roles PRIVATE src tests)
+  target_compile_options(gridline_tests_k457_light_roles PRIVATE ${GL_WARN})
+  add_test(NAME k457_light_roles COMMAND gridline_tests_k457_light_roles)
+  # K-404 part 2 (0.8.0) + 0.7.9 E3: native view embedding state machine, size negotiation,
+  # Wayland/sandboxed fallbacks, sandbox SHM in-use rest flag, and VST3/CLAP editor lifecycle.
+  add_executable(gridline_tests_k404_native_embed tests/test_k404_native_embed.cpp)
+  target_link_libraries(gridline_tests_k404_native_embed PRIVATE gridline_core)
+  target_include_directories(gridline_tests_k404_native_embed PRIVATE src tests)
+  target_compile_options(gridline_tests_k404_native_embed PRIVATE ${GL_WARN})
+  target_compile_definitions(gridline_tests_k404_native_embed PRIVATE GRIDLINE_TESTPLUG_BUNDLE="${GRIDLINE_TESTPLUG_BUNDLE}"
+                             GRIDLINE_CLAP_TESTPLUG="${GRIDLINE_CLAP_TESTPLUG}" GRIDLINE_CLI_EXE="$<TARGET_FILE:gridline>")
+  add_dependencies(gridline_tests_k404_native_embed gridline_vst3_testplug gridline_clap_testplug gridline)
+  add_test(NAME k404_native_embed COMMAND gridline_tests_k404_native_embed WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  set_tests_properties(k404_native_embed PROPERTIES TIMEOUT 180)
   # J-137: the Theme page's control style cards fit, wrap and keep their previews whole, headless.
   add_executable(gridline_tests_theme_layout tests/test_theme_layout.cpp)
   target_include_directories(gridline_tests_theme_layout PRIVATE src tests)
@@ -2860,7 +3216,9 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
        ${CMAKE_SOURCE_DIR}/src/app/OpenDocuments.cpp  # K-119: the program's SDL events
        ${CMAKE_SOURCE_DIR}/src/app/WindowActivate.cpp  # K-153: the program's main window
        ${CMAKE_SOURCE_DIR}/src/app/GamepadSdl.cpp  # K-199: game controllers through SDL
-       ${CMAKE_SOURCE_DIR}/src/app/CpuReport.cpp)  # K-142: --cpu-report reads the program's SDL window
+       ${CMAKE_SOURCE_DIR}/src/app/AraWindowSdl.cpp  # K-91: the ARA plug-ins' SDL windows
+       ${CMAKE_SOURCE_DIR}/src/app/CpuReport.cpp  # K-142: --cpu-report reads the program's SDL window
+       ${CMAKE_SOURCE_DIR}/src/app/EndlessDragSdl.cpp)  # GitHub #93: the endless drag's SDL pointer calls
   add_library(gridline_ui OBJECT ${GRIDLINE_APP_SRC})
   target_link_libraries(gridline_ui PRIVATE gridline_core imgui_core rtmidi gridline_sdl_headers)
   gridline_wait_for_sdl_headers(gridline_ui)
@@ -2885,7 +3243,7 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
   target_include_directories(gridline_tests_app_icon PRIVATE src tests)
   target_compile_options(gridline_tests_app_icon PRIVATE ${GL_WARN})
   add_test(NAME k14_app_icon COMMAND gridline_tests_app_icon WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-  add_executable(gridline-app src/app/main.cpp src/app/PluginWindow.cpp src/app/Viewports.cpp src/app/LiveResize.cpp src/app/GlRecovery.cpp src/app/VideoDriver.cpp src/app/OpenDocuments.cpp src/app/WindowActivate.cpp src/app/GamepadSdl.cpp src/app/CpuReport.cpp $<TARGET_OBJECTS:gridline_ui> ${GRIDLINE_ICON_OBJS}
+  add_executable(gridline-app src/app/main.cpp src/app/PluginWindow.cpp src/app/Viewports.cpp src/app/LiveResize.cpp src/app/GlRecovery.cpp src/app/VideoDriver.cpp src/app/OpenDocuments.cpp src/app/WindowActivate.cpp src/app/GamepadSdl.cpp src/app/AraWindowSdl.cpp src/app/CpuReport.cpp src/app/EndlessDragSdl.cpp $<TARGET_OBJECTS:gridline_ui> ${GRIDLINE_ICON_OBJS}
                               src/app/AppIcon.cpp $<TARGET_OBJECTS:gridline_appicon>)
   target_link_libraries(gridline-app PRIVATE gridline_core imgui rtmidi)
   if(GL_EXECINFO_LIB)
@@ -2893,6 +3251,8 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
   endif()
   if(APPLE)
     target_link_libraries(gridline-app PRIVATE objc)  # plugin editor windows (NSView of an SDL window)
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(gridline-app PRIVATE ${CMAKE_DL_LIBS})  # K-410 Part 2: dlopen Wayland/XInput 2.4
   endif()
   target_compile_options(gridline-app PRIVATE ${GL_WARN_LOOSE})
   # Run from the build tree: assets are found next to the source tree.
@@ -2948,6 +3308,13 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
     target_compile_options(gridline_tests_key_repeat_pairs PRIVATE ${GL_WARN})
     add_test(NAME key_repeat_pairs COMMAND gridline_tests_key_repeat_pairs)
     set_tests_properties(key_repeat_pairs PROPERTIES TIMEOUT 60)
+    # GitHub #93: a held value's drag past the window's edge, the pointer always let go (src/app/EndlessDrag.h).
+    add_executable(gridline_tests_endless_drag tests/test_endless_drag.cpp)
+    target_link_libraries(gridline_tests_endless_drag PRIVATE imgui)
+    target_include_directories(gridline_tests_endless_drag PRIVATE src tests)
+    target_compile_options(gridline_tests_endless_drag PRIVATE ${GL_WARN})
+    add_test(NAME endless_drag COMMAND gridline_tests_endless_drag)
+    set_tests_properties(endless_drag PROPERTIES TIMEOUT 60)
 
     get_property(_glGuiBefore DIRECTORY PROPERTY TESTS)  # K-153: the "gui" label (end of this block)
     # Q-7: every built-in editor at widths x1 / x1.5 / x2, no control within
@@ -3153,6 +3520,12 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k297_region_collapse_app.py $<TARGET_FILE:gridline-app>
                        ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k297_region_collapse)
       set_tests_properties(k297_region_collapse PROPERTIES TIMEOUT 900)
+      # 0.7.9: the Tracker's Strict .xm switch in Settings > Miscellaneous and its .xm export in File > Export,
+      # clicked with the pointer (Dark, Light, 100 % and 200 %); the page tabs' row holds neither button any more.
+      add_test(NAME c080_tracker_xm_menus
+               COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/c080_tracker_xm_menus_app.py $<TARGET_FILE:gridline-app>
+                       ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/c080_tracker_xm_menus)
+      set_tests_properties(c080_tracker_xm_menus PROPERTIES TIMEOUT 900)
       # trackerband (0.7.8): the Tracker's header band is never covered or lost: every way the Browser opens
       # puts it in the side panel, and a layout saved by 0.7.7 with the Browser over the band loads whole.
       add_test(NAME k078_tracker_band
@@ -3190,6 +3563,35 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k383_clips_meters_app.py $<TARGET_FILE:gridline-app>
                        ${CMAKE_SOURCE_DIR}/assets/demo/Gridline.gridline.json ${CMAKE_BINARY_DIR}/k383_clips_meters_app)
       set_tests_properties(k383_clips_meters_app PROPERTIES TIMEOUT 600)
+      # K-452: Smooth and Clips in Studio's styling (Dark and Light; the pixel checks read the app's own frame).
+      add_test(NAME k452_layout_look_app
+               COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k452_layout_look_app.py $<TARGET_FILE:gridline-app>
+                       ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k452_layout_look_app)
+      set_tests_properties(k452_layout_look_app PROPERTIES TIMEOUT 900)
+      # The Beta tag of Clips and Smooth: in their own bars (menu row, or with the system menu bar Smooth's bar and
+      # Clips' status bar), on the layout cards and in View > Window layout; never on Studio or Tracker.
+      add_test(NAME beta_layout_badge_app
+               COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/beta_layout_badge_app.py $<TARGET_FILE:gridline-app>
+                       ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/beta_layout_badge_app)
+      set_tests_properties(beta_layout_badge_app PROPERTIES TIMEOUT 900)
+      # Smooth audit: the lower pane's tab strip follows the view it shows (the chord progression and
+      # automation editors have their tab; a click on another tab brings that view to the front).
+      add_test(NAME smaud_pane_tabs_app
+               COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/smaud_pane_tabs_app.py $<TARGET_FILE:gridline-app>
+                       ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/smaud_pane_tabs_app)
+      set_tests_properties(smaud_pane_tabs_app PROPERTIES TIMEOUT 600)
+      # c080 (Smooth redesign A): the inspector's channel card reaches every function of the two strips it
+      # replaced (mute, solo, arm, pan, level, the chain, sends, output), follows the selected track and the
+      # channel window, and keeps one grid in Dark and Light at 100 and 200 percent.
+      add_test(NAME c080_smooth_card_app
+               COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/c080_smooth_card_app.py $<TARGET_FILE:gridline-app>
+                       ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/c080_smooth_card_app)
+      set_tests_properties(c080_smooth_card_app PROPERTIES TIMEOUT 600)
+      # clips-audit: Clips' windows (panel gaps in Dark and Light, dialogs inside the work area, ...).
+      add_test(NAME clips_audit_app
+               COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/clips_audit_app.py $<TARGET_FILE:gridline-app>
+                       ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/clips_audit_app)
+      set_tests_properties(clips_audit_app PROPERTIES TIMEOUT 600)
       # The Performance panel in the Tracker: drawn in the Tracker's own look, the side panel wide enough for it
       # (nothing cut or wrapped at 1440x900 and 1024x700, 100 and 200 percent); the other layouts keep their window.
       add_test(NAME k078_tracker_perf
@@ -3233,6 +3635,14 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                        ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_SOURCE_DIR}/assets/sounds/classic/startup.wav
                        ${CMAKE_BINARY_DIR}/k462_clip_param_menus)
       set_tests_properties(k462_clip_param_menus PROPERTIES TIMEOUT 900)
+      # K-467: the Tracker Sampler's plugin window in Studio, Smooth and Clips (the entry rail and two pages): rail
+      # rows and page tabs by the pointer; a loop point, an envelope point and a key-map zone dragged are each one
+      # undo step and heard; every INVENTORY row is offered; the Tracker layout keeps its classic editor; state
+      # and .xm round trips keep the edits.
+      add_test(NAME k467_tracker_sampler
+               COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k467_tracker_sampler_app.py $<TARGET_FILE:gridline-app> $<TARGET_FILE:gridline>
+                       ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k467_tracker_sampler)
+      set_tests_properties(k467_tracker_sampler PROPERTIES TIMEOUT 900)
       # Plugins float in the Tracker: every built-in instrument's, Seltmann's, a Tracker Sampler's and a
       # third-party stand-in's settings, a Sampler's Audio clip window, the mixer's effects and the Master
       # chain open floating windows from each way in; the lower band never draws a plugin and keeps the
@@ -3502,11 +3912,19 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
     add_test(NAME k281_mcp_app
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
                      -DOUT=${CMAKE_BINARY_DIR}/k281_mcp_app -P ${CMAKE_SOURCE_DIR}/tests/k281_mcp_app.cmake)
+    # K-483: an assistant builds a song with the 0.7.9 features in each window layout; project rows blocked.
+    add_test(NAME k483_mcp_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DSAMPLE=${CMAKE_SOURCE_DIR}/assets/sounds/classic/open.wav
+                     -DOUT=${CMAKE_BINARY_DIR}/k483_mcp_app -P ${CMAKE_SOURCE_DIR}/tests/k483_mcp_app.cmake)
+    set_tests_properties(k483_mcp_app PROPERTIES TIMEOUT 900)
     # K-112: the track header and clip context menus, row for row, in Studio's order and in Live's.
     add_test(NAME k112_ctxmenus
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
                      -DEXPECT=${CMAKE_SOURCE_DIR}/tests/k112 -DOUT=${CMAKE_BINARY_DIR}/k112_ctxmenus -P ${CMAKE_SOURCE_DIR}/tests/k112_ctxmenus_app.cmake)
     set_tests_properties(k112_ctxmenus PROPERTIES TIMEOUT 900)
+    # K-452: the menu goldens keep the text notation on every system (macOS shows glyphs)
+    set_property(TEST k112_menus k112_ctxmenus APPEND PROPERTY ENVIRONMENT GRIDLINE_DEV_KEY_TEXT=1)
     # K-112c: the Live knob menu's rows (a new lane, re-enable, copy the name) do what they say.
     add_test(NAME k112_knobmenu
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
@@ -3619,6 +4037,9 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
     add_test(NAME k112_notes
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
                      -DOUT=${CMAKE_BINARY_DIR}/k112_notes -P ${CMAKE_SOURCE_DIR}/tests/k112_notes_app.cmake)
+    # c080: the Notes plugin's rich page editor: typing keeps old notes byte-identical; markdown-style typing.
+    add_test(NAME c080_notes_editor
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/c080_notes_editor -P ${CMAKE_SOURCE_DIR}/tests/c080_notes_editor_app.cmake)
     # K-128: Smooth layout Event List, Project/Track Notes, and Score Editor quiet app verification.
     add_test(NAME k128_smooth_panels_app
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/assets/demo/Gridline.gridline.json
@@ -3704,6 +4125,12 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
                      -DOUT=${CMAKE_BINARY_DIR}/grid2_1118_clips_app -P ${CMAKE_SOURCE_DIR}/tests/grid2_1118_clips_app.cmake)
     set_tests_properties(launcher_grid2_1118_clips_app PROPERTIES TIMEOUT 600)
+    # K-100: the Pads view (grid and rail) in Studio, Smooth, Clips and the Tracker: launch, scene, stop,
+    # crossfader side and drag, a macro, the ring box on hover, a loop layer recorded and merged, Make a grid.
+    add_test(NAME k100_pads_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/k100_pads_app -P ${CMAKE_SOURCE_DIR}/tests/k100_pads_app.cmake)
+    set_tests_properties(k100_pads_app PROPERTIES TIMEOUT 1200 RUN_SERIAL TRUE)
     add_test(NAME launcher_grid1118_clips_app
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
                      -DOUT=${CMAKE_BINARY_DIR}/grid1118_clips_app -P ${CMAKE_SOURCE_DIR}/tests/grid1118_clips_app.cmake)
@@ -3982,6 +4409,13 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(j178_plasma_library PROPERTIES TIMEOUT 300)
 
+    # K-397: Plasma's user preset folder (subfolder banks, .plasmapreset/.json, double-click open).
+    add_test(NAME k397_plasma_user_folder_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k397_plasma_user_folder_app
+                     -P ${CMAKE_SOURCE_DIR}/tests/k397_plasma_user_folder_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k397_plasma_user_folder_app PROPERTIES TIMEOUT 300)
+
     # J-202: every page and view of Plasma's editor renders at 100 % and 150 % (no assert, no
     # overlapping text in Plasma's own layout check).
     add_test(NAME j202_plasma_pages
@@ -4004,6 +4438,30 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
     set_tests_properties(k164_plasma_patch_app PROPERTIES TIMEOUT 300)
     # K-216: Plasma's keyboard drawer opens from its Keyboard button and from Alt+K, with the editor
     # reduced (its lower rows laid out past the screen) and at 100 %.
+    # 0.8.0: Plasma's editor: the wheel never swaps a layer's engine; a filter-graph drag is one undo step; a
+    # dial on every page drags, resets on a double click, opens its menu and undoes; a dial turned in the
+    # editor reaches the other collaborator.
+    foreach(_c080 wheel filterdrag collab)
+      add_test(NAME c080_plasma_touchup_${_c080}_app
+               COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/c080_plasma_touchup_${_c080}_app -DPART=${_c080}
+                       -P ${CMAKE_SOURCE_DIR}/tests/c080_plasma_touchup_app.cmake)
+      set_tests_properties(c080_plasma_touchup_${_c080}_app PROPERTIES TIMEOUT 600)
+    endforeach()
+    # page|parameter|factory sound (Links needs one with links)
+    foreach(_c080p "stage|71|" "synth|369|" "allsettings|76|" "effects|20|" "links|705|Wobble Bass" "play|37|" "setup|28|" "patch|0|")
+      string(REPLACE "|" ";" _c080l "${_c080p}")
+      list(GET _c080l 0 _c080v)
+      list(GET _c080l 1 _c080k)
+      list(LENGTH _c080l _c080n)
+      set(_c080s "")
+      if(_c080n GREATER 2)
+        list(GET _c080l 2 _c080s)
+      endif()
+      add_test(NAME c080_plasma_page_${_c080v}_app
+               COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/c080_plasma_page_${_c080v}_app -DPART=page_${_c080v}
+                       -DVIEW=${_c080v} -DK=${_c080k} "-DPRESET=${_c080s}" -P ${CMAKE_SOURCE_DIR}/tests/c080_plasma_touchup_app.cmake)
+      set_tests_properties(c080_plasma_page_${_c080v}_app PROPERTIES TIMEOUT 300)
+    endforeach()
     # K-219: the drawer over the editor, one test per window size, editor size or popped-out window
     # (all of it in one test ran past its time limit on shared Linux CI runners).
     add_test(NAME k216_plasma_drawer_app
@@ -4196,7 +4654,7 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
     set_tests_properties(k21_key_gliss PROPERTIES TIMEOUT 300)
     # The instrument editors' keyboards glide the same way: a drag plays the key under the pointer, one at a time.
     # One test per editor (the nine in one test ran past its time limit on shared Linux CI runners).
-    foreach(_glide gl.matrixfm gl.twinva gl.fmduo gl.warmsynth gl.slicer gl.tracker gl.multisampler gl.scratch gl.hat)
+    foreach(_glide gl.matrixfm gl.twinva gl.fmduo gl.warmsynth gl.slicer gl.tracker gl.multisampler gl.scratch gl.hat gl.kick gl.snare gl.clap)
       string(REPLACE "gl." "" _gliden "${_glide}")
       add_test(NAME key_glide_${_gliden}_app
                COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/key_glide_${_gliden}_app -DONLY=${_glide}
@@ -4274,6 +4732,13 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -DCLAP=${GRIDLINE_CLAP_TESTPLUG} -DOUT=${CMAKE_BINARY_DIR}/k133_recovery_app -P ${CMAKE_SOURCE_DIR}/tests/k133_recovery_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k133_recovery_app PROPERTIES TIMEOUT 400)
+    # Track Receipt: Calculate reads each Tracklib sample's song page for its licence in the
+    # background (a stand-in site, never the network), caches it, and skips it when turned off.
+    add_test(NAME k458_tracklib_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DTOOL=$<TARGET_FILE:gridline_test_tracklib_lookup>
+                     -DOUT=${CMAKE_BINARY_DIR}/k458_tracklib_app -P ${CMAKE_SOURCE_DIR}/tests/k458_tracklib_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k458_tracklib_app PROPERTIES TIMEOUT 600)
     # GitHub issue #50: the main window opens at the size and state it was left at (layout.ini [Main]).
     add_test(NAME main_window_restore_app
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
@@ -4403,6 +4868,7 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -DOUT=${CMAKE_BINARY_DIR}/keycaps_app -P ${CMAKE_SOURCE_DIR}/tests/keycaps_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(keycaps_app PROPERTIES TIMEOUT 300)
+    set_property(TEST keycaps_app APPEND PROPERTY ENVIRONMENT GRIDLINE_DEV_KEY_TEXT=1)  # K-452: text notation
     # K-226: recording notes in the app: the record options kept after a quit; typed keys while recording.
     add_test(NAME k226_record_app
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
@@ -4457,6 +4923,20 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -DOUT=${CMAKE_BINARY_DIR}/gh89_arm_app -P ${CMAKE_SOURCE_DIR}/tests/gh89_arm_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(gh89_arm_app PROPERTIES TIMEOUT 600)
+    # GitHub #92: "Stop returns to the set position" does what its box says in every layout (Smooth: its own box).
+    add_test(NAME gh92_stop_return_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/gh92_stop_return_app -P ${CMAKE_SOURCE_DIR}/tests/gh92_stop_return_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(gh92_stop_return_app PROPERTIES TIMEOUT 600)
+    # GitHub #92 (follow-up): a hosted effect switching to a second of latency while playing is compensated
+    # within a few frames in every layout, with its window open and closed.
+    add_test(NAME gh92_live_latency_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DVST3=${GRIDLINE_TESTPLUG_BUNDLE} -DOUT=${CMAKE_BINARY_DIR}/gh92_live_latency_app
+                     -P ${CMAKE_SOURCE_DIR}/tests/gh92_live_latency_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(gh92_live_latency_app PROPERTIES TIMEOUT 600)
 
     # A click on an off-grid clip or note changes nothing; a drag moves it by whole grid steps, keeping its offset.
     add_test(NAME drag_keeps_offset_app
@@ -4607,6 +5087,12 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -DOUT=${CMAKE_BINARY_DIR}/plugin_undo_app -P ${CMAKE_SOURCE_DIR}/tests/plugin_undo_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(plugin_undo_app PROPERTIES TIMEOUT 300 SKIP_REGULAR_EXPRESSION "SKIP: ")
+    # K-452 / K-463: undo with a plugin window focused, in all four layouts with their own key sets
+    add_test(NAME k452_layout_undo_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/k452_layout_undo_app -P ${CMAKE_SOURCE_DIR}/tests/k452_layout_undo_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k452_layout_undo_app PROPERTIES TIMEOUT 400)
 
     # K-40: Crest's editor as drawn: no overlaps, knobs and controls on their rows and columns, no
     # clipped text, in every view, band, mode and engine, at interface scales 100 and 200 %, in both themes.
@@ -4660,6 +5146,30 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -DOUT=${CMAKE_BINARY_DIR}/k456_clip_menu -P ${CMAKE_SOURCE_DIR}/tests/k456_clip_menu_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k456_clip_menu_app PROPERTIES TIMEOUT 600)
+    # K-465: Edit in ARA plug-in with the installed Melodyne (skips where it is not installed): the clip
+    # menu in every layout, the editor window, layout switch, save / reopen, Print, Remove, delete, undo.
+    add_test(NAME k465_ara_real_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DTESTBIN=$<TARGET_FILE:gridline_tests_k465_ara_real>
+                     -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/k465_ara_real -P ${CMAKE_SOURCE_DIR}/tests/k465_ara_real_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k465_ara_real_app PROPERTIES TIMEOUT 1800 SKIP_REGULAR_EXPRESSION "SKIP: ")
+    # K-84 phase 5: the Scribe clip link in every layout with a real pointer (Edit notes, the shared
+    # analysis, an edit and its take, bypass, bounce, undo).
+    add_test(NAME k84_scribe_link_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DTESTBIN=$<TARGET_FILE:gridline_test_scribe_link>
+                     -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/k84_scribe_link -P ${CMAKE_SOURCE_DIR}/tests/k84_scribe_link_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k84_scribe_link_app PROPERTIES TIMEOUT 900)
+    # K-84 phase 6: the Scribe note canvas in every layout with a real pointer (drag a note +2 semitones
+    # and the clip plays it, undo, split, delete and restore, correct to scale; one undo step each).
+    add_test(NAME k84_scribe_canvas_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DTESTBIN=$<TARGET_FILE:gridline_test_scribe_link>
+                     -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/k84_scribe_canvas -P ${CMAKE_SOURCE_DIR}/tests/k84_scribe_canvas_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k84_scribe_canvas_app PROPERTIES TIMEOUT 900)
     # K-87: freeze and hibernate in the running app (renders on disk, plugins unloaded and loaded
     # again, a note by hand plays live, a hibernating track wakes, saved with the project).
     add_test(NAME k87_freeze_app
@@ -4731,13 +5241,210 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
                      -DOUT=${CMAKE_BINARY_DIR}/k147_plugin_fit -P ${CMAKE_SOURCE_DIR}/tests/k147_plugin_fit_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    # B2 header, group 1: one wordmark, the switches or pages on the header, no overlap, no band row under it.
+    add_test(NAME hb2_g1_header_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/hb2_g1_header
+                     -P ${CMAKE_SOURCE_DIR}/tests/hb2_g1_header_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(hb2_g1_header_app PROPERTIES TIMEOUT 1800 LABELS gui)
     set_tests_properties(k147_plugin_fit_app PROPERTIES TIMEOUT 600)  # five sweeps of 15 to 60 s (up to 2 min on a loaded, software-rendered machine); each is cut at 150 s
+    # The one plugin header (B2) on every built-in plugin: the wordmark once, the row's order and centre line,
+    # no overlaps, nothing clipped; the fold rules in a narrow window.
+    add_test(NAME c080_header_b2_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/c080_header_b2 -P ${CMAKE_SOURCE_DIR}/tests/c080_header_b2_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(c080_header_b2_app PROPERTIES TIMEOUT 700 LABELS gui)
+    # B2 header, phase 2: the synths, modulation and Seltmann editors' switches and pages on the plugin header.
+    add_test(NAME hb2_g4_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/hb2_g4 -P ${CMAKE_SOURCE_DIR}/tests/hb2_g4_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(hb2_g4_app PROPERTIES TIMEOUT 900 LABELS gui)
     # K-216: the same at 1440x900 and 1280x800, at 50, 75, 100 and 150 %: no control touches the window's edge.
     add_test(NAME k216_plugin_edge_app
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
                      -DOUT=${CMAKE_BINARY_DIR}/k216_plugin_edge -DEDGE=1 -P ${CMAKE_SOURCE_DIR}/tests/k147_plugin_fit_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k216_plugin_edge_app PROPERTIES TIMEOUT 1200)
+    # cleanup-079: in every layout at 1440x900 and 1920x1080, every plugin window opens at its design size unless the
+    # room does not hold it (then it fills the room), and scrolls only at the smallest fit size.
+    add_test(NAME k147_plugin_room_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/k147_plugin_room -DROOM=1 -P ${CMAKE_SOURCE_DIR}/tests/k147_plugin_fit_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k147_plugin_room_app PROPERTIES TIMEOUT 1500)
+    # Plugin header B2, group 2 editors: wordmark once, no band row, switches on the header, no overlap.
+    add_test(NAME hb2_g2_app COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/hb2_g2 -P ${CMAKE_SOURCE_DIR}/tests/hb2_g2_app.cmake)
+    set_tests_properties(hb2_g2_app PROPERTIES TIMEOUT 900 LABELS gui)
+    # K-401 review: the redesigned plugin editors (group A): every editor's switches and knobs open the
+    # parameter menu on a right-click; the Compressor's Type switch sets Knee and Character as one step.
+    add_test(NAME k401_review_a_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k401_review_a
+                     -P ${CMAKE_SOURCE_DIR}/tests/k401_review_a_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k401_review_a_app PROPERTIES TIMEOUT 900 LABELS gui)
+    # K-457: every built-in plugin editor, on its first page and in every state a click inside it
+    # leads to, has no dark region (24 x 24 px or more under luma 0.30) in the Light theme.
+    add_test(NAME k457_light_audit
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DALLOW=${CMAKE_SOURCE_DIR}/tests/k457_light_exceptions.tsv -DOUT=${CMAKE_BINARY_DIR}/k457_light_audit
+                     -P ${CMAKE_SOURCE_DIR}/tests/k457_light_audit_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k457_light_audit PROPERTIES TIMEOUT 2700 LABELS gui)
+    # K-401 batch 10: the synth flagship editors driven by the pointer in every layout (menus, a drag as one
+    # undo step, a switch click, no conflicting ID).
+    add_test(NAME k401_batch10_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k401_batch10
+                     -P ${CMAKE_SOURCE_DIR}/tests/k401_batch10_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k401_batch10_app PROPERTIES TIMEOUT 1800 LABELS gui)
+    # K-401 batch 11: Halftone, Facet, Alloy and String Model in all four layouts: a knob dragged and a
+    # switch clicked by the pointer (one undo step each, Ctrl+Z), the knob's right-click parameter menu.
+    add_test(NAME k401_models_b11_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k401_models_b11
+                     -P ${CMAKE_SOURCE_DIR}/tests/k401_models_b11_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k401_models_b11_app PROPERTIES TIMEOUT 1200 LABELS gui)
+    # K-401 batch 12: the space and spectral effect editors driven by the pointer in every layout (menus, a
+    # drag as one undo step, a switch click, no conflicting ID).
+    add_test(NAME k401_batch12_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k401_batch12
+                     -P ${CMAKE_SOURCE_DIR}/tests/k401_batch12_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k401_batch12_app PROPERTIES TIMEOUT 1800 LABELS gui)
+    # K-401 batch 13: the dynamics and multi-effect editors (Crest, Loudness, Pedal Rack, Multi FX) driven by
+    # the pointer in every layout (menus, a drag as one undo step, a switch click, no conflicting ID).
+    add_test(NAME k401_batch13_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k401_batch13
+                     -P ${CMAKE_SOURCE_DIR}/tests/k401_batch13_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k401_batch13_app PROPERTIES TIMEOUT 1800 LABELS gui)
+    # K-401 batch 15: the tool editors (Shaper, Utility, Hardware Insert, MIDI Out, Pixel Tone, Finger Bass,
+    # Enhance, Overdrive) driven by the pointer in every layout.
+    add_test(NAME k401_batch15_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k401_batch15
+                     -P ${CMAKE_SOURCE_DIR}/tests/k401_batch15_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k401_batch15_app PROPERTIES TIMEOUT 3000 LABELS gui)
+    # K-401 batch 14: the sampler editors (Folio, Multisampler, Preset Stand-in) the same way, with a
+    # switch kept in the plugin data.
+    add_test(NAME k401_batch14_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k401_batch14
+                     -P ${CMAKE_SOURCE_DIR}/tests/k401_batch14_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k401_batch14_app PROPERTIES TIMEOUT 1800 LABELS gui)
+    # K-401 batch 16: the DCO, FM, Hex, Twin VA, Pocket and Sample Keys editors driven by the pointer in every
+    # layout (menus, a drag as one undo step, a switch click, no conflicting ID).
+    add_test(NAME k401_batch16_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k401_batch16
+                     -P ${CMAKE_SOURCE_DIR}/tests/k401_batch16_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k401_batch16_app PROPERTIES TIMEOUT 2400 LABELS gui)
+    # K-401 batch 17: the delay, modulation, pitch, stereo, filter and clip editors driven by the pointer in
+    # every layout (menus, a drag as one undo step, a switch click, no conflicting ID).
+    add_test(NAME k401_batch17_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k401_batch17
+                     -P ${CMAKE_SOURCE_DIR}/tests/k401_batch17_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k401_batch17_app PROPERTIES TIMEOUT 3600 LABELS gui)
+    # The redrawn drum and string model editors: right-click menus, a real pointer drag as one undo step, the
+    # engine switches, and no conflicting ID, in every layout.
+    add_test(NAME k401_batch21a_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k401_batch21a
+                     -P ${CMAKE_SOURCE_DIR}/tests/k401_batch21a_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k401_batch21a_app PROPERTIES TIMEOUT 3600 LABELS gui)
+    # K-401 round 21 batch 2: the Image Synth, Spectra Morph, Grain Scanner, Spline Scratch, Turntable FX (old),
+    # Level Meter, Spectrogram and Clock editors driven by the pointer in every layout, plus the morph square and
+    # the platter (drag, Shift fine, wheel, double-click reset, readout, one undo step a gesture).
+    add_test(NAME k401_batch21b_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k401_batch21b
+                     -P ${CMAKE_SOURCE_DIR}/tests/k401_batch21b_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k401_batch21b_app PROPERTIES TIMEOUT 3600 LABELS gui)
+    # K-401 round 22, group one: Patch Player, Keyboard Mod, Voltage Out / In, Envelope Mod, Scribe, Turntable and
+    # Sidechain Ducker driven by the pointer in every layout, plus the platter and the Ducker's graph.
+    add_test(NAME k401_r22g1_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k401_r22g1
+                     -P ${CMAKE_SOURCE_DIR}/tests/k401_r22g1_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k401_r22g1_app PROPERTIES TIMEOUT 3600 LABELS gui)
+    # K-401 round 21, batch 3: the EQ, filter and dynamics editors driven by the pointer in every layout (menus, a
+    # drag as one undo step, a switch click, no conflicting ID) and their graphs (drag, Shift, wheel, reset, readout).
+    add_test(NAME k401_b21c_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k401_b21c
+                     -P ${CMAKE_SOURCE_DIR}/tests/k401_b21c_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k401_b21c_app PROPERTIES TIMEOUT 3600 LABELS gui)
+    # B2 header, group 3: the spacefx, spectral and models editors on the one-row plugin header.
+    add_test(NAME hb2_g3_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/hb2_g3
+                     -P ${CMAKE_SOURCE_DIR}/tests/hb2_g3_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(hb2_g3_app PROPERTIES TIMEOUT 1800 LABELS gui)
+    # The redrawn effect editors of round 21 part four: right-click menus, a real pointer drag as one undo
+    # step, the switches, Reverb's room picture and Band Splitter's graph as controls, no conflicting ID.
+    add_test(NAME k401_batch21d_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k401_batch21d
+                     -P ${CMAKE_SOURCE_DIR}/tests/k401_batch21d_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k401_batch21d_app PROPERTIES TIMEOUT 3600 LABELS gui)
+    # The controller and routing editors of round 22: right-click menus, a real pointer drag as one undo step,
+    # the switches, the pads, the Z strip, the deck's pad and inspector, the send's picker, no conflicting ID.
+    add_test(NAME k401_g2_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k401_g2
+                     -P ${CMAKE_SOURCE_DIR}/tests/k401_g2_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k401_g2_app PROPERTIES TIMEOUT 3600 LABELS gui)
+    # 0.7.9 cleanup: the wheel over the X-Y, X-Y-Z and Control Deck pads (Y; Shift or sideways: X), one undo step
+    # per run, in every layout, and in a collaborative project.
+    add_test(NAME c080_pad_wheel_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/c080_pad_wheel
+                     -P ${CMAKE_SOURCE_DIR}/tests/c080_pad_wheel_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(c080_pad_wheel_app PROPERTIES TIMEOUT 1800 LABELS gui)
+    # 0.7.9 cleanup: Scribe's window opens as tall as the room allows, its note area two octaves or more, in
+    # every layout, at 1440 x 900 and 1920 x 1080, at interface scale 1 and 2.
+    add_test(NAME c080_scribe_height_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/c080_scribe_height
+                     -P ${CMAKE_SOURCE_DIR}/tests/c080_scribe_height_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(c080_scribe_height_app PROPERTIES TIMEOUT 1800 LABELS gui)
+    # 0.7.9 cleanup round 2: Kerf, Seltmann and Loupe stretch with their plugin window; the Note Sequencer's
+    # pop-out lengthens its lane in a taller window.
+    add_test(NAME c080_stretch_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/c080_stretch
+                     -P ${CMAKE_SOURCE_DIR}/tests/c080_stretch_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(c080_stretch_app PROPERTIES TIMEOUT 1800 LABELS gui)
+    # 0.7.9 Speech fix: Add channel adds one channel in one undo step, and an add the song cannot take
+    # (Strict .xm limits) adds nothing and leaves no file.
+    add_test(NAME c080_speech_add_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/c080_speech_add
+                     -P ${CMAKE_SOURCE_DIR}/tests/c080_speech_add_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(c080_speech_add_app PROPERTIES TIMEOUT 600 LABELS gui)
+    # Suite Mini editors (Strip layout): a few Minis driven by a real pointer in every layout (menus, a knob
+    # drag as one undo step, a segment or switch click), and Vowel's pad, Weave's cells and Pulse's steps.
+    add_test(NAME k401_mini_strip_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k401_mini_strip
+                     -P ${CMAKE_SOURCE_DIR}/tests/k401_mini_strip_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k401_mini_strip_app PROPERTIES TIMEOUT 3600 LABELS gui)
+    # Round 22: the note processor editors: right-click menus, a real pointer drag as one undo step, the switches,
+    # the graphs (sequencer lane, strum graph, velocity curve, key wheel, range bar), no conflicting ID, the pop-out.
+    add_test(NAME notefx_r22_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/notefx_r22
+                     -P ${CMAKE_SOURCE_DIR}/tests/notefx_r22_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(notefx_r22_app PROPERTIES TIMEOUT 3600 LABELS gui)
+    # Note Script editor: completion, Apply live, error marks, templates, the pop-out, menus and IDs, in each layout.
+    add_test(NAME notescript_ui_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/notescript_ui
+                     -P ${CMAKE_SOURCE_DIR}/tests/notescript_ui_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(notescript_ui_app PROPERTIES TIMEOUT 1800 LABELS gui)
     # K-147: Tracer's synced Time knob holds on divisions, is free between them, one undo per
     # drag; Shift drags past them; the wheel steps from division to division.
     add_test(NAME k147_magnet_app
@@ -4745,13 +5452,6 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -DOUT=${CMAKE_BINARY_DIR}/k147_magnet -P ${CMAKE_SOURCE_DIR}/tests/k147_magnet_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k147_magnet_app PROPERTIES TIMEOUT 400)
-    # K-142: the plugin editors' shape memo checked in the real app: every copied knob equals a built
-    # one while values change by the wheel, undo, redo, a preset and the theme.
-    add_test(NAME k142_draw_memo_app
-             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
-                     -DOUT=${CMAKE_BINARY_DIR}/k142_draw_memo_app -P ${CMAKE_SOURCE_DIR}/tests/k142_draw_memo_app.cmake
-             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-    set_tests_properties(k142_draw_memo_app PROPERTIES TIMEOUT 400 LABELS k142)
     # K-136: one size for every built-in plugin window (K-147: 75 % by default, 60 to 150 %), a plugin's
     # own size remembered, controls working at 75 %; the channel rack as tall as its content.
     add_test(NAME k136_plugin_size_app
@@ -4817,6 +5517,29 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -DOUT=${CMAKE_BINARY_DIR}/k404_device_chain_app -P ${CMAKE_SOURCE_DIR}/tests/k404_device_chain_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k404_device_chain_app PROPERTIES TIMEOUT 300)
+
+    # K-405: Braid, the Device chain's graph view, with the real pointer in all four layouts.
+    add_test(NAME k405_braid_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/k405_braid_app -P ${CMAKE_SOURCE_DIR}/tests/k405_braid_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k405_braid_app PROPERTIES TIMEOUT 900)
+
+    # K-404 part 2 (0.8.0): real macOS native view embedding in Studio's Device chain (CLAP + VST3).
+    add_test(NAME k404_native_embed_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DCLAP=${GRIDLINE_CLAP_TESTPLUG} -DVST3=${GRIDLINE_TESTPLUG_BUNDLE}
+                     -DOUT=${CMAKE_BINARY_DIR}/k404_native_embed_app -P ${CMAKE_SOURCE_DIR}/tests/k404_native_embed_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k404_native_embed_app PROPERTIES TIMEOUT 300 SKIP_REGULAR_EXPRESSION "SKIP: ")
+
+    # c080-clips-rdel: in Clips' Arrangement a right-click deletes a clip, a right-drag sweeps several
+    # (one undo step, only the top of overlapping clips), undo, the menu from the name and the arrow, collab.
+    add_test(NAME clips_rdel_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/clips_rdel -P ${CMAKE_SOURCE_DIR}/tests/clips_rdel_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(clips_rdel_app PROPERTIES TIMEOUT 600)
 
     # J-142: relative volume / fade drags across a selection of audio clips (one undo step each),
     # a single clip edited alone, and right-clicks on a clip's title strip: the name box and the
@@ -4891,6 +5614,14 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -P ${CMAKE_SOURCE_DIR}/tests/j198_tempo_drag.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(j198_tempo_drag_app PROPERTIES TIMEOUT 300)
+    # GitHub #93: the tempo drag goes on past the window's edge in every layout (the pointer held by a
+    # stand-in system), clamps at the limits, shows the pointer where it started, one undo step.
+    add_test(NAME gh93_tempo_endless_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/gh93_tempo_endless
+                     -P ${CMAKE_SOURCE_DIR}/tests/gh93_tempo_endless_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(gh93_tempo_endless_app PROPERTIES TIMEOUT 900 LABELS gui)
 
     # J-195: the channel window's "Route to a free mixer track" button and list item (audio clip
     # channel, instrument, installed plugin channel): free insert, track named, one undo step.
@@ -5094,6 +5825,13 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -DOUT=${CMAKE_BINARY_DIR}/lfo_draw_presets_app -P ${CMAKE_SOURCE_DIR}/tests/lfo_draw_presets_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(lfo_draw_presets_app PROPERTIES TIMEOUT 600)
+    # 0.7.9: response curves on mapping rows: a macro target's and an LFO target's curve set from the
+    # curve popover and undone in each layout, a drawn curve's point, screenshots in both themes and sizes.
+    add_test(NAME k460_curves_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/k460_curves_app -P ${CMAKE_SOURCE_DIR}/tests/k460_curves_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k460_curves_app PROPERTIES TIMEOUT 1800)
 
     # Layer editor: every built-in layer drawn without overlapping text (both themes, two sizes), a zone
     # edge drag as one undo step, a layer preset file saved and loaded back.
@@ -5199,6 +5937,16 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -DOUT=${CMAKE_BINARY_DIR}/platter_jog_app -P ${CMAKE_SOURCE_DIR}/tests/platter_jog_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(platter_jog_app PROPERTIES TIMEOUT 400)
+    # c080: the mouse on the record end to end, in real time: hand traces at real frame pacing
+    # (dropped frames, merged events) through the real interface and audio engine, against the
+    # reference scratch loop model (tests/platter_e2e/run.py). GUI test: run it on its own.
+    if(Python3_Interpreter_FOUND)
+      add_test(NAME platter_mouse_e2e
+               COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/platter_e2e/run.py $<TARGET_FILE:gridline-app>
+                       ${CMAKE_BINARY_DIR}/platter_mouse_e2e
+               WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+      set_tests_properties(platter_mouse_e2e PROPERTIES TIMEOUT 900 RUN_SERIAL TRUE)
+    endif()
     if(GRIDLINE_COLLAB)
       # Platter in a collaborative project, in every window layout: the jog wheel's encoding change
       # and its undo reach the other person; scratching and nudging stay on this computer.
@@ -5342,6 +6090,13 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                        -DOUT=${CMAKE_BINARY_DIR}/k462_collab_param_menu -P ${CMAKE_SOURCE_DIR}/tests/k462_collab_param_menu_app.cmake
                WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
       set_tests_properties(k462_collab_param_menu PROPERTIES TIMEOUT 900)
+      # K-405: Braid edits (islands, splits, Front panel, a modulator moved across, undo) reach a
+      # collaborator in another layout.
+      add_test(NAME k405_braid_collab
+               COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                       -DOUT=${CMAKE_BINARY_DIR}/k405_braid_collab -P ${CMAKE_SOURCE_DIR}/tests/k405_braid_collab_app.cmake
+               WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+      set_tests_properties(k405_braid_collab PROPERTIES TIMEOUT 900)
       # K-112D (D6, R12-03): a Smart Control mapped in Smooth reaches a collaborator in Studio; saves equal.
       add_test(NAME k112d_smart_collab
                COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DSONG=${CMAKE_SOURCE_DIR}/assets/demo/Gridline.gridline.json
@@ -5450,6 +6205,13 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                        ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k078_tracker_stage_app
                WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
       set_tests_properties(k078_tracker_stage_app PROPERTIES TIMEOUT 600)
+      # 0.7.9: audio dropped on the channel rack becomes a Sampler (browser files, file manager files,
+      # a playlist clip with its trims) in Studio, Smooth and the Tracker; other instruments' rows stay.
+      add_test(NAME rack_audio_drop_app
+               COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/rack_audio_drop_app.py $<TARGET_FILE:gridline-app>
+                       ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/rack_audio_drop_app
+               WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+      set_tests_properties(rack_audio_drop_app PROPERTIES TIMEOUT 600)
     endif()
     # J-146: the welcome screen's Collaborative view: rail, tiles, Join, live presence (simulated collaborators).
     add_test(NAME j146_launcher_collab_app

@@ -87,7 +87,7 @@ endfunction()
 
 function(flow tag size)
   # Probe: where the drop zone is, then (loaded) the snap button, the menu's 1/3 beat item, the ruler,
-  # the REGION tab, the marker of region 2, the wave view, the region panel's fields.
+  # the Amp tab, the marker of region 2, the wave view, the region panel's fields.
   run(${tag}_probe0 ${size} 20 "# nothing\n")
   centre("${${tag}_probe0_out}" dropzone dz)
   set(load "10 dragenter ${dz_x} ${dz_y} \"${OUT}/Break 96.wav\"
@@ -96,7 +96,7 @@ function(flow tag size)
 16 drop
 ")
   centre("${${tag}_probe0_out}" snapbtn sb)
-  centre("${${tag}_probe0_out}" tab_region tr)
+  centre("${${tag}_probe0_out}" tab_amp tr)  # the Amp page (tab 1)
   run(${tag}_probe1 ${size} 60 "${load}30 move ${sb_x} ${sb_y}
 32 down 0
 34 up 0
@@ -164,7 +164,7 @@ function(flow tag size)
   if(NOT snap STREQUAL "6" OR NOT ruler STREQUAL "1")
     message(FATAL_ERROR "FAIL (${tag}): the Snap menu / ruler click did not take (snap ${snap}, ruler ${ruler}). Output:\n${o}")
   endif()
-  # The drag: the first trace line on the REGION tab after the drag with a new selected frame.
+  # The drag: the first trace line on the Amp tab after the drag with a new selected frame.
   string(REGEX MATCHALL "kerf-ui:[^\n]*" lines "${o}")
   set(dragged "")
   set(added "")

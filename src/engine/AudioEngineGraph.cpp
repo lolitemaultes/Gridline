@@ -389,12 +389,31 @@ void AudioEngine::runChannel(size_t ci, int worker) {
       const ProgLiveClip& lc = p->liveClips[static_cast<size_t>(lp.clip)];
       if (lc.audioChannel == static_cast<int>(ci))
         renderAudioClips(lc.audio, flatMap(p), sr_, lp.anchor, lp.clock, lp.from, lp.len, cL, cR, ch.pitchOffset);
+      for (const ProgLiveClip::LayerAudio& la : lc.layerAudio)  // K-100: the clip's audio loop layers on their take channels
+        if (la.channel == static_cast<int>(ci))
+          renderAudioClips(la.audio, flatMap(p), sr_, lp.anchor, lp.clock, lp.from, lp.len, cL, cR, ch.pitchOffset);
     }
   }
   if (!ch.audio.empty() && tPlaying_ && tMode_ == PlayMode::Song)  // arrangement: audio clips on this channel
     for (int sgi = 0; sgi < segCount_; ++sgi)
       renderAudioClips(ch.audio, songMap(p), sr_, segs_[sgi].anchor, segs_[sgi].clock, segs_[sgi].from, segs_[sgi].len, cL, cR,
                        ch.pitchOffset, sessionOver_.load(std::memory_order_relaxed) ? arrOff_ : nullptr);  // grid-1118
+  if (ch.external && tMode_ == PlayMode::Song) {  // K-91: clips an ARA plug-in plays
+    const TempoMap& sm = songMap(p);
+    if (tPlaying_) {
+      for (int sgi = 0; sgi < segCount_; ++sgi) {
+        const Segment& sg = segs_[sgi];
+        if (sg.len <= 0) continue;
+        const double tick = sm.tickAfterSamples(sg.anchor, static_cast<double>(sg.clock), sr_);
+        const double qn = tick / static_cast<double>(std::max(1, sm.ppq()));
+        ch.external->render(sg.len, sm.secondsAt(tick), sm.bpmAt(tick), qn, bc_.ctx.tsNum, bc_.ctx.tsDen, true, bc_.ctx.offline,
+                            sessionOver_.load(std::memory_order_relaxed) ? arrOff_ : nullptr, cL + sg.from, cR + sg.from);
+      }
+    } else {
+      ch.external->render(n, sm.secondsAt(curTick_), sm.bpmAt(curTick_), curTick_ / static_cast<double>(std::max(1, sm.ppq())),
+                          bc_.ctx.tsNum, bc_.ctx.tsDen, false, bc_.ctx.offline, nullptr, cL, cR);
+    }
+  }
   if (ch.frozen && tPlaying_ && tMode_ == PlayMode::Song)  // K-87: a frozen unit's render
     for (int sgi = 0; sgi < segCount_; ++sgi)
       addFrozen(*ch.frozen, songMap(p), sr_, segs_[sgi].anchor, segs_[sgi].clock, ch.frozenDelay, segs_[sgi].from, segs_[sgi].len, cL, cR);
@@ -624,7 +643,7 @@ bool AudioEngine::trackHushed(const ProgMixer& m, size_t idx, int n) const {
       if (!in.tap.idle()) return false;
     for (const auto& in : slot.sideIn)
       if (!in.tap.idle()) return false;
-    if (!slot.rt->fx || !slot.enabled || (lowLat && slot.latency > 0)) continue;  // bypassed
+    if (!slot.rt->fx || !slot.enabled || (lowLat && slot.latency > 0 && !slot.liveSafe)) continue;  // bypassed
     if (slot.restFrames > 0 && slot.rt->quiet >= slot.restFrames) continue;    // K-64: at rest on silence
     const bool mayDoze = slot.hostedRest && bc_.restInstruments && !tPlaying_ && !slot.rt->editorOpen.load(std::memory_order_relaxed) &&
                          (slot.builtinRest || slot.rt->fx->restsWhenFaint());
@@ -728,7 +747,7 @@ void AudioEngine::sleepGraph(const Program* p, int n) {
     for (const uint16_t si : m.filledSlots) {
       const ProgSlot& slot = m.slots[si];
       slot.rt->sent = false;
-      if (!slot.rt->fx || !slot.enabled || (lowLat && slot.latency > 0)) continue;
+      if (!slot.rt->fx || !slot.enabled || (lowLat && slot.latency > 0 && !slot.liveSafe)) continue;
       if (!(slot.restFrames > 0 && slot.rt->quiet >= slot.restFrames)) slot.rt->restBlocks.fetch_add(1, std::memory_order_relaxed);
       slot.rt->fx->rested(slot.modded ? slot.live : slot.plugin, slot.aux, bc_.ctx, n);  // K-142 (0.7.8): its clocks move on
       slot.rt->inTap.writeSilence(n);
@@ -806,7 +825,7 @@ void AudioEngine::tryEnterDeepSleep(const Program* p, int n) {
     for (const uint16_t si : m.filledSlots) {
       const ProgSlot& slot = m.slots[si];
       if (slot.rt->editorOpen.load(std::memory_order_relaxed)) return;
-      if (!slot.rt->fx || !slot.enabled || (lowLat && slot.latency > 0)) continue;
+      if (!slot.rt->fx || !slot.enabled || (lowLat && slot.latency > 0 && !slot.liveSafe)) continue;
       if (!slot.rt->inTap.isAllZero() || !slot.rt->tap.isAllZero()) return;
       if (!slot.rt->fx->canDeferRest(slot.modded ? slot.live : slot.plugin, bc_.ctx)) return;
     }
@@ -839,7 +858,7 @@ void AudioEngine::tryEnterDeepSleep(const Program* p, int n) {
     const bool lowLat = m.armed && lowLatPrev_;
     for (const uint16_t si : m.filledSlots) {
       const ProgSlot& slot = m.slots[si];
-      if (!slot.rt->fx || !slot.enabled || (lowLat && slot.latency > 0)) continue;
+      if (!slot.rt->fx || !slot.enabled || (lowLat && slot.latency > 0 && !slot.liveSafe)) continue;
       if (!(slot.restFrames > 0 && slot.rt->quiet >= slot.restFrames)) slot.rt->restBlocks.attach(&sleepLedger_);
     }
   }
@@ -913,7 +932,7 @@ void AudioEngine::leaveDeepSleep() {
       const bool lowLat = m.armed && deepSleepLowLat_;
       for (const uint16_t si : m.filledSlots) {
         const ProgSlot& slot = m.slots[si];
-        if (!slot.rt || !slot.rt->fx || !slot.enabled || (lowLat && slot.latency > 0)) continue;
+        if (!slot.rt || !slot.rt->fx || !slot.enabled || (lowLat && slot.latency > 0 && !slot.liveSafe)) continue;
         slot.rt->fx->restedLong(slot.modded ? slot.live : slot.plugin, slot.aux, deepSleepCtx_, frames);
       }
     }
@@ -948,7 +967,7 @@ void AudioEngine::runMixer(size_t idx, int worker) {
     for (const auto& slot : m.slots) {
       if (!slot.rt) continue;
       slot.rt->sent = false;
-      if (!slot.rt->fx || !slot.enabled || (lowLat && slot.latency > 0)) continue;
+      if (!slot.rt->fx || !slot.enabled || (lowLat && slot.latency > 0 && !slot.liveSafe)) continue;
       if (!(slot.restFrames > 0 && slot.rt->quiet >= slot.restFrames)) slot.rt->restBlocks.fetch_add(1, std::memory_order_relaxed);
       slot.rt->fx->rested(slot.modded ? slot.live : slot.plugin, slot.aux, bc_.ctx, n);  // K-142 (0.7.8): its clocks move on
       slot.rt->inTap.writeSilence(n);
@@ -1052,7 +1071,7 @@ void AudioEngine::runMixer(size_t idx, int worker) {
     return sideZero == 1;
   };
   for (const auto& slot : m.slots) {
-    if (!slot.rt || !slot.rt->fx || !slot.enabled || (lowLat && slot.latency > 0)) {
+    if (!slot.rt || !slot.rt->fx || !slot.enabled || (lowLat && slot.latency > 0 && !slot.liveSafe)) {
       if (slot.rt) {  // keep a bypassed return's compensation lines running
         for (const auto& in : slot.auxIn) in.tap.run(nullptr, nullptr, 0.f, scr.auxL, scr.auxR, n);
         for (const auto& in : slot.sideIn) in.tap.run(nullptr, nullptr, 0.f, scr.sideL, scr.sideR, n);

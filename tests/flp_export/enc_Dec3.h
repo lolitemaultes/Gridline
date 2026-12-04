@@ -4,6 +4,7 @@
 #include <functional>
 #include <string>
 #include "enc_common.h"
+#include "engine/NoteFx.h"
 #include "packs/modulation/modulation.h"
 #include "packs/spacefx/spacefx.h"
 
@@ -143,6 +144,15 @@ inline void testEncDec3() {
     const enc::Encoder* e = enc::findEncoder("VFX Script", "gl.notescript");
     bool pass = e && enc::decodeState("VFX Script", e->defaults(), m, ctx()) && m.exact;
     expect(pass, "VFX Script: the default script is an exact pass-through");
+  }
+  {  // Note Script 2 has no FL counterpart: approximated, with a note and a comment in the written script
+    gl::PluginState g = gl::defaultPluginState("gl.notescript");
+    g.data = gl::makeNoteFxData({}, "on note\n  add(pitch + 12, vel)\n");
+    enc::Result r = enc::encode(g, "VFX Script", nullptr, ctx());
+    const std::string text(r.state.begin(), r.state.end());
+    expect(r.quality != enc::Result::Exact && r.quality != enc::Result::Verbatim && r.note.find("Note Script 2") != std::string::npos,
+           "VFX Script: a Note Script 2 script exports as approximated, with a note");
+    expect(text.find("Note Script 2") != std::string::npos, "VFX Script: the written script says so in a comment");
   }
   dec3Corpus("VFX Script", "VFX Script");
 

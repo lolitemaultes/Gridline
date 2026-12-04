@@ -132,6 +132,7 @@ struct HttpResult {
   std::string error;  // transport error text
   bool offline = false;  // could not reach the server (no network, DNS, timeout)
   std::string etag;      // the answer's ETag header ("" when none)
+  int retryAfter = -1;   // the answer's Retry-After in seconds (-1 when none; a date counts as 60)
 };
 using Fetcher = std::function<HttpResult(const std::string& url)>;
 // A GET with If-None-Match: `etag` (empty: none) and a time limit for the whole request.

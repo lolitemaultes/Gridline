@@ -32,7 +32,7 @@ function(run tag input)
   set(ENV{GRIDLINE_NO_PLUGIN_SCAN} "1")
   set(ENV{GRIDLINE_HIDE_PLUGINS} "all")
   configure_file("${DEMO}" "${OUT}/${tag}.gridline.json" COPYONLY)
-  execute_process(COMMAND "${APP}" "${OUT}/${tag}.gridline.json" --hidden --no-ui-sounds --fixed-dt 16 --size 1440x1400 --layout logic --layout-dev
+  execute_process(COMMAND "${APP}" "${OUT}/${tag}.gridline.json" --hidden --no-ui-sounds --fixed-dt 16 --size 1440x1800 --layout logic --layout-dev
                           --dev-input "${cfg}/input.txt" --frames 70
                   RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 300)
   file(WRITE "${OUT}/${tag}.log" "${out}\n---- stderr ----\n${err}")
@@ -78,7 +78,7 @@ function(tally file pointsVar regionsVar)
   set(${regionsVar} "${regions}" PARENT_SCOPE)
 endfunction()
 
-# ---- the rows with automation shown
+# ---- the rows with automation shown (c080: Smooth's 44 px rows; the window is 1800 px tall so the bus rows are on screen)
 run(probe "10 key a\n24 plrows\n30 save \"${OUT}/before.json\"\n34 quit discard\n")
 string(REGEX MATCHALL "plrow [0-9]+ \"[^\"]*\" [-0-9]+ [-0-9]+ top [-0-9]+ h [-0-9]+ lane [-0-9]+ bus 1 grid [-0-9]+ [-0-9]+ [-0-9]+" busRows "${probe_log}")
 set(bus -1)

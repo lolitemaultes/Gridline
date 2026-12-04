@@ -407,11 +407,24 @@ class PatchHostEffect final : public Effect {
       const float mix = static_cast<size_t>(PhMix) < s.params.size() ? s.params[PhMix] : 1.f;
       const float gain = static_cast<float>(dsp::dbToGain(static_cast<size_t>(PhGain) < s.params.size() ? s.params[PhGain] : 0.0));
       j3_.beginBlock();
+      const int most = std::min(j3_.maxRun(), kDryFrames);
       for (int done = 0; done < n;) {
-        const int p = std::min(n - done, 256);
+        const int p = std::min(n - done, most);
+        // K-405: a later part of a long block runs at its own place in the song (tempo-synced
+        // devices inside follow the song as they would in a mixer slot).
+        ProcessContext at = ctx;
+        if (done > 0) {
+          at.tick = ctx.tick + static_cast<double>(done) * ctx.tempo * ctx.ppq / (60.0 * ctx.sampleRate);
+          at.jumped = false;
+        }
+        if (mix == 1.0f && gain == 1.0f) {  // K-405: full mix at 0 dB is the graph's output as it is (a plain row's)
+          j3_.run(s, at, L + done, R + done, p, false);
+          done += p;
+          continue;
+        }
         std::memcpy(dryL_, L + done, sizeof(float) * static_cast<size_t>(p));
         std::memcpy(dryR_, R + done, sizeof(float) * static_cast<size_t>(p));
-        j3_.run(s, ctx, L + done, R + done, p, false);
+        j3_.run(s, at, L + done, R + done, p, false);
         for (int k = 0; k < p; ++k) {
           L[done + k] = (dryL_[k] + (L[done + k] - dryL_[k]) * mix) * gain;
           R[done + k] = (dryR_[k] + (R[done + k] - dryR_[k]) * mix) * gain;
@@ -465,6 +478,12 @@ class PatchHostEffect final : public Effect {
   void prepareHost(const PluginState& state, double sampleRate) override { j3_.prepareHosted(state, sampleRate); }
   void setSideIo(const SideIo& io) override { j3_.setSideIo(io); }
   JRuntime& junction() { return j3_; }
+  // K-405 (S2): a graph whose every module rests may be left out by the mixer (its faint rule);
+  // left out, every module's clocks still move on.
+  bool restsWhenFaint() const override { return lastJ3_ && j3_.sleeping() && !j3_.ownPlayback(); }
+  void rested(const PluginState& s, const ChannelAux& aux, const ProcessContext& ctx, int n) override {
+    if (lastJ3_ && j3_.sync(aux.custom.get())) j3_.rested(s, ctx, n);
+  }
   // J-110: Stop reaches the hosted plugins (their notes, their own playback).
   void stopSound() override {
     rt_.stopSound();
@@ -516,7 +535,8 @@ class PatchHostEffect final : public Effect {
   PatchV2Runtime v2_;
   JRuntime j3_;
   bool lastV2_ = false, lastJ3_ = false;  // the runtime that ran last
-  float dryL_[256] = {}, dryR_[256] = {};
+  static constexpr int kDryFrames = 1024;
+  float dryL_[kDryFrames] = {}, dryR_[kDryFrames] = {};
 };
 
 Json pluginJson(const PluginState& p) {

@@ -306,6 +306,10 @@ void drawStepWorkspace(App& a, float width) {
     const float textY = t1.y + 8.0f;
     const char* name = tr(layout::displayName(preset));
     dl->AddText(a.fontBold, theme::kFontBody, ImVec2(std::round(p0.x + 12.0f), std::round(textY)), P.text, name);
+    if (layout::isBeta(preset)) {  // still being finished: the Beta tag after the name
+      const float nameW = a.fontBold->CalcTextSizeA(theme::kFontBody, FLT_MAX, 0, name).x;
+      ui::BetaBadge(dl, ImVec2(std::round(p0.x + 12.0f + nameW + 8.0f), std::round(textY)), 16.0f);
+    }
     if (sel) {
       const float br = 9.0f;
       const ImVec2 bc(p1.x - 18.0f, std::round(textY + 8.0f));

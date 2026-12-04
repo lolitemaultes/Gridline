@@ -1,0 +1,7 @@
+<!-- Gridline original (GPL-3.0), drawn on the 24-unit grid: three timeline lanes with clips of different lengths (Clips: the arrangement view). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+  <rect x="3" y="4" width="11" height="4" rx="1" />
+  <rect x="8" y="10" width="13" height="4" rx="1" />
+  <rect x="3" y="16" width="6" height="4" rx="1" />
+  <rect x="11" y="16" width="10" height="4" rx="1" />
+</svg>

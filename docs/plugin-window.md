@@ -41,7 +41,7 @@ its own OS window (`src/app/Viewports.cpp` resizes that window like any auto-siz
 Every built-in editor (effect slot windows and channel windows alike) is laid out at its design
 size in a region exactly as wide as the editor (`PluginInfo::editorWidth`; the channel window at
 least 600 px for its own rows), and that region is drawn at the plugin window size (Settings >
-Interface, 75 % by default, 60 % to 150 %; or a plugin's own Editor size, 60 % to 200 %) as one picture (`src/app/EditorZoomUi.cpp`). The
+Interface, 100 % by default, 60 % to 150 %; or a plugin's own Editor size, 60 % to 200 %) as one picture (`src/app/EditorZoomUi.cpp`). The
 window is the region at that size plus the window padding: no room is kept for a scrollbar or a
 margin the editor does not draw, so the header's right edge and the editor's right edge agree.
 
@@ -49,18 +49,58 @@ A plugin whose editor is designed for 100 % (`PluginInfo::editorFullSize`; Plasm
 100 % instead, whatever the global size, unless a size was picked for it in its window menu; its
 menu's first Editor size entry reads "Full size, fitted to the screen". On a 1920 x 1080 screen
 Plasma's window then fits at 100 %, because the channel window's own rows are kept short: the
-plugin header (menu, presets, A/B) sits on the tab row after the tabs whenever it fits there (its
-width as drawn last time; otherwise, and for the sampler, it keeps its own row), and a channel
-without note processors shows one slim row (title, Add note processor, a hint) instead of the
-note processor panel, which appears once one is added.
+page switch (Plugin / Misc) is part of the plugin header's one row (see "The plugin header" below),
+the note processors are on the Misc page, and the channel's own row (colour, name, instrument,
+mixer track) can be hidden with **Hide this header** on its right-click menu and shown again with
+**Show channel header** in the instrument menu.
 
-The window's own parts around the editor: the header row (menu, wordmark or the installed plugin's
-name on the row's middle, presets, A/B, and for effects the bypass button and mix knob, which end at
-the window's right edge, on a row of their own when the window is too narrow for them), the editor,
-and the resize corner, drawn in the window's padding beside the editor's corner. When the window's
-own rows need more width than the editor (a small effect's header, the channel window's rows), the
-editor sits in the middle of the window. A preset loaded from the window menu (Presets, Load preset
-from file, Reset to default) shows in the preset box, and previous and next go on from it.
+The window's own parts around the editor: the plugin header (below), the editor, and the resize
+corner, drawn in the window's padding beside the editor's corner. When the window's own rows need
+more width than the editor (a small effect's header, the channel window's rows), the editor sits in
+the middle of the window. A preset loaded from the window menu (Presets, Load preset from file,
+Reset to default) shows in the preset box, and previous and next go on from it.
+
+### The plugin header
+
+Every plugin window has the same header row: each built-in instrument and effect, and every
+installed plugin's window. From left to right:
+
+- **The menu:** presets, load and save to file, copy and paste the state, randomize, reset, the
+  window's own commands (replace, rename, colour, move, remove, Close window), and for instruments
+  the commands that write notes into a pattern (below).
+- **The plugin's name**, with its own icon; point at it for the plugin's description.
+- **The presets:** previous, the preset box (click it for the factory presets, your own and imported
+  libraries, with a search), next, and save as a user preset. Plasma, Chater and Terrace show their own
+  sound picker here.
+- **A/B compare and copy:** **A** and **B** hold two states of the plugin to switch between, and the
+  copy button copies the current state to the other side.
+- **The plugin's own switches** on the right, such as an Engine or a view switch.
+- **The window's items** at the right end: **Plugin / Misc** (and **Envelope** where the instrument
+  uses the channel envelopes) in an instrument's window, **On** (or **Bypassed**) and the mix knob in an
+  effect's window.
+
+A plugin with pages shows its page tabs in a strip under the row. In a narrow window the header folds
+one step at a time: first the preset box narrows, then the plugin's switches move to the strip, then
+compare and copy move into the menu (**Compare: switch to A / B**, **Compare: copy to the other side**),
+and last the name shows as its icon only. The menu, the presets and the window's items always stay on
+the row.
+
+Every built-in plugin shows its own icon wherever it appears: on its window's title bar and tab, in
+the plugin picker, the browser, the channel rack, the mixer's effect slots and the plugin menus.
+Installed plugins keep their usual symbols.
+
+### Notes from an instrument
+
+The instrument menu (the header's menu, in every layout) also has these, where they apply (see
+[the channel rack](channel-rack.md#writing-a-sequencers-notes-into-the-pattern)):
+
+- **Write the sequence to the piano roll** for instruments with a sequencer of their own (Acid Bass,
+  Step Bass, Plasma).
+- **Bake note effects into the pattern**, which plays the notes through the channel's note processors
+  and writes the result.
+- For installed arpeggiator, sequencer and chord plugins, **Write its MIDI output to the piano roll** and
+  **Record this plugin's MIDI output into a pattern** ([an installed plugin's MIDI
+  output](channel-rack.md#an-installed-plugins-midi-output)).
 
 Closed and opened again in the same session, a plugin window comes back where it was (its top left
 corner; its size follows the editor). A window that was popped out opens inside the main window,
@@ -109,8 +149,8 @@ is drawn by Gridline in the channel window and slides like any built-in editor.
 
 An installed plugin's own interface sits inside Gridline, as a built-in editor does: in its plugin
 window inside the main window (the channel window's Plugin page for an instrument, the effect window
-for an effect), under that window's header (the window menu, the plugin's name, presets, A/B, and for
-effects the bypass button and mix knob). Settings > Interface, **Open installed plugins**, chooses
+for an effect), under that window's header (the same plugin header as every built-in plugin: the
+window menu, the plugin's name, presets, A/B, and for effects On and the mix knob). Settings > Interface, **Open installed plugins**, chooses
 **Inside Gridline** (the default) or **In their own windows** (each interface in a window of its own
 above Gridline, with Gridline's bar under it, as before 0.7.8).
 
@@ -147,6 +187,15 @@ above Gridline, with Gridline's bar under it, as before 0.7.8).
 - **Resizing.** A plugin that resizes itself (its own size control or corner) resizes its window.
   Gridline's window is not dragged larger around the interface; use the plugin's own size control,
   or put it in a window of its own to size it from the window's edges.
+- **Kept off the internet.** **OFFLINE** on the plugin's bar blocks or allows its internet access
+  ([plugin-network.md](plugin-network.md)).
+- **Keep processing in silence.** Gridline rests a plugin after a few seconds of silence while the
+  transport is stopped, to save processor time. Recorders, analysers and meters that need every block
+  can be kept running: tick **Keep processing in silence** on the **Processing** page of
+  **Parameters and settings...**. Effects that ask for an endless tail are never rested.
+- **Not scanned yet.** A project that uses an installed plugin Gridline has not scanned yet says so on
+  the plugin's placeholder (and its mixer slot, the missing plugins window and the import window),
+  with a **Scan for plugins** button. Once the scan finds it, it loads in place with its saved settings.
 
 How it works (`src/app/PluginWindow.cpp`, `hostedui::drawDockedInterface` and
 `placeDockedInterfaces`): the pane reserves the interface's size in its layout and notes where it drew
@@ -231,10 +280,17 @@ many controls at once, each over a range of its own.
   unlink it.
 - **Range and curve.** Click a macro (or its name) to see what it drives below the knobs. Each line
   has its own **from** (where the control sits with the macro at 0) and **to** (with the macro at
-  its top; a lower value than **from** turns it the other way), a mapping curve and a button that
+  its top; a lower value than **from** turns it the other way), a response curve and a button that
   unlinks it. A new link starts at the control's current value, so the sound does not change until
   the macro moves. **Controller link settings** on the control's right-click menu also sets the
   smoothing.
+- **Response curves.** Each line shows its curve as a small picture, with the macro's position as a
+  moving dot. Click it to pick a curve: Linear, Inverted and the other fixed curves, **Steps** with
+  your own count from 2 to 32 (to match fixed hardware settings), **Exponential** and **S curve** with
+  a bend you set with a slider or by dragging the picture, or **Drawn**, drawn with the LFO board's
+  points (Line, Smooth and Step). Each target has its own curve. The same pictures are on the LFO
+  board's targets ([lfo-board.md](lfo-board.md)) and in the controller link settings. Every change is
+  one undo step, is saved with the project and reaches collaborators.
 - **Names.** Double-click a macro's name, or right-click it, to rename it; the right-click menu
   also unlinks every control at once.
 - A macro is itself a control: automate it, link it to a MIDI control, or let another macro drive

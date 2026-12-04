@@ -92,6 +92,8 @@ workspace::Rect buildDefaultLayout(ImGuiID dockspace, ImVec2 size, int channels,
   if (alsoLeft) ImGui::DockBuilderDockWindow(alsoLeft, left);
   ImGui::DockBuilderDockWindow("Playlist", mainNode);
   ImGui::DockBuilderDockWindow("Piano roll", mainNode);
+  // c080-pads-dock: the Pads window (closed by default) opens as a third tab beside them.
+  ImGui::DockBuilderDockWindow("Live pads", mainNode);
   ImGui::DockBuilderDockWindow("Mixer", mixerNode);
   ImGui::DockBuilderFinish(dockspace);
   return L.rack;

@@ -1,39 +1,48 @@
-// Gridline — Drum Model editor (J-19) on the reference modelled-drum
-// instrument's 762-wide grid and palette (its pattern sequencer row is not
-// part of this instrument): the pads panel shows one bank of eight channels
-// (volume / pan wheels + pad tile: click to play and select, right-click to
-// mute) with the master column (level, bank select 1-8 / 9-16, base note,
-// velocity, key mode); the selected pad's strike / membrane / pitch / noise /
-// output blocks below; then the live view of its resonant modes and the kit
-// equalizer / limiter.
-#include "../../app/KeyLight.h"
-#include "../flc_kit.h"
+// Gridline — Drum Model editor (gl.drumkit), 1000 x 584 design:
+//   title band: wordmark;
+//   row 1: Pads (one bank of eight: level and pan knobs beside each pad tile; click a tile to play and edit
+//     it, right-click to mute) and Master (level, velocity, base note; the bank shown, 1-8 / 9-16; key mode);
+//   the selected pad's name, then row 2 on eleven equal cells: Strike and pitch (hardness, click, position;
+//     tune, bend, bend time), Membrane (shape, tension, spread, decay, material), Noise (level, decay, tone,
+//     wires), Output (level, pan, drive, choke, mute);
+//   row 3: the selected pad's modes (frequency and level of each mode, brightness = how long it rings, the
+//     bend's start marked; the noise band), worked out as the engine sets them (drumkit_dsp.cpp setModes /
+//     onNoteOn), and the kit's Equalizer (low, mid, high, lo-fi) with its limiter.
+// The selected pad and bank are per-person view state (never in the plugin state).
+#include <cmath>
 #include <map>
-#include "../../engine/Dsp.h"
-#include "models_widgets.h"
+#include "../../app/KeyLight.h"
+#include "b21_ui.h"
+#include "models.h"
+#include "../spacefx/hb2_row.h"
 
 namespace gl::packs::models {
 
-using namespace ui2;
+void drawDrumModel(App& a, const PluginTarget& t, float width);
 
 namespace {
+
+using namespace b21;
+
+constexpr float kW = 1000.0f, kH = 584.0f;
+constexpr const char* kType = "gl.drumkit";
 
 std::map<uint64_t, int>& selection() {
   static std::map<uint64_t, int> m;
   return m;
 }
-
-std::string noteLabel(int n) {
-  static const char* names[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-  char b[32];
-  std::snprintf(b, sizeof b, "%s%d", names[((n % 12) + 12) % 12], n / 12 - 1);
-  return b;
+std::map<uint64_t, int>& banks() {
+  static std::map<uint64_t, int> m;
+  return m;
 }
 
-// A short description of what a pad currently sounds like.
+float pf(const PluginState& st, int k, float def = 0) { return k401fx::pv(st, k, def); }
+int pi(const PluginState& st, int k, int def = 0) { return static_cast<int>(std::lround(k401fx::pv(st, k, static_cast<float>(def)))); }
+
+// A short description of what a pad currently sounds like (UI only).
 std::string padLabel(const PluginState& st, int pad) {
-  int shape = ival(st, drumPad(pad, DpShape));
-  float f = val(st, drumPad(pad, DpFreq), 100), dec = val(st, drumPad(pad, DpDecay), 0.4f), nz = val(st, drumPad(pad, DpNoise));
+  const int shape = pi(st, drumPad(pad, DpShape));
+  const float f = pf(st, drumPad(pad, DpFreq), 100), dec = pf(st, drumPad(pad, DpDecay), 0.4f), nz = pf(st, drumPad(pad, DpNoise));
   switch (shape) {
     case DsMembrane:
       if (nz > 0.3f) return f < 400 ? "Snare" : "Clap";
@@ -55,223 +64,216 @@ std::string padLabel(const PluginState& st, int pad) {
   }
 }
 
-void padTile(App& a, const PluginTarget& t, const PluginState& st, int pad, int& sel, ImVec2 sz) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  ImVec2 q = ImGui::GetCursorScreenPos();
+// A pad tile at design rect: click plays the pad (and selects it), right-click mutes.
+void padTile(App& a, const PluginTarget& t, const Canvas& cv, const PluginState& st, int pad, int& sel, float x, float y, float w, float h, ImU32 col) {
+  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::PushID(pad);
-  ImGui::InvisibleButton("pad", sz, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
-  bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
-  int base = ival(st, DmBaseNote, 60);
-  bool muted = val(st, drumPad(pad, DpMute)) >= 0.5f;
+  ImGui::SetCursorScreenPos(p0);
+  ImGui::InvisibleButton("##pad", ImVec2(p1.x - p0.x, p1.y - p0.y), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+  const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+  const int base = pi(st, DmBaseNote, 60);
+  const bool muted = pf(st, drumPad(pad, DpMute)) >= 0.5f;
   if (ImGui::IsItemActivated() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
     sel = pad;
     a.engine.noteOn(t.owner, base + pad, 0.9f);
   }
   if (ImGui::IsItemDeactivated()) a.engine.noteOff(t.owner, base + pad);
   if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) a.doc.setParam(t.pid(drumPad(pad, DpMute)), muted ? 0 : 1, false);
-  ImU32 bg = act ? theme::mix(P.surface700, P.paper, 0.3f) : (pad == sel ? P.surface600 : (hov ? P.surface700 : P.surface900));
-  dl->AddRectFilled(q, ImVec2(q.x + sz.x, q.y + sz.y), bg, 6);
-  // J-77: the pad flashes on every hit of its note (playback, MIDI, keys, clicks).
-  if (t.isChannel()) keylight::drawFlash(dl, q, ImVec2(q.x + sz.x, q.y + sz.y), P.hot, keylight::flash(a, t.owner, base + pad), 6);
-  if (pad == sel) dl->AddRect(q, ImVec2(q.x + sz.x, q.y + sz.y), P.accent, 6, 0, 1.5f);
-  ImGui::PushFont(a.fontMono, 10.0f);
-  char num[32];
+  lg::face(cv, p0, p1, pad == sel || act, hov, col);
+  if (t.isChannel())
+    keylight::drawFlash(cv.dl, p0, p1, cv.c.hot, keylight::flash(a, t.owner, base + pad) * (cv.c.dark ? 1.0f : 0.45f), cv.d(4.0f));
+  char num[8];
   std::snprintf(num, sizeof num, "%02d", pad + 1);
-  dl->AddText(ImVec2(q.x + 6, q.y + 5), P.textFaint, num);
-  std::string nl = noteLabel(base + pad);
-  dl->AddText(ImVec2(q.x + sz.x - 6 - ImGui::CalcTextSize(nl.c_str()).x, q.y + 5), P.textFaint, nl.c_str());
+  const std::string nl = noteName(base + pad);
+  lg::text(cv, app().fontMono, lg::kFValue, x + 8, y + 7, pad == sel ? col : cv.c.textDim, num);
+  lg::textRight(cv, app().fontMono, lg::kFValue, x + w - 8, y + 7, cv.c.textDim, nl.c_str());
+  const std::string name = padLabel(st, pad);
+  cv.dl->PushClipRect(p0, ImVec2(p1.x - cv.d(4.0f), p1.y), true);
+  ImGui::PushFont(app().fontBold, cv.font(13.0f));
+  cv.dl->AddText(cv.p(x + 8, y + 26), muted ? cv.c.textDim : cv.c.textHi, name.c_str());
   ImGui::PopFont();
-  std::string name = padLabel(st, pad);
-  dl->PushClipRect(q, ImVec2(q.x + sz.x - 3, q.y + sz.y), true);
-  ImGui::PushFont(nullptr, 12.5f);
-  dl->AddText(ImVec2(q.x + 6, q.y + 22), muted ? P.textFaint : P.text, name.c_str());
-  ImGui::PopFont();
-  dl->PopClipRect();
-  // Level bar and mute marker.
-  float lv = val(st, drumPad(pad, DpLevel), 0.8f);
-  float by = q.y + sz.y - 9;
-  dl->AddRectFilled(ImVec2(q.x + 6, by), ImVec2(q.x + sz.x - 6, by + 3), P.surface950, 1.5f);
-  dl->AddRectFilled(ImVec2(q.x + 6, by), ImVec2(q.x + 6 + (sz.x - 12) * lv, by + 3), muted ? P.textFaint : P.textDim, 1.5f);
-  if (muted) {
-    ImGui::PushFont(a.fontMono, 10.0f);
-    dl->AddText(ImVec2(q.x + 6, q.y + sz.y - 26), P.danger, "MUTE");
-    ImGui::PopFont();
-  }
-  if (hov) a.setHint("Pad " + std::to_string(pad + 1) + " (" + nl + ")   click: play and edit · right-click: mute");
+  cv.dl->PopClipRect();
+  if (muted) lg::textRight(cv, app().fontMono, lg::kFValue, x + w - 8, y + 28, theme::litRole(theme::role::kMute), "MUTE");
+  const float lv = std::clamp(pf(st, drumPad(pad, DpLevel), 0.8f), 0.0f, 1.0f);
+  const float by = y + h - 12;
+  cv.dl->AddRectFilled(cv.p(x + 8, by), cv.p(x + w - 8, by + 4), cv.c.fieldBg, cv.d(2.0f));
+  cv.dl->AddRectFilled(cv.p(x + 8, by), cv.p(x + 8 + (w - 16) * lv, by + 4), muted ? cv.c.textDim : col, cv.d(2.0f));
+  if (hov) a.setHint("Pad " + std::to_string(pad + 1) + " (" + nl + ", " + name + ")   click: play and edit \xC2\xB7 right-click: mute");
+  lg::geo("btn", "pad", x, y, w, h);
   ImGui::PopID();
 }
 
-// The selected pad's modes on a log-frequency axis (height = level, brightness
-// = how long the mode rings); the dotted marks show where a pitch bend starts.
-void modeView(App& a, const PluginState& st, int pad, ImVec2 size) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  ImVec2 p = graphFrame(size, "##modes", "MODES", a);
+// The selected pad's modes on a log-frequency axis (height = level, brightness = ring time), as the engine
+// sets them: ratio 1 + (r - 1) spread, gain g / (1 + (1 - position) k 0.6), ring decay / (1 + material (ratio - 1) 2).
+void modeView(const Canvas& cv, const PluginState& st, int pad, float x, float y, float w, float h, ImU32 col) {
+  auto [w0, w1] = dusk::well(cv, x, y, w, h);
+  const int shape = std::clamp(pi(st, drumPad(pad, DpShape)), 0, DsCount - 1);
+  const double f0 = pf(st, drumPad(pad, DpFreq), 100) * std::pow(2.0, pf(st, drumPad(pad, DpTune)) / 12.0);
+  const float bend = pf(st, drumPad(pad, DpBend));
+  {
+    static const char* shapes[DsCount] = {"membrane", "tom", "bar", "plate", "bell", "tabla"};
+    const std::string right = padLabel(st, pad) + " \xC2\xB7 " + shapes[shape] + " \xC2\xB7 " + hzText(f0);
+    k401fx::heading(cv, x + 10, y + 8, w - 20, "MODES", right.c_str(), col);
+  }
   const double lo = 20, hi = 20000;
-  freqLabels(a, dl, p, size, lo, hi);
-  int shape = std::clamp(ival(st, drumPad(pad, DpShape)), 0, DsCount - 1);
+  const ImVec2 g0(w0.x + cv.d(10.0f), w0.y + cv.d(28.0f)), g1(w1.x - cv.d(10.0f), w1.y - cv.d(20.0f));
+  auto xOf = [&](double hz) { return g0.x + static_cast<float>(std::log(hz / lo) / std::log(hi / lo)) * (g1.x - g0.x); };
+  for (double m : {50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0}) {
+    const float gx = xOf(m);
+    cv.dl->AddLine(ImVec2(gx, g0.y), ImVec2(gx, g1.y), cv.c.gridSub, 1.0f);
+    axisText(cv, ImVec2(gx, g1.y + cv.d(4.0f)), m >= 1000 ? fmt("%.0fk", m / 1000).c_str() : fmt("%.0f", m).c_str(), 0);
+  }
+  cv.dl->AddLine(ImVec2(g0.x, g1.y), ImVec2(g1.x, g1.y), cv.c.gridLine, 1.0f);
   const float* r = drumRatios(shape);
   const float* g = drumGains(shape);
-  double f0 = val(st, drumPad(pad, DpFreq), 100) * std::pow(2.0, val(st, drumPad(pad, DpTune)) / 12.0);
-  float spread = val(st, drumPad(pad, DpSpread), 1), material = val(st, drumPad(pad, DpMaterial), 0.4f);
-  float decay = val(st, drumPad(pad, DpDecay), 0.4f), pos = val(st, drumPad(pad, DpPosition), 0.3f);
-  float bend = val(st, drumPad(pad, DpBend));
-  auto xOf = [&](double hz) { return p.x + static_cast<float>(std::log(hz / lo) / std::log(hi / lo)) * size.x; };
-  const float top = p.y + 18, bot = p.y + size.y - 16;
+  const float spread = pf(st, drumPad(pad, DpSpread), 1), material = pf(st, drumPad(pad, DpMaterial), 0.4f);
+  const float decay = pf(st, drumPad(pad, DpDecay), 0.4f), pos = pf(st, drumPad(pad, DpPosition), 0.3f);
+  const float nz = pf(st, drumPad(pad, DpNoise));
+  if (nz > 0) {  // the noise band around its tone
+    const double tone = pf(st, drumPad(pad, DpNoiseTone), 4000);
+    const float x0 = xOf(std::max(lo, tone / 2.2)), x1 = xOf(std::min(hi, tone * 2.2));
+    cv.dl->AddRectFilled(ImVec2(x0, g1.y - nz * 0.5f * (g1.y - g0.y)), ImVec2(x1, g1.y), theme::withAlpha(col, 0.18f), cv.d(3.0f));
+  }
+  float gmax = 0;
+  for (int k = 0; k < kDrumModes; ++k) gmax = std::max(gmax, g[k] / (1.0f + (1.0f - pos) * k * 0.6f));
   for (int k = 0; k < kDrumModes; ++k) {
-    double ratio = 1.0 + (r[k] - 1.0) * spread, hz = f0 * ratio;
-    if (hz >= hi || hz <= lo) continue;
-    float gain = g[k] / (1.0f + (1.0f - pos) * k * 0.6f);
-    double t60 = decay / (1.0 + material * (ratio - 1.0) * 2.0);
-    float ring = static_cast<float>(std::clamp(std::log(t60 / 0.01) / std::log(4.0 / 0.01), 0.15, 1.0));
-    float x = xOf(hz);
-    dl->AddLine(ImVec2(x, bot), ImVec2(x, bot - gain * (bot - top)), theme::withAlpha(P.paper, ring), 2.5f);
+    const double ratio = 1.0 + (r[k] - 1.0) * spread, hz = f0 * ratio;
+    if (hz >= hi || hz <= lo || ratio <= 0) continue;
+    const float gain = g[k] / (1.0f + (1.0f - pos) * k * 0.6f) / std::max(1e-6f, gmax);
+    const double t60 = decay / (1.0 + material * (ratio - 1.0) * 2.0);
+    const float ring = static_cast<float>(std::clamp(std::log(t60 / 0.01) / std::log(4.0 / 0.01), 0.15, 1.0));
+    const float bx = xOf(hz);
+    cv.dl->AddLine(ImVec2(bx, g1.y), ImVec2(bx, g1.y - gain * (g1.y - g0.y)), theme::withAlpha(col, ring), cv.d(2.5f));
     if (bend != 0 && k == 0) {
-      float xb = xOf(std::clamp(hz * std::pow(2.0, bend / 12.0), lo, hi));
-      for (float xx = std::min(x, xb); xx < std::max(x, xb); xx += 6) dl->AddLine(ImVec2(xx, top + 2), ImVec2(xx + 3, top + 2), P.accent, 1.5f);
-      dl->AddCircleFilled(ImVec2(xb, top + 2), 3, P.accent);
+      const float xb = xOf(std::clamp(hz * std::pow(2.0, bend / 12.0), lo, hi));
+      for (float xx = std::min(bx, xb); xx < std::max(bx, xb); xx += cv.d(6.0f)) cv.dl->AddLine(ImVec2(xx, g0.y + 2), ImVec2(xx + cv.d(3.0f), g0.y + 2), col, 1.5f);
+      cv.dl->AddCircleFilled(ImVec2(xb, g0.y + 2), cv.d(3.0f), col);
     }
   }
-  float nz = val(st, drumPad(pad, DpNoise));
-  if (nz > 0) {  // noise band
-    double tone = val(st, drumPad(pad, DpNoiseTone), 4000);
-    float x0 = xOf(std::max(lo, tone / 2.2)), x1 = xOf(std::min(hi, tone * 2.2));
-    dl->AddRectFilled(ImVec2(x0, bot - nz * 0.5f * (bot - top)), ImVec2(x1, bot), theme::withAlpha(P.accent, 0.18f), 3);
-  }
-}
-
-const skin::Skin& drumkitSkin() {
-  static const skin::Skin k = [] {
-    skin::Skin s = skin::Skin::fl(0x3B3836, 0x2C3338, 0xE0E0E0, 0xE8AC13, 0x626465, 0xD3D2B5);
-    s.handle = skin::hex(0x212121);
-    s.select = skin::hex(0xE8AC13);
-    s.accent2 = skin::hex(0x18A0C8);
-    s.lcdBg = skin::hex(0x171717);
-    s.lcdText = skin::hex(0xDAD0B2);
-    s.pillBg = skin::hex(0x171717);
-    s.pillText = skin::hex(0xD3D2B5);
-    s.graphBg = skin::hex(0x171717);
-    s.graphGrid = skin::hex(0x262626);
-    s.graphCurve = skin::hex(0xE8AC13);
-    return s;
-  }();
-  return k;
-}
-// Channel / master wheels: silver rail, blue value, light cap.
-const skin::Skin& drumkitBlue() {
-  static const skin::Skin k = [] {
-    skin::Skin s = drumkitSkin();
-    s.rail = skin::hex(0xC0C0C0);
-    s.fill = skin::hex(0x1D6E94);
-    s.fillPressed = skin::hex(0x2A8FBF);
-    s.cap = skin::hex(0xBFBFBF);
-    return s;
-  }();
-  return k;
-}
-const skin::Skin& drumkitChannel() {
-  static const skin::Skin k = [] {
-    skin::Skin s = drumkitSkin();
-    s.rail = skin::hex(0x0F0F0F);
-    s.fill = skin::hex(0xC1C1C1);
-    s.fillPressed = skin::hex(0xE0E0E0);
-    s.cap = skin::hex(0x9EA0A0);
-    return s;
-  }();
-  return k;
-}
-
-std::map<uint64_t, int>& banks() {
-  static std::map<uint64_t, int> m;
-  return m;
 }
 
 }  // namespace
 
 void drawDrumModel(App& a, const PluginTarget& t, float width) {
-  const PluginState st = *t.state(a.doc.song());
-  const skin::Skin& K = drumkitSkin();
-  constexpr float kW = 762, kH = 462;
-  skin::Form F = skin::Form::fit(width, kW);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::panel(dl, F.o, F.p(kW, kH), K, 4);
-  skin::Scope scope(K);
-  flk::Ctx c{a, t, F, K, dl};
-  flk::Ctx cB{a, t, F, drumkitBlue(), dl};
-  ImGui::PushID("gl.drumkit");
+  const PluginState* sp = t.state(a.doc.song());
+  if (!sp) return;
+  const PluginState st = *sp;
+  ImGui::PushID(kType);
+  hb2::trace(t, "gl.drumkit", false);  // B2 dev check: no band controls of its own
+  const Canvas cv = dusk::begin(width, kW, kH);
+  lg::traceCanvas(cv);
+  const ImU32 padCol = theme::litRole(theme::role::kSelect), masCol = theme::litRole(theme::role::kSnap);
+  const ImU32 strCol = theme::litRole(theme::role::kLfo[0]), memCol = theme::litRole(theme::role::kDraw);
+  const ImU32 nzCol = theme::litRole(theme::role::kLfo[1]), outCol = theme::litRole(theme::role::kGraph), eqCol = theme::litRole(theme::role::kLfo[2]);
   int& sel = selection()[t.key()];
   sel = std::clamp(sel, 0, kDrumPads - 1);
   int& bank = banks()[t.key()];
   bank = std::clamp(bank, 0, 1);
-  // ---- pads panel: one bank of 8 channels (volume / pan wheels + pad tile)
-  skin::well(dl, F.p(6, 6), F.p(606, 206), K, 4 * F.s);
-  for (int i = 0; i < 8; ++i) {
-    int pad = bank * 8 + i;
-    float x = 10 + (i % 4) * 149, y = 10 + (i / 4) * 98;
-    ImGui::PushID(pad);
-    skin::wheel(a, t, drumPad(pad, DpLevel), F.p(x, y + 10), 34 * F.s, drumkitChannel(), skin::WheelBigLine);
-    skin::wheel(a, t, drumPad(pad, DpPan), F.p(x + 4, y + 54), 26 * F.s, drumkitChannel(), skin::WheelBigLine | skin::WheelCentered);
-    ImGui::PopID();
-    ImGui::SetCursorScreenPos(F.p(x + 42, y + 2));
-    padTile(a, t, st, pad, sel, F.sz(100, 88));
-  }
-  // ---- master column: level, bank select, base note, velocity, key mode
-  skin::well(dl, F.p(610, 6), F.p(756, 206), K, 4 * F.s);
-  flk::text(c, 618, 14, "MASTER");
-  flk::wheel(cB, DmVolume, 700, 10, 32, "Level");
-  if (flk::btn(c, "##bank1", 614, 62, 68, 40, "1-8", bank == 0)) bank = 0;
-  if (flk::btn(c, "##bank2", 684, 62, 68, 40, "9-16", bank == 1)) bank = 1;
-  flk::text(c, 618, 112, "BASE NOTE");
-  flk::digi(c, DmBaseNote, 618, 124, 60, 18);
-  flk::wheel(cB, DmVelocity, 700, 112, 30, "Velocity");
-  flk::text(c, 618, 154, "KEYS");
-  flk::menu(c, DmKeyMode, 618, 168, 132, 20);
+  k401fx::titleBand(a, cv, kType, kW);
 
-  // ---- selected pad: strike · membrane · pitch · noise · output
+  // Row 2's grid (eleven cells) sets the columns of rows 1 and 3 too.
+  constexpr float pad = 10, rowK = 70;
+  const float c = (kW - 2 * kPad - 3 * kGap - 8 * pad) / 11.0f;
+  const float wStrike = 3 * c + 2 * pad, wMem = 3 * c + 2 * pad, wNoise = 2 * c + 2 * pad, wOut = 3 * c + 2 * pad;
+  const float xStrike = kPad, xMem = xStrike + wStrike + kGap, xNoise = xMem + wMem + kGap, xOut = xNoise + wNoise + kGap;
+  auto X = [&](float cardX, int i) { return cardX + pad + c * (i + 0.5f); };
+
+  // ---- row 1: pads | master
   {
-    std::string ttl = "PAD " + std::to_string(sel + 1) + "  ·  " + padLabel(st, sel);
-    skin::pill(dl, F.p(6, 212), F.p(220, 226), K, ttl.c_str(), F.font(8));
+    constexpr float y = 44, h = 204;
+    const float wPads = xOut - kGap - kPad;
+    card(cv, kPad, y, wPads, h, bank ? "PADS 9-16" : "PADS 1-8", padCol, "level \xC2\xB7 pan \xC2\xB7 pad");
+    const float colW = (wPads - 2 * pad) / 4.0f;
+    for (int i = 0; i < 8; ++i) {
+      const int p = bank * 8 + i;
+      const float px = kPad + pad + colW * (i % 4), py = y + kCapH + (i / 4) * 86;
+      ImGui::PushID(p);
+      lg::knob(a, t, cv, drumPad(p, DpLevel), px + 18, py + 2, 28, "", 36, padCol, [](double) { return std::string(); });
+      if (ImGui::IsItemHovered()) a.setHint(fmt("Pad %.0f level", p + 1) + "   (drag \xC2\xB7 double-click to reset \xC2\xB7 right-click for menu)");
+      lg::knob(a, t, cv, drumPad(p, DpPan), px + 18, py + 46, 24, "", 36, padCol, [](double) { return std::string(); });
+      if (ImGui::IsItemHovered()) a.setHint(fmt("Pad %.0f pan", p + 1) + "   (drag \xC2\xB7 double-click to reset \xC2\xB7 right-click for menu)");
+      ImGui::PopID();
+      padTile(a, t, cv, st, p, sel, px + 40, py, colW - 48, 78, padCol);
+    }
+    card(cv, xOut, y, wOut, h, "MASTER", masCol);
+    const float ky = y + kCapH + 2;
+    knob(a, t, cv, DmVolume, X(xOut, 0), ky, "Level", c, masCol, {}, "the kit's output level");
+    knob(a, t, cv, DmVelocity, X(xOut, 1), ky, "Velocity", c, masCol, {}, "how much the note velocity changes level and hardness");
+    knob(a, t, cv, DmBaseNote, X(xOut, 2), ky, "Base note", c, masCol, [](double v) { return noteName(static_cast<int>(std::lround(v))); },
+         "the key that plays pad 1");
+    const float sx = xOut + pad, sw = wOut - 2 * pad;
+    for (int b = 0; b < 2; ++b) {
+      const float bw = (sw - 4) * 0.5f;
+      if (lg::button(cv, b ? "##bank2" : "##bank1", sx + (bw + 4) * b, y + 118, bw, kCtl, b ? "9-16" : "1-8", bank == b, "Shows this bank of pads (view only)", masCol))
+        bank = b;
+    }
+    k401fx::combo(a, t, cv, DmKeyMode, sx, y + 160, sw, kCtl);
+    hintOver(a, cv, sx, y + 160, sw, kCtl, "Keys: one pad per key from the base note, or every key plays pad 1 transposed   (click for the list \xC2\xB7 right-click for menu)");
   }
-  auto sect = [&](float x, float w, const char* title) { flk::section(c, x, 230, w, 132, title); };
-  sect(6, 120, "STRIKE");
-  flk::wheel(c, drumPad(sel, DpMallet), 16, 252, 30, "Hardness");
-  flk::wheel(c, drumPad(sel, DpClick), 72, 252, 30, "Click");
-  flk::wheel(c, drumPad(sel, DpPosition), 44, 308, 30, "Position");
-  sect(130, 200, "MEMBRANE");
-  flk::menu(c, drumPad(sel, DpShape), 140, 250, 110, 18);
-  flk::wheel(cB, drumPad(sel, DpFreq), 262, 248, 32, "Tension");
-  flk::wheel(cB, drumPad(sel, DpSpread), 140, 300, 32, "Spread");
-  flk::wheel(cB, drumPad(sel, DpDecay), 200, 300, 32, "Decay");
-  flk::wheel(cB, drumPad(sel, DpMaterial), 262, 300, 32, "Material");
-  sect(334, 120, "PITCH");
-  flk::wheel(c, drumPad(sel, DpTune), 344, 252, 30, "Tune", skin::WheelBigLine | skin::WheelCentered);
-  flk::wheel(c, drumPad(sel, DpBend), 400, 252, 30, "Bend", skin::WheelBigLine | skin::WheelCentered);
-  flk::wheel(c, drumPad(sel, DpBendTime), 372, 308, 30, "Bend time");
-  sect(458, 140, "NOISE · WIRES");
-  flk::wheel(c, drumPad(sel, DpNoise), 470, 252, 30, "Level");
-  flk::wheel(c, drumPad(sel, DpNoiseDecay), 534, 252, 30, "Decay");
-  flk::wheel(c, drumPad(sel, DpNoiseTone), 470, 308, 30, "Tone");
-  flk::wheel(c, drumPad(sel, DpWires), 534, 308, 30, "Wires");
-  sect(602, 154, "OUTPUT");
-  flk::wheel(cB, drumPad(sel, DpLevel), 612, 252, 30, "Level");
-  flk::wheel(cB, drumPad(sel, DpPan), 664, 252, 30, "Pan", skin::WheelBigLine | skin::WheelCentered);
-  flk::wheel(cB, drumPad(sel, DpDrive), 714, 252, 30, "Drive");
-  flk::wheel(cB, drumPad(sel, DpChoke), 612, 308, 30, "Choke");
-  flk::tog(c, drumPad(sel, DpMute), 666, 314, 78, 20, "MUTE");
 
-  // ---- modes view, kit EQ / limiter
-  ImGui::SetCursorScreenPos(F.p(6, 368));
-  modeView(a, st, sel, F.sz(436, 88));
-  skin::well(dl, F.p(446, 368), F.p(756, 456), K, 4 * F.s);
-  flk::text(c, 454, 374, "EQUALIZER");
-  flk::wheel(cB, DmLow, 458, 390, 32, "Low");
-  flk::wheel(cB, DmMid, 512, 390, 32, "Mid");
-  flk::wheel(cB, DmHigh, 566, 390, 32, "High");
-  flk::wheel(cB, DmLofi, 626, 390, 32, "Lo-fi");
-  flk::text(c, 686, 374, "LIMITER");
-  flk::tog(c, DmLimiter, 684, 396, 64, 22, "ON");
-  F.end(kW, kH);
+  // ---- the selected pad
+  {
+    const std::string ttl = "PAD " + std::to_string(sel + 1) + "  \xC2\xB7  " + lg::upper(padLabel(st, sel).c_str());
+    lg::text(cv, app().fontMonoBold, lg::kFCap, kPad + 2, 256, padCol, ttl.c_str());
+  }
+  {
+    constexpr float y = 274, h = kCapH + 2 * rowK + 6;
+    const float k0 = y + kCapH + 2, k1 = k0 + rowK;
+    auto P = [&](int k) { return drumPad(sel, k); };
+    ImGui::PushID(1000 + sel);
+    card(cv, xStrike, y, wStrike, h, "STRIKE \xC2\xB7 PITCH", strCol);
+    knob(a, t, cv, P(DpMallet), X(xStrike, 0), k0, "Hardness", c, strCol, {}, "a harder mallet is a shorter, brighter strike");
+    knob(a, t, cv, P(DpClick), X(xStrike, 1), k0, "Click", c, strCol, {}, "level of the strike's click");
+    knob(a, t, cv, P(DpPosition), X(xStrike, 2), k0, "Position", c, strCol, {}, "where the drum is struck: the edge brings out the upper modes");
+    knob(a, t, cv, P(DpTune), X(xStrike, 0), k1, "Tune", c, strCol, {}, "transposes the pad");
+    knob(a, t, cv, P(DpBend), X(xStrike, 1), k1, "Bend", c, strCol, {}, "the pitch starts this far away and falls back");
+    knob(a, t, cv, P(DpBendTime), X(xStrike, 2), k1, "Bend time", c, strCol, {}, "how long the pitch takes to fall back");
+    card(cv, xMem, y, wMem, h, "MEMBRANE", memCol);
+    {  // Shape: a field over the first two cells
+      const float fx = X(xMem, 0) - c * 0.5f + 2, fw = 2 * c - 4;
+      k401fx::combo(a, t, cv, P(DpShape), fx, k0 + kKnob * 0.5f - kCtl * 0.5f, fw, kCtl);
+      hintOver(a, cv, fx, k0, fw, kKnob, "Shape: the set of mode ratios the pad rings with   (click for the list \xC2\xB7 right-click for menu)");
+      cellLabel(cv, X(xMem, 0) + c * 0.5f, k0, 2 * c, "Shape");
+    }
+    knob(a, t, cv, P(DpFreq), X(xMem, 2), k0, "Tension", c, memCol, {}, "the pad's fundamental");
+    knob(a, t, cv, P(DpSpread), X(xMem, 0), k1, "Spread", c, memCol, {}, "spreads the upper modes away from the fundamental");
+    knob(a, t, cv, P(DpDecay), X(xMem, 1), k1, "Decay", c, memCol, {}, "ring time of the fundamental");
+    knob(a, t, cv, P(DpMaterial), X(xMem, 2), k1, "Material", c, memCol, {}, "how much faster the upper modes die");
+    card(cv, xNoise, y, wNoise, h, "NOISE \xC2\xB7 WIRES", nzCol);
+    knob(a, t, cv, P(DpNoise), X(xNoise, 0), k0, "Level", c, nzCol, {}, "level of the noise burst");
+    knob(a, t, cv, P(DpNoiseDecay), X(xNoise, 1), k0, "Decay", c, nzCol, {}, "ring time of the noise");
+    knob(a, t, cv, P(DpNoiseTone), X(xNoise, 0), k1, "Tone", c, nzCol, {}, "centre of the noise band");
+    knob(a, t, cv, P(DpWires), X(xNoise, 1), k1, "Wires", c, nzCol, {}, "snare wires: noise that follows the drum's level");
+    card(cv, xOut, y, wOut, h, "OUTPUT", outCol);
+    knob(a, t, cv, P(DpLevel), X(xOut, 0), k0, "Level", c, outCol, {}, "the pad's level");
+    knob(a, t, cv, P(DpPan), X(xOut, 1), k0, "Pan", c, outCol, {}, "the pad's place in the stereo field");
+    knob(a, t, cv, P(DpDrive), X(xOut, 2), k0, "Drive", c, outCol, {}, "saturation of the pad");
+    knob(a, t, cv, P(DpChoke), X(xOut, 0), k1, "Choke", c, outCol, {}, "pads in the same group (1 and up) cut each other off; 0 = none");
+    {  // Mute: a switch over the last two cells
+      const float mx = X(xOut, 1) - c * 0.5f + 4, mw = 2 * c - 8;
+      lg::toggle(a, t, cv, P(DpMute), mx, k1 + kKnob * 0.5f - kCtl * 0.5f, mw, kCtl, "Mute", outCol);
+      hintOver(a, cv, mx, k1, mw, kKnob, "Mute: the pad does not play (a right-click on its tile does the same)   (click to switch \xC2\xB7 right-click for menu)");
+      cellLabel(cv, X(xOut, 1) + c * 0.5f, k1, 2 * c, "Pad");
+    }
+    ImGui::PopID();
+  }
+
+  // ---- row 3: modes | kit equalizer
+  {
+    constexpr float y = 458, h = kCapH + rowK + 12;
+    modeView(cv, st, sel, xStrike, y, xNoise - kGap - xStrike, h, memCol);
+    const float wEq = xOut + wOut - xNoise;
+    card(cv, xNoise, y, wEq, h, "KIT EQUALIZER", eqCol);
+    const float cE = (wEq - 2 * pad) / 5.0f, ky = y + kCapH + 4;
+    auto XE = [&](int i) { return xNoise + pad + cE * (i + 0.5f); };
+    knob(a, t, cv, DmLow, XE(0), ky, "Low", cE, eqCol, {}, "low shelf of the kit");
+    knob(a, t, cv, DmMid, XE(1), ky, "Mid", cE, eqCol, {}, "middle band of the kit");
+    knob(a, t, cv, DmHigh, XE(2), ky, "High", cE, eqCol, {}, "high shelf of the kit");
+    knob(a, t, cv, DmLofi, XE(3), ky, "Lo-fi", cE, eqCol, {}, "coarser samples for the whole kit");
+    toggleCell(a, t, cv, DmLimiter, XE(4), ky, cE, "Limiter", eqCol, "Kit");
+    hintOver(a, cv, XE(4) - cE * 0.5f, ky, cE, kKnob, "Limiter: keeps the whole kit's peaks under full scale   (click to switch \xC2\xB7 right-click for menu)");
+  }
+  dusk::end(cv);
   ImGui::PopID();
 }
 

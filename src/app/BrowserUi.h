@@ -7,6 +7,7 @@
 // FL presets) as "GL_ITEM" (path). Plugins keep "GL_PLUGIN" (type).
 #pragma once
 #include <string>
+#include <vector>
 #include "../../third_party/imgui/imgui.h"
 #include "../core/BrowserIndex.h"
 #include "../core/ExternalDrop.h"
@@ -27,6 +28,21 @@ struct ClipSrcPayload {
   int kind;
   ObjectId id;
 };
+
+// Audio clips carried from the arrangement onto the channel rack ("GL_AUDIOCLIP": the count; the
+// clips themselves are held here). A clip moved with the pointer out of the playlist onto the rack
+// stops moving (it stays where it was) and becomes this drag: dropped on the rack it makes a Sampler
+// channel with the clip's sound (the part of the file it plays, its reverse, pitch and stretch), or
+// gives a sample channel's row the clip's part of the file. One undo step.
+inline constexpr const char* kAudioClipPayload = "GL_AUDIOCLIP";
+void carryClips(App& a, const std::vector<ObjectId>& clips);
+// Per frame (the rack calls it, shown or not): keeps the carried drag alive while the button is held.
+void carryFrame(App& a);
+const std::vector<ObjectId>& carriedClips();
+// The channel rack's window as drawn this frame (its rows and the space below them), for a clip
+// moved there from the playlist: true when `m` is over it and the rack is the window under the pointer.
+void noteRackArea(ImVec2 min, ImVec2 max, const void* rootWindow);
+bool overRackArea(ImVec2 m);
 
 // ---- content index ----
 browse::Index& index();
@@ -71,6 +87,10 @@ struct DropPlace {
   // clip makes its own track instead, side by side from `track`.
   Tick slotTicks = 0;
   bool newTracks = false;
+  // Rack: new sampler channels go after the last channel (the free space below the rows), not after
+  // the selected one; `group`: the display group the rack shows (>= 0): new channels join it.
+  bool append = false;
+  int group = -1;
 };
 // Call right after a browser item: makes it draggable.
 void fileDragSource(const std::string& path, const char* label = nullptr);
@@ -233,6 +253,9 @@ bool thumbMode();
 void beginAuditMode(App& a, const std::string& dir);
 // J-92: with --layout-audit, also click every item of each editor (pages, tabs) for the binding audit.
 void setBindingCrawl(bool on);
+// K-457 --light-audit: the layout audit's run in Light, every editor and every state its crawl
+// reaches checked for dark regions (light_audit.tsv, light_fail/); allowlist: type<TAB>reason.
+void setLightAudit(const std::string& allowlist);
 // Issues the finished audit found (main's exit status in audit mode).
 int auditIssueCount();
 void thumbDraw(App& a);

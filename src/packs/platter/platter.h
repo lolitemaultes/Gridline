@@ -59,8 +59,8 @@ enum DeckParam {
   DEqLow,
   DFilter,      // -1..1: low-pass to the left, high-pass to the right
   DFilterRes,   // 0..1
-  DPitch,       // -1..1 pitch fader (times the range)
-  DPitchRange,  // choice: 4 %, 8 %, 16 %, 50 %
+  DPitch,       // -1..1 tempo fader (times the tempo range; -1 = the top = slowest, as a DDJ-200's)
+  DPitchRange,  // choice: 4 %, 8 %, 16 %, 50 %: the range projects saved before c080-tempo use (DTempoRange = TrOld)
   DSync,        // toggle: tempo locked (to the project or the other deck)
   DKeyLock,     // toggle: the pitch stays when the tempo changes
   DQuantize,    // toggle: cues, loops and jumps snap to the beat
@@ -74,6 +74,7 @@ enum DeckParam {
   DCount,       // (deck B's block: PDeckB .. PDeckB + DCount - 1)
   // Added after the block (J-154); their ids follow the mixer's, see deckParam.
   DJog = DCount,  // 0.25..2 jog sensitivity: record travel per jog tick (1 = one turn per turn)
+  DTempoRange,    // c080-tempo: the tempo fader's range (TempoRange; ids PTempoRangeA / B, after the lanes)
   // J-159: what a recorded performance plays back besides the controls (lanes in the
   // pattern, see "performances"); the decks never move them themselves.
   DPos,    // 0..1 record position: a change makes the deck jump there (a seek, a search)
@@ -152,6 +153,8 @@ enum Param {
   PRevB,
   PBendA,
   PBendB,
+  PTempoRangeA,  // 74 (c080-tempo): the tempo fader's range, deck A then deck B
+  PTempoRangeB,
   PCount
 };
 // The parameters J-159 had (the layout of its recorded start states).
@@ -159,14 +162,18 @@ inline constexpr int kLegacyPCount = PTrackA;
 // The parameter id of deck `deck`'s parameter `d`.
 constexpr int deckParam(int deck, int d) {
   if (d == DJog) return deck == 0 ? static_cast<int>(PJogA) : static_cast<int>(PJogB);
+  if (d == DTempoRange) return deck == 0 ? static_cast<int>(PTempoRangeA) : static_cast<int>(PTempoRangeB);
   if (d >= DPos) return static_cast<int>(PPosA) + (d - DPos) * 2 + (deck & 1);
   return deck == 0 ? (d < DXfSide ? d : d == DXfSide ? static_cast<int>(PXfSide) : static_cast<int>(PLoopSize)) : static_cast<int>(PDeckB) + d;
 }
-inline constexpr double kJogSensDefault = 0.8;  // a little less than one turn per turn
+inline constexpr double kJogSensDefault = 1.0;  // a turn of the wheel turns the record once (c080: was 0.8, a ride at the record's speed played it 4 semitones low)
 // Deck (0 / 1) of a parameter id and its DeckParam in `d`; -1 for mixer parameters.
 int deckOfParam(int p, int& d);
 
 enum PitchRange { Range4 = 0, Range8, Range16, Range50, RangeCount };
+// c080-tempo: the tempo fader's ranges, as a DDJ-200 steps them in DJ software (+-6, 10, 16 % and
+// wide, +-100 %). TrOld: a project saved before them keeps its DPitchRange (4 / 8 / 16 / 50 %).
+enum TempoRange { TrOld = 0, Tr6, Tr10, Tr16, TrWide, TrCount };
 enum XfSide { XfThru = 0, XfA, XfB };
 enum FaderCurve { FcSmooth = 0, FcLinear, FcSharp };
 enum NoteMode { NoteGate = 0, NoteTrigger };
@@ -204,6 +211,19 @@ inline constexpr int kLoopSizes = 9;
 double loopBeats(int index);        // 0.125 .. 32
 const char* loopLabel(int index);   // "1/8" .. "32"
 double pitchRangeOf(int range);     // 0.04 .. 0.5
+// The tempo fader's range (0.06 .. 1: the speed is 1 + fader * range) of a TempoRange; TrOld
+// uses the old range `oldRange` (PitchRange).
+double tempoRangeOf(int tempoRange, int oldRange);
+// The range a click (or the controller's range button) picks next: +-6 -> 10 -> 16 -> wide -> +-6;
+// an old range goes on to the next wider one.
+int nextTempoRange(int tempoRange, int oldRange);
+// "+-10%" style label of the range in use (the plus-minus sign, UTF-8); "WIDE" for +-100 %.
+const char* tempoRangeLabel(int tempoRange, int oldRange);
+// The speed factor of a tempo fader position (-1..1) on a range (never below 0).
+inline double tempoFactorOf(double fader, double range) {
+  const double f = 1.0 + fader * range;
+  return f > 0.0 ? f : 0.0;
+}
 inline constexpr double kMasterOffDb = -40.0;
 
 inline constexpr int kHotCues = 8;
@@ -530,6 +550,7 @@ struct LiveView {
   bool valid = false;
   bool loaded = false;
   double pos = 0;           // read position (source frames)
+  int64_t posNs = 0;        // when the audio thread published it (hub::nowNs)
   double speed = 0;         // read speed relative to the file's own speed (1 = original)
   bool playing = false;     // motor on
   bool touched = false;     // a hand is on the platter (controller or mouse)
@@ -557,6 +578,21 @@ struct LiveView {
   uint32_t hotTaps = 0;        // J-204: hot cue presses the deck acted on (set or jump)
 };
 bool liveView(const Generator* g, int deck, LiveView& out);
+// Dev tape (GRIDLINE_PLATTER_TAPE set, the end-to-end platter test): the setup's output and deck
+// A's motion per step, recorded on the audio thread into rings made when the setup is created;
+// the editor drains them to files (UI thread). Off: nothing is recorded.
+struct TapeRec {
+  uint64_t clock = 0;  // sample time (the step's start; a block record: the block's start)
+  double pos = 0;      // deck A's read position at the step's end (source frames); block: hub::nowNs
+  double vel = 0;      // its speed at the step's end (x the record's own speed)
+  double target = 0;   // the mouse hand's travel since its grab (source frames)
+  uint8_t kind = 0;    // 0 a step, 1 a block start
+  uint8_t scr = 0, hand = 0;
+  uint16_t len = 0;    // samples (a block: its length)
+};
+// Takes what was recorded since the last call: up to `maxRecs` records and `maxFrames` stereo
+// frames (interleaved into `lr`); returns the records' count, `frames` the frames'.
+int drainTape(Generator* g, TapeRec* recs, int maxRecs, float* lr, int maxFrames, int& frames);
 // J-159 (tests): what the decks use right now: the running step's parameter values, each
 // deck's read position and speed, the setup's sample clock. Audio thread state: read it
 // between blocks only (never while the engine runs on another thread).
@@ -615,16 +651,15 @@ struct Cmd {
 bool command(Generator* g, const Cmd& c);
 
 // The mouse's hold on the editor's platter: the pointer's angle round the centre (in whole
-// pixels, as the UI reads it), summed from move to move into the turns the hand has given the
-// record. Rounding to pixels makes that angle step back now and then while the hand goes on
-// (most at a pixel or so a frame); a step back smaller than `backlash` pixels of the circle the
-// pointer is on is held until the hand really turns, so the record never twitches backwards.
+// pixels, as the UI reads it), unwrapped across the half turn into the turns the hand has given
+// the record since it grabbed it. It is a place, not a speed: the record turns exactly as far as
+// the hand turned it (33 1/3 rpm, kSecondsPerRev), and a pixel's wobble is a pixel's travel (the
+// position loop in the decks smooths it). Within 4 pixels of the centre the angle means nothing:
+// the travel holds there.
 struct PlatterGrip {
   static constexpr double kPi = 3.14159265358979323846;
-  static constexpr double kBacklash = 0.75;  // pixels
   double last = 0, turns = 0, sent = 0;
-  int dir = 0;
-  void down(double x, double y) { last = std::atan2(y, x), turns = sent = 0, dir = 0; }
+  void down(double x, double y) { last = std::atan2(y, x), turns = sent = 0; }
   // (x, y) relative to the centre; returns the turns to send.
   double move(double x, double y) {
     const double an = std::atan2(y, x);
@@ -632,15 +667,9 @@ struct PlatterGrip {
     if (dd > kPi) dd -= 2 * kPi;
     if (dd < -kPi) dd += 2 * kPi;
     last = an;
-    const double r2 = x * x + y * y;
-    if (r2 <= 16) return sent;  // (no wild turns through the centre)
+    if (x * x + y * y <= 16) return sent;  // (no wild turns through the centre)
     turns += dd / (2 * kPi);
-    const double hold = kBacklash / (2 * kPi * std::sqrt(r2));  // (turns)
-    const double d = turns - sent;
-    if (dir == 0 ? d != 0 : (d * dir > 0 || std::fabs(d) > hold)) {
-      if (d != 0) dir = d > 0 ? 1 : -1;
-      sent = turns;
-    }
+    sent = turns;
     return sent;
   }
 };

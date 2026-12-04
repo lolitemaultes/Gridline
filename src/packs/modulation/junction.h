@@ -177,6 +177,7 @@ bool patchV2RunsAsGraph(const PatchV2& g, double sampleRate);
 int junctionLatency(const JGraph& g, double sampleRate);
 // Cables that get a compensating delay: parallel paths of different latency (UI thread).
 int junctionUnevenCables(const JGraph& g, double sampleRate);
+void junctionRestForTests(bool on);  // K-405 tests: off, no device inside a Junction rests (a never-resting reference)
 void junctionCompensationForTests(bool on);  // tests: compare with the version 2 runtime, which sums paths unaligned
 
 struct JStats {
@@ -184,6 +185,8 @@ struct JStats {
   std::array<std::atomic<uint32_t>, kMax> id{};
   std::array<std::atomic<float>, kMax> level{};  // peak of the latest step
   std::array<std::atomic<float>, kMax> load{};   // fraction of real time (when measuring)
+  std::array<std::atomic<uint8_t>, kMax> rest{};   // K-405: rested in the latest step
+  std::atomic<int> awake{0};                       // K-405: modules that ran in the latest call
   std::atomic<bool> measure{false};
 };
 
@@ -205,6 +208,13 @@ class JRuntime {
   void stopSound();
   bool ownPlayback() const;
   void stopOwnPlayback();
+  // K-405 (S2): every module rested in the latest call (realtime only): the host may report rest to
+  // the mixer, which then calls rested() instead of run(): each module's clocks move on exactly.
+  bool sleeping() const;
+  // K-405: the most frames one run() takes (a whole engine block when the graph has no feedback
+  // cable, else the feedback step); the host calls run() in parts of at most this.
+  int maxRun() const;
+  void rested(const PluginState& host, const ProcessContext& ctx, int n);
   void kill();
   bool active() const;
   void setSideIo(const SideIo& io);

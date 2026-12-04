@@ -291,13 +291,13 @@ gl.alloy	27	Delay time	combination	384	59=1
 gl.alloy	28	Delay offset	inert	0	
 gl.alloy	29	Delay volume	combination	-128	59=1
 gl.alloy	30	Delay mode	combination	1	59=1
-gl.alloy	31	Reverb low cut	inert	0	
-gl.alloy	32	Reverb high cut	inert	0	
-gl.alloy	33	Reverb predelay	inert	0	
+gl.alloy	31	Reverb low cut	combination	3000	57=1
+gl.alloy	32	Reverb high cut	combination	5	57=1
+gl.alloy	33	Reverb predelay	combination	384	57=1
 gl.alloy	34	Reverb room	combination	100	57=1
-gl.alloy	35	Reverb diffusion	inert	0	
+gl.alloy	35	Reverb diffusion	combination	0	57=1
 gl.alloy	36	Reverb decay	combination	200	57=1
-gl.alloy	37	Reverb damping	inert	0	
+gl.alloy	37	Reverb damping	combination	221	57=1
 gl.alloy	38	Reverb colour	combination	0	57=1
 gl.alloy	39	Reverb wet	combination	-128	57=1
 gl.alloy	40	EQ 1 level	working	1800	
@@ -318,7 +318,7 @@ gl.alloy	54	Flat	working	1
 gl.alloy	55	Declick	inert	0	
 gl.alloy	56	Alt decay	working	1	
 gl.alloy	57	Reverb on	working	1	
-gl.alloy	58	Reverb tempo	inert	0	
+gl.alloy	58	Reverb tempo	combination	1	57=1;33=96
 gl.alloy	59	Delay on	working	1	
 gl.alloy	60	Delay tempo	combination	0	59=1
 gl.alloy	61	Mod smooth	inert	0	
@@ -379,6 +379,7 @@ gl.alloy	115	Uni pitch LFO speed	inert	0
 gl.alloy	116	Uni pitch LFO tension	inert	0	
 gl.alloy	117	Uni pitch LFO skew	inert	0	
 gl.alloy	118	Uni pitch LFO width	inert	0	
+gl.alloy	119	Reverb classic	combination	1	57=1
 gl.amprack	0	Input	working	-24	
 gl.amprack	1	Output	working	24	
 gl.amprack	2	Soft clip output	working	0	
@@ -865,6 +866,68 @@ gl.autopan	10	LFO amount	combination	0	9=1
 gl.autopan	11	LFO speed	combination	0	9=1
 gl.autopan	12	Reference engine	working	0	
 gl.autopan	13	LFO law	combination	0	9=1
+gl.autox	0	Key	combination	1	1=1
+gl.autox	1	Scale	working	16	
+gl.autox	2	Note C	combination	1	1048592=20
+gl.autox	3	Note C#	combination	1	1=17
+gl.autox	4	Note D	working	2	
+gl.autox	5	Note D#	combination	1	1=8
+gl.autox	6	Note E	combination	1	1048592=20
+gl.autox	7	Note F	combination	1	14=0
+gl.autox	8	Note F#	combination	1	1048592=20
+gl.autox	9	Note G	combination	1	1048592=20
+gl.autox	10	Note G#	combination	1	1=3
+gl.autox	11	Note A	working	1	
+gl.autox	12	Note A#	working	1	
+gl.autox	13	Note B	combination	1	1=3
+gl.autox	14	Voice	working	2	
+gl.autox	15	Engine	working	1	
+gl.autox	16	Retune speed	working	1	
+gl.autox	17	Humanize	working	1	
+gl.autox	18	Flex	working	100	
+gl.autox	19	Natural vibrato	working	1	
+gl.autox	20	Add vibrato	combination	100	1=8
+gl.autox	21	Vibrato rate	combination	2	1=1;20=100
+gl.autox	22	Vibrato delay	combination	1000	1=1;20=100
+gl.autox	23	Throat	combination	-12	15=1
+gl.autox	24	Transpose	working	-12	
+gl.autox	25	Fine	working	100	
+gl.autox	26	Keep formants	combination	0	15=1
+gl.autox	27	Tracking	working	0	
+gl.autox	28	Reference A4	working	440.5	
+gl.autox	29	MIDI targets	working	1	
+gl.autox	30	Keep MIDI octave	inert	0		MIDI targets keep their octave (needs MIDI input; covered by test_autox)
+gl.autox	31	MIDI port	inert	0		MIDI input port for the target notes (routing; covered by test_autox)
+gl.autox	32	Hold note	working	1	
+gl.autox	33	Mix	working	0	
+gl.autox	34	Output	working	12	
+gl.autox	35	On	working	0	
+gl.autox	36	Listen	working	1	
+gl.autox	37	Flex shape	combination	1	18=100
+gl.autox	38	Detune C	combination	-50	1048592=20
+gl.autox	39	Detune C#	combination	-50	1=17
+gl.autox	40	Detune D	working	-50	
+gl.autox	41	Detune D#	combination	-50	1=8
+gl.autox	42	Detune E	combination	-50	1048592=20
+gl.autox	43	Detune F	combination	-50	14=0
+gl.autox	44	Detune F#	combination	-50	1048592=20
+gl.autox	45	Detune G	combination	-50	1048592=20
+gl.autox	46	Detune G#	combination	-50	1=3
+gl.autox	47	Detune A	working	50	
+gl.autox	48	Detune A#	working	50	
+gl.autox	49	Detune B	combination	-50	1=3
+gl.autox	50	Vibrato shape	combination	1	1=1;20=100
+gl.autox	51	Vibrato onset	combination	1000	1=1;20=100
+gl.autox	52	Vibrato variation	combination	1	1=1;20=100
+gl.autox	53	Vibrato level	combination	1	1=1;20=100
+gl.autox	54	Vibrato formant	inert	0		formants moved by the added vibrato (needs Add vibrato and the Live HQ or Studio engine; covered by test_autox)
+gl.autox	55	Harmony	combination	1	15=1
+gl.autox	56	Harmony 1	combination	1	15=1;55=1
+gl.autox	57	Harmony 2	combination	0	15=1;55=1
+gl.autox	58	Harmony level	combination	-24	15=1;55=1
+gl.autox	59	Harmony spread	combination	0	15=1;55=1
+gl.autox	60	Harmony humanize	combination	1	15=1;55=1
+gl.autox	61	View	inert	0	
 gl.banddelay	0	Max time	working	0.05	
 gl.banddelay	1	Tempo sync	working	1	
 gl.banddelay	2	Synced time	combination	0	1=1
@@ -7907,6 +7970,11 @@ gl.notescript	0	a	inert	0
 gl.notescript	1	b	inert	0	
 gl.notescript	2	c	inert	0	
 gl.notescript	3	Enabled	inert	0	
+gl.notescript	4	d	inert	0		knob d: the script reads it as d (0..1); inert with the default empty script (covered by test_notescript)
+gl.notescript	5	e	inert	0		knob e: the script reads it as e (0..1); inert with the default empty script (covered by test_notescript)
+gl.notescript	6	f	inert	0		knob f: the script reads it as f (0..1); inert with the default empty script (covered by test_notescript)
+gl.notescript	7	g	inert	0		knob g: the script reads it as g (0..1); inert with the default empty script (covered by test_notescript)
+gl.notescript	8	h	inert	0		knob h: the script reads it as h (0..1); inert with the default empty script (covered by test_notescript)
 gl.notesq	0	Step 1 on	working	0	
 gl.notesq	1	Step 1 note	combination	9	7=9
 gl.notesq	2	Step 1 octave	working	2	
@@ -12908,22 +12976,22 @@ gl.platter	3	A EQ mid	working	-26
 gl.platter	4	A EQ low	working	-26	
 gl.platter	5	A filter	working	-1	
 gl.platter	6	A filter resonance	combination	1	5=1
-gl.platter	7	A pitch fader	working	-1	
-gl.platter	8	A pitch range	combination	0	7=1
-gl.platter	9	A tempo sync	working	0	
-gl.platter	10	A key lock	working	0	
-gl.platter	11	A quantize	inert	0		snaps cue, hot cue and loop presses to the beat (needs a press; covered by test_platter)
+gl.platter	7	A tempo fader	working	1	
+gl.platter	8	A old tempo range	combination	0	7=1;74=0
+gl.platter	9	A tempo sync	working	1	
+gl.platter	10	A key lock	combination	1	1048597=1;9=1
+gl.platter	11	A quantize	combination	0	1048597=1
 gl.platter	12	A slip	inert	0		acts while the platter is held or a loop runs (needs a scratch; covered by test_platter)
 gl.platter	13	A vinyl mode	inert	0		what touching the jog top does (needs a controller; covered by test_platter)
-gl.platter	14	A start time	working	3	
-gl.platter	15	A stop time	combination	3	7=1
+gl.platter	14	A start time	combination	3	9=1
+gl.platter	15	A stop time	combination	3	9=1;7=1
 gl.platter	16	A hand feel	inert	0		how closely the platter follows the hand (needs a scratch; covered by test_platter)
 gl.platter	17	Crossfader	working	1	
 gl.platter	18	A crossfader side	combination	0	17=1
 gl.platter	19	Crossfader curve	working	0	
-gl.platter	20	Fader curve	combination	1	0=0.75;1=6;2=-2;3=-2;4=-2;5=0.5;6=0.75;7=0.5;9=1;10=1;11=1;12=1;13=1;14=2.25;15=2.25;16=0.75;17=0.75;19=0.75;23=0.75;24=6;25=-2;26=-2;27=-2;28=0.5;29=0.75;30=0.5;32=1;33=1;34=1;35=1;36=1;37=2.25;38=2.25;39=0.75;43=-5.5;44=1;45=1
-gl.platter	21	Note mode	inert	0		how notes on the hot cue keys play (needs notes; covered by test_platter)
-gl.platter	22	A loop size	inert	0		length of the auto loop and beat jumps (needs a press; covered by test_platter)
+gl.platter	20	Fader curve	combination	1	0=0.75;1=6;2=3;3=3;4=3;5=0.5;6=0.75;7=0.5;9=1;10=1;11=1;12=1;13=1;14=2.25;15=2.25;16=0.75;17=0.75;19=0.75;23=0.75;24=6;25=3;26=3;27=3;28=0.5;29=0.75;30=0.5;32=1;33=1;34=1;35=1;36=1;37=2.25;38=2.25;39=0.75;43=3;44=1;45=1;46=1.5625;47=1.5625;48=0.75;49=0.75;50=0.5;51=0.5;52=0.5;53=0.5;54=2048;55=2048;56=0.75;57=0.75;58=1;59=1;60=1;61=1;62=1;63=1;64=1;65=1;66=0.75;67=0.75;68=0.75;69=0.75;70=1;71=1
+gl.platter	21	Note mode	combination	1	1048576=0.5
+gl.platter	22	A loop size	working	6	
 gl.platter	23	B channel fader	inert	0		deck B's controls: the audit plays a track on deck A only (covered by test_platter)
 gl.platter	24	B trim	inert	0		deck B's controls: the audit plays a track on deck A only (covered by test_platter)
 gl.platter	25	B EQ high	inert	0		deck B's controls: the audit plays a track on deck A only (covered by test_platter)
@@ -12931,8 +12999,8 @@ gl.platter	26	B EQ mid	inert	0		deck B's controls: the audit plays a track on de
 gl.platter	27	B EQ low	inert	0		deck B's controls: the audit plays a track on deck A only (covered by test_platter)
 gl.platter	28	B filter	inert	0		deck B's controls: the audit plays a track on deck A only (covered by test_platter)
 gl.platter	29	B filter resonance	inert	0		deck B's controls: the audit plays a track on deck A only (covered by test_platter)
-gl.platter	30	B pitch fader	inert	0		deck B's controls: the audit plays a track on deck A only (covered by test_platter)
-gl.platter	31	B pitch range	inert	0		deck B's controls: the audit plays a track on deck A only (covered by test_platter)
+gl.platter	30	B tempo fader	inert	0		deck B's controls: the audit plays a track on deck A only (covered by test_platter)
+gl.platter	31	B old tempo range	inert	0		deck B's controls: the audit plays a track on deck A only (covered by test_platter)
 gl.platter	32	B tempo sync	inert	0		deck B's controls: the audit plays a track on deck A only (covered by test_platter)
 gl.platter	33	B key lock	inert	0		deck B's controls: the audit plays a track on deck A only (covered by test_platter)
 gl.platter	34	B quantize	inert	0		deck B's controls: the audit plays a track on deck A only (covered by test_platter)
@@ -12975,6 +13043,8 @@ gl.platter	70	A reverse	inert	0		a recorded performance's lane: it acts when a p
 gl.platter	71	B reverse	inert	0		deck B's controls: the audit plays a track on deck A only (covered by test_platter)
 gl.platter	72	A pitch bend	inert	0		a recorded performance's lane: it acts when a performance plays back (covered by test_platter_perf)
 gl.platter	73	B pitch bend	inert	0		deck B's controls: the audit plays a track on deck A only (covered by test_platter)
+gl.platter	74	A tempo range	combination	0	7=1
+gl.platter	75	B tempo range	inert	0		deck B's controls: the audit plays a track on deck A only (covered by test_platter)
 gl.pluck	0	Decay	working	0.1	
 gl.pluck	1	Damping	working	0	
 gl.pluck	2	Brightness	working	0	
@@ -13467,10 +13537,10 @@ gl.turntable	5	Volume	working	0
 gl.turntable	6	Hold	working	1	
 gl.turntable	7	Sensitivity	inert	0		mouse travel when scratching in the editor; the sound engine does not read it
 gl.turntable	8	Motor	working	0	
-gl.turntable	9	Smooth 1	combination	0	6=1
-gl.turntable	10	Smooth 2	combination	0	6=1
-gl.turntable	11	Smooth 3	combination	0	6=1
-gl.turntable	12	Smooth 4	combination	1	6=1
+gl.turntable	9	Settle	combination	0	6=1
+gl.turntable	10	Momentum	combination	0	6=1
+gl.turntable	11	Stiffness	combination	0	6=1
+gl.turntable	12	Carry	combination	1	6=1
 gl.turntable	13	Turns	combination	-9	6=1
 gl.turntable	14	Notes	working	1	
 gl.turntable	15	Key track	working	0	
@@ -13488,10 +13558,10 @@ gl.turntablefx	5	Volume	working	0
 gl.turntablefx	6	Hold	combination	1	8=0
 gl.turntablefx	7	Sensitivity	inert	0		mouse travel when scratching in the editor; the sound engine does not read it
 gl.turntablefx	8	Motor	working	2	
-gl.turntablefx	9	Smooth 1	combination	0	6=1;0=1
-gl.turntablefx	10	Smooth 2	combination	0	6=1;0=1
-gl.turntablefx	11	Smooth 3	combination	0	6=1;0=1
-gl.turntablefx	12	Smooth 4	combination	1	6=1;0=1
+gl.turntablefx	9	Settle	combination	0	6=1;0=1
+gl.turntablefx	10	Momentum	combination	0	6=1;0=1
+gl.turntablefx	11	Stiffness	combination	0	6=1;0=1
+gl.turntablefx	12	Carry	combination	1	6=1;0=1
 gl.turntablefx	13	Turns	combination	-9	6=1
 gl.turntablefx	14	Timecode	inert	0		timecode vinyl input setting, kept for the FL round trip (no timecode input yet)
 gl.turntablefx	15	Phono preamp	inert	0		preamp for the timecode input, kept for the FL round trip
@@ -17272,3 +17342,8 @@ gl.terrace	156	Route 15 amount	inert	0		a route with no source sends nothing (co
 gl.terrace	157	Route 16 source	combination	1	158=37;159=1
 gl.terrace	158	Route 16 target	inert	0		a route with no source sends nothing (covered by test_terrace)
 gl.terrace	159	Route 16 amount	inert	0		a route with no source sends nothing (covered by test_terrace)
+gl.scribe	0	Bypass edits	inert	0		plays the audio without its note edits; a fresh instance has no edits, so it acts only after notes are edited (test_scribe_edit)
+gl.scribe	1	Follow song	working	0	
+gl.scribe	2	Level	working	12	
+gl.scribe	3	Start beat	working	16384	
+gl.scribe	4	Audio offset	working	3600	

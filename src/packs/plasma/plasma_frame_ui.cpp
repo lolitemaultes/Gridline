@@ -89,6 +89,8 @@ void soundMenu(Ctx& c) {
   }
   ImGui::Separator();
   if (ImGui::MenuItem(i18n::tr("Open file..."))) openPresetDialog(c);
+  if (ImGui::MenuItem(i18n::tr("Import preset..."))) importPresetDialog(c);
+  if (ImGui::MenuItem(i18n::tr("Show preset folder"))) showUserPresetFolder(c.a.configDir());
   if (ImGui::MenuItem(i18n::tr("Library"))) openView(c.u, VLibrary);
 }
 
@@ -106,19 +108,6 @@ std::string soundKind(const std::string& name) {
   return {};
 }
 
-// The brand mark: a rounded square and a wave, in the accent.
-void brandMark(const Ctx& c, float x, float y, float s) {
-  const ImU32 a = c.P.accent;
-  c.dl->AddRect(c.p(x + M(0.5f), y + M(0.5f)), c.p(x + s - M(0.5f), y + s - M(0.5f)), theme::withAlpha(a, 0.55f), c.s(M(6)), 0, std::max(1.f, c.s(M(1.2f))));
-  std::vector<ImVec2> pts;
-  for (int i = 0; i <= 32; ++i) {
-    const float u = 4 + 16 * i / 32.f;  // the mark's own 24-unit grid
-    const float v = u <= 16 ? 12 - 4.5f * std::sin(3.14159f * (u - 4) / 6) : 12 - 2.f * std::sin(1.5708f * (u - 16) / 4);
-    pts.push_back(c.p(x + s * u / 24, y + s * v / 24));
-  }
-  c.dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), a, 0, std::max(1.5f, c.s(M(2))));
-}
-
 // The theme's two halves (dark or light).
 void themeGlyph(const Ctx& c, ImVec2 m, float r, ImU32 col) {
   c.dl->AddCircle(m, r, col, 20, std::max(1.f, c.s(M(1.3f))));
@@ -126,104 +115,106 @@ void themeGlyph(const Ctx& c, ImVec2 m, float r, ImU32 col) {
   c.dl->PathFillConvex(col);
 }
 
-// A small vertical meter (the louder side).
-void meterV(Ctx& c, float x, float y, float w, float h) {
-  c.dl->AddRectFilled(c.p(x, y), c.p(x + w, y + h), c.P.field, c.s(M(2)));
-  c.dl->AddRect(c.p(x, y), c.p(x + w, y + h), c.P.line, c.s(M(2)));
-  const float pk = c.hasLive ? std::max(c.live.outL, c.live.outR) : 0.f;
-  const float db = pk > 1e-5f ? 20.f * std::log10(std::min(pk, 1.5f)) : -90.f;
-  const float n = std::clamp((db + 48.f) / 51.f, 0.f, 1.f);
-  if (n <= 0) return;
-  const float top = y + h - (h - M(2)) * n;
-  const ImU32 lo = c.P.good, hi = db > -0.5f ? c.P.danger : c.P.warn;
-  c.dl->AddRectFilledMultiColor(c.p(x + M(1), top), c.p(x + w - M(1), y + h - M(1)), hi, hi, lo, lo);
+// A small dual stereo vertical meter (Mockup 11 top bar).
+void meterStereo(Ctx& c, float x, float y, float h) {
+  for (int ch = 0; ch < 2; ++ch) {
+    const float mx = x + ch * 10.f;
+    // the empty track is a recessed well (Light: the theme's well tone, never a white field; Dark unchanged)
+    if (c.P.dark) sgFieldBox(c, mx, y, 6.f, h, false, 2.0f);
+    else sgWell(c, mx, y, 6.f, h, 2.0f);
+    const float pk = c.hasLive ? (ch == 0 ? c.live.outL : c.live.outR) : 0.f;
+    const float db = pk > 1e-5f ? 20.f * std::log10(std::min(pk, 1.5f)) : -90.f;
+    const float n = std::clamp((db + 48.f) / 51.f, 0.f, 1.f);
+    if (n <= 0.005f) continue;
+    const float mh = (h - 2.f) * n;
+    const float top = y + h - 1.f - mh;
+    const ImU32 lo = c.P.good, hi = db > -0.5f ? c.P.danger : c.P.hot;
+    c.dl->AddRectFilledMultiColor(c.p(mx + 1.f, top), c.p(mx + 5.f, y + h - 1.f), hi, hi, lo, lo);
+  }
 }
 }  // namespace
 
-void topBar(Ctx& c) {
-  // Simple / Full is the user's choice for every Plasma editor (a setting, not stored in the sound)
+void topSync(Ctx& c) {
   if (!c.u.fullSet) c.u.full = c.a.settings.getBool("ui.plasmaFull"), c.u.fullSet = true;
-  const Pal& P = c.P;
-  panelRect(c, 0, 0, kW, kTopH, barBg(c));
-  hline(c, 0, kW, kTopH - 0.5f, P.line);
   const std::string name = c.m.presetName.empty() ? std::string("Init") : c.m.presetName;
   if (pui::devHeaderPreset(c.t, nullptr, nullptr) != name) pui::presetLoaded(c.t, kType, name);
-  const float cy = kTopH * 0.5f, bh = M(30), by = cy - bh * 0.5f;
-  // the brand
-  // the brand: Plasma's own wordmark (its icon and name), the vector drawing first, then the
-  // in-house mark if the wordmark is missing
-  if (pui::wordmarkAt(c.dl, kType, c.p(M(18), cy - M(14)), c.s(M(28)), P.text) <= 0) {
-    brandMark(c, M(20), cy - M(12), M(24));
-    text(c, M(20 + 24 + 9), cy - T(16) * 0.68f, "Plasma", P.text, T(16), true);
-  }
-  // the sound: arrows step through the library, the name opens the sound menu
+}
+
+float soundPickerW(const Ctx& c) { return c.m.openFormat.empty() ? 456.f : 484.f; }
+
+// The sound picker: previous, the sound's name (its menu: Init, factory sounds, Open file, Library), next;
+// Library; Save as; the open report. From x0 on the bar's row (y 8, 32 tall). Returns its right end.
+float soundPicker(Ctx& c, float x0) {
+  const Pal& P = c.P;
+  const std::string name = c.m.presetName.empty() ? std::string("Init") : c.m.presetName;
+  const float cy = kTopH * 0.5f, bh = 32.f, by = 8.f;
+  // Preset box (w = 264, h = 32)
   {
-    const float x = M(152), w = M(268), aw = M(26);
+    const float x = x0, w = 264.f, aw = 24.f;
     layoutBox(c, x, by, w, bh, "preset");
-    c.dl->AddRectFilled(c.p(x, by), c.p(x + w, by + bh), P.field, c.s(M(4)));
-    c.dl->AddRect(c.p(x, by), c.p(x + w, by + bh), P.line, c.s(M(4)));
-    vline(c, x + aw, by, by + bh, P.line);
-    vline(c, x + w - aw, by, by + bh, P.line);
+    sgFieldBox(c, x, by, w, bh, false, 3.0f);
     for (int s = 0; s < 2; ++s) {
       const float ax = s == 0 ? x : x + w - aw;
       ImGui::PushID(s + 4390);
       ImGui::SetCursorScreenPos(c.p(ax, by));
       if (ImGui::InvisibleButton("##step", c.F.sz(aw, bh))) libraryStep(c, s == 0 ? -1 : 1);
       const bool hv = ImGui::IsItemHovered();
-      if (hv) c.a.setHint(s == 0 ? "The sound before this one in the library" : "The next sound in the library");
-      const ImVec2 m = c.p(ax + aw * 0.5f, cy);
-      const float d = c.s(M(3)), sg = s == 0 ? 1.f : -1.f;
-      const ImU32 col = hv ? P.text : P.textFaint;
-      c.dl->AddLine(ImVec2(m.x + d * 0.5f * sg, m.y - d), ImVec2(m.x - d * 0.5f * sg, m.y), col, std::max(1.f, c.s(M(1.3f))));
-      c.dl->AddLine(ImVec2(m.x - d * 0.5f * sg, m.y), ImVec2(m.x + d * 0.5f * sg, m.y + d), col, std::max(1.f, c.s(M(1.3f))));
+      if (hv) c.a.setHint(s == 0 ? "Previous sound in library" : "Next sound in library");
+      iconArrow(c.dl, c.p(ax + aw * 0.5f, cy), c.s(7.5f), s == 0 ? 0 : 1, hv ? P.title : P.text);
       ImGui::PopID();
     }
-    const float nx = x + aw + M(8), nw = w - aw * 2 - M(16);
     ImGui::SetCursorScreenPos(c.p(x + aw, by));
     if (ImGui::InvisibleButton("##soundname", c.F.sz(w - aw * 2, bh))) ImGui::OpenPopup("##sound");
-    if (ImGui::IsItemHovered()) c.a.setHint(name + ": click for Init, the factory sounds, Open file and the Library");
+    if (ImGui::IsItemHovered()) c.a.setHint(name + ": click for Init, factory sounds, Open file and Library");
     if (ImGui::BeginPopup("##sound")) {
       soundMenu(c);
       ImGui::EndPopup();
     }
     const std::string kind = soundKind(name);
     float kw = 0;
-    if (!kind.empty()) kw = capsW(c, kind.c_str(), T(10.5f), M(0.6f)) + M(8);
-    std::string shown = name;
-    while (shown.size() > 2 && textW(c, shown.c_str(), T(12), false) > nw - kw) shown.pop_back();
-    text(c, nx, cy - T(12) * 0.68f, shown.c_str(), P.text, T(12), false);
     if (!kind.empty()) {
-      MonoText mono;
-      capsText(c, nx + textW(c, shown.c_str(), T(12), false) + M(8), cy - T(10.5f) * 0.62f, kind.c_str(), P.textFaint, T(10.5f), M(0.6f));
+      kw = capsW(c, kind.c_str(), sgPx(10.5f), 0.8f) + 10.f;
+      capsText(c, x + w - aw - kw + 4.f, cy - sgPx(10.5f) * 0.65f, kind.c_str(), P.textFaint, sgPx(10.5f), 0.8f);
     }
+    const float nx = x + aw + 6.f, nw = w - aw * 2 - 12.f - kw;
+    std::string shown = name;
+    const float np = sgPx(14.5f);
+    while (shown.size() > 2 && textW(c, shown.c_str(), np, false) > nw) shown.pop_back();
+    text(c, nx, cy - np * 0.68f, shown.c_str(), P.hotText, np, false);
   }
-  float x = M(434);
+  // Library & Save as buttons
   {
-    const float w = textW(c, "Library", T(12), false) + M(24);
-    if (btnLook(c, "lib", x, by, w, bh, "Library", false, c.u.view == VLibrary, T(12))) openView(c.u, c.u.view == VLibrary ? c.u.back : VLibrary);
-    if (ImGui::IsItemHovered()) c.a.setHint("Library: Plasma sounds, your preset folders, every table and shape (right-click: Init, factory sounds, Open file)");
+    const float x = x0 + 272.f, w = 88.f;
+    layoutBox(c, x, by, w, bh, "Library");
+    ImGui::PushID("toplib");
+    ImGui::SetCursorScreenPos(c.p(x, by));
+    const bool click = ImGui::InvisibleButton("##lb", c.F.sz(w, bh));
+    const bool hv = ImGui::IsItemHovered(), act = ImGui::IsItemActive(), on = c.u.view == VLibrary;
+    if (on) sgOnBox(c, x, by, w, bh, 3.0f);
+    else sgRaised(c, x, by, w, bh, hv, act, 3.0f);
+    ::gl::ui::drawIconFit(c.dl, ::gl::ui::Icon::Folder, c.p(x + 11.f, by + 9.f), c.p(x + 25.f, by + 23.f), on ? P.hot : (hv ? P.text : P.textDim));
+    labelBeside(c, x + 31.f, by, bh, "Library", on ? P.hotText : (hv ? P.title : P.text), sgPx(11.5f), false);
+    if (click) openView(c.u, on ? c.u.back : VLibrary);
+    if (hv) c.a.setHint("Library: Plasma sounds, preset folders, tables and shapes (right-click: sound menu)");
     if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##sound2");
     if (ImGui::BeginPopup("##sound2")) {
       soundMenu(c);
       ImGui::EndPopup();
     }
-    x += w + M(14);
+    ImGui::PopID();
   }
-  {
-    const float w = textW(c, "Save as", T(12), false) + M(24);
-    saveAsButton(c, "save", x, by, w, bh, true);
-    x += w + M(14);
-  }
-  if (!c.m.openFormat.empty()) {  // opened from another format: its report on hover
+  saveAsButton(c, "save", x0 + 368.f, by, 88.f, bh, true);
+  float leftEnd = x0 + 462.f;
+  if (!c.m.openFormat.empty()) {
     const bool approx = !c.m.openNotes.empty() || !c.m.openMissing.empty();
-    const float iw = bh;
-    ImGui::SetCursorScreenPos(c.p(x, by));
+    const float iw = 24.f;
+    ImGui::SetCursorScreenPos(c.p(leftEnd, by));
     ImGui::InvisibleButton("##openinfo", c.F.sz(iw, bh));
     const bool ih = ImGui::IsItemHovered();
     const ImU32 col = ih ? P.text : (approx ? P.hot : P.textDim);
-    const ImVec2 m = c.p(x + iw * 0.5f, cy);
-    c.dl->AddCircle(m, c.s(M(6)), col, 16, std::max(1.0f, c.s(1.1f)));
-    c.dl->AddLine(ImVec2(m.x, m.y - c.s(1)), ImVec2(m.x, m.y + c.s(3.5f)), col, std::max(1.0f, c.s(1.3f)));
+    const ImVec2 m = c.p(leftEnd + iw * 0.5f, cy);
+    c.dl->AddCircle(m, c.s(6.f), col, 16, std::max(1.0f, c.s(1.1f)));
+    c.dl->AddLine(ImVec2(m.x, m.y - c.s(1.f)), ImVec2(m.x, m.y + c.s(3.5f)), col, std::max(1.0f, c.s(1.3f)));
     c.dl->AddCircleFilled(ImVec2(m.x, m.y - c.s(3.2f)), c.s(0.9f), col);
     if (ih) {
       ImGui::BeginTooltip();
@@ -232,115 +223,137 @@ void topBar(Ctx& c) {
       ImGui::PopTextWrapPos();
       ImGui::EndTooltip();
     }
-    x += iw + M(14);
+    leftEnd += iw + 4.f;
   }
-  const float leftEnd = x;
-  // the right side, from the right edge: theme, output, Simple / Full, Panels / Patch
-  float rx = kW - M(20);
+  return leftEnd;
+}
+
+// Plasma's own switches: Panels / Patch, the master output (knob, readout, meter), the theme switch. From x0
+// on the bar's row; kOwnSwitchesW wide.
+void ownSwitches(Ctx& c, float x0) {
+  const Pal& P = c.P;
+  const float by = 8.f, bh = 32.f;
   {
-    const float w = M(30);
-    rx -= w;
-    ImGui::SetCursorScreenPos(c.p(rx, by));
-    const bool click = ImGui::InvisibleButton("##theme", c.F.sz(w, bh));
-    const bool hv = ImGui::IsItemHovered();
-    c.dl->AddRectFilled(c.p(rx, by), c.p(rx + w, by + bh), hv ? P.headOn : P.panelHi, c.s(M(4)));
-    c.dl->AddRect(c.p(rx, by), c.p(rx + w, by + bh), hv ? P.lineHi : P.line, c.s(M(4)));
-    themeGlyph(c, c.p(rx + w * 0.5f, cy), c.s(M(5.5f)), hv ? P.text : P.label);
-    if (hv) c.a.setHint(i18n::tr(theme::isDark() ? "Dark or light: switch Gridline to the light theme" : "Dark or light: switch Gridline to the dark theme"));
-    // the switch waits for the start of Plasma's next frame (requestThemeSwitch): here, inside the
-    // editor's skin scope, the scope's end would put the old palette and colours back
-    if (click || devThemePress()) requestThemeSwitch(theme::isDark());  // dark now: go light
-    rx -= M(14);
-  }
-  {  // the output: a small dial, its level, a meter
-    rx -= M(6);
-    meterV(c, rx, cy - M(14), M(6), M(28));
-    rx -= M(8);
-    MonoText mono;
-    const std::string vs = ptext(c, G_MasterVol);
-    const float vw = std::max(textW(c, vs.c_str(), T(10.5f), false), textW(c, "-60.0 dB", T(10.5f), false));
-    rx -= vw;
-    text(c, rx, cy - T(10.5f) * 0.68f, vs.c_str(), P.textFaint, T(10.5f), false);
-    rx -= M(8) + M(28);
-    KnobColour kc(P.accent);
-    knob(c, G_MasterVol, rx + M(14), cy, M(11), "Output", KnobNoLabel);
-    if (ImGui::IsItemHovered()) c.a.setHint("Output: the level of the whole sound");
-    rx -= M(14);
-  }
-  {
-    const char* a = "Simple";
-    const char* b = "Full";
-    const float w = textW(c, a, T(11.5f), false) + textW(c, b, T(11.5f), false) + M(20 * 2 + 2 + 4 + 2);
-    rx -= w;
-    const int hit = segPick(c, "sf", rx, cy - M(14), w, M(28), {a, b}, c.u.full ? 1 : 0, false, T(11.5f));
-    if (ImGui::IsItemHovered() || ImGui::IsMouseHoveringRect(c.p(rx, cy - M(14)), c.p(rx + w, cy + M(14))))
-      c.a.setHint("Simple: the main controls, details one click away. Full: every control in place");
-    if (hit >= 0 && (hit == 1) != c.u.full) c.u.full = hit == 1, c.a.settings.set("ui.plasmaFull", c.u.full);
-    rx -= M(14);
-  }
-  {
-    const char* a = "Panels";
-    const char* b = "Patch";
-    const float w = textW(c, a, T(11.5f), false) + textW(c, b, T(11.5f), false) + M(20 * 2 + 2 + 4 + 2);
-    rx -= w;
-    const int hit = segPick(c, "pp", rx, cy - M(14), w, M(28), {a, b}, c.u.patch ? 1 : 0, false, T(11.5f));
-    if (ImGui::IsMouseHoveringRect(c.p(rx, cy - M(14)), c.p(rx + w, cy + M(14))))
-      c.a.setHint("Panels: the sound as blocks. Patch: the same sound as boxes and wires (Tab)");
+    const float sx = x0, sw = 114.f;
+    const int hit = sgSeg(c, "pp", sx, by, sw, bh, {"Panels", "Patch"}, c.u.patch ? 1 : 0, 11.5f);
+    if (ImGui::IsMouseHoveringRect(c.p(sx, by), c.p(sx + sw, by + bh)))
+      c.a.setHint("Panels: Stage Dusk Grid view. Patch: signal-flow boxes and wires (Tab)");
     if (hit >= 0 && (hit == 1) != c.u.patch) {
       c.u.patch = hit == 1;
       if (c.u.patch && tabOf(c.u.view) != TabSynth && tabOf(c.u.view) != TabEffects) c.u.view = VLayer;
     }
-    rx -= M(14);
   }
-  // the tabs, centred in the room between: every parameter has its home in one of them
   {
-    static const char* const names[TabCount] = {"Synth", "Effects", "Links", "Play", "Setup"};
-    static const char* const tips[TabCount] = {"Synth: the sound as blocks (layers, filters, amp) and the modulation under them",
-                                               "Effects: the main chain and the two sends", "Links: every link from a source to a control",
-                                               "Play: voices, glide, bend, key and touch, arpeggiator, phrases, key zones",
-                                               "Setup: sound quality, tuning, time scaling, editor, sound info, compatibility"};
-    static const int views[TabCount] = {VLayer, VEffects, VLinks, VVoices, VSetup};
-    const bool lib = c.u.view == VLibrary;  // the Library is a full panel: no tab is lit under it
+    sgKnob(c, G_MasterVol, x0 + 140.f, 9.f, 30.f, 30.f, nullptr, false, false, false, false);
+    if (ImGui::IsItemHovered()) c.a.setHint("Output: master level");
+    text(c, x0 + 162.f, 10.f, "Output", P.textDim, sgPx(10.5f), false);
+    {
+      MonoText mono;
+      std::string vs = ptext(c, G_MasterVol);
+      if (const size_t cut = vs.find(" ["); cut != std::string::npos) vs.resize(cut);
+      text(c, x0 + 162.f, 24.f, vs.c_str(), P.hotText, sgPx(10.5f), false);
+    }
+    meterStereo(c, x0 + 228.f, by, bh);
+  }
+  {
+    const float tx = x0 + 258.f, ty = 10.f, tw = 28.f, th = 28.f;
+    layoutBox(c, tx, ty, tw, th, "theme");
+    ImGui::SetCursorScreenPos(c.p(tx, ty));
+    const bool click = ImGui::InvisibleButton("##theme", c.F.sz(tw, th));
+    const bool hv = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+    sgRaised(c, tx, ty, tw, th, hv, act, 3.0f);
+    themeGlyph(c, c.p(tx + tw * 0.5f, ty + th * 0.5f), c.s(5.5f), hv ? P.title : P.textDim);
+    if (hv) c.a.setHint(theme::isDark() ? i18n::tr("Switch Gridline to the light theme") : i18n::tr("Switch Gridline to the dark theme"));
+    if (click || devThemePress()) requestThemeSwitch(theme::isDark());
+  }
+}
+
+const char* const kTabNames[TabCount] = {"Synth", "Effects", "Links", "Play", "Setup"};
+const char* const kTabTips[TabCount] = {"Synth: focused layer stage, sibling layers, filters, amp and modulators",
+                                        "Effects: Main, Send A and Send B effect chains",
+                                        "Links: modulation matrix grouped by source or target",
+                                        "Play: voices, glide, bend, expression, arpeggiator, phrases, key zones",
+                                        "Setup: quality, tuning, time scaling, editor and sound info"};
+
+// A page tab picked (as the bar's tabs do): its view, out of any overlay; Play again on Play stays.
+void pickTab(Ctx& c, int i) {
+  static const int views[TabCount] = {VLayer, VEffects, VLinks, VVoices, VSetup};
+  const bool lib = c.u.view == VLibrary;
+  const int cur = lib ? -1 : tabOf(c.u.view);
+  if (i == TabPlay && cur == TabPlay) return;
+  if (isOverlay(c.u.view)) closeOverlay(c.u);
+  c.u.view = views[i];
+  if (i != TabSynth && i != TabEffects) c.u.patch = false;
+}
+
+void topBar(Ctx& c) {
+  topSync(c);
+  const Pal& P = c.P;
+  panelRect(c, 0, 0, kW, kTopH, P.chrome);
+  hline(c, 0, kW, kTopH - 1.0f, P.line);
+  hline(c, 0, kW, kTopH - 2.0f, theme::withAlpha(P.paper, P.dark ? 0.04f : 0.35f));
+  const float cy = kTopH * 0.5f;
+  // Brand: raised 24x24 synth icon + "plasma" wordmark
+  {
+    sgRaised(c, 24.f, 12.f, 24.f, 24.f, false, false, 3.0f);
+    const ImVec2 pts[6] = {c.p(28.5f, 28.0f), c.p(32.5f, 19.5f), c.p(32.5f, 28.0f), c.p(37.5f, 19.5f), c.p(37.5f, 28.0f), c.p(43.5f, 20.5f)};
+    c.dl->AddPolyline(pts, 6, P.hot, 0, std::max(1.5f, c.s(1.9f)));
+    text(c, 56.f, cy - sgPx(16.f) * 0.72f, "plasma", P.title, sgPx(16.f), true);
+  }
+  const float leftEnd = soundPicker(c, 144.f);
+  ownSwitches(c, 970.f);
+  // Navigation tabs centred between leftEnd (606) and Panels/Patch (970)
+  {
+    const char* const* names = kTabNames;
+    const char* const* tips = kTabTips;
+    const bool lib = c.u.view == VLibrary;
     const int cur = lib ? -1 : tabOf(c.u.view);
     const int nl = linksUsed(c);
     char badge[16];
     std::snprintf(badge, sizeof badge, "%d", nl);
+    const float tp = sgPx(12.0f);
     float ws[TabCount], tot = 0;
     for (int i = 0; i < TabCount; ++i) {
-      ws[i] = textW(c, names[i], T(13), false) + M(32);
+      float nw = textW(c, names[i], tp, cur == i);
       if (i == TabLinks && nl > 0) {
         MonoText mono;
-        ws[i] += textW(c, badge, T(10), true) + M(10 + 6);
+        nw += 5.f + textW(c, badge, sgPx(11.0f), false);
       }
-      tot += ws[i] + (i ? M(2) : 0);
+      ws[i] = std::max(58.f, nw + 18.f);
+      tot += ws[i];
     }
-    float tx = std::max(leftEnd, leftEnd + (rx - leftEnd - tot) * 0.5f);
+    const float room = 964.f - leftEnd;
+    if (tot > room && tot > 0.f) {
+      const float sc = room / tot;
+      tot = 0;
+      for (int i = 0; i < TabCount; ++i) ws[i] *= sc, tot += ws[i];
+    }
+    float tx = leftEnd + std::max(0.f, (room - tot) * 0.5f);
     for (int i = 0; i < TabCount; ++i) {
       ImGui::PushID(i + 4300);
       const float tw = ws[i];
       ImGui::SetCursorScreenPos(c.p(tx, 0));
-      if (ImGui::InvisibleButton("##tab", c.F.sz(tw, kTopH - 1))) {
-        if (!(i == TabPlay && cur == TabPlay)) {
-          if (isOverlay(c.u.view)) closeOverlay(c.u);
-          c.u.view = views[i];
-          if (i != TabSynth && i != TabEffects) c.u.patch = false;
-        }
-      }
+      if (ImGui::InvisibleButton("##tab", c.F.sz(tw, kTopH - 1))) pickTab(c, i);
       const bool hv = ImGui::IsItemHovered(), on = cur == i;
       if (hv) c.a.setHint(tips[i]);
-      const ImU32 tc = on ? P.text : (hv ? P.text : (lib ? P.textFaint : P.label));
-      const float lw = textW(c, names[i], T(13), false);
-      text(c, tx + M(16), cy - T(13) * 0.68f, names[i], tc, T(13), false);
-      if (on) c.dl->AddRectFilled(c.p(tx + M(14), kTopH - M(2) - 0.5f), c.p(tx + tw - M(14), kTopH - 0.5f), P.accent, c.s(M(2)));
+      const ImU32 tc = on ? P.title : (hv ? P.text : (lib ? P.textFaint : P.textDim));
       if (i == TabLinks && nl > 0) {
+        const float lw = textW(c, names[i], tp, on);
+        float bw = 0;
+        {
+          MonoText mono;
+          bw = textW(c, badge, sgPx(11.0f), false);
+        }
+        const float sx = tx + (tw - (lw + 5.f + bw)) * 0.5f;
+        text(c, sx, cy - tp * 0.68f, names[i], tc, tp, on);
         MonoText mono;
-        const float bx = tx + M(16) + lw + M(6), bw = textW(c, badge, T(10), true) + M(10), bh2 = M(15);
-        c.dl->AddRectFilled(c.p(bx, cy - bh2 * 0.5f), c.p(bx + bw, cy + bh2 * 0.5f), P.panelHi, c.s(M(8)));
-        c.dl->AddRect(c.p(bx, cy - bh2 * 0.5f), c.p(bx + bw, cy + bh2 * 0.5f), P.line, c.s(M(8)));
-        textMid(c, bx, bx + bw, cy, badge, P.label, T(10), true);
+        text(c, sx + lw + 5.f, cy - sgPx(11.0f) * 0.68f, badge, P.hotText, sgPx(11.0f), false);
+      } else {
+        textMid(c, tx, tx + tw, cy, names[i], tc, tp, on);
       }
+      if (on) c.dl->AddRectFilled(c.p(tx + tw * 0.24f, kTopH - 3.5f), c.p(tx + tw * 0.76f, kTopH - 1.5f), P.hot, c.s(1.0f));
       ImGui::PopID();
-      tx += tw + M(2);
+      tx += tw;
     }
   }
 }
@@ -385,107 +398,97 @@ void sourceRow(Ctx& c, int src, float x, float y, float w, bool sel, int view, c
 
 // ================================================================== play bar and drawer
 namespace {
-// A switch chip: its dot turns `onK` on and off, its name opens `view`.
+// A switch chip: its power icon turns `onK` on and off, its name opens `view`.
 void playChip(Ctx& c, const char* id, float x, float y, float w, float h, int onK, const char* name, int view, const char* hint) {
   ImGui::PushID(id);
   reach(onK);
   const bool on = val(c, onK) >= 0.5, sel = c.u.view == view;
   layoutBox(c, x, y, w, h, name);
-  chipLook(c, x, y, w, h, name, on);
-  if (sel) c.dl->AddRect(c.p(x, y), c.p(x + w, y + h), c.P.accent, c.s(M(4)));
-  ImGui::SetCursorScreenPos(c.p(x, y));
-  if (ImGui::InvisibleButton("##on", c.F.sz(M(22), h))) setv(c, onK, on ? 0 : 1);
-  if (ImGui::IsItemHovered()) c.a.setHint(paramLongName(onK) + (on ? ": on (click: off)" : ": off (click: on)"));
-  ImGui::SetCursorScreenPos(c.p(x + M(22), y));
-  if (ImGui::InvisibleButton("##open", c.F.sz(w - M(22), h))) openView(c.u, sel ? VLayer : view);
-  if (ImGui::IsItemHovered()) {
-    c.a.setHint(hint);
-    c.dl->AddRect(c.p(x, y), c.p(x + w, y + h), c.P.lineHi, c.s(M(4)));
-  }
+  ImGui::SetCursorScreenPos(c.p(x + 24.f, y));
+  const bool openHit = ImGui::InvisibleButton("##open", c.F.sz(w - 24.f, h));
+  const bool hv = ImGui::IsItemHovered();
+  if (sel) sgOnBox(c, x, y, w, h, 3.0f);
+  else sgRaised(c, x, y, w, h, hv, false, 3.0f);
+  sgPower(c, onK, x + 6.f, y + (h - 16.f) * 0.5f, 16.f);
+  labelBeside(c, x + 28.f, y, h, name, sel ? c.P.hotText : (on || hv ? c.P.text : c.P.textDim), sgPx(11.0f), false);
+  if (openHit) openView(c.u, sel ? VLayer : view);
+  if (hv) c.a.setHint(hint);
   ImGui::PopID();
 }
 }  // namespace
 
 void playBar(Ctx& c) {
   const Pal& P = c.P;
-  const float y = kPlayY, h = kH - y, cy = y + h * 0.5f, fh = M(28), fy = cy - fh * 0.5f;
-  panelRect(c, 0, y, kW, h, barBg(c));
+  const float y = kPlayY, h = kH - y, fy = y + 12.f, fh = 24.f;
+  panelRect(c, 0, y, kW, h, P.chrome);
   hline(c, 0, kW, y + 0.5f, P.line);
-  float x = M(20);
-  {
-    MonoText mono;
-    capsText(c, x, cy - T(10) * 0.62f, "Play", P.textFaint, T(10), M(0.8f));
-    x += capsW(c, "Play", T(10), M(0.8f)) + M(10);
-  }
-  {  // voices: Poly / Mono / Legato (G_Mono, G_Legato)
+  hline(c, 0, kW, y + 1.5f, theme::withAlpha(P.paper, P.dark ? 0.04f : 0.35f));
+  {  // Poly / Mono / Legato
     reach(G_Mono);
     reach(G_Legato);
     const int mode = val(c, G_Mono) < 0.5 ? 0 : (val(c, G_Legato) >= 0.5 ? 2 : 1);
-    const char* lab[3] = {"Poly", "Mono", "Legato"};
-    float w = M(2 + 2 + 2 * 2 + 2);
-    for (const char* l : lab) w += textW(c, l, T(11.5f), false) + M(20);
-    const int hit = segPick(c, "vm", x, fy, w, fh, {lab[0], lab[1], lab[2]}, mode, false, T(11.5f));
-    if (ImGui::IsMouseHoveringRect(c.p(x, fy), c.p(x + w, fy + fh)))
-      c.a.setHint("Poly: every note its own voice. Mono: one voice, each note restarts it. Legato: one voice that glides between held notes");
+    const int hit = sgSeg(c, "vm", 24.f, fy, 192.f, fh, {"Poly", "Mono", "Legato"}, mode, 11.5f);
+    if (ImGui::IsMouseHoveringRect(c.p(24.f, fy), c.p(216.f, fy + fh)))
+      c.a.setHint("Poly: multiple notes. Mono: single voice. Legato: single voice gliding between held notes");
     if (hit >= 0 && hit != mode) {
       setv(c, G_Mono, hit == 0 ? 0 : 1);
       setv(c, G_Legato, hit == 2 ? 1 : 0);
     }
-    x += w + M(10);
   }
-  auto fieldFor = [&](int k, const char* label, const char* widest) {
-    float vw;
-    {
-      MonoText mono;
-      vw = std::max(textW(c, ptext(c, k).c_str(), T(11.5f), false), textW(c, widest, T(11.5f), false));
+  sgVField(c, G_Poly, 232.f, fy, 104.f, fh, "Voices");
+  sgVField(c, G_PortaTime, 344.f, fy, 120.f, fh, "Glide");
+  sgVField(c, G_Transpose, 472.f, fy, 128.f, fh, "Transpose");
+  playChip(c, "arp", 624.f, fy, 120.f, fh, G_ArpOn, "Arpeggiator", VArp, "Arpeggiator: power toggles it, name opens it");
+  playChip(c, "phr", 752.f, fy, 96.f, fh, G_ClipOn, "Phrases", VPhrases, "Phrases: power toggles phrase player, name opens it");
+  // Key & Scale readout + Play More popup (reaches every extra play param)
+  {
+    static const std::vector<int> kPlayMore = {G_Key, G_Scale, G_PortaCurve, G_PortaAlways, G_PortaScaled, G_BendUp, G_BendDown, G_Swing, G_SwingDiv};
+    for (int k : kPlayMore) reach(k);
+    const float kx = 864.f, kw = 166.f;
+    ImGui::PushID("keyscale");
+    ImGui::SetCursorScreenPos(c.p(kx, fy));
+    if (ImGui::InvisibleButton("##ks", c.F.sz(kw, fh))) ImGui::OpenPopup("##ksmore");
+    const bool hv = ImGui::IsItemHovered();
+    if (hv) c.a.setHint("Key, scale, glide options, bend range, swing and key zones (click to edit)");
+    const float tp = sgPx(11.0f);
+    const std::string keyS = ptext(c, G_Key);
+    const std::string sclS = ptext(c, G_Scale);
+    float px = kx + 4.f;
+    labelBeside(c, px, fy, fh, "Key", hv ? P.text : P.textDim, tp, false);
+    px += textW(c, "Key", tp, false) + 5.f;
+    labelBeside(c, px, fy, fh, keyS.c_str(), P.hotText, tp, false);
+    px += textW(c, keyS.c_str(), tp, false) + 12.f;
+    const float rem = kx + kw - px;
+    if (rem > 40.f) {
+      labelBeside(c, px, fy, fh, "Scale", hv ? P.text : P.textDim, tp, false);
+      px += textW(c, "Scale", tp, false) + 5.f;
+      std::string sc = sclS;
+      const float sr = kx + kw - px;
+      while (sc.size() > 2 && textW(c, sc.c_str(), tp, false) > sr) sc.pop_back();
+      if (!sc.empty()) labelBeside(c, px, fy, fh, sc.c_str(), P.hotText, tp, false);
     }
-    const float w = textW(c, label, T(11.5f), false) + vw + M(10 + 10 + 12);
-    bar(c, k, x, fy, w, fh, label, BarField);
-    x += w + M(10);
-  };
-  fieldFor(G_Poly, "Voices", "16");
-  fieldFor(G_PortaTime, "Glide", "400 ms");
-  fieldFor(G_Transpose, "Transpose", "-24 st");
-  vline(c, x, cy - M(11), cy + M(11), P.line);
-  x += M(10);
-  {
-    const float w = textW(c, "Arpeggiator", T(11.5f), false) + M(11 + 7 + 7 + 11);
-    playChip(c, "arp", x, fy, w, fh, G_ArpOn, "Arpeggiator", VArp, "Arpeggiator: the dot switches it on, the name opens it");
-    x += w + M(10);
+    if (ImGui::BeginPopup("##ksmore")) {
+      paramRows(c, kPlayMore);
+      ImGui::Separator();
+      if (ImGui::MenuItem(i18n::tr("Key zones..."))) c.u.view = VZones;
+      ImGui::EndPopup();
+    }
+    ImGui::PopID();
   }
-  {
-    const float w = textW(c, "Phrases", T(11.5f), false) + M(11 + 7 + 7 + 11);
-    playChip(c, "phr", x, fy, w, fh, G_ClipOn, "Phrases", VPhrases, "Phrases: the dot switches the phrase player on, the name opens it");
-    x += w + M(10);
-  }
-  // the rest of the playing settings
-  {
-    const float w = textW(c, "More", T(11.5f), false) + M(24);
-    moreLink(c, "playmore", x, fy, w, fh, "More",
-             {G_PortaCurve, G_PortaAlways, G_PortaScaled, G_BendUp, G_BendDown, G_Key, G_Scale, G_Swing, G_SwingDiv},
-             [&] {
-               ImGui::Separator();
-               if (ImGui::MenuItem(i18n::tr("Key zones..."))) c.u.view = VZones;
-             },
-             "Glide curve and options, bend range, key and scale, groove, key zones", T(11.5f));  // the bar's text size
-  }
-  {  // the keyboard drawer
-    const float w = textW(c, "Keyboard", T(11.5f), false) + M(11 + 16 + 7 + 7 + 10 + 11);
-    const float kx = kW - M(20) - w;
+  {  // Keyboard drawer button (x = 1144, w = 112) — leaves empty space at left for Alt+K focus tests
+    const float kx = 1144.f, w = 112.f;
     ImGui::SetCursorScreenPos(c.p(kx, fy));
     const bool click = ImGui::InvisibleButton("##kbd", c.F.sz(w, fh));
-    const bool hv = ImGui::IsItemHovered();
+    const bool hv = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
     layoutBox(c, kx, fy, w, fh, "Keyboard");
-    c.dl->AddRectFilled(c.p(kx, fy), c.p(kx + w, fy + fh), c.u.drawer ? P.accentSoft : (hv ? P.headOn : P.panelHi), c.s(M(4)));
-    c.dl->AddRect(c.p(kx, fy), c.p(kx + w, fy + fh), c.u.drawer ? P.accent : (hv ? P.lineHi : P.line), c.s(M(4)));
-    const ImU32 ic = c.u.drawer ? P.accentText : P.label;
-    // the glyph, the name and the arrow on one line: the middle of the name's capitals
-    const float my = capMid(c, fy, fh, T(11.5f), false);
-    pianoGlyph(c, ImVec2(c.p(kx + M(11 + 8), 0).x, my), ic);
-    labelBeside(c, kx + M(11 + 16 + 7), fy, fh, "Keyboard", ic, T(11.5f), false);  // on the row's baseline
-    iconArrow(c.dl, ImVec2(std::round(c.p(kx + w - M(11) - M(4), 0).x), my), std::round(c.s(M(9))), c.u.drawer ? 3 : 2, P.textDim);  // which way it slides
+    if (c.u.drawer) sgOnBox(c, kx, fy, w, fh, 3.0f);
+    else sgRaised(c, kx, fy, w, fh, hv, act, 3.0f);
+    const ImU32 ic = c.u.drawer ? P.hotText : (hv ? P.title : P.text);
+    const float my = capMid(c, fy, fh, sgPx(11.0f), false);
+    pianoGlyph(c, ImVec2(c.p(kx + 18.f, 0).x, my), ic);
+    labelBeside(c, kx + 34.f, fy, fh, "Keyboard", ic, sgPx(11.0f), false);
     if (click) c.u.drawer = !c.u.drawer;
-    if (hv) c.a.setHint("Keyboard drawer (Alt+K): the wheels, the bend range and a keyboard to play the sound");
+    if (hv) c.a.setHint("Keyboard drawer (Alt+K): pitch/mod wheels, bend range and playing keyboard");
     // dev (tests): where the Keyboard button is on screen, whether the drawer is open and how much of it was drawn
     if (static const bool rep = std::getenv("GL_PLASMA_DRAWER_REPORT") != nullptr; rep) {
       const ImVec2 a = edzoomui::toScreenHere(c.p(kx, fy)), b = edzoomui::toScreenHere(c.p(kx + w, fy + fh));
@@ -592,7 +595,8 @@ void drawFrame(Ctx& c) {
     }
   }
   routesBegin(c);
-  topBar(c);
+  if (pui::headerDrawn(c.t)) topSync(c);  // B2: the plugin header shows the sound picker, the switches and the pages
+  else topBar(c);
   // Tab flips Panels / Patch while the editor has the keyboard
   // (not while a popup is open or a control is held, and not when the shortcut set gives plain Tab to the app)
   if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
@@ -601,8 +605,9 @@ void drawFrame(Ctx& c) {
     const char* app = keys::label("view.toggleMain");
     if (!app || std::strcmp(app, "Tab") != 0) u.patch = !u.patch;
   }
-  // the panel pages open only as a block's advanced panel
-  if (!u.large && (u.view == VRootTex || u.view == VFilters || u.view == VAmp)) u.view = VLayer;
+  // the panel pages open only as a block's advanced panel (VRootTex opens Root/Texture in All settings)
+  if (!u.large && u.view == VRootTex) u.stageSrc = std::clamp(u.src, 3, 4), u.view = VLayer;
+  if (!u.large && (u.view == VFilters || u.view == VAmp)) u.view = VLayer;
   // the advanced panel grows from its block (a fifth of a second), and shrinks back on close
   {
     const bool anim = c.a.settings.getBool("ui.animations") && !std::getenv("GL_PLASMA_VIEW") && !std::getenv("GL_PLASMA_VIEWS");
@@ -638,8 +643,7 @@ void drawFrame(Ctx& c) {
   }
   if (!overlay && (u.view == VLayer || (u.view == VEffects && !u.large))) {
     if (u.view == VLayer) synthTab(c);
-    else effectsTab(c);
-    sidebar(c);
+    else effectsTab(c), sidebar(c);
     playBar(c);
     drawRoutes(c);
     if (drawerOn) c.dl->ChannelsMerge();

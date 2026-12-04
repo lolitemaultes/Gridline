@@ -244,6 +244,7 @@ const WinDef kWindows[] = {
     {"Master chain", "Master chain", &App::showMaster, nullptr},
     {"Live pads", "Pads", &App::showLivePads, nullptr},
     {"Undo history", "Undo history", &App::showHistory, "edit.history"},
+    {"Project history timeline", "History timeline", &App::showHistoryTimeline, nullptr},  // K-98
     {"Performance", "Performance", &App::showPerformance, nullptr},
     {"Groove editor", "Groove editor", &App::showGroove, nullptr},  // K-151
     {"Mixer", "Stage", &App::showStage, "view.stage"},  // the mixer window's Stage view
@@ -257,10 +258,18 @@ constexpr int kWindowCount = static_cast<int>(sizeof kWindows / sizeof kWindows[
 // A window's row: its name, or for a view of a shared window (the mixer's Stage) the view's own name.
 const char* rowName(const WinDef& w) { return w.flag == &App::showStage ? w.menuEn : w.name; }
 // The row's shown name: the menu item's for a window whose stable name reads differently (the pads).
-const char* rowLabel(const WinDef& w) { return w.flag == &App::showLivePads ? w.menuEn : rowName(w); }
+// clips-audit (F3): in Clips the piano roll is its clip band's notes editor.
+const char* rowLabel(const WinDef& w) {
+  if (w.flag == &App::showPiano && layoutui::active() == layout::Preset::Live) return i18n::N_("Notes editor");
+  return w.flag == &App::showLivePads ? w.menuEn : rowName(w);
+}
 
 // Where a keymap command without a menu item lives.
 const char* commandHomeEn(const keys::Command& c) {
+  if (layoutui::active() == layout::Preset::Live) {  // clips-audit (F3): Clips' names for the editors
+    if (c.context == keys::Context::PianoRoll) return i18n::N_("Notes editor");
+    if (c.context == keys::Context::Playlist) return i18n::N_("Arrangement");
+  }
   if (c.context != keys::Context::Global) return keys::contextName(c.context);
   const std::string id = c.id;
   static const std::pair<const char*, const char*> kHomes[] = {
@@ -342,7 +351,8 @@ void addRow(std::vector<Entry>& rows, std::vector<Action>& acts, Entry e, Action
 bool notClipsCommand(const char* id) {
   return std::strcmp(id, "view.patternEditor") == 0 || std::strcmp(id, "help.trackerKeys") == 0 || std::strcmp(id, "transport.songMode") == 0 ||
          std::strcmp(id, "view.backToPlaylist") == 0 || std::strcmp(id, "view.playlist") == 0 || std::strcmp(id, "view.channelRack") == 0 ||
-         (std::strncmp(id, "playlist.tool", 13) == 0 && std::strcmp(id, "playlist.toolDraw") != 0);
+         (std::strncmp(id, "playlist.tool", 13) == 0 && std::strcmp(id, "playlist.toolDraw") != 0) ||
+         std::strncmp(id, "pattern.", 8) == 0;  // clips-audit (F3): Clips has clips, not patterns
 }
 
 void build(App& a) {
@@ -488,8 +498,9 @@ void build(App& a) {
     e.id = "win:chan:" + std::to_string(c.id);
     e.kind = Kind::Window;
     e.label = c.name;
-    e.path = std::string(i18n::tr("Channel rack")) + kSep + (p ? p->name : c.plugin.type);
-    e.pathEn = std::string("Channel rack") + kSep + (p ? p->name : c.plugin.type);
+    const char* home = clips ? i18n::N_("Tracks") : i18n::N_("Channel rack");  // clips-audit (F3): no rack in Clips
+    e.path = std::string(i18n::tr(home)) + kSep + (p ? p->name : c.plugin.type);
+    e.pathEn = std::string(home) + kSep + (p ? p->name : c.plugin.type);
     Action act;
     act.act = Act::Channel;
     act.obj = c.id;

@@ -339,9 +339,13 @@ void drawFormLayout(App& a, Session& s, const dock::Layout& layout);
 namespace sty {
 struct Metrics;
 }
-// The nine menu words from tl, cells cellW x h, perRow to a row (edison_form_ui.cpp).
-void drawMenus(App& a, Session& s, ImVec2 tl, float cellW, float h, const sty::Metrics& M, int perRow = 9);
-void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& M);
+// The nine menu words from tl, cells cellW x h, perRow to a row (edison_form_ui.cpp); `textCol`:
+// the words' colour at rest (0: the skin's).
+void drawMenus(App& a, Session& s, ImVec2 tl, float cellW, float h, const sty::Metrics& M, int perRow = 9, ImU32 textCol = 0);
+// The waveform editor in [p0, p1]: ruler, lanes, overview, auto-scroll strip and (`bottomBar`) the
+// bar of view switches, snap, time, zoom and level read-outs (the stage form draws those itself).
+void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& M, bool bottomBar = true);
+void updateLevels(Session& s);  // the level read-outs of the selection (or the whole file), when they changed
 void drawToolDialogs(App& a, Session& s);
 void openTool(Session& s, Tool t);
 void handleKeys(App& a, Session& s);

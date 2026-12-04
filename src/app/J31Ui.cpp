@@ -4,6 +4,7 @@
 // engine/AudioLogger and engine/AudioRecord.
 #include "../core/I18n.h"
 #include "J31Ui.h"
+#include "HarmonyUi.h"
 #include "LiveLook.h"
 #include <algorithm>
 #include <cmath>
@@ -111,6 +112,9 @@ bool cancelPending = false;
 
 void drawWindows(App& a) {
   syncLogger(a);
+  // c080-hype-bugs: the highlighted scale follows the song's key markers every frame, not only while the
+  // notes editor draws (the MIDI snap below, the Clips key box and the scripts read it with it closed).
+  pianoKey(a, a.piano.scaleRoot, a.piano.scale);
   // Snap incoming MIDI: the engine snaps live notes to the highlighted scale.
   uint16_t mask = 0;
   if (a.settings.getBool("piano.snapIncomingMidi") && a.piano.scale > 0) {
@@ -440,6 +444,10 @@ void playlistItems(App& a) {
 }
 
 void markerItems(App& a, Tick at) {
+  // K-102 (user decision 2026-11-30): once the song has a key track, keys are set there ("Add key
+  // marker" goes away); before that both are offered.
+  harmonyui::keyMarkerItems(a, at);
+  if (!a.doc.song().harmony.keys.empty()) return;
   if (!ImGui::BeginMenu(i18n::tr("Add key marker"))) return;
   const auto& sc = tools::scales();
   static int root = 0;
@@ -485,7 +493,7 @@ void mixerSoloItems(App& a, ObjectId track) {
 void pianoKey(App& a, int& root, int& scale) {
   if (!a.settings.getBool("piano.followKeyMarkers")) return;
   const auto k = ops::patternKey(a.doc.song(), a.curPattern);
-  if (k.marker < 0) {
+  if (!k.found()) {
     keyFollow = {a.curPattern, -1, -1, -1};
     return;
   }

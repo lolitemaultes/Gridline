@@ -127,6 +127,7 @@ class AlloyGen final : public Generator {
  public:
   AlloyGen() {
     for (auto& v : v_) v = std::make_unique<Voice>();
+    fx_.enableReverbShaping(kAlloyMaxPredelay);  // K-464: the predelay line (here, off the audio thread)
   }
   bool active() const override {
     for (const auto& v : v_)
@@ -167,7 +168,7 @@ class AlloyGen final : public Generator {
     tempo_ = ctx.tempo > 0 ? ctx.tempo : 120.0;
     prep_ = dynamic_cast<const AlloyAux*>(aux.custom.get());
     if (!prep_) prep_ = &defaultAux();
-    for (int i = 0; i < AlCount; ++i) p_[i] = prmf(s, i, 0);
+    for (int i = 0; i < AlParamCount; ++i) p_[i] = prmf(s, i, 0);
     // Effects.
     const float chMix = p_[AlChOrder] >= 1 ? std::clamp((p_[AlChMix] + 128.0f) / 256.0f, 0.0f, 1.0f) : 0.0f;
     const float dlVol = p_[AlDlOn] >= 0.5f ? std::clamp((p_[AlDlVol] + 128.0f) / 256.0f, 0.0f, 1.0f) : 0.0f;
@@ -177,6 +178,15 @@ class AlloyGen final : public Generator {
                   std::clamp(0.5f * p_[AlRvRoom] / 100.0f + 0.5f * p_[AlRvDecay] / 200.0f, 0.0f, 1.0f));
     fx_.setKinds(std::clamp(static_cast<int>(p_[AlChOrder]) - 1, 0, 8), static_cast<int>(p_[AlDlMode]) % 2 == 1 ? 1 : 0,
                  std::clamp(static_cast<int>(p_[AlRvColor]), 0, 4), tempo_);
+    {  // K-464: low cut, high cut, predelay, diffusion and damping. A state from before K-464 (the
+       // classic switch, or a vector too short to hold it) and neutral settings run the original reverb.
+      const bool classic = s.params.size() <= static_cast<size_t>(AlRvClassic) || p_[AlRvClassic] >= 0.5f;
+      const float lc = p_[AlRvLowCut], hc = p_[AlRvHighCut], pre = p_[AlRvPredelay], dif = p_[AlRvDiffusion], dmp = p_[AlRvDamp];
+      const bool shape = !classic && !alloyRvNeutral(lc, hc, pre, dif, dmp);
+      fx_.setReverbShaping(shape, alloyRvLowCutOn(lc) ? std::clamp(static_cast<double>(lc), 19.0, 3000.0) : 0.0,
+                           alloyRvHighCutOn(hc) ? std::clamp(static_cast<double>(hc), 5.0, 221.0) * 100.0 : 0.0,
+                           alloyRvPredelaySec(pre, p_[AlRvTempo] >= 0.5f, tempo_), alloyRvDiffusionGain(dif), alloyRvDampPole(dmp));
+    }
     // J-92: chorus speed / depth / delay were never read (neutral at their defaults 768 / 512 / 8).
     fx_.scaleChorus(static_cast<float>(std::exp2((p_[AlChSpeed] - 768.0f) / 256.0f)), p_[AlChDepth] / 512.0f, (p_[AlChDelay] + 1.0f) / 9.0f);
     // Mix EQ.
@@ -592,7 +602,7 @@ class AlloyGen final : public Generator {
 
  private:
   std::unique_ptr<Voice> v_[kVoices];
-  float p_[AlCount] = {};
+  float p_[AlParamCount] = {};
   const AlloyAux* prep_ = nullptr;
   ModelFx fx_;
   dsp::Biquad eq_[2][3];

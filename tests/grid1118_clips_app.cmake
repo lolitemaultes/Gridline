@@ -54,6 +54,12 @@ endfunction()
 
 # The grid's geometry: slot (t, k) centres, the scene column.
 run(geo "4 typing off\n10 livegrid\n14 quit discard\n")
+# c080-clips-arr: the launch key's centre from the tile's left and the tile's width (the tiles grew in the
+# Stage tiles redesign: the key no longer sat 39 px left of a slot's centre)
+if(NOT out MATCHES "livegrid tiles [0-9]+ col [0-9]+ cell [0-9]+ key ([0-9]+) slotw ([0-9]+)")
+  fail("no tile measures from livegrid")
+endif()
+math(EXPR keyOff "${CMAKE_MATCH_2} / 2 - ${CMAKE_MATCH_1}")
 foreach(cell "0 0" "0 1" "1 0" "1 1" "2 0" "2 1")
   string(REPLACE " " ";" tk "${cell}")
   list(GET tk 0 t)
@@ -64,7 +70,7 @@ foreach(cell "0 0" "0 1" "1 0" "1 1" "2 0" "2 1")
   set(x${t}${k} ${CMAKE_MATCH_1})
   set(y${t}${k} ${CMAKE_MATCH_2})
   set(c${t}${k} ${CMAKE_MATCH_3})
-  math(EXPR b${t}${k} "${CMAKE_MATCH_1} - 39")  # the launch triangle's cell at the slot's left
+  math(EXPR b${t}${k} "${CMAKE_MATCH_1} - ${keyOff}")  # the launch key at the tile's left
 endforeach()
 if(NOT c01 EQUAL 35 OR NOT c11 EQUAL 47 OR NOT c20 EQUAL 0 OR NOT c21 EQUAL 0)
   fail("the fixture's slots changed (${c01} ${c11} ${c20} ${c21})")

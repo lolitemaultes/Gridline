@@ -33,6 +33,9 @@ std::string latin1(const uint8_t* p, size_t n);
 // Plain text of an RTF document (control words dropped, \par → newline,
 // \'xx → Latin-1 character, \uN → Unicode). Non-RTF input is returned as is.
 std::string rtfToText(const std::string& rtf);
+// c080: an RTF note page as note text (core/NoteText.h) keeping its bold, italic, strikethrough and
+// highlight. A page without any of them gives exactly rtfToText.
+std::string rtfToNoteText(const std::string& rtf);
 // CR / CRLF → LF, trailing whitespace trimmed.
 std::string normalizeLines(const std::string& s);
 // Index of the value in `choices` nearest to v.

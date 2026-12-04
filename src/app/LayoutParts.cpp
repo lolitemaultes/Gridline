@@ -38,6 +38,7 @@
 #include "BrowserUi.h"
 #include "ClipEditor.h"
 #include "ContextMenus.h"
+#include "BraidUi.h"
 #include "DeviceChainUi.h"
 #include "FrameProfile.h"
 #include "HostedBodies.h"
@@ -61,6 +62,8 @@
 #include "TrackerView.h"
 #include "Widgets.h"
 #include "Windows.h"
+#include "HarmonyUi.h"
+#include "../core/Meter.h"
 #include "../packs/samplers/patchplayer.h"
 
 namespace gl::layoutparts {
@@ -71,7 +74,17 @@ using theme::pal;
 namespace {
 
 // K-112D: the filled slots' blue and the instrument's green, as the reference's strips (134, 158, 233).
+// K-452: no longer drawn (Studio's slots, slotFace); the callers' fills are kept for a later choice.
 constexpr uint32_t kSlotBlue = 0x2363B4, kSlotGreen = 0x2F8A47;
+
+// K-452: a strip's slots are Studio's mixer slots (it was a blue pill for an effect, green for the
+// instrument): a field-toned face, a quiet outline, the name in the text colour, the plugin's own icon.
+void slotFace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, bool occupied, bool hov) {
+  const auto& P = pal();
+  const ImU32 bg = occupied ? theme::mix(P.field, P.surface800, 0.35f) : P.field;
+  dl->AddRectFilled(p0, p1, hov ? theme::mix(bg, P.surface700, 0.6f) : bg, theme::kRadiusSm);
+  dl->AddRect(p0, p1, theme::withAlpha(P.ink, 0.35f), theme::kRadiusSm);
+}
 
 bool* flag(App& a, const char* window) { return layoutui::windowOpenFlag(a, window); }
 
@@ -414,6 +427,15 @@ bool unusedBus(const Song& s, size_t k) {
   return true;
 }
 
+// c080: the track's output is its first route (not a sidechain); a new output is written after the
+// sends it already has, so it is moved first (inside the caller's undo group).
+void outputFirst(Document& doc, ObjectId from, ObjectId to) {
+  doc.editMixerTrack(from, "track output", [to](MixerTrack& m) {
+    auto it = std::find_if(m.sends.begin(), m.sends.end(), [to](const Send& sd) { return sd.to == to && !sd.sidechain; });
+    if (it != m.sends.end()) std::rotate(m.sends.begin(), it, it + 1);
+  });
+}
+
 // R05-14: the Tracks layout's Sends and Output slots open a list of where the track can go, as the
 // reference's: Sends add a send to a bus; Output moves the track's main route (one undo step).
 void routeMenu(App& a, const char* popup, const MixerTrack& t, bool output) {
@@ -422,7 +444,7 @@ void routeMenu(App& a, const char* popup, const MixerTrack& t, bool output) {
   ObjectId cur = kNoId;
   for (const Send& sd : t.sends)
     if (!sd.sidechain && cur == kNoId) cur = sd.to;
-  ImGui::TextDisabled("%s", i18n::tr(output ? "Output" : "Send to bus"));
+  ImGui::TextDisabled("%s", output ? i18n::tr("Output") : i18n::tr("Send to bus"));
   for (size_t k = 0; k < s.mixer.size(); ++k) {
     const MixerTrack& m = s.mixer[k];
     if (m.id == t.id || (!output && k == 0) || unusedBus(s, k)) continue;
@@ -455,7 +477,7 @@ void routeMenu(App& a, const char* popup, const MixerTrack& t, bool output) {
         const ObjectId from = t.id, to = m.id, old = cur;
         a.doc.beginGroup("track output");
         if (old != kNoId && old != to) a.doc.setSend(from, old, 0.0f);
-        if (!(k == 0 && old == kNoId)) a.doc.setSend(from, to, lvl);
+        if (!(k == 0 && old == kNoId)) a.doc.setSend(from, to, lvl), outputFirst(a.doc, from, to);
         a.doc.endGroup(false);
         gInspDest.erase(t.id);
       } else {
@@ -488,6 +510,7 @@ void routeMenu(App& a, const char* popup, const MixerTrack& t, bool output) {
               if (!sd.sidechain && old == kNoId) old = sd.to, lvl = sd.level;
           if (old != kNoId) a.doc.setSend(from, old, 0.0f);
           a.doc.setSend(from, bus, lvl);
+          outputFirst(a.doc, from, bus);
           gInspDest.erase(from);
         } else {
           a.doc.setSend(from, bus, 0.5f);
@@ -666,12 +689,11 @@ float slotNameSize(App& a, const char* name, float room) {
 // D8: an empty slot's face. In Smooth a light veil over whatever is under it, so an empty slot shows the
 // same on the selected strip (a step lighter) as on the others; the old fill (the slots' grey at 40 %)
 // matched the selected strip's face and vanished there. Elsewhere the grey as before.
-ImU32 emptyFace(bool hov) {
-  const auto& P = pal();
-  if (logicplug::active(app())) {
-    return theme::withAlpha(P.text, hov ? 0.08f : 0.035f);
-  }
-  return hov ? P.surface700 : theme::withAlpha(P.surface700, 0.4f);
+
+// K-450: the surface a strip's plugin icon counts on: Smooth's strips in Smooth (they took Studio's mixer
+// slot look in K-452 but are still Smooth's own surface), the mixer slots elsewhere.
+ui::PluginIconSurface stripIconSurface() {
+  return layoutui::active() == layout::Preset::Logic ? ui::PluginIconSurface::Smooth : ui::PluginIconSurface::MixerSlot;
 }
 
 bool stripSlot(const char* id, const std::string& name, bool lit, bool empty, float w, const char* hint, ImU32 fill = 0, const char* pluginType = nullptr) {
@@ -682,29 +704,25 @@ bool stripSlot(const char* id, const std::string& name, bool lit, bool empty, fl
   const bool click = ImGui::InvisibleButton(id, ImVec2(w, h));
   const bool hov = ImGui::IsItemHovered();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  const bool coloured = fill != 0 && !empty;
-  const ImU32 face = coloured ? (hov ? theme::mix(fill, pal().paper, 0.12f) : fill)
-                              : empty ? emptyFace(hov)
-                              : hov ? (layoutui::active() == layout::Preset::Logic ? theme::mix(P.surface700, P.text, 0.08f) : P.surface600)  // K-112b: the quiet hover
-                                    : P.surface700;
-  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), face, 4.0f);
-  if (lit) dl->AddRect(p, ImVec2(p.x + w, p.y + h), P.hot, 4.0f);
+  (void)fill;
+  slotFace(dl, p, ImVec2(p.x + w, p.y + h), !empty, hov);
+  if (lit) dl->AddRect(p, ImVec2(p.x + w, p.y + h), P.hot, theme::kRadiusSm);
   const float fs = theme::kFontLabel;
   char shortBuf[64];
   // K-450: an instrument slot shows its plugin's icon at the left (in the slot's text colour, the
   // pictogram cut through to the pill), the name centred in the rest.
   float tx = p.x + 5, tw = w - 10;
   if (pluginType && !empty && w >= 48) {
-    if (ui::drawPluginIcon(dl, pluginType, ImVec2(p.x + 9, p.y + h * 0.5f), 12, ui::PluginIconSurface::Smooth, 1.0f, coloured ? pal().paper : 0))
+    if (ui::drawPluginIcon(dl, pluginType, ImVec2(p.x + 9, p.y + h * 0.5f), 12, stripIconSurface(), 1.0f))
       tx = p.x + 17, tw = w - 20;
     else
-      ui::notePluginIconFallback(pluginType, ui::PluginIconSurface::Smooth);
+      ui::notePluginIconFallback(pluginType, stripIconSurface());
   }
   // D4 (R10-04): every named slot in Smooth (sends, outputs, groups too), not only the coloured ones
   const float nfs = empty ? fs : slotNameSize(a, name.c_str(), tw - gFitExcess);  // D9 (R14-11)
   const char* shown = logicplug::active(a) && !empty ? fitSlotName(a.fontRegular, nfs, name.c_str(), tw - gFitExcess, shortBuf, sizeof shortBuf) : name.c_str();
   theme::textEllipsis(dl, a.fontRegular, nfs, ImVec2(centredX(a.fontRegular, nfs, shown, tx, tw), std::round(p.y + (h - fs) * 0.5f) - 1), tw,
-                      coloured ? pal().paper : empty ? P.textFaint : P.text, shown);
+                      empty ? P.textFaint : P.text, shown);
   if (hint && hov) ui::Hint(shown != name.c_str() ? name + "\n" + hint : std::string(hint));  // D4: a shortened name in full
   return click;
 }
@@ -784,11 +802,9 @@ void fxPill(App& a, const MixerTrack& t, int k, float w) {
   }
   const bool lit = a.fxEditor == std::make_pair(t.id, k) || hostedEditorOpen(PluginTarget{t.id, k});
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  // A filled slot reads as filled: a blue pill (lighter under the pointer); bypassed, a dim grey one.
-  const ImU32 blue = theme::rgb(kSlotBlue);
-  const ImU32 face = !e.enabled ? theme::withAlpha(P.surface700, 0.5f) : hov ? theme::mix(blue, pal().paper, 0.15f) : blue;
-  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), face, 4.0f);
-  if (lit) dl->AddRect(p, ImVec2(p.x + w, p.y + h), P.hot, 4.0f);
+  // K-452: Studio's mixer slot (a filled one a shade off the field; bypassed, its name and icon faint).
+  slotFace(dl, p, ImVec2(p.x + w, p.y + h), true, hov);
+  if (lit) dl->AddRect(p, ImVec2(p.x + w, p.y + h), P.hot, theme::kRadiusSm);
   const float fs = theme::kFontLabel;
   // D7 (R13-07): the name has the pill's full width (a 2 px inset each side), so "Parametric EQ" reads
   // whole on a 74 px strip; the hover icons take their room only while shown.
@@ -796,14 +812,13 @@ void fxPill(App& a, const MixerTrack& t, int k, float w) {
   // K-450: a built-in effect's icon at the left of its pill (in the pill's text colour, the pictogram
   // cut through to the pill); the hover icons take that place while shown.
   if (!hov && info && w >= 48) {
-    if (ui::drawPluginIcon(dl, info->type, ImVec2(p.x + 9, p.y + h * 0.5f), 12, ui::PluginIconSurface::Smooth, e.enabled ? 1.0f : 0.5f,
-                           e.enabled ? pal().paper : P.textFaint))
+    if (ui::drawPluginIcon(dl, info->type, ImVec2(p.x + 9, p.y + h * 0.5f), 12, stripIconSurface(), e.enabled ? 1.0f : 0.4f))
       tx = p.x + 17, tw = w - 20;
     else
-      ui::notePluginIconFallback(info->type, ui::PluginIconSurface::Smooth);
+      ui::notePluginIconFallback(info->type, stripIconSurface());
   }
   if (hov) {
-    const ImU32 on = pal().paper, dim = theme::withAlpha(pal().paper, 170.0f / 255.0f);
+    const ImU32 on = P.text, dim = P.textDim;
     ui::drawIcon(dl, ui::Icon::Power, ImVec2(p.x + 8, p.y + h * 0.5f), 10, e.enabled ? (inBypass ? on : dim) : (inBypass ? P.text : P.textFaint));
     ui::drawIcon(dl, ui::Icon::ChevronDown, ImVec2(p.x + w - 7, p.y + h * 0.5f), 9, e.enabled ? (inMenu ? on : dim) : (inMenu ? P.text : P.textDim));
     tx = p.x + 16, tw = w - 30;
@@ -812,7 +827,7 @@ void fxPill(App& a, const MixerTrack& t, int k, float w) {
   const float nfs = slotNameSize(a, name.c_str(), tw - gFitExcess);  // D9 (R14-11)
   const char* shown = logicplug::active(a) ? fitSlotName(a.fontRegular, nfs, name.c_str(), tw - gFitExcess, shortBuf, sizeof shortBuf) : name.c_str();
   theme::textEllipsis(dl, a.fontRegular, nfs, ImVec2(centredX(a.fontRegular, nfs, shown, tx, tw), std::round(p.y + (h - fs) * 0.5f) - 1), tw,
-                      e.enabled ? pal().paper : P.textFaint, shown);
+                      e.enabled ? P.text : P.textFaint, shown);
   if (hov)
     ui::Hint(inBypass ? (e.enabled ? "Bypass (drag across slots to set them all)" : "Turn on (drag across slots to set them all)")
              : inMenu ? "Replace, remove and the slot's options"
@@ -832,7 +847,7 @@ void emptyPill(App& a, const MixerTrack& t, int k, float w) {
   slotDrop(a, t.id, k);
   effectPickerPopup(a, "##fxpick", p, ImVec2(p.x + w, p.y + h), t.id, k, "");
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), emptyFace(hov), 4.0f);
+  slotFace(dl, p, ImVec2(p.x + w, p.y + h), false, hov);
   if (hov) {
     const float fs = theme::kFontLabel;
     const char* t = k >= 0 ? i18n::tr("Add an effect") : i18n::tr("No free slot");
@@ -888,7 +903,7 @@ void eqThumb(App& a, const MixerTrack& t, float w) {
   // empty slot like the others with a faint "EQ" in it (110), not a dark well.
   const bool quietEmpty = eq < 0 && logicplug::active(a);
   if (quietEmpty) {
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), emptyFace(hov), 4.0f);
+    slotFace(dl, p, ImVec2(p.x + w, p.y + h), false, hov);
   } else {
     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), hov ? theme::mix(P.field, P.surface700, 0.5f) : P.field, 3.0f);
     dl->AddLine(ImVec2(p.x + 2, mid), ImVec2(p.x + w - 2, mid), theme::withAlpha(P.line, 0.8f));
@@ -1295,7 +1310,7 @@ void strip(App& a, const MixerTrack& t, const Channel* ch, ImVec2 p, ImVec2 size
         }
         const ImVec2 ep = ImGui::GetCursorScreenPos();
         ImGui::Dummy(ImVec2(w, 17));
-        dl->AddRectFilled(ep, ImVec2(ep.x + w, ep.y + 17), emptyFace(false), 4.0f);
+        slotFace(dl, ep, ImVec2(ep.x + w, ep.y + 17), false, false);
         gap();
       }
       if (!addInRow && (stripSlot("##sends", "", false, true, w, "Sends: click to send this track to a bus") || ImGui::IsItemClicked(ImGuiMouseButton_Right)))
@@ -1508,38 +1523,25 @@ void strip(App& a, const MixerTrack& t, const Channel* ch, ImVec2 p, ImVec2 size
       ImGui::SetCursorScreenPos(ImVec2(bx, y));
       const bool c = ImGui::InvisibleButton(bid, ImVec2(bw, bh));
       const bool hv = ImGui::IsItemHovered();
-      // K-112b (checkpoint 22): one quiet hover for the Tracks layout's own controls, the rest face 8 % toward the text (14 % open or held)
-      const ImU32 restB = P.surface700, hovB = logicplug::active(a) ? theme::mix(restB, P.text, 0.08f) : P.surface600;
+      // K-452: Studio's strip toggle (the mixer's M / S), in every layout: the dark face with its outline at
+      // rest, filled with its colour while on (Smooth's raised buttons and Clips' flat ones are gone).
       const ImVec2 ts = a.fontBold->CalcTextSizeA(fs, 1e9f, 0, label);
-      if (logicplug::active(a)) {
-        // D5 (visual gap 8): the reference's raised buttons (134, 043): unlit, a face a step lighter than
-        // the strip, lit from the top (a hairline highlight, a darker foot) with light type; lit, the
-        // button's own colour (mute blue, solo yellow) with dark type, a touch pressed in.
-        const ImU32 face = on ? (hv ? theme::mix(lit, P.text, 0.12f) : lit) : hv ? theme::mix(P.surface700, P.text, 0.14f) : theme::mix(P.surface700, P.text, 0.07f);
-        const ImU32 top = on ? theme::mix(face, P.text, 0.10f) : theme::mix(face, P.text, 0.05f), bot = theme::mix(face, P.ink, on ? 0.04f : 0.12f);
-        const ImVec2 q0(bx, y), q1(bx + bw, y + bh);
-        dl->AddRectFilled(ImVec2(q0.x, q0.y + 1), ImVec2(q1.x, q1.y + 1), theme::withAlpha(P.ink, 0.45f), 4.0f);  // the foot's shadow
-        dl->AddRectFilled(q0, q1, bot, 4.0f);
-        dl->AddRectFilledMultiColor(ImVec2(q0.x + 1, q0.y + 1), ImVec2(q1.x - 1, q1.y - 1), top, top, face, face);
-        if (!on) dl->AddLine(ImVec2(q0.x + 3, q0.y + 0.5f), ImVec2(q1.x - 3, q0.y + 0.5f), theme::withAlpha(P.text, 0.16f));
-        dl->AddText(a.fontBold, fs, ImVec2(std::round(bx + (bw - ts.x) * 0.5f), std::round(y + (bh - ts.y) * 0.5f)),
-                    on ? theme::rgb(0x1A1A1C) : theme::mix(P.textDim, P.text, 0.65f), label);
-        return c;
-      }
-      dl->AddRectFilled(ImVec2(bx, y), ImVec2(bx + bw, y + bh), on ? lit : hv ? hovB : restB, 3.0f);
-      dl->AddText(a.fontBold, fs, ImVec2(std::round(bx + (bw - ts.x) * 0.5f), std::round(y + (bh - ts.y) * 0.5f)), on ? P.ink : P.textDim, label);
+      dl->AddRectFilled(ImVec2(bx, y), ImVec2(bx + bw, y + bh), on ? lit : hv ? P.surface600 : P.surface900, theme::kRadiusSm);
+      if (!on) dl->AddRect(ImVec2(bx, y), ImVec2(bx + bw, y + bh), P.line, theme::kRadiusSm);
+      dl->AddText(a.fontBold, fs, ImVec2(std::round(bx + (bw - ts.x) * 0.5f), std::round(y + (bh - ts.y) * 0.5f)),
+                  on ? theme::contrastText(lit) : hv ? P.text : P.textDim, label);
       return c;
     };
     const bool twoBtn = index > 0;
     const float bx = mixStrip ? p.x : twoBtn ? std::round(cx - bw - 2) : std::round(cx - bw * 0.5f);
     // (Smooth's hot is its blue, as the reference's lit mute and the track headers')
     // D8: the click mutes again (a comment from D5 had swallowed the call, so M did nothing in Smooth's strips)
-    if (btn("##m", "M", t.muted, P.hot, bx)) {
+    if (btn("##m", "M", t.muted, theme::rgb(theme::role::kMute), bx)) {  // K-452: the mute role (solo is lit, as Studio's)
       a.doc.setParam(mixerParam(t.id, MixerParam::Mute), t.muted ? 0 : 1, false);
     }
     if (ImGui::IsItemHovered()) ui::Hint(t.muted ? "Track is muted: click to unmute" : "Track is on: click to mute");
     if (twoBtn) {
-      if (btn("##s", "S", t.solo, logicplug::active(a) ? theme::rgb(0xE8C83A) : theme::rgb(theme::role::kStamp), mixStrip ? p.x + w - bw : bx + bw + 4))  // mixer: on the slots' right edge (D8)
+      if (btn("##s", "S", t.solo, P.hot, mixStrip ? p.x + w - bw : bx + bw + 4))  // mixer: on the slots' right edge (D8); K-452: lit as Studio's solo
         mixops::toggleSolo(a.doc, t.id);  // K-238: a linked group solos together
       if (ImGui::IsItemHovered()) ui::Hint("Solo (keeps tracks routed to and from it)");
     }
@@ -1573,6 +1575,653 @@ void strip(App& a, const MixerTrack& t, const Channel* ch, ImVec2 p, ImVec2 size
   ImGui::PopID();
 }
 
+// ------------------------------------------------------------------ the channel card ----
+// c080 (Smooth redesign A, the user's pick): Smooth's inspector shows one calm channel card in place of
+// the two tall strips (the sound's strip and the strip it goes to). Every function of those strips is on
+// the card, shown or one hover or menu away:
+//   head    which strip the card shows: the sound's, or where it goes (its output, or a send's bus: the
+//           old right strip); the strip's menu (the old Setting slot: its chain copied, pasted, saved; its
+//           options; an EQ put in, the old EQ area's click)
+//   Level   the fader lying down, its meter under it, the level in dB (on hover the held peak: a click
+//           resets it); Pan; M S R
+//   Chain   the instrument (opens it), each effect (opens it; on hover bypass at the left and the slot's
+//           menu at the right; drag to move, Alt to copy), Add effect (the effect list)
+//   Sends   each send (its bus and its level knob; a click shows the bus on the card), Add send
+//   Output  where it goes, its group, its automation mode
+// One 8 px rhythm: 24 px rows, 16 px captions, 8 px between sections. Captions and names share one left
+// edge, values and buttons one right edge, 10 px in from the column (the Region and Track cards' label
+// and value edges).
+constexpr float kCardRowH = 24.0f, kCardCapH = 16.0f, kCardGapY = 8.0f, kCardInset = 10.0f;
+bool gCardDest = false;     // the card shows the strip the sound goes to (the old right strip)
+ObjectId gCardFor = kNoId;  // the sound's strip that choice was made for (another track: the sound's again)
+bool gCardDevAsk = false;   // dev ("parts card"): print the card on its next draw
+
+struct CardCtx {
+  App& a;
+  ImDrawList* dl;
+  float x0, x1;  // the column
+  float L, R;    // the content's left and right edges
+  float y;       // the next row's top
+};
+
+// A section's caption: small, faint, with a hairline after it to the right edge (no boxes).
+void cardCaption(CardCtx& c, const char* text) {
+  const auto& P = pal();
+  const float fs = theme::kFontLabel;
+  ImFont* f = c.a.fontBold;
+  c.dl->AddText(f, fs, ImVec2(c.L, std::round(c.y + (kCardCapH - fs) * 0.5f) - 1), P.textFaint, text);
+  const float tw = f->CalcTextSizeA(fs, 1e9f, 0, text).x;
+  const float ly = std::round(c.y + kCardCapH * 0.5f) + 0.5f;
+  c.dl->AddLine(ImVec2(std::round(c.L + tw + 8), ly), ImVec2(c.R, ly), theme::withAlpha(P.line, 0.6f));
+  c.y += kCardCapH;
+}
+
+// A row's face: nothing at rest; a soft fill on hover, a firmer one when lit (its window is open).
+void cardRowFace(const CardCtx& c, float y, bool hov, bool lit) {
+  if (!hov && !lit) return;
+  const auto& P = pal();
+  const float k = lit ? (P.dark ? 0.09f : 0.10f) : (P.dark ? 0.05f : 0.06f);
+  c.dl->AddRectFilled(ImVec2(c.L - 6, y), ImVec2(c.R + 6, y + kCardRowH), theme::withAlpha(P.text, k), 5.0f);
+}
+
+// A row's lead at the left edge: the plugin's icon (12 px), else a dot; returns where the name starts.
+float cardLead(const CardCtx& c, float y, const std::string& pluginType, ImU32 dot, float alpha = 1.0f) {
+  const float cy = std::round(y + kCardRowH * 0.5f);
+  if (!pluginType.empty()) {
+    // (the channel card is Smooth's own surface, as its strips are: stripIconSurface)
+    if (ui::drawPluginIcon(c.dl, pluginType, ImVec2(c.L + 6, cy), 12, stripIconSurface(), alpha)) return c.L + 18;
+    ui::notePluginIconFallback(pluginType, stripIconSurface());
+  }
+  if (dot) c.dl->AddCircleFilled(ImVec2(c.L + 6, cy), 3.5f, dot, 12);
+  return c.L + 18;
+}
+
+// The row's name from `x` and its value right-aligned on the right edge (less `rightRoom`).
+void cardRowText(const CardCtx& c, float y, float x, const std::string& name, ImU32 nameCol, const std::string& value, ImU32 valueCol, float rightRoom = 0) {
+  const float fs = theme::kFontCaption, ty = std::round(y + (kCardRowH - fs) * 0.5f) - 1;
+  const float vw = value.empty() ? 0.0f : std::min(c.a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, value.c_str()).x, (c.R - x) * 0.5f);
+  const float vx = c.R - rightRoom - vw;
+  theme::textEllipsis(c.dl, c.a.fontRegular, fs, ImVec2(x, ty), vx - x - (vw > 0 ? 8.0f : 0.0f), nameCol, name.c_str());
+  if (vw > 0) theme::textEllipsis(c.dl, c.a.fontRegular, fs, ImVec2(vx, ty), vw, valueCol, value.c_str());
+}
+
+// A label and value row (Output, Group, Automation): the label dim at the left, the value at the right
+// edge with a small chevron on hover (it opens a menu). True on a click (left or right).
+bool cardPickRow(CardCtx& c, const char* id, const char* note, const char* label, const std::string& value, ImU32 valueCol, const char* hint, bool enabled = true) {
+  const auto& P = pal();
+  const float y = c.y;
+  ImGui::SetCursorScreenPos(ImVec2(c.L - 6, y));
+  bool click = ImGui::InvisibleButton(id, ImVec2(c.R - c.L + 12, kCardRowH)) && enabled;
+  click = (click || (enabled && ImGui::IsItemClicked(ImGuiMouseButton_Right)));
+  const bool hov = enabled && ImGui::IsItemHovered();
+  if (note) devNoteRect(note);
+  cardRowFace(c, y, hov, false);
+  if (hov) {
+    ui::drawIcon(c.dl, ui::Icon::ChevronDown, ImVec2(c.R - 4, std::round(y + kCardRowH * 0.5f)), 9, P.textDim);
+    if (hint) ui::Hint(hint);
+  }
+  cardRowText(c, y, c.L, i18n::tr(label), P.textDim, value, valueCol, hov ? 14.0f : 0.0f);
+  c.y += kCardRowH;
+  return click;
+}
+
+// The card's fader face (ui::SetNextFaderHorizontal): a thin track filled in the accent to the level, a
+// faint mark at 0 dB, a round handle; the handle stays inside the control.
+void cardFaderFace(ImDrawList* dl, ImVec2 p, ImVec2 size, float norm, float defNorm, bool hov, bool act) {
+  const auto& P = pal();
+  const float cy = std::round(p.y + size.y * 0.5f);
+  auto xAt = [&](float n) { return std::round(p.x + 6 + std::clamp(n, 0.0f, 1.0f) * (size.x - 12)); };
+  dl->AddRectFilled(ImVec2(p.x, cy - 2), ImVec2(p.x + size.x, cy + 2), P.dark ? P.surface950 : P.surface700, 2.0f);
+  const float ux = xAt(defNorm);
+  dl->AddLine(ImVec2(ux + 0.5f, cy - 5), ImVec2(ux + 0.5f, cy + 5), P.textFaint, 1.0f);
+  const float hx = xAt(norm);
+  dl->AddRectFilled(ImVec2(p.x, cy - 2), ImVec2(hx, cy + 2), theme::withAlpha(P.accent, hov || act ? 1.0f : 0.85f), 2.0f);
+  const float r = act ? 7.0f : 6.0f;
+  dl->AddCircleFilled(ImVec2(hx, cy), r, P.dark ? theme::mix(P.text, P.surface700, 0.1f) : P.paper, 16);
+  dl->AddCircle(ImVec2(hx, cy), r, theme::withAlpha(P.ink, P.dark ? 0.35f : 0.30f), 16, 1.0f);
+}
+
+// The card's meter: the two channels as thin bars under the fader's track (Smooth's strip meter lying
+// down: green up to -6 dB, then yellow, red over 0 dB, a held peak mark). Shares the strip meter's ballistics.
+void cardMeter(ImGuiID key, float peakL, float peakR, ImVec2 p, float w) {
+  static std::map<ImGuiID, LevelMeter> states;
+  LevelMeter& m = states[key];
+  m.update(peakL, peakR, ImGui::GetIO().DeltaTime);
+  const auto& P = pal();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const float pos0 = LevelMeter::toPos(0.0f), pos6 = LevelMeter::toPos(-6.0f);
+  const ImU32 green = theme::rgb(0x3FC84A), yellow = theme::rgb(0xE8C83A), red = theme::rgb(0xE5484D);
+  for (int ch = 0; ch < 2; ++ch) {
+    const float y0 = p.y + static_cast<float>(ch) * 3.0f, y1 = y0 + 2.0f;
+    auto xAt = [&](float f) { return std::round(p.x + f * w); };
+    dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + w, y1), theme::withAlpha(P.text, P.dark ? 0.07f : 0.10f));
+    const float v = LevelMeter::toPos(LevelMeter::toDb(m.level(ch)));
+    if (v > 0.0f) {
+      dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(xAt(std::min(v, pos6)), y1), green);
+      if (v > pos6) dl->AddRectFilled(ImVec2(xAt(pos6), y0), ImVec2(xAt(std::min(v, pos0)), y1), yellow);
+      if (v > pos0) dl->AddRectFilled(ImVec2(xAt(pos0), y0), ImVec2(xAt(v), y1), red);
+    }
+    const float h = m.hold(ch);
+    if (h > 1e-3f) {
+      const float hp = LevelMeter::toPos(LevelMeter::toDb(h));
+      dl->AddLine(ImVec2(xAt(hp) + 0.5f, y0), ImVec2(xAt(hp) + 0.5f, y1), hp > pos0 ? red : hp > pos6 ? yellow : green, 1.0f);
+    }
+  }
+}
+
+// One of the card's switches (M, S, R): Studio's strip toggle, the face lit in its colour while on.
+bool cardSwitch(App& a, const char* id, const char* note, const char* label, bool on, ImU32 lit, ImVec2 p, ImVec2 size, bool enabled, const char* hint) {
+  const auto& P = pal();
+  ImGui::SetCursorScreenPos(p);
+  const bool c = ImGui::InvisibleButton(id, size) && enabled;
+  const bool hv = enabled && ImGui::IsItemHovered();
+  if (note) devNoteRect(note);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImVec2 q(p.x + size.x, p.y + size.y);
+  dl->AddRectFilled(p, q, on ? lit : hv ? P.surface600 : P.surface900, theme::kRadiusSm);
+  if (!on) dl->AddRect(p, q, P.line, theme::kRadiusSm);
+  const float fs = theme::kFontLabel;
+  const ImVec2 ts = a.fontBold->CalcTextSizeA(fs, 1e9f, 0, label);
+  dl->AddText(a.fontBold, fs, ImVec2(std::round(p.x + (size.x - ts.x) * 0.5f), std::round(p.y + (size.y - ts.y) * 0.5f)),
+              on ? theme::contrastText(lit) : !enabled ? P.textFaint : hv ? P.text : P.textDim, label);
+  if (hv && hint) ui::Hint(hint);
+  return c;
+}
+
+// An effect's row: the strip's effect pill as a list row (the same clicks, drags and menu).
+void cardFx(CardCtx& c, const MixerTrack& t, int k) {
+  App& a = c.a;
+  const auto& P = pal();
+  const EffectSlot& e = t.slots[static_cast<size_t>(k)];
+  const PluginInfo* info = findPlugin(e.plugin.type);
+  const std::string name = info ? info->name : e.plugin.type;
+  const ImGuiIO& io = ImGui::GetIO();
+  if (gBypassPaint >= 0 && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) gBypassPaint = -1, gBypassPaintEnd = ImGui::GetFrameCount();
+  ImGui::PushID(k);
+  const float y = c.y, rx0 = c.L - 6, rx1 = c.R + 6;
+  ImGui::SetCursorScreenPos(ImVec2(rx0, y));
+  const bool click = ImGui::InvisibleButton("##fx", ImVec2(rx1 - rx0, kCardRowH));
+  if (k < 10) {
+    char note[16];
+    std::snprintf(note, sizeof note, "cardfx%d", k);
+    devNoteRect(note);
+  }
+  if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##slotmenu");
+  const bool hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+  const bool inBypass = hov && io.MousePos.x < c.L + 14, inMenu = hov && io.MousePos.x > c.R - 14;
+  const ParamId en = slotEnableParam(t.id, k);
+  if (ImGui::IsItemActivated() && inBypass) {  // the bypass switch: and every row the drag crosses
+    gBypassPaint = e.enabled ? 0 : 1;
+    a.doc.setParam(en, gBypassPaint, false);
+  } else if (gBypassPaint >= 0 && hov && (e.enabled ? 1 : 0) != gBypassPaint) {
+    a.doc.setParam(en, gBypassPaint, false);
+  }
+  if (click && gBypassPaintEnd != ImGui::GetFrameCount() && !inBypass) {
+    if (io.KeyAlt) a.doc.setParam(en, e.enabled ? 0 : 1, false);
+    else if (inMenu) ImGui::OpenPopup("##slotmenu");
+    else openSlot(a, t.id, k);
+  }
+  if (gBypassPaint < 0 && ImGui::BeginDragDropSource()) {
+    const StripSlotDrag sd{t.id, k};
+    ImGui::SetDragDropPayload("GL_SLOT", &sd, sizeof sd);
+    ui::DragPreview(ui::Icon::Mixer, (name + "  (Alt: copy)").c_str(), 0, e.plugin.type.c_str());
+    ImGui::EndDragDropSource();
+  }
+  slotDrop(a, t.id, k);
+  if (ImGui::BeginPopup("##slotmenu")) {
+    if (ImGui::BeginMenu(i18n::tr("Replace"))) {
+      effectPickerList(a, t.id, k, e.plugin.type);
+      ImGui::EndMenu();
+    }
+    ImGui::Separator();
+    mixerSlotMenu(a, t.id, k);
+    ImGui::EndPopup();
+  }
+  const bool lit = a.fxEditor == std::make_pair(t.id, k) || hostedEditorOpen(PluginTarget{t.id, k});
+  cardRowFace(c, y, hov, lit);
+  const float cy = std::round(y + kCardRowH * 0.5f);
+  float nx = c.L + 18;
+  if (hov) {  // on hover: the bypass switch in the icon's place, the menu chevron at the right edge
+    ui::drawIcon(c.dl, ui::Icon::Power, ImVec2(c.L + 6, cy), 11, e.enabled ? (inBypass ? P.text : P.textDim) : (inBypass ? P.text : P.textFaint));
+    ui::drawIcon(c.dl, ui::Icon::ChevronDown, ImVec2(c.R - 4, cy), 9, inMenu ? P.text : P.textDim);
+  } else {
+    nx = cardLead(c, y, info ? info->type : std::string(), e.enabled ? P.accent : P.textFaint, e.enabled ? 1.0f : 0.4f);
+  }
+  cardRowText(c, y, nx, name, e.enabled ? P.text : P.textFaint, e.enabled ? std::string() : std::string(i18n::tr("off")), P.textFaint, hov ? 14.0f : 0.0f);
+  if (hov)
+    ui::Hint(inBypass ? (e.enabled ? i18n::N_("Bypass (drag across rows to set them all)") : i18n::N_("Turn on (drag across rows to set them all)"))
+             : inMenu ? i18n::N_("Replace, remove and the slot's options")
+                      : i18n::N_("Click: open or close its window · Alt-click: bypass · drag: move (Alt: copy) · right-click: menu"));
+  ImGui::PopID();
+  c.y += kCardRowH;
+}
+
+// The strip's menu (the old Setting slot's) with the old EQ area's choices.
+void cardStripMenu(App& a, const MixerTrack& t) {
+  if (!ImGui::BeginPopup("##cardmenu")) return;
+  const Song& s = a.doc.song();
+  if (const int mi = s.mixerIndex(t.id); mi >= 0) mixerTrackMenu(a, static_cast<size_t>(mi));
+  int eq = -1;
+  for (int k = 0; k < kEffectSlots && eq < 0; ++k)
+    if (t.slots[static_cast<size_t>(k)].plugin.type == "gl.eq") eq = k;
+  ImGui::Separator();
+  if (eq >= 0) {
+    if (ImGui::MenuItem(i18n::tr("Open the EQ"))) openSlot(a, t.id, eq);
+  } else {
+    const int free = firstFree(t);
+    for (int top = 0; top < 2; ++top)
+      if (ImGui::MenuItem(top ? i18n::tr("Put an EQ at the top") : i18n::tr("Put an EQ in the first free slot"), nullptr, false, free >= 0)) {
+        a.doc.beginGroup("insert EQ");
+        bool ok = a.doc.setSlotPlugin(t.id, free, "gl.eq");
+        if (ok && top && free != 0) ok = mixops::moveSlotTo(a.doc, t.id, free, t.id, 0, false);
+        a.doc.endGroup();
+        if (ok) a.fxEditor = {t.id, top ? 0 : free};
+        break;  // the song changed
+      }
+  }
+  ImGui::EndPopup();
+}
+
+// The card's head: which strip it shows (the sound's, or where it goes), and the strip's menu.
+void cardHead(CardCtx& c, const MixerTrack& own, const MixerTrack* dest, const MixerTrack& shown) {
+  App& a = c.a;
+  const auto& P = pal();
+  const Song& s = a.doc.song();
+  const float y = c.y, bw = kCardRowH;
+  auto nameOf = [&s](const MixerTrack& m) {
+    const int i = s.mixerIndex(m.id);
+    return i == 0 ? std::string(i18n::tr("Master")) : i > 0 ? busName(s, static_cast<size_t>(i)) : m.name;
+  };
+  // the switch: two halves the same width; a single name when the strip goes nowhere (the master)
+  const float sx0 = c.L - 6, sx1 = c.R - bw - 4;
+  ImDrawList* dl = c.dl;
+  const float fs = theme::kFontCaption;
+  if (dest) {
+    dl->AddRectFilled(ImVec2(sx0, y), ImVec2(sx1, y + kCardRowH), theme::mix(P.surface800, P.ink, P.dark ? 0.25f : 0.08f), 6.0f);
+    const float hw = std::floor((sx1 - sx0) * 0.5f);
+    for (int h = 0; h < 2; ++h) {
+      const MixerTrack& m = h == 0 ? own : *dest;
+      const bool on = (h == 1) == gCardDest;
+      const float hx0 = sx0 + static_cast<float>(h) * hw, hx1 = h == 0 ? sx0 + hw : sx1;
+      ImGui::SetCursorScreenPos(ImVec2(hx0, y));
+      ImGui::PushID(h);
+      const bool click = ImGui::InvisibleButton("##cardview", ImVec2(hx1 - hx0, kCardRowH));
+      const bool hov = ImGui::IsItemHovered();
+      devNoteRect(h == 0 ? "cardown" : "carddest");
+      ImGui::PopID();
+      if (on) dl->AddRectFilled(ImVec2(hx0 + 2, y + 2), ImVec2(hx1 - 2, y + kCardRowH - 2), theme::mix(P.surface800, P.text, P.dark ? 0.13f : 0.10f), 5.0f);
+      else if (hov) dl->AddRectFilled(ImVec2(hx0 + 2, y + 2), ImVec2(hx1 - 2, y + kCardRowH - 2), theme::withAlpha(P.text, 0.05f), 5.0f);
+      const std::string nm = nameOf(m);
+      const float room = hx1 - hx0 - 24;
+      const float tw = std::min(a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, nm.c_str()).x, room);
+      const float tx = std::round((hx0 + hx1 - tw - 10) * 0.5f) + 10;
+      dl->AddCircleFilled(ImVec2(tx - 7, std::round(y + kCardRowH * 0.5f)), 3.0f, theme::content(m.color), 12);
+      theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(tx, std::round(y + (kCardRowH - fs) * 0.5f) - 1), room, on ? P.text : P.textDim, nm.c_str());
+      if (hov)
+        ui::Hint(h == 0 ? nm + "\n" + i18n::tr("The sound's own strip: click to show it here")
+                        : nm + "\n" + i18n::tr("Where the sound goes (its output, or the bus of a send clicked below): click to show its strip here"));
+      if (click) gCardDest = h == 1;
+    }
+  } else {
+    const std::string nm = nameOf(shown);
+    dl->AddCircleFilled(ImVec2(c.L + 6, std::round(y + kCardRowH * 0.5f)), 3.0f, theme::content(shown.color), 12);
+    theme::textEllipsis(dl, a.fontBold, fs, ImVec2(c.L + 18, std::round(y + (kCardRowH - fs) * 0.5f) - 1), sx1 - c.L - 18, P.text, nm.c_str());
+  }
+  // the strip's menu, at the right edge
+  const ImVec2 m0(c.R - bw + 6, y);
+  ImGui::SetCursorScreenPos(m0);
+  const bool menu = ImGui::InvisibleButton("##cardmenubtn", ImVec2(bw, kCardRowH));
+  const bool mh = ImGui::IsItemHovered();
+  devNoteRect("cardmenu");
+  if (mh) {
+    dl->AddRectFilled(m0, ImVec2(m0.x + bw, y + kCardRowH), theme::withAlpha(P.text, 0.06f), 5.0f);
+    ui::Hint("The strip's menu: its effect chain (copy, paste, save), its options, an EQ");
+  }
+  ui::drawIcon(dl, ui::Icon::More, ImVec2(std::round(m0.x + bw * 0.5f), std::round(y + kCardRowH * 0.5f)), 14, mh ? P.text : P.textDim);
+  if (menu) ImGui::OpenPopup("##cardmenu");
+  c.y += kCardRowH;
+}
+
+// The card itself. `own`: the sound's strip; `ch`: its channel (the instrument row; none for a bus);
+// `dest`: where it goes (none for the master); `track`: the arrange track shown (its record arm).
+void channelCard(App& a, const MixerTrack& own, const Channel* ch, const MixerTrack* dest, int track) {
+  const Song& s = a.doc.song();
+  const auto& P = pal();
+  if (gCardFor != own.id) gCardFor = own.id, gCardDest = false;
+  if (!dest) gCardDest = false;
+  const MixerTrack& t = gCardDest && dest ? *dest : own;
+  const bool ownShown = &t == &own;
+  if (!ownShown) ch = nullptr;
+  const size_t index = static_cast<size_t>(std::max(0, s.mixerIndex(t.id)));
+  const ImVec2 p0 = ImGui::GetCursorScreenPos();
+  const float w = ImGui::GetContentRegionAvail().x;
+  CardCtx c{a, ImGui::GetWindowDrawList(), p0.x, p0.x + w, p0.x + kCardInset, p0.x + w - kCardInset, p0.y + kCardGapY};
+  ImGui::PushID("##card");
+  ImGui::PushID(static_cast<int>(t.id));
+  // ---- head ----
+  cardHead(c, own, dest, t);
+  if (devMenuTake("strip")) ImGui::OpenPopup("##cardmenu");  // dev: "menu open strip"
+  cardStripMenu(a, t);
+  c.y += kCardGapY;
+  // ---- level, pan, M S R ----
+  cardCaption(c, i18n::tr("Level"));
+  const ParamId volPid = mixerParam(t.id, MixerParam::Volume);
+  const mixmeters::Reading rd = mixmeters::get(a, t.id);
+  static std::map<ObjectId, float> held;  // the peak held per strip, this run
+  float& hp = held[t.id];
+  hp = std::max(hp, std::max(rd.peakL, rd.peakR));
+  {
+    constexpr float kValueW = 56.0f;
+    const float fy = c.y, fw = c.R - c.L - kValueW - 8;
+    bool readLocked = false;  // R05-04: a track in Read with a curve on this fader: the curve moves it
+    if (a.engine.playing()) {
+      bool curve = false;
+      const MixFacts& mf = mixFacts(a);
+      for (const auto& l : mf.lanes) curve = curve || (l.first == volPid.owner && l.second == volPid.index);
+      for (int tr = 0; curve && tr < static_cast<int>(s.tracks.size()) && !readLocked; ++tr) {
+        const PlaylistTrack& pt = s.tracks[static_cast<size_t>(tr)];
+        if (pt.autoMode != 1) continue;
+        if (pt.laneSet) readLocked = pt.laneOwner == volPid.owner && pt.laneIndex == volPid.index;
+        else if (static_cast<size_t>(tr) < mf.stripOf.size()) readLocked = mf.stripOf[static_cast<size_t>(tr)] == volPid.owner;
+      }
+    }
+    ImGui::SetCursorScreenPos(ImVec2(c.L, fy + 1));
+    ui::setFaderLocked(readLocked);
+    ui::setFaderDb(0.8);
+    ui::setAltClickResets(true);  // R09-04: Option-click sets 0 dB
+    ui::SetNextFaderHorizontal(cardFaderFace);
+    ui::ParamFader("##cardvol", volPid, ImVec2(fw, 14));
+    devNoteRectAt("cardlevel", c.L, fy + 1, c.L + fw, fy + 15);
+    ui::setAltClickResets(false);
+    ui::setFaderDb(-1.0);
+    ui::setFaderLocked(false);
+    cardMeter(ImGui::GetID("##cardmeter"), rd.peakL, rd.peakR, ImVec2(c.L, fy + 17), fw);
+    // the level in dB at the right edge; on hover the peak held since it was reset (a click resets it)
+    const ImVec2 v0(c.R - kValueW, fy);
+    ImGui::SetCursorScreenPos(v0);
+    if (ImGui::InvisibleButton("##cardpeak", ImVec2(kValueW, kCardRowH))) hp = 0;
+    const bool vh = ImGui::IsItemHovered();
+    if (vh) ui::Hint("The loudest peak since it was reset: click to reset");
+    double shownVol = t.volume;  // R07-08: in Read, the curve's value, as the fader shows it
+    if (double lv = 0; ui::shownParamValue(volPid, lv)) shownVol = lv;
+    const std::string db = dbText(static_cast<float>(dsp::faderGain(shownVol, 0.8))) + " dB";
+    const std::string pk = std::string(i18n::tr("peak")) + " " + (hp > 0.00001f ? dbText(hp) : std::string("-inf"));
+    const std::string& vt = vh ? pk : db;
+    const ImU32 vc = vh ? (hp >= 1.0f ? P.danger : hp > 0.00001f ? theme::rgb(0x3FC84A) : P.textFaint) : P.text;
+    const float fs = theme::kFontCaption;
+    const float tw = tabWidth(a.fontRegular, fs, vt.c_str());
+    tabText(c.dl, a.fontRegular, fs, ImVec2(std::round(c.R - tw), std::round(fy + (kCardRowH - fs) * 0.5f) - 1), vc, vt.c_str());
+    c.y += kCardRowH;
+  }
+  bool armedNow = false;
+  {  // pan, then M S R at the right edge
+    const float py = c.y;
+    constexpr float kKnobR = 11.0f;
+    ImGui::SetCursorScreenPos(ImVec2(c.L, py + 1));
+    gPanFont = a.fontRegular, ui::SetNextKnobFace(smoothPanFace);  // K-112D
+    ui::setAltClickResets(true);                                     // R09-04: Option-click centres the pan
+    ui::ParamKnob("##cardpan", mixerParam(t.id, MixerParam::Pan), kKnobR, nullptr, true);
+    devNoteRectAt("cardpan", c.L, py + 1, c.L + kKnobR * 2, py + 1 + kKnobR * 2);
+    ui::setAltClickResets(false);
+    const float fs = theme::kFontCaption;
+    c.dl->AddText(a.fontRegular, fs, ImVec2(c.L + kKnobR * 2 + 8, std::round(py + (kCardRowH - fs) * 0.5f) - 1), P.textDim, i18n::tr("Pan"));
+    constexpr float kSw = 26.0f, kSh = 20.0f, kSgap = 4.0f;
+    const float by = std::round(py + (kCardRowH - kSh) * 0.5f);
+    const float mx = c.R - 3 * kSw - 2 * kSgap, sx = mx + kSw + kSgap, rx = sx + kSw + kSgap;
+    if (cardSwitch(a, "##cardm", "cardmute", "M", t.muted, theme::rgb(theme::role::kMute), ImVec2(mx, by), ImVec2(kSw, kSh), true,
+                   t.muted ? "The strip is muted: click to unmute" : "Mute the strip"))
+      a.doc.setParam(mixerParam(t.id, MixerParam::Mute), t.muted ? 0 : 1, false);
+    if (index > 0 && cardSwitch(a, "##cards", "cardsolo", "S", t.solo, P.hot, ImVec2(sx, by), ImVec2(kSw, kSh), true, "Solo (keeps tracks routed to and from it)"))
+      mixops::toggleSolo(a.doc, t.id);  // K-238: a linked group solos together
+    // R: the shown track's record arm (as its header's R): its strip's input on an audio track, its
+    // sound's MIDI on an instrument track. Only on the sound's own strip, and only when it records.
+    const bool audioRec = ownShown && track >= 0 && track < static_cast<int>(s.tracks.size()) && s.tracks[static_cast<size_t>(track)].mode == TrackMode::Audio &&
+                          trackmodes::linkedMixer(s, track) != nullptr;
+    const Channel* recCh = ownShown && !audioRec && track >= 0 && logicplug::midiRecordable(a, track) ? logicplug::trackSound(a, track) : nullptr;
+    if (ownShown) {
+      const MixerTrack* am = audioRec ? trackmodes::linkedMixer(s, track) : nullptr;
+      const bool armed = am ? am->armed : recCh ? a.playlist.midiArm.count(recCh->id) > 0 : false;
+      armedNow = armed;
+      const bool can = am || recCh;
+      if (cardSwitch(a, "##cardr", "cardrec", "R", armed, P.danger, ImVec2(rx, by), ImVec2(kSw, kSh), can,
+                     can ? (armed ? i18n::N_("Armed: click to disarm the track") : i18n::N_("Arm the track for recording")) : i18n::N_("This track records nothing"))) {
+        if (am) {
+          a.later([&a, track, on = !armed] { trackmodes::setArmed(a.doc, track, on); });
+        } else if (recCh) {  // R10-03: a performance switch of this session; arming selects the track and its sound
+          const ObjectId cid = recCh->id;
+          if (armed) a.playlist.midiArm.erase(cid);
+          else {
+            a.playlist.midiArm.insert(cid);
+            a.playlist.trackSel = {track};
+            a.selectChannel(cid);
+          }
+        }
+      }
+    }
+    c.y += kCardRowH;
+  }
+  c.y += kCardGapY;
+  // ---- the chain ----
+  cardCaption(c, i18n::tr("Chain"));
+  if (ch) {  // the instrument
+    const PluginInfo* info = findPlugin(ch->plugin.type);
+    std::string name = info ? info->name : (ch->isLayer() ? i18n::tr("Layer") : i18n::tr("No instrument"));
+    if (ch->plugin.type == packs::samplers::kPatchPlayerType) {  // K-333: the patch it plays
+      const std::string patch = packs::samplers::parsePatchRef(ch->plugin.data).name;
+      if (!patch.empty()) name = patch;
+    }
+    const float y = c.y;
+    ImGui::SetCursorScreenPos(ImVec2(c.L - 6, y));
+    if (ImGui::InvisibleButton("##cardinst", ImVec2(c.R - c.L + 12, kCardRowH))) a.settingsChannel = ch->id;
+    const bool hov = ImGui::IsItemHovered();
+    devNoteRect("cardinst");
+    if (hov) ui::Hint("The channel's instrument: click to open it");
+    cardRowFace(c, y, hov, a.settingsChannel == ch->id);
+    const float nx = cardLead(c, y, info ? ch->plugin.type : std::string(), theme::rgb(kSlotGreen));
+    cardRowText(c, y, nx, name, info || ch->isLayer() ? P.text : P.textFaint, i18n::tr("Instrument"), P.textFaint);
+    c.y += kCardRowH;
+  }
+  int fxCount = 0;
+  for (int k = 0; k < kEffectSlots; ++k) {
+    if (t.slots[static_cast<size_t>(k)].plugin.type.empty()) continue;
+    cardFx(c, t, k);
+    ++fxCount;
+  }
+  {  // Add effect: the effect list for the first free slot (or a drop)
+    const int k = firstFree(t);
+    const float y = c.y;
+    ImGui::PushID(1000 + k);
+    ImGui::SetCursorScreenPos(ImVec2(c.L - 6, y));
+    const ImVec2 b0(c.L - 6, y), b1(c.R + 6, y + kCardRowH);
+    if (ImGui::InvisibleButton("##fxadd", ImVec2(b1.x - b0.x, kCardRowH)) && k >= 0) ImGui::OpenPopup("##fxpick");
+    const bool hov = ImGui::IsItemHovered();
+    if (k >= 0 && ImGui::GetCurrentWindow()->ClipRect.Contains(ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax())))
+      devNoteRect("fxslotempty");  // (dev: an "sdlat" target, the card's Add effect)
+    slotDrop(a, t.id, k);
+    effectPickerPopup(a, "##fxpick", b0, b1, t.id, k, "");
+    cardRowFace(c, y, hov && k >= 0, false);
+    const float cy = std::round(y + kCardRowH * 0.5f);
+    ui::drawIcon(c.dl, ui::Icon::Plus, ImVec2(c.L + 6, cy), 10, hov && k >= 0 ? P.text : P.textFaint);
+    cardRowText(c, y, c.L + 18, k >= 0 ? i18n::tr("Add effect") : i18n::tr("No free slot"), hov && k >= 0 ? P.text : P.textFaint, "", 0);
+    if (hov) ui::Hint(k >= 0 ? "Click: pick an effect for the first free slot (or drop one here)" : "Every effect slot of this strip is taken");
+    ImGui::PopID();
+    c.y += kCardRowH;
+  }
+  c.y += kCardGapY;
+  // ---- sends ----
+  cardCaption(c, i18n::tr("Sends"));
+  const Send* outSend = nullptr;
+  for (const Send& sd : t.sends)
+    if (!sd.sidechain && !outSend) outSend = &sd;
+  int nSends = 0;
+  std::string sendsDev;
+  for (const Send& sd : t.sends) {
+    if (&sd == outSend || sd.stageRoom) continue;
+    const int di = s.mixerIndex(sd.to);
+    if (di < 0) continue;
+    const MixerTrack& to = s.mixer[static_cast<size_t>(di)];
+    ImGui::PushID(di);
+    const float y = c.y;
+    constexpr float kKnob = 8.0f;
+    ImGui::SetCursorScreenPos(ImVec2(c.L - 6, y));
+    const bool click = ImGui::InvisibleButton("##send", ImVec2(c.R - c.L + 6 - kKnob * 2 - 6, kCardRowH));
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##sendmenu");
+    const bool hov = ImGui::IsItemHovered();
+    if (nSends < 10) {
+      char note[16];
+      std::snprintf(note, sizeof note, "cardsend%d", nSends);
+      devNoteRect(note);
+    }
+    if (hov) ui::Hint("A send: click to show its bus on the card · right-click: menu · the knob sets its level");
+    const bool shownHere = gCardDest && dest && dest->id == sd.to;
+    cardRowFace(c, y, hov, shownHere);
+    const std::string nm = (sd.sidechain ? std::string("SC ") : std::string()) + busName(s, static_cast<size_t>(di));  // R09-07
+    char lv[16];
+    std::snprintf(lv, sizeof lv, "%.0f %%", static_cast<double>(sd.level) * 100.0);
+    const float nx = cardLead(c, y, std::string(), theme::content(to.color));
+    cardRowText(c, y, nx, nm, P.text, lv, P.textDim, kKnob * 2 + 6);
+    ImGui::SetCursorScreenPos(ImVec2(c.R - kKnob * 2, std::round(y + kCardRowH * 0.5f - kKnob)));
+    ui::setAltClickResets(true);  // R09-04
+    ui::ParamKnob("##sendk", sendParam(t.id, di), kKnob);
+    ui::setAltClickResets(false);
+    if (click && ownShown) {  // R10-10: the send's bus on the card, as the old right strip showed it
+      gInspDest[own.id] = sd.to;
+      gCardDest = true;
+    } else if (click) {  // a send of the destination: its bus in the mixer
+      a.selMixer = sd.to;
+      a.showMixer = true;
+    }
+    if (ImGui::BeginPopup("##sendmenu")) {
+      if (ownShown && ImGui::MenuItem(i18n::tr("Show its bus on the card"))) gInspDest[own.id] = sd.to, gCardDest = true;
+      if (ImGui::MenuItem(i18n::tr("Show its bus in the mixer"))) a.selMixer = sd.to, a.showMixer = true;
+      ImGui::Separator();
+      if (ImGui::MenuItem(i18n::tr("Remove the send"))) {
+        const ObjectId from = t.id, to2 = sd.to;
+        a.later([&a, from, to2] { a.doc.setSend(from, to2, 0.0f); });
+      }
+      ImGui::EndPopup();
+    }
+    sendsDev += (sendsDev.empty() ? "" : ",") + std::to_string(di);
+    ImGui::PopID();
+    c.y += kCardRowH;
+    ++nSends;
+  }
+  {  // Add send: the buses it can send to
+    const float y = c.y;
+    ImGui::SetCursorScreenPos(ImVec2(c.L - 6, y));
+    const bool click = ImGui::InvisibleButton("##sends", ImVec2(c.R - c.L + 12, kCardRowH)) || ImGui::IsItemClicked(ImGuiMouseButton_Right);
+    const bool hov = ImGui::IsItemHovered();
+    devNoteRect("cardsendadd");
+    if (hov) ui::Hint("Sends: click to send this strip to a bus");
+    cardRowFace(c, y, hov, false);
+    ui::drawIcon(c.dl, ui::Icon::Plus, ImVec2(c.L + 6, std::round(y + kCardRowH * 0.5f)), 10, hov ? P.text : P.textFaint);
+    cardRowText(c, y, c.L + 18, i18n::tr("Add send"), hov ? P.text : P.textFaint, "", 0);
+    if (click) ImGui::OpenPopup("##sendsmenu");
+    routeMenu(a, "##sendsmenu", t, false);
+    c.y += kCardRowH;
+  }
+  c.y += kCardGapY;
+  // ---- output, group, automation ----
+  cardCaption(c, i18n::tr("Output"));
+  const MixerTrack* out = nullptr;
+  for (const Send& sd : t.sends)
+    if (!sd.sidechain && !out) out = s.mixerTrack(sd.to);
+  const std::string outName = index == 0 ? std::string(i18n::tr("Device")) : out ? busName(s, static_cast<size_t>(std::max(0, s.mixerIndex(out->id)))) : std::string(i18n::tr("Master"));
+  if (index > 0) {  // R05-14
+    if (cardPickRow(c, "##out", "cardout", "Output", outName, P.text, "Where the strip goes: click to choose")) ImGui::OpenPopup("##outmenu");
+    routeMenu(a, "##outmenu", t, true);
+  } else if (cardPickRow(c, "##out", "cardout", "Output", outName, P.text, "The master goes to the audio device: click to show it in the mixer")) {
+    a.selMixer = t.id;
+    a.showMixer = true;
+  }
+  if (index > 0) {  // Checkpoint 35: the strip's group (mixops::setGroup, one shared edit)
+    if (cardPickRow(c, "##group", "cardgroup", "Group", t.group.empty() ? std::string(i18n::tr("None")) : t.group, t.group.empty() ? P.textFaint : P.text,
+                    "The strip's group: click to put it in one or take it out"))
+      ImGui::OpenPopup("##stripgroup");
+    if (ImGui::BeginPopup("##stripgroup")) {
+      const ObjectId id = t.id;
+      if (ImGui::MenuItem(i18n::tr("Remove from group"), nullptr, false, !t.group.empty())) mixops::setGroup(a.doc, {id}, "");
+      const auto groups = mixops::groupNames(s);
+      if (!groups.empty()) ImGui::Separator();
+      for (const auto& g : groups)
+        if (ImGui::MenuItem(g.c_str(), nullptr, t.group == g) && t.group != g) mixops::setGroup(a.doc, {id}, g);
+      ImGui::Separator();
+      if (ImGui::MenuItem(i18n::tr("Create group...")))
+        menus::openPrompt("Group name", mixops::newGroupName(s), [&a, id](const std::string& n) {
+          if (!n.empty()) mixops::createGroup(a.doc, {id}, n, true);  // K-238: a new group starts linked
+        });
+      ImGui::EndPopup();
+    }
+  }
+  int autoMode = -1;
+  {  // K-112D: the automation mode of the tracks this strip plays (Read green); the master plays as written
+    static const char* const kNames[5] = {i18n::N_("Off"), i18n::N_("Read"), i18n::N_("Touch"), i18n::N_("Latch"), i18n::N_("Write")};
+    static const uint32_t kCols[5] = {0x8A8A8A, 0x5CC26A, 0xE0B33A, 0xE08A3A, 0xA77BE0};
+    std::vector<int> tracks;
+    const MixFacts& mf = mixFacts(a);  // D5
+    for (int tr = 0; tr < static_cast<int>(mf.stripOf.size()) && tr < static_cast<int>(s.tracks.size()); ++tr)
+      if (mf.stripOf[static_cast<size_t>(tr)] == t.id) tracks.push_back(tr);
+    autoMode = tracks.empty() ? (index == 0 ? 1 : -1) : std::clamp(static_cast<int>(s.tracks[static_cast<size_t>(tracks[0])].autoMode), 0, 4);
+    if (autoMode >= 0) {
+      if (cardPickRow(c, "##auto", "cardauto", "Automation", i18n::tr(kNames[autoMode]), autoMode == 0 ? P.textDim : theme::rgb(kCols[autoMode]),
+                      tracks.empty() ? "The master's automation plays as written" : "The track's automation mode: click to choose Off, Read, Touch, Latch or Write",
+                      !tracks.empty()))
+        ImGui::OpenPopup("##automode");
+      if (ImGui::BeginPopup("##automode")) {
+        for (int m = 0; m < 5; ++m)
+          if (ImGui::MenuItem(i18n::tr(kNames[m]), nullptr, m == autoMode) && m != autoMode) {
+            a.doc.beginGroup("automation mode");
+            for (int tr : tracks) a.doc.editPlaylistTrack(tr, "automation mode", [m](PlaylistTrack& x) { x.autoMode = static_cast<uint8_t>(m); });
+            a.doc.endGroup();
+          }
+        ImGui::EndPopup();
+      }
+    }
+  }
+  ImGui::PopID();
+  ImGui::PopID();
+  ImGui::SetCursorScreenPos(ImVec2(p0.x, c.y + kCardGapY));
+  ImGui::Dummy(ImVec2(w, 0));
+  if (gCardDevAsk) {  // dev ("parts card"): what the card shows, on the frame after the ask
+    gCardDevAsk = false;
+    std::printf("card frame %d: track %d [%s] strip %d shows %s dest %d muted %d solo %d armed %d volume %.4f pan %.4f fx %d sends [%s] out %d group [%s] auto %d inst %s "
+                "settings %d fxeditor %d/%d undo %zu\n",
+                ImGui::GetFrameCount(), track, track >= 0 && track < static_cast<int>(s.tracks.size()) ? playlistTrackName(s, static_cast<size_t>(track)).c_str() : "",
+                s.mixerIndex(own.id), gCardDest ? "dest" : "own", dest ? s.mixerIndex(dest->id) : -1, t.muted ? 1 : 0, t.solo ? 1 : 0, armedNow ? 1 : 0,
+                static_cast<double>(t.volume), static_cast<double>(t.pan), fxCount, sendsDev.c_str(), out ? s.mixerIndex(out->id) : index == 0 ? -1 : 0, t.group.c_str(),
+                autoMode, ch ? "yes" : "no", ch && a.settingsChannel == ch->id ? 1 : 0, s.mixerIndex(a.fxEditor.first), a.fxEditor.second, a.doc.history().position());
+    std::fflush(stdout);
+  }
+}
+
+// c080 (Smooth audit L10): the track the inspector shows while the channel window is open on another
+// track's sound: that track, from the frame the window opened on it until the selection (regions, tracks)
+// changes or the window closes. `track`: what the selection shows; returns it when not following.
+int followChannelWindow(App& a, int track) {
+  static ObjectId seen = kNoId;  // the channel window's channel as last seen
+  static int follow = -1;        // the track followed (-1: none)
+  static uint64_t selAt = 0;     // the selection when the following started
+  const Song& s = a.doc.song();
+  uint64_t sig = 1469598103934665603ull;
+  for (ObjectId id : a.playlist.selected) sig = (sig ^ static_cast<uint64_t>(id)) * 1099511628211ull;
+  for (int t : a.playlist.trackSel) sig = (sig ^ (static_cast<uint64_t>(t) + 0x9E37ull)) * 1099511628211ull;
+  if (a.settingsChannel != seen) {
+    seen = a.settingsChannel;
+    follow = -1;
+    if (seen != kNoId) {
+      int at = -1;
+      for (int t = 0; t < static_cast<int>(s.tracks.size()) && at < 0; ++t) {
+        const Channel* c = trackmodes::linkedChannel(s, t);
+        if (!c) c = logicplug::trackSound(a, t);
+        if (c && c->id == seen) at = t;
+      }
+      if (at >= 0 && at != track) follow = at, selAt = sig;
+    }
+  }
+  if (follow >= 0 && (sig != selAt || follow >= static_cast<int>(s.tracks.size()) || a.settingsChannel == kNoId)) follow = -1;
+  return follow >= 0 ? follow : track;
+}
+
 bool gRegionOpen = false;
 void inspector(App& a) {
   const Song& s = a.doc.song();
@@ -1584,9 +2233,19 @@ void inspector(App& a) {
       if (!clip) clip = &c;
       selIds.push_back(c.id);
     }
-  const int nSel = static_cast<int>(selIds.size());
   int track = clip ? clip->track : (!a.playlist.trackSel.empty() ? *a.playlist.trackSel.begin() : -1);
   if (track >= static_cast<int>(s.tracks.size())) track = -1;
+  // c080 (Smooth audit L10): the inspector follows the channel window. When that window opens on another
+  // track's sound (from the channel rack, the Library, a key), the inspector shows that track (no region)
+  // until the selection changes; only what the inspector shows changes, the selection stays as it is.
+  if (logicplug::active(a)) {
+    if (const int f = followChannelWindow(a, track); f != track) {
+      track = f;
+      clip = nullptr;
+      selIds.clear();
+    }
+  }
+  const int nSel = static_cast<int>(selIds.size());
   // R01-10: in the Tracks layout a track is always selected, as in the reference (the selected
   // channel's track, else the first), so the Track card and both strips never go away.
   if (track < 0 && logicplug::active(a)) track = logicplug::focusTrack(a);
@@ -1600,6 +2259,61 @@ void inspector(App& a) {
   bool& regionOpen = gRegionOpen;
   static bool trackOpen = false;  // both cards start folded: the strips below take the column
   gHeadFirst = true;  // D9 (R14-08): the first heading is the pane's header (Smooth only: see cardFold)
+  // ---- K-102: Chord card (a chord selected in the chord lane takes the inspector's first card) ----
+  if (const auto& csel = harmonyui::selection(); !csel.empty() && logicplug::active(a)) {
+    const HarmonyChord* hc = nullptr;
+    for (const HarmonyChord& c : s.harmony.chords)
+      if (c.id == csel.front()) hc = &c;
+    static bool chordOpen = true;
+    if (hc) {
+      const ObjectId cid = hc->id;
+      const std::string head = csel.size() > 1 ? std::string(i18n::tr("Chords")) + ": " + std::to_string(csel.size()) + " " + i18n::tr("selected")
+                                               : std::string(i18n::tr("Chord")) + ": " + hc->symbol();
+      if (cardFold("##chfold", head, &chordOpen)) {
+        cardBegin();
+        if (cardRow("##chsym", "Symbol", hc->symbol(), "Click: type the chord", true)) {
+          harmonyui::openTyping(a, hc->start, hc->length, hc->symbol());
+        }
+        if (cardRow("##chroot", "Root", harmony::noteName(hc->spell.root, hc->spell.flat), "Click: choose the root", true)) ImGui::OpenPopup("##chrootm");
+        if (ImGui::BeginPopup("##chrootm")) {
+          harmonyui::rootMenu(a, cid);
+          ImGui::EndPopup();
+        }
+        const int qi = harmonyui::qualityIndex(hc->spell);
+        if (cardRow("##chq", "Quality", qi >= 0 ? i18n::tr(harmonyui::qualities()[static_cast<size_t>(qi)].label) : harmony::qualityText(hc->spell),
+                    "Click: choose the quality", true))
+          ImGui::OpenPopup("##chqm");
+        if (ImGui::BeginPopup("##chqm")) {
+          harmonyui::qualityMenu(a, cid);
+          ImGui::EndPopup();
+        }
+        if (cardRow("##chbass", "Bass", hc->spell.bass < 0 ? i18n::tr("The root") : harmony::noteName(hc->spell.bass, hc->spell.flat),
+                    "Click: choose the bass note", true))
+          ImGui::OpenPopup("##chbassm");
+        if (ImGui::BeginPopup("##chbassm")) {
+          harmonyui::bassMenu(a, cid);
+          ImGui::EndPopup();
+        }
+        std::string ext;
+        for (const std::string& t : harmony::extensionTokens(hc->spell)) ext += (ext.empty() ? "" : " ") + t;
+        if (cardRow("##chext", "Extensions", ext.empty() ? i18n::tr("none") : ext, "Click: add or remove extensions", true)) ImGui::OpenPopup("##chextm");
+        if (ImGui::BeginPopup("##chextm")) {
+          harmonyui::extensionMenu(a, cid);
+          ImGui::EndPopup();
+        }
+        {
+          const MeterMap mm(s);
+          const double bars = static_cast<double>(hc->length) / static_cast<double>(std::max<Tick>(1, mm.barLenAt(hc->start)));
+          char b[48];
+          std::snprintf(b, sizeof b, bars == std::floor(bars) ? "%.0f %s" : "%.2f %s", bars, bars == 1.0 ? i18n::tr("bar") : i18n::tr("bars"));
+          cardRow("##chlen", "Length", b, nullptr);
+        }
+        const std::string rn = harmonyui::numeral(s, *hc);
+        if (!rn.empty()) cardRow("##chkey", "In the key", rn + "  (" + harmonyui::keyText(s, hc->start) + ")", nullptr);
+        cardEnd();
+      }
+    }
+  }
   // ---- Region card ----
   if (clip) {
     const std::string head = nSel > 1 ? std::string(i18n::tr("Regions")) + ": " + std::to_string(nSel) + " " + i18n::tr("selected")
@@ -1834,6 +2548,11 @@ void inspector(App& a) {
         };
         gSendRows = std::max(sendsOf(*mt), sendsOf(*dest));
       }
+      if (logicplug::active(a)) {  // c080 (Smooth redesign A): one calm channel card instead of the two strips
+        gSendRows = 0;
+        channelCard(a, *mt, ch && s.mixerIndex(mt->id) != 0 ? ch : nullptr, dest, track);
+        return;
+      }
       strip(a, *mt, ch && s.mixerIndex(mt->id) != 0 ? ch : nullptr, ImVec2(base.x, y), ImVec2(sw, sh), -1, nullptr, 0, pad);
       if (dest) {
         strip(a, *dest, nullptr, ImVec2(base.x + av.x - cw, y), ImVec2(sw, sh), -1, nullptr, 0, pad);
@@ -1977,6 +2696,20 @@ void deviceChain(App& a) {
     }
   };
   if (gChainDev.kind >= 0) choose(std::exchange(gChainDev.kind, -1), gChainDev.slot), opened = true;
+  // K-405: Braid, the graph view of the same chain (Studio's chain draws its own switch and board).
+  if (p != layout::Preset::Studio && (c || t)) {
+    if (braidui::enabled(a)) {
+      braidui::draw(a, c ? c->id : kNoId, t ? t->id : kNoId);
+      return;
+    }
+    // Row view: the Row | Braid switch on a slim strip above the layout's own device row.
+    const bool tracker = p == layout::Preset::Tracker;
+    if (!tracker || trackereditors::shown(a)) {
+      const ImVec2 sp = ImGui::GetCursorScreenPos();
+      braidui::drawSwitch(a, ImGui::GetWindowDrawList(), ImVec2(sp.x + 4, sp.y + 2), 20);
+      ImGui::SetCursorScreenPos(ImVec2(sp.x, sp.y + 26));
+    }
+  }
   if (livelook::active(a)) {  // K-112c: the Live device band: the same devices side by side, the picked one unfolded
     static livelook::BandPick band;
     band.kind = pick.kind, band.slot = pick.slot, band.fxTrack = pick.fxTrack;
@@ -2281,16 +3014,15 @@ bool partListed(const char* window) {
   return std::strcmp(window, "Smart controls") != 0 || layoutui::active() == layout::Preset::Logic;
 }
 
-// D9 (R14-12): toggles (any number on) drawn as Smooth's segmented control: one dark capsule, each lit
-// segment in the selection blue, the same height, insets and text as the view switch beside them.
+// D9 (R14-12): toggles (any number on) drawn as a segmented control, the same height, insets and text as
+// the view switch beside them (K-452: Studio's segments).
 // `names` and `hints` are untranslated (N_). True when a bit of *bits changed.
 bool kindToggles(const char* id, const char* const* names, const char* const* hints, int count, int* bits, float segW) {
-  const auto& P = pal();
   const float h = ImGui::GetFrameHeight();
   const ImVec2 p = ImGui::GetCursorScreenPos();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  dl->AddRectFilled(p, ImVec2(p.x + segW * static_cast<float>(count) + 4, p.y + h), theme::mix(P.surface900, P.ink, 0.25f), theme::kRadius + 1);
-  const ImU32 blue = theme::rgb(0x2F7EDB);
+  // K-452: Studio's segmented switch (its well, a chosen segment lit), it was a blue fill
+  ui::SegmentWell(dl, p, ImVec2(p.x + segW * static_cast<float>(count) + 4, p.y + h));
   bool changed = false;
   ImGui::PushID(id);
   for (int i = 0; i < count; ++i) {
@@ -2302,13 +3034,8 @@ bool kindToggles(const char* id, const char* const* names, const char* const* hi
       changed = true;
     }
     const bool hov = ImGui::IsItemHovered(), on = (*bits >> i) & 1;
-    if (on) {
-      dl->AddRectFilled(q, ImVec2(q.x + segW, q.y + h - 4), hov ? theme::mix(blue, P.paper, 0.10f) : blue, std::max(1.0f, theme::kRadius - 1));
-    } else if (hov) {
-      dl->AddRectFilled(q, ImVec2(q.x + segW, q.y + h - 4), theme::withAlpha(P.surface600, 0.6f), std::max(1.0f, theme::kRadius - 1));
-    }
-    theme::centreText(dl, ImGui::GetFont(), ImGui::GetFontSize(), q, ImVec2(q.x + segW, q.y + h - 4), on ? theme::contrastText(blue) : hov ? P.text : P.textDim,
-                      i18n::tr(names[i]));
+    ui::SegmentFace(dl, q, ImVec2(q.x + segW, q.y + h - 4), on, hov);
+    theme::centreText(dl, ImGui::GetFont(), ImGui::GetFontSize(), q, ImVec2(q.x + segW, q.y + h - 4), ui::SegmentInk(on, hov), i18n::tr(names[i]));
     if (hints && hints[i]) {
       ui::Hint(i18n::tr(hints[i]));
       ui::Tooltip(i18n::tr(hints[i]));
@@ -2372,14 +3099,16 @@ static void smoothSlimStrip(App& a, const mixhide::Entry& e, ImVec2 p, float w, 
     ImGui::SetCursorScreenPos(ImVec2(bx, y));
     const bool c = ImGui::InvisibleButton(id, ImVec2(bw, bh));
     const bool hv = ImGui::IsItemHovered();
-    dl->AddRectFilled(ImVec2(bx, y), ImVec2(bx + bw, y + bh), lit ? litCol : hv ? theme::mix(P.surface700, P.text, 0.12f) : theme::mix(P.surface700, P.text, 0.05f), 4.0f);
+    // K-452: Studio's strip toggle
+    dl->AddRectFilled(ImVec2(bx, y), ImVec2(bx + bw, y + bh), lit ? litCol : hv ? P.surface600 : P.surface900, theme::kRadiusSm);
+    if (!lit) dl->AddRect(ImVec2(bx, y), ImVec2(bx + bw, y + bh), P.line, theme::kRadiusSm);
     const ImVec2 ts = a.fontBold->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, label);
     dl->AddText(a.fontBold, theme::kFontLabel, ImVec2(std::round(bx + (bw - ts.x) * 0.5f), std::round(y + (bh - ts.y) * 0.5f)),
-                lit ? theme::rgb(0x1A1A1C) : theme::mix(P.textDim, P.text, 0.65f), label);
+                lit ? theme::contrastText(litCol) : hv ? P.text : P.textDim, label);
     return c;
   };
   const float sY = plateY - 4 - bh, mY = sY - 4 - bh;
-  if (btn("##m", "M", muted, P.hot, mY)) {
+  if (btn("##m", "M", muted, theme::rgb(theme::role::kMute), mY)) {  // K-452: the mute role, solo lit (Studio's)
     if (group) mixhide::setGroupMute(a.doc, e.group, !muted);
     else a.doc.setParam(mixerParam(t.id, MixerParam::Mute), t.muted ? 0 : 1, false);
   }
@@ -2387,7 +3116,7 @@ static void smoothSlimStrip(App& a, const mixhide::Entry& e, ImVec2 p, float w, 
     if (group) ui::Hint(muted ? "Every track in the group is muted: click to unmute them" : "Click to mute every track in the group");
     else ui::Hint(muted ? "Track is muted: click to unmute" : "Track is on: click to mute");
   }
-  if (btn("##s", "S", soloed, theme::rgb(0xE8C83A), sY)) {
+  if (btn("##s", "S", soloed, P.hot, sY)) {
     if (group) mixhide::setGroupSolo(a.doc, e.group, !soloed);
     else mixops::toggleSolo(a.doc, t.id);
   }
@@ -2905,10 +3634,15 @@ void devCommand(App& a, const std::vector<std::string>& args) {
     smoothlib::devCommand(a, std::vector<std::string>(args.begin() + 1, args.end()));
     return;
   }
+  if (!args.empty() && args[0] == "card") {  // c080: parts card: Smooth's channel card prints what it shows on its next draw
+    gCardDevAsk = true;
+    return;
+  }
   if (!args.empty() && args[0] == "smart") {  // D5: parts smart focus|learn|cc|touch|state ...
     logicplug::smartDevCommand(a, std::vector<std::string>(args.begin() + 1, args.end()));
     return;
   }
+  if (braidui::devCommand(a, args)) return;  // K-405: parts braid ...
   // parts chain instrument | fx <slot> | master (k112_hosts) or K-404 dev commands
   if (args.size() >= 2 && args[0] == "chain") {
     if (args[1] == "instrument") gChainDev = {0, -1};

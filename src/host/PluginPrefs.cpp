@@ -90,6 +90,7 @@ void save(const Store& s) {
     if (o.notePitch != HostOptions::PitchAuto) x.object["notePitch"] = Json::makeNumber(o.notePitch);
     if (o.mpeBendRange != 48) x.object["mpeBendRange"] = Json::makeNumber(o.mpeBendRange);
     if (o.window != 0) x.object["window"] = Json::makeNumber(o.window);
+    if (o.keepRunning) x.object["keepRunning"] = jbool(true);  // GitHub #92
     opts.object[k] = std::move(x);
   }
   j.object["options"] = std::move(opts);
@@ -163,6 +164,7 @@ void readFile(Store& s, const std::string& file) {
           h.notePitch = jsonInt<int>(std::clamp(v.num("notePitch", h.notePitch), 0.0, 3.0));
           h.mpeBendRange = jsonInt<int>(std::clamp(v.num("mpeBendRange", h.mpeBendRange), 1.0, 96.0));
           h.window = jsonInt<int>(std::clamp(v.num("window", h.window), 0.0, 2.0));
+          h.keepRunning = readBool(v, "keepRunning", false);  // GitHub #92
           s.prefs.options[k] = h;
         }
       s.prefs.preferredFormat = j.text("preferredFormat");

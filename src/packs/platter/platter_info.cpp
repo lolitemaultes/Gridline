@@ -35,10 +35,12 @@ void appendInfos(std::vector<PluginInfo>& v) {
     at(DEqLow) = det(k + "EQ low", "dB", kEqKillDb, 6, 0);
     at(DFilter) = lin(k + "filter", "", -1, 1, 0);
     at(DFilterRes) = lin(k + "filter resonance", "%", 0, 1, 0.25);
-    at(DPitch) = lin(k + "pitch fader", "", -1, 1, 0);
-    at(DPitchRange) = ch(k + "pitch range", {"4%", "8%", "16%", "50%"}, Range8);
-    at(DSync) = tog(k + "tempo sync", 1);
-    at(DKeyLock) = tog(k + "key lock", 1);
+    // c080-tempo: a tempo fader, as on a DDJ-200: the top (-1) plays slowest, the bottom fastest
+    at(DPitch) = lin(k + "tempo fader", "", -1, 1, 0);
+    at(DPitchRange) = ch(k + "old tempo range", {"4%", "8%", "16%", "50%"}, Range8);  // (projects saved before the ranges below)
+    at(DTempoRange) = ch(k + "tempo range", {"Old range", "6%", "10%", "16%", "Wide"}, Tr10);
+    at(DSync) = tog(k + "tempo sync", 0);  // (c080: off, as a plain turntable; turn it on per deck)
+    at(DKeyLock) = tog(k + "key lock", 0);  // (c080: off, as a plain turntable; turn it on per deck)
     at(DQuantize) = tog(k + "quantize", 1);
     at(DSlip) = tog(k + "slip", 0);
     at(DVinyl) = tog(k + "vinyl mode", 1);
@@ -73,6 +75,8 @@ void appendInfos(std::vector<PluginInfo>& v) {
   p.params[PMaster] = det("Master level", "dB", kMasterOffDb, 6, 0);
   p.params[PXfCut] = tog("Crossfader cut", 0);
   p.params[PXfReverse] = tog("Crossfader reverse", 0);
+  // c080-tempo: a project saved before the tempo ranges keeps its old range (4 / 8 / 16 / 50 %)
+  p.legacyDefaults = {{PTempoRangeA, static_cast<float>(TrOld)}, {PTempoRangeB, static_cast<float>(TrOld)}};
   p.editorWidth = 1240;
   p.editorMinWidth = 940;  // reflows in a narrower window
   p.noteFxPanel = false;  // a DJ setup: notes trigger cues and takes, no note processors
@@ -81,15 +85,16 @@ void appendInfos(std::vector<PluginInfo>& v) {
 
   // Factory set-ups (original).
   const int bXf = deckParam(1, DXfSide);
-  p.presets.push_back({"Club Mix", {}});
+  // (c080: the decks start as plain turntables, key lock and sync off; Club Mix turns both on)
+  p.presets.push_back({"Club Mix", {{PSync, 1.f}, {PKeyLock, 1.f}, {deckParam(1, DSync), 1.f}, {deckParam(1, DKeyLock), 1.f}}});
   p.presets.push_back({"Scratch Setup", {{PXfCurve, 1.0f}, {PXfCut, 1.f}, {PFaderCurve, FcSharp}, {PStartTime, 0.02f}, {PStopTime, 0.08f},
                                          {PFeel, 0.75f}, {PKeyLock, 0.f}, {deckParam(1, DStartTime), 0.02f}, {deckParam(1, DStopTime), 0.08f},
                                          {deckParam(1, DFeel), 0.75f}, {deckParam(1, DKeyLock), 0.f}}});
   p.presets.push_back({"Vinyl Feel", {{PStartTime, 0.7f}, {PStopTime, 1.2f}, {PKeyLock, 0.f}, {PFeel, 0.4f}, {deckParam(1, DStartTime), 0.7f},
                                       {deckParam(1, DStopTime), 1.2f}, {deckParam(1, DKeyLock), 0.f}, {deckParam(1, DFeel), 0.4f}}});
-  p.presets.push_back({"Free Tempo", {{PSync, 0.f}, {PKeyLock, 0.f}, {PPitchRange, Range16}, {deckParam(1, DSync), 0.f},
-                                      {deckParam(1, DKeyLock), 0.f}, {deckParam(1, DPitchRange), Range16}}});
-  p.presets.push_back({"Deck to Deck", {{PSyncTo, SyncDeck}, {PSync, 0.f}}});
+  p.presets.push_back({"Free Tempo", {{PSync, 0.f}, {PKeyLock, 0.f}, {PTempoRangeA, Tr16}, {deckParam(1, DSync), 0.f},
+                                      {deckParam(1, DKeyLock), 0.f}, {PTempoRangeB, Tr16}}});
+  p.presets.push_back({"Deck to Deck", {{PSyncTo, SyncDeck}, {PSync, 0.f}, {deckParam(1, DSync), 1.f}}});
   p.presets.push_back({"Trigger Pads", {{PNoteMode, NoteTrigger}, {PXfSide, XfThru}, {bXf, XfThru}}});
   v.push_back(std::move(p));
 }

@@ -5,7 +5,6 @@
 // filters, insert effects and buses run per sample.
 #include "../../engine/TimeStretch.h"
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <memory>
 #include "../../engine/Dsp.h"
@@ -97,8 +96,6 @@ struct Lfo {
   double phi = 0, ramp = 1, sh = 0, lp = 0, out = 0;
 };
 
-// Each instance draws its own random numbers: instruments render on several threads at once.
-std::atomic<uint32_t> g_instances{0};
 
 class WaveProgramGen final : public Generator {
  public:
@@ -413,6 +410,13 @@ class WaveProgramGen final : public Generator {
     lastNote_ = note;
   }
 
+  void setInstanceKey(uint32_t key) override {  // builder's thread, before the instance is shared
+    uint32_t h = key * 0x9E3779B9u;  // spread consecutive channel ids over the whole range
+    h ^= h >> 16;
+    h *= 0x85EBCA6Bu;
+    h ^= h >> 13;
+    seed_ = kSeedBase ^ h;
+  }
   bool supportsGlide() const override { return true; }
   void onGlide(uint32_t id, double pitch, double seconds) override {
     for (auto& v : v_)
@@ -695,7 +699,12 @@ class WaveProgramGen final : public Generator {
   Lfo plfo_[2];
   uint8_t held_[128] = {};
   int last_[100] = {-1};
-  uint32_t seed_ = 0x2F6B3A1u + 0x9E3779B9u * g_instances.fetch_add(1, std::memory_order_relaxed);
+  // Each instance draws its own random numbers (instruments render on several threads at once).
+  // The start depends only on the instance's channel (setInstanceKey), never on how many instances
+  // came before it: renders repeat at any block size (random zone picks, Random sources), and two
+  // channels playing Folio do not make the same random choices in lockstep.
+  static constexpr uint32_t kSeedBase = 0x2F6B3A1u;
+  uint32_t seed_ = kSeedBase;
   double lastNote_ = 60;
   uint64_t clock_ = 0;
   int tail_ = 0;

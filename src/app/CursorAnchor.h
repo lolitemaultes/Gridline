@@ -43,6 +43,7 @@ enum Kind : int {
   RackRow = 9,         // a: channel; c: logical px from the row's left edge, fraction of the row height
   MixerStrip = 10,     // a: mixer track; c: fraction of the strip
   StageTrack = 11,     // a: mixer track; c: fraction of its pill on the Stage
+  ChordLane = 12,      // K-102: the song's chord lane; c: tick, fraction of the lane height
   KindCount
 };
 const char* kindName(int kind);

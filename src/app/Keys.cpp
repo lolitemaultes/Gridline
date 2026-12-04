@@ -104,14 +104,6 @@ const char* cachedText(const char* text, const std::string& want) {
   return cache.insert(want).first->c_str();
 }
 
-bool foldCmd(const std::string& s) {
-#ifdef __APPLE__
-  return keymap().profile() == Profile::Live && !keymap().separateCmd() && s.compare(0, 5, "Ctrl+") == 0;
-#else
-  (void)s;
-  return false;
-#endif
-}
 
 }  // namespace
 
@@ -135,12 +127,18 @@ bool typingKeyboardTakes(ImGuiKey k) {
 void setEditorKeys(bool on) { gEditorKeys = on; }
 bool gSampleEditorKeys = false;  // K-106 cp18
 void setSampleEditorKeys(bool on) { gSampleEditorKeys = on; }
+int gHoldKeysFrame = -10;  // K-84 phase 6
+bool gHoldClipboard = true;
+void holdEditorKeys(bool clipboard) {
+  gHoldKeysFrame = ImGui::GetFrameCount();
+  gHoldClipboard = clipboard;
+}
 
 bool editorTakes(const Chord& c) {
-  if (gSampleEditorKeys) {
+  if (gSampleEditorKeys || ImGui::GetFrameCount() - gHoldKeysFrame <= 1) {
     const bool ctrl = (c.mods & (kCtrl | kCmd)) != 0, alt = (c.mods & kAlt) != 0;
     if (ctrl && alt) return false;
-    if (ctrl) return c.key == Key::A || c.key == Key::X || c.key == Key::C || c.key == Key::V || c.key == Key::W;
+    if (ctrl) return c.key == Key::W || c.key == Key::A || ((gHoldClipboard || gSampleEditorKeys) && (c.key == Key::X || c.key == Key::C || c.key == Key::V));
     if (alt)
       return c.key == Key::A || c.key == Key::X || c.key == Key::C || c.key == Key::V || c.key == Key::R || c.key == Key::S || c.key == Key::Z ||
              c.key == Key::W || c.key == Key::Q || c.key == Key::Up || c.key == Key::Down;
@@ -186,6 +184,18 @@ bool pressed(const char* id) {
     if (cmd->context == Context::Global && gFocus != Context::Global && !km.lookup(gFocus, c).empty()) continue;  // the editor wins
     return true;
   }
+  return false;
+}
+
+bool pressedInText(const char* id) {
+  if (injectedNow(id)) return true;
+  if (capturing()) return false;
+  const Command* cmd = findCommand(id);
+  if (!cmd) return false;
+  const uint8_t mods = modsNow();
+  const std::vector<Chord>& b = keymap().bindings(id);
+  for (const Chord& c : b.empty() && !keymap().customized(id) ? cmd->defaults : b)
+    if (c.mods == mods && ImGui::IsKeyPressed(toImGui(c.key), cmd->repeat)) return true;
   return false;
 }
 
@@ -289,18 +299,11 @@ bool modifierIncludes(const char* id) {
   return want != 0 && (mouseMods() & want) == want;
 }
 
-std::string shown(const Chord& c) {
-  std::string s = keycaps::format(c);
-  if (foldCmd(s)) s.replace(0, 4, "Cmd");
-  return s;
-}
+// K-452: one notation in every layout, the system's own (keycaps::display: glyphs on macOS, where Clips
+// spelt Ctrl as "Cmd" and Studio as "Ctrl").
+std::string shown(const Chord& c) { return keycaps::display(c); }
 
-const char* shownText(const char* text) {
-  if (!text) return text;
-  std::string s = keycaps::formatText(text);
-  if (foldCmd(s)) s.replace(0, 4, "Cmd");
-  return cachedText(text, s);
-}
+const char* shownText(const char* text) { return text ? cachedText(text, keycaps::displayText(text)) : text; }
 
 std::string named(const Chord& c) { return keycaps::format(c); }
 

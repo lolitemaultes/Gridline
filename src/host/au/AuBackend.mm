@@ -20,6 +20,7 @@
 #include <vector>
 #include "../PluginScan.h"
 #include "../../core/Platform.h"
+#include "ARA_API/ARAAudioUnit.h"  // K-465: ARA 2 for Audio Units (third_party/ara, Apache-2.0)
 
 namespace gl::host {
 
@@ -178,6 +179,32 @@ class AuBackend final : public Backend {
     readLatency();
     return true;
   }
+  // ---- K-465: ARA 2 (the ARA SDK's Audio Unit companion API: two global properties) ----
+  const void* araFactory() override {
+    ARA::ARAAudioUnitFactory f{};
+    f.inOutMagicNumber = ARA::kARAAudioUnitMagic;
+    UInt32 sz = sizeof f;
+    if (AudioUnitGetProperty(unit_, ARA::kAudioUnitProperty_ARAFactory, kAudioUnitScope_Global, 0, &f, &sz) != noErr || sz != sizeof f ||
+        f.inOutMagicNumber != ARA::kARAAudioUnitMagic)
+      return nullptr;
+    return f.outFactory;
+  }
+  const void* araBind(const void* dc, uint32_t known, uint32_t assigned) override {
+    if (araBound_ || active_) return nullptr;  // once, before the unit is initialised (ARA's rule)
+    araBound_ = true;
+    ARA::ARAAudioUnitPlugInExtensionBinding b{};
+    b.inOutMagicNumber = ARA::kARAAudioUnitMagic;
+    b.inDocumentControllerRef = static_cast<ARA::ARADocumentControllerRef>(const_cast<void*>(dc));
+    b.knownRoles = static_cast<ARA::ARAPlugInInstanceRoleFlags>(known);
+    b.assignedRoles = static_cast<ARA::ARAPlugInInstanceRoleFlags>(assigned);
+    UInt32 sz = sizeof b;
+    if (AudioUnitGetProperty(unit_, ARA::kAudioUnitProperty_ARAPlugInExtensionBindingWithRoles, kAudioUnitScope_Global, 0, &b, &sz) != noErr ||
+        b.inOutMagicNumber != ARA::kARAAudioUnitMagic)
+      return nullptr;  // only the ARA 1 binding (no roles): not hosted, Gridline needs ARA 2
+    return b.outPlugInExtension;
+  }
+  void suspendProcessing() override { deactivate(); }
+  bool araBound_ = false;
   double sampleRate() const override { return sampleRate_; }
   int maxBlock() const override { return maxBlock_; }
   bool active() const override { return active_; }
@@ -848,6 +875,7 @@ ScanResult auScan(const std::string& key) {
   c.instrument = d.componentType == kAudioUnitType_MusicDevice;
   c.subCategories = c.instrument ? "Instrument" : (d.componentType == kAudioUnitType_MusicEffect ? "Fx|Music effect" : "Fx");
   c.sdkVersion = "AU v2";
+  c.ara = b->araFactory() != nullptr;  // K-465: an ARA 2 factory behind the unit (its component lists the "ARA" tag)
   c.eventInput = b->hasEventInput();
   c.eventOutput = b->hasEventOutput();
   if (b->prepare(48000.0, 512)) {

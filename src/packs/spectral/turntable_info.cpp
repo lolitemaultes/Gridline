@@ -30,10 +30,10 @@ void deckParams(PluginInfo& p, const TurntableLayout& L) {
   p.params[TtHold] = tog("Hold", 0);
   p.params[TtSense] = lin("Sensitivity", "%", 0, 1, 0.5);
   p.params[TtTransport] = ch("Motor", {"Reverse", "Pause", "Forward"}, 1);
-  p.params[TtSmooth1] = lin("Smooth 1", "%", 0, 1, 0.5);
-  p.params[TtSmooth2] = lin("Smooth 2", "%", 0, 1, 0.908);
-  p.params[TtSmooth3] = lin("Smooth 3", "%", 0, 1, 0.999);
-  p.params[TtSmooth4] = lin("Smooth 4", "%", 0, 1, 0.4);
+  p.params[TtSmooth1] = lin("Settle", "%", 0, 1, 0.5);
+  p.params[TtSmooth2] = lin("Momentum", "%", 0, 1, 0.908);
+  p.params[TtSmooth3] = lin("Stiffness", "%", 0, 1, 0.999);
+  p.params[TtSmooth4] = lin("Carry", "%", 0, 1, 0.4);
   p.params[TtTurns] = lin("Turns", "", -9, 9, 0);
   p.params[static_cast<size_t>(L.timecode)] =
       ch("Timecode", {"Off", "Vinyl 1 A", "Vinyl 1 B", "CD 1", "Vinyl 2 A", "Vinyl 2 B", "Vinyl 3 A", "Vinyl 3 B", "CD 2"}, 0);
@@ -53,7 +53,8 @@ PluginInfo turntableFxInfo() {
       {"Quick hand", V{{TtAccel, 0.8f}, {TtSmooth1, 0.1f}, {TtSmooth2, 0.6f}, {TtSense, 0.75f}}},
       {"Half-speed spin", V{{TtTransport, 2.f}, {TtSpeed, 0.5f}, {TtAccel, 0.1f}}},
   };
-  p.editorWidth = 470;
+  p.editorWidth = 880;
+  p.ownTitleBand = true;
   return p;
 }
 
@@ -70,7 +71,8 @@ PluginInfo turntableInfo() {
       {"Quick hand", V{{TtAccel, 0.8f}, {TtSmooth1, 0.1f}, {TtSmooth2, 0.6f}, {TtSense, 0.75f}}},
       {"Tape stop keys", V{{TtNotes, 1.f}, {TtAccel, 0.08f}, {TtKeyTrack, 0.f}}},
   };
-  p.editorWidth = 470;
+  p.editorWidth = 880;
+  p.ownTitleBand = true;
   p.hidden = true;  // K-23: Turntable is the effect now; this plays 0.7.1 projects as they were
   return p;
 }

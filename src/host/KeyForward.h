@@ -43,6 +43,30 @@ uint32_t modsOfX11State(unsigned state);
 // Ctrl / Alt chords (save, undo, ...). Letters, digits and the rest stay
 // with the plugin (its computer-keyboard notes, typing in its fields).
 bool forwardsToHost(int usage, uint32_t mods);
+// GitHub #90: the same, with the typing keyboard playing (`typingKeys`): its keys (letters, digits,
+// punctuation, keypad / * - +, Shift allowed but no Ctrl, Alt or Cmd) are copied to Gridline too, so
+// the notes keep playing once a click in the interface (picking a preset, say) gave it the keyboard.
+// The interface still gets them, so its own fields and keys go on working.
+bool forwardsToHost(int usage, uint32_t mods, bool typingKeys);
+// Whether the typing keyboard plays (it is on and has an instrument): set by the interface thread
+// every frame, read where the keys of a plugin's interface are watched.
+void setTypingKeysOn(bool on);
+bool typingKeysOn();
+// The keys copied from one plugin interface (Windows keyboard hook, X11 key copies): decides per key
+// event and remembers the key-downs copied, so their key-ups always follow (no note left hanging when
+// the typing keyboard goes off, a modifier comes down or a text field takes the keyboard meanwhile).
+class KeyCopies {
+ public:
+  // A key event the interface got. `textField`: one of its text fields has the keyboard (it keeps
+  // every key). True: a copy goes to Gridline.
+  bool copy(int usage, uint32_t mods, bool down, bool textField, bool typingKeys);
+  bool held(int usage) const { return usage > 0 && usage < kUsages && down_[usage]; }
+  void clear();
+
+ private:
+  static constexpr int kUsages = 256;
+  bool down_[kUsages] = {};
+};
 // User 2026-11-21: in the Smooth layout the arrow keys (with or without modifiers) a plugin's window
 // passes on stay with the open instrument instead of reaching the arrangement, where they would select
 // another region or track (and the typing keyboard would follow it to another instrument). True: the

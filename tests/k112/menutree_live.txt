@@ -12,6 +12,7 @@ File > Project info...	F11	file.projectInfo	e-
 File > Export audio...	Ctrl+Shift+R	file.render	e-
 File > Export MIDI clip...			e-
 File > Export the arrangement as MIDI...	Ctrl+Shift+E	file.exportMidi	e-
+File > Export the chord track as MIDI...			--
 File > New from template > Browse templates...			e-
 File > New from template > Empty project			e-
 File > New from template > Starter kit (drums + synth)			e-
@@ -33,6 +34,7 @@ File > Other imports and exports > Export each track group...			e-
 File > Other imports and exports > Export marker areas...			e-
 File > Other imports and exports > Render again with the last settings...			e-
 File > Other imports and exports > Time selection as MIDI file...			--
+File > Other imports and exports > Chord track as MIDI file...			--
 File > Other imports and exports > Project data files...			e-
 File > Other imports and exports > Project bones...			e-
 File > Other imports and exports > Gridline zipped project (.gridlinez)...			e-
@@ -41,6 +43,7 @@ File > Other imports and exports > Zipped projects leave out frozen audio			e-
 File > Other imports and exports > FL Studio project (.flp)...			e-
 File > Other imports and exports > FL Studio zipped loop package (.zip)...			e-
 File > Other imports and exports > FL Studio export report...			--
+File > Other imports and exports > Tracker module (.xm)...			e-
 File > New collaborative project...			e-
 File > Open collaborative project...			e-
 File > Join collaborative project...			e-
@@ -85,15 +88,21 @@ View > Mixer	Ctrl+Alt+M	view.mixer	e-
 View > LFO board	Alt+F9	view.lfoBoard	e-
 View > Stage			e-
 View > Return tracks			ec
+View > Clip tiles > Compact			e-
+View > Clip tiles > Normal			ec
+View > Clip tiles > Large			e-
 View > In/Out	Ctrl+Alt+I	view.io	e-
-View > Info View	Shift+/	view.quickHelp	ec
-View > Browser	Ctrl+Alt+B	view.browser	ec
+View > Info View	Shift+/	view.quickHelp	e-
+View > Browser	Ctrl+Alt+B	view.browser	e-
 View > Undo history	Ctrl+Alt+Z	edit.history	e-
+View > History timeline			e-
 View > Performance			e-
 View > Panels > Device chain			ec
 View > Panels > Track scopes			e-
-View > Panels > Info box			ec
+View > Panels > Info box			e-
 View > Panels > Notes			e-
+View > Panels > Chord lane > Show the chord lane			e-
+View > Panels > Chord lane > Fold the chord lane			--
 View > Zoom in	=	playlist.zoomIn	e-
 View > Zoom out	-	playlist.zoomOut	e-
 View > Zoom to fit the song	Home	playlist.zoomFit	e-
@@ -102,8 +111,8 @@ View > Close plugin windows	Alt+F12	view.closePlugins	e-
 View > Close all windows	F12	view.closeAll	e-
 View > Bring all windows back into Gridline			--
 View > Window layout > Studio			e-
-View > Window layout > Clips			ec
-View > Window layout > Smooth			e-
+View > Window layout > Clips	Beta		ec
+View > Window layout > Smooth	Beta		e-
 View > Window layout > Tracker			e-
 View > Window layout > Layout settings...			e-
 View > Workspaces > New workspace			e-
@@ -258,7 +267,7 @@ Options > Recording and metronome > Typing keyboard options > My keys say > Dvor
 Options > Recording and metronome > Typing keyboard options > My keys say > Colemak			e-
 Navigate > Arrangement			e-
 Navigate > Clip grid			ec
-Navigate > Browser	Ctrl+Alt+B	view.browser	ec
+Navigate > Browser	Ctrl+Alt+B	view.browser	e-
 Navigate > Clip band			e-
 Navigate > Device band			ec
 Navigate > Clip and device bands	Ctrl+Alt+L	view.detail	ec

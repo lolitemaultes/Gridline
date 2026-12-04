@@ -108,9 +108,9 @@ void testWords() {
 Measurement threeFiles() {
   Measurement m;
   m.mode = "song";
-  m.files.push_back(FileIn{std::string("/s/") + kBless + ".wav", 30, true, false, {}});
-  m.files.push_back(FileIn{"/s/DRUMS_86BPM_GMinor_VBV3_bless_ya_life.wav", 30, true, false, {}});
-  m.files.push_back(FileIn{std::string("/s/") + kMike + ".wav", 30, true, false, {}});
+  m.files.push_back(FileIn{std::string("/s/") + kBless + ".wav", 30, true, false, {}, {}, {}});
+  m.files.push_back(FileIn{"/s/DRUMS_86BPM_GMinor_VBV3_bless_ya_life.wav", 30, true, false, {}, {}, {}});
+  m.files.push_back(FileIn{std::string("/s/") + kMike + ".wav", 30, true, false, {}, {}, {}});
   Use u;
   u.measured = true;
   u.file = m.files[0].path, u.where = "vocals", u.ranges = {{0, 4}};
@@ -198,7 +198,7 @@ void testLegacy() {
   expect(b && b->fields.category == "B" && b->fields.holders == "Example Holder", "legacy: fields typed under a file's whole name are kept");
   // A file linked to another file's song by its whole name.
   Measurement m2 = m;
-  m2.files.push_back(FileIn{"/s/Something else entirely.wav", 10, true, false, {}});
+  m2.files.push_back(FileIn{"/s/Something else entirely.wav", 10, true, false, {}, {}, {}});
   Use u;
   u.measured = true, u.file = m2.files[3].path, u.where = "x", u.ranges = {{20, 21}};
   m2.uses.push_back(u);

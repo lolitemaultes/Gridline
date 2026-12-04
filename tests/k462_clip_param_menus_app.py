@@ -89,7 +89,7 @@ PLACES = [
     ("studio_advanced", "studio", "advanced", "6 clipeditor dbl 70\n", list(range(12)), (1440, 900), None),
     ("clips", "live", "advanced", "6 clipeditor open 70\n14 clipeditor host clips\n", list(range(12)), (1920, 1000), None),
     ("smooth", "logic", "advanced", "6 clipeditor dbl 70\n10 clipeditor unfold\n18 clipeditor host pane\n", [0], (1440, 900),
-     ([(560, 780), (300, 700)], -3, 16)),
+     ([(130, 780), (300, 400)], -3, 24)),  # c080: the lower pane runs the full width (its inspector at the left), the Region card above it
     ("tracker", "tracker", "advanced", "6 clipeditor dbl 70\n", list(range(12)), (1440, 1300), None),
 ]
 START = 30

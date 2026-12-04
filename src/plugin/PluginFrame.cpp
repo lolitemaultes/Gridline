@@ -398,22 +398,25 @@ void Frame::drawSingle(int winW, int winH, int fbW, int fbH) {
     const float width = info.editorWidth > 0 ? info.editorWidth : (info.type == "gl.eq" ? 780.0f : 600.0f);
     int tab = inst_.editorTab();
     const bool envPage = target.isChannel() && insSupported(info.type);
-    if (envPage) {
-      const char* tabs[] = {"Plugin", "Envelope"};
-      const char* hints[] = {"The instrument's editor", "Envelopes, LFOs and the filter this channel applies to every note"};
-      tab = std::clamp(tab, 0, 1);
-      if (ui::TabStrip("##suitetabs", tabs, 2, &tab, hints)) inst_.setEditorTab(tab);
+    static const char* const tabs[] = {"Plugin", "Envelope"};
+    static const char* const hints[] = {"The instrument's editor", "Envelopes, LFOs and the filter this channel applies to every note"};
+    tab = envPage ? std::clamp(tab, 0, 1) : 0;
+    {  // B2: the plugin header, with the Plugin / Envelope page switch at its right end
+      PluginHeaderOptions ho;
+      ho.menuHint = target.isChannel() ? "Instrument menu: presets, state" : "Effect menu: presets, state";
+      ho.menu = [&app, target]() {
+        pluginWindowMenu(app, target.owner, target.slot);
+        updates::menuItems();  // K-308
+      };
+      if (envPage) ho.pages = tabs, ho.pageHints = hints, ho.pageCount = 2, ho.page = &tab;
+      ho.stripTabs = tab == 0;
+      drawPluginHeader(app, target, ho);
+      if (envPage && tab != inst_.editorTab()) inst_.setEditorTab(tab);
     }
     if (envPage && tab == 1) {
       drawChannelEnvelope(app, owner);
     } else {
       if (target.isChannel() && info.type == "gl.sampler") drawSampleRow(app, owner);
-      menuButton("suitemenu", target.isChannel() ? "Instrument menu: presets, state" : "Effect menu: presets, state", [&app, target]() {
-        pluginWindowMenu(app, target.owner, target.slot);
-        updates::menuItems();  // K-308
-      });
-      ImGui::SameLine(0, 8);
-      drawPluginHeader(app, target);
       drawPluginBody(app, target, width);
     }
     updates::kick(false);  // K-308: at most once a day, on a worker thread
@@ -481,12 +484,14 @@ bool Frame::init(const char* glslVersion) {
   ImFont* fLarge = font("Inter-Bold.ttf", 20.0f);
   ImFont* fMono = font("JetBrainsMono-Regular.ttf", 13.0f);
   ImFont* fMonoBold = font("JetBrainsMono-Bold.ttf", 13.0f);
+  ImFont* fItalic = font("Inter-Italic.ttf", 14.0f);  // c080: the Notes page's italic
   if (!fRegular) fRegular = io.Fonts->AddFontDefault();
   app.fontRegular = fRegular;
   app.fontBold = fBold ? fBold : fRegular;
   app.fontLarge = fLarge ? fLarge : app.fontBold;
   app.fontMono = fMono ? fMono : fRegular;
   app.fontMonoBold = fMonoBold ? fMonoBold : app.fontMono;
+  app.fontItalic = fItalic;
   io.FontDefault = fRegular;
   theme::apply(true);
   theme::applyFromSettings(app.settings);

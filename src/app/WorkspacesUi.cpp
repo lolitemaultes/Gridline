@@ -211,7 +211,7 @@ float drawStrip(App& a, ImVec2 pos, float width) {
     ImGui::SetCursorScreenPos(ImVec2(x, y0));
     if (ImGui::InvisibleButton("##wslayout", ImVec2(pw, h))) gDrawer = !gDrawer;
     const bool hov = ImGui::IsItemHovered();
-    if (hov) ImGui::SetTooltip("%s", i18n::tr(gDrawer ? "Hide the workspace cards" : "Show every workspace as a card"));
+    if (hov) ImGui::SetTooltip("%s", gDrawer ? i18n::tr("Hide the workspace cards") : i18n::tr("Show every workspace as a card"));
     dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + pw, y0 + h), gDrawer ? P.surface600 : hov ? theme::mix(P.surface700, P.surface600, 0.5f) : P.surface700, h * 0.5f);
     dl->AddText(a.fontRegular, fs, ImVec2(x + 8, std::round(y0 + (h - fs) * 0.5f)), gDrawer || hov ? P.text : P.textDim, name);
     ui::drawIcon(dl, gDrawer ? ui::Icon::ChevronUp : ui::Icon::ChevronDown, ImVec2(x + pw - 11, y0 + h * 0.5f), 10, P.textDim);

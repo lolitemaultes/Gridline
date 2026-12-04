@@ -206,6 +206,24 @@ bool juceCodesOfVst3Uid(const std::string& uid, uint32_t& manufacturer, uint32_t
   return hexValue(u, 16, 8, manufacturer) && hexValue(u, 24, 8, plugin);
 }
 
+int knownCrossFormatGroup(const std::string& type) {
+  // K-399: known cross-format plugin id families whose VST3/AU/CLAP/VST2 ids do not share a
+  // Steinberg/JUCE derivation (e.g. Serum 2 uses "VSE..." in VST3 and "aumu/Xf2X/XFER" in AU).
+  // Kept strictly per product (1 = Serum 1, 2 = Serum 2): never cross-matches S1 with S2 here.
+  if (type == "vst3:56534558667350736572756D20320000" || type == "au:aumu/Xf2X/XFER") return 2;
+  if (type == "vst2:58667358" || type == "au:aumu/XfsX/XFER" || type == "vst3:56535458667358736572756D00000000") return 1;
+  if (formatOf(type) == "clap") {
+    std::string u;
+    for (unsigned char c : uidOf(type))
+      if (std::isalnum(c)) u += static_cast<char>(std::tolower(c));
+    if (u.find("xfer") != std::string::npos) {
+      if (u.find("serum2") != std::string::npos) return 2;
+      if (u.find("serum") != std::string::npos) return 1;
+    }
+  }
+  return 0;
+}
+
 int idRelation(const std::string& a, const std::string& nameA, const std::string& b, const std::string& nameB, std::string* why) {
   auto say = [why](const char* s, int v) {
     if (why) *why = s;
@@ -215,6 +233,8 @@ int idRelation(const std::string& a, const std::string& nameA, const std::string
   if (a == b) return say("the same plugin id", 100);
   const std::string fa = formatOf(a), fb = formatOf(b);
   if (fa == fb) return 0;
+  if (const int ga = knownCrossFormatGroup(a); ga != 0 && ga == knownCrossFormatGroup(b))
+    return say("known cross-format ids of the same plugin", 95);
   // Order the pair: (vst2|au, vst3) and (vst2, au).
   if (fa == "vst3" && (fb == "vst2" || fb == "au")) return idRelation(b, nameB, a, nameA, why);
   if (fa == "au" && fb == "vst2") return idRelation(b, nameB, a, nameA, why);

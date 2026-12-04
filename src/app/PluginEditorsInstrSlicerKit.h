@@ -78,6 +78,8 @@ std::string fit(const iskin::Skin& k, const std::string& s, Role r, float w);
 void auditBegin(bool on);
 bool auditOn();
 void auditBox(const char* id, const iskin::Skin& k, float x, float y, float w, float h, int row = -1);
+// A text run drawn by other helpers (screen box p..q, its ink width and font size, screen px).
+void auditText(const char* s, ImVec2 p, ImVec2 q, float ink, float px);
 std::string auditReport();
 
 // Group box (a card) with an optional title at (tx, ty); `light` for the region panel's cards.

@@ -11,7 +11,7 @@ It is in the plugin picker under Sampler. Search for "chop", "chopper", "flip", 
 ## One flow
 
 1. **Drop audio.** An empty Seltmann is one big drop zone. Drop a file from Finder or Explorer,
-   from Tracklib or another sample store, from Gridline's browser, the playlist or the audio
+   from a sample store, from Gridline's browser, the playlist or the audio
    editor, or click **Load audio...**. Dropping audio on a Seltmann channel row in the channel
    rack loads it into that Seltmann too. In the browser, right-click an audio file and choose
    **Open in Seltmann** for a new Seltmann channel with it.
@@ -27,11 +27,15 @@ The waveform and the sequence share one line: the blocks under the waveform are 
 sequence, in playing order, each under the bars it plays. Everything else opens as a card next to
 what you clicked and closes with Esc, its close button or a click outside.
 
-- **Header**: what Seltmann heard (Break, Loop, Song, One-shot or Ambient), the file name, the
-  number of bars, the length, the regions, how it is chopped and the key. On the right: the
-  **BPM** with **/2** and **x2** to fix a tempo read at half or double speed (double-click the
-  number to type one) and **Tap**; **Follow**; the **Sound**, **Grid** and **Loops** cards;
-  **Load...**; **Record take**; and the height.
+- **Source** (top left): what Seltmann heard (Break, Loop, Song, One-shot or Ambient), the file
+  name, the number of bars, the length, the regions, how it is chopped and the key, with
+  **Load...**, **From URL** and **Record**.
+- **Tempo** (top right): the **BPM** with **/2** and **x2** to fix a tempo read at half or double
+  speed (double-click the number to type one) and **Tap**; **Follow the project**; the **Sound**,
+  **Grid** and **Loops** cards; and a menu with the rest (the editor's height, steps, takes, the
+  sent pattern, the editor's keys).
+- **Layouts** (a column on the left) beside the **Chop** card, which holds the waveform and the
+  sequence.
 - **Follow** sets how the project tempo is followed: **Stretch** keeps the pitch, **Resample**
   changes speed and pitch together like a record, **Off** plays at the sample's own tempo.
   With Stretch, a tempo ramp or a tempo you drag keeps every slice in tune as it plays (and in an
@@ -50,9 +54,9 @@ what you clicked and closes with Esc, its close button or a click outside.
   plus. Right-click it and pick a region under **Fill with**, drag a region's pad onto it, or click
   it and pick one under **Plays** in its card. **Delete step** in the same menu takes a step out
   instead, and the later steps move up. Each is one undo step.
-- **Action row**: **Play**; **Chop** (Auto, 1 bar, 1/2, 1/4, 1/8, 1/16, Hits) with **More...**
-  for every chop mode; the **Tool**; the **LOOP** and **MIDI** drag handles, **Make loops** and
-  **Send to project**.
+- **Transport**: **Play** and the **Tool**; the chop sizes (Auto, 1 bar, 1/2, 1/4, 1/8, 1/16,
+  Hits) with **Modes...** for every chop mode; the **LOOP** and **MIDI** drag handles, **Make
+  loops** and **Send to project**.
 - **Hint line**: what the tool does, and the editor's own keys.
 
 ### Tools
@@ -72,9 +76,9 @@ and Full above. You can also choose a height; it is remembered for you, not save
 
 - **Compact**: one row (play, the file, the tempo, a short chop choice, the layout, the drag
   handles and a menu with everything else), the waveform and the sequence.
-- **Standard**: the header, the waveform and sequence, the action row, the hint line and a strip
-  of layout cards.
-- **Full**: the layout library on the left, and the region keys under the action row.
+- **Standard**: the source and tempo cards, the layout library beside the chop card, the
+  transport and the hint line.
+- **Full**: the same, with the pattern keys and a pad for each region (16 to a page) below.
 
 ### Cards
 
@@ -90,7 +94,7 @@ and Full above. You can also choose a height; it is remembered for you, not save
   the analysis is about the tempo, bar 1 and the meter, and **Analyse again**.
 - **Loops**: the pattern, the best phrases and every section, each with a play button and a drag
   handle.
-- **Chop** (More...): every chop mode (Grid with 8 bars down to 1/64 and triplets, Hits with a
+- **Chop** (Modes...): every chop mode (Grid with 8 bars down to 1/64 and triplets, Hits with a
   sensitivity, Sections, Equal, Grains, Manual), snapping (grid, hits, zero crossings) and
   zero-crossing cuts.
 - **Steps**: the step length and the number of steps, **Reset order**, and the sequence as text:
@@ -157,8 +161,9 @@ Generated layouts (Key Scatter, Shuffle Deck, Micro Melody, Micro Arp, Grain Clo
 Record) roll a new take when you click their card again. Under **Mine**, name and save the
 current chop and pattern as your own layout.
 
-At Standard height the layouts are a strip of cards under the editor; at Full height they are a
-list on the left, grouped by tab with a search field; at Compact height they are a menu.
+At Standard and Full height the layouts are a library column on the left, grouped by tab with a
+search field, your starred and recent layouts first, and **Save...** beside the search to keep the
+current chop and sequence under **Mine**; at Compact height they are a menu.
 
 - **Hear before you keep**: hold the mouse on a card (or the play button of a row) and the layout
   plays on your chop as a loop; let go and your sequence is back as it was. Nothing changes until
@@ -182,8 +187,13 @@ the song position.
 ## Loops out
 
 - **Make loops** renders the pattern, the best phrases and the sections as WAV loops at the
-  project tempo into a "Seltmann loops" folder next to the project (shown in the browser). Loops
-  are cut at whole bars with continuous seams.
+  project tempo into a "Seltmann loops" folder next to the project (shown in the browser, and in
+  the Clips layout under Samples). Loops are cut at whole bars with continuous seams. When they are
+  made, a notice says the whole folder path, with a button that opens it, and the button's hint
+  shows the path too.
+- Right-click **LOOP** or **MIDI**, or a row of the Loops card, for **Add to the playlist** (the
+  loop goes on the playlist at the playhead, no drag needed), **Add to the channel rack** (not for
+  MIDI) and **Show in Files** (**Show in Finder** on macOS, **Show in Explorer** on Windows).
 - Drag **LOOP** (the pattern as audio), **MIDI** (its notes), a region's **WAV** handle or a row
   in the Loops card onto the playlist (audio clip), the channel rack (sampler channel), a channel
   row or the piano roll.
@@ -195,7 +205,7 @@ the song position.
 
 ## Record a take
 
-**Record take** in the header records from your audio input into this Seltmann, and an empty
+**Record** in the Source card records from your audio input into this Seltmann, and an empty
 Seltmann offers it next to Load. Into a loaded instance a take can **Keep the chop** (the regions
 and the sequence stay, at the same tempo) or be **analysed fresh**. Each take is kept in the
 project's Recorded folder and listed in the **Takes** card, so you can go back to an earlier one.

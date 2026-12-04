@@ -1,6 +1,9 @@
 // Gridline - "chater" pack: the editor's pages. The drawer under the compact tiles
 // (Fracture, Glitter, Colour, Space, Motion), the preset browser and the settings sheet.
 // Every graph is drawn from the parameters (and the running instance where it helps).
+// c080: the drawer is one family card in the open macro's colour; its columns are split by
+// engraved rules, the graphs sit in wells, and every knob, switch, field and button is the
+// family's (chater_ui.cpp), so the pages match the main page.
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -32,33 +35,33 @@ float r01(uint32_t a, uint32_t b) { return static_cast<float>(h32(a * 0x9E3779B9
 // A column: its separator on the left, the dot, title and subtitle.
 void section(Ctx& c, float x, float w, const char* title, const char* sub, ImU32 col, bool sep) {
   const Look& L = c.L;
-  if (sep) c.dl->AddLine(c.p(x, kTop + 4), c.p(x, kBottom), L.line, c.s(1));
+  if (sep) dusk::vrule(canvas(c), x, kTop + 12, kBottom - kTop - 24);
   rect(c, x + 14, kTop + 23, 9, 9, col, 2);
-  text(c, fBold(), 13, ImVec2(x + 31, kTop + 19), L.text, title);
+  text(c, fBold(), 13, ImVec2(x + 31, kTop + 19), dusk::colors().textHi, title);
   const float tw = textSize(c, fBold(), 13, title).x;
   const float room = w - 28 - 17 - tw - 8 - (x + w > 1060 ? 30 : 0);  // the last column leaves room for the close cross
   if (room > 20 && sub) {
     std::string s = sub;
-    while (!s.empty() && textSize(c, fReg(), 11, s.c_str()).x > room) {
-      s.pop_back();
-      while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80) s.pop_back();
-      if (!s.empty() && textSize(c, fReg(), 11, (s + "...").c_str()).x <= room) {
-        s += "...";
-        break;
+    if (textSize(c, fReg(), 11, s.c_str()).x > room) {  // cut with an ellipsis (c080: it was cut without one)
+      while (!s.empty() && textSize(c, fReg(), 11, (s + "...").c_str()).x > room) {
+        s.pop_back();
+        while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80) s.pop_back();
       }
+      while (!s.empty() && (s.back() == ' ' || s.back() == ',')) s.pop_back();
+      s += "...";
     }
     text(c, fReg(), 11, ImVec2(x + 31 + tw + 8, kTop + 21), L.text3, s.c_str());
   }
 }
 
-void graphBox(Ctx& c, float x, float y, float w, float h) { rect(c, x, y, w, h, c.L.tape, 6); }
+void graphBox(Ctx& c, float x, float y, float w, float h) { well(c, x, y, w, h); }
 
 // A small close cross (22 x 22 at x, y): the way back from a sheet or a page.
 template <typename F>
 void closeCross(Ctx& c, const char* id, float x, float y, const char* hint, F onClose) {
   bool hov = false;
   if (hit(c, id, x, y, 22, 22, &hov)) onClose();
-  rect(c, x, y, 22, 22, hov ? theme::withAlpha(c.L.text, 0.12f) : theme::withAlpha(c.L.text, 0.05f), 5);
+  face(c, x, y, 22, 22, false, hov, pink(c.L));
   const ImVec2 m = c.p(x + 11, y + 11);
   const float k = c.s(4.5f);
   const ImU32 col = hov ? c.L.text : c.L.text2;
@@ -68,7 +71,7 @@ void closeCross(Ctx& c, const char* id, float x, float y, const char* hint, F on
 }
 
 void gridLines(Ctx& c, float x, float y, float w, float h, int nx, int ny) {
-  const ImU32 g = theme::withAlpha(c.L.text, 0.05f);
+  const ImU32 g = dusk::colors().gridSub;
   for (int i = 1; i < nx; ++i) c.dl->AddLine(c.p(x + w * i / nx, y), c.p(x + w * i / nx, y + h), g, c.s(1));
   for (int i = 1; i < ny; ++i) c.dl->AddLine(c.p(x, y + h * i / ny), c.p(x + w, y + h * i / ny), g, c.s(1));
 }
@@ -290,9 +293,8 @@ void glitter(Ctx& c) {
       std::snprintf(lab, sizeof lab, kChipSemis[static_cast<size_t>(i)] > 0 ? "+%d" : "%d", kChipSemis[static_cast<size_t>(i)]);
       bool hov = false;
       if (hit(c, id, cx, cy, cw, chh, &hov)) setParam(c, PIntervals, static_cast<double>(mask ^ (1 << i)));
-      rect(c, cx, cy, cw, chh, on ? theme::withAlpha(L.g[3], 0.22f) : (hov ? theme::withAlpha(L.text, 0.06f) : L.cell), 4);
-      if (on) rectLine(c, cx, cy, cw, chh, L.g[3], 4);
-      textC(c, fMono(), 10.5f, cx + cw * 0.5f, cy + 5, on ? L.text : L.text3, lab);
+      face(c, cx, cy, cw, chh, on, hov, L.g[3]);
+      textC(c, on ? fMonoBold() : fMono(), 10.5f, cx + cw * 0.5f, cy + 5, on ? L.text : hov ? L.text2 : L.text3, lab);
     }
     const int ks[2] = {PReach, PDetune};
     knobGrid(c, ks, 2, x, w, kTop + 286, 2, 78, L.g[3]);
@@ -814,11 +816,14 @@ void drawDrawer(Ctx& c, float y0) {
   (void)y0;
   const Look& L = c.L;
   const int tile = shownTile(c.u);
-  const ImU32 col = tile >= 0 ? L.tile[tile] : L.l[0];
-  rect(c, 14, kTop, 1072, kBottom - kTop, L.panel, 10);
-  c.dl->AddRectFilled(c.p(14, kTop), c.p(1086, kTop + 4), col, c.s(10), ImDrawFlags_RoundCornersTop);
-  const float cx = tile >= 0 ? 14 + tile * 135 + 63.5f : 1010;
-  c.dl->AddTriangleFilled(c.p(cx - 9, kTop), c.p(cx + 9, kTop), c.p(cx, kTop - 8), col);
+  const ImU32 col = tile >= 0 ? tone(L, tile) : L.l[0];
+  const dusk::Canvas cv = canvas(c);
+  dusk::card(cv, 14, kTop, 1072, kBottom - kTop);
+  dusk::cardStripe(cv, 14, kTop, 1072, col);
+  if (tile >= 0) {  // the pointer up to the open card (Motion has none: it opens from the top bar)
+    const float cx = 14 + tile * 135 + 63.5f;
+    c.dl->AddTriangleFilled(c.p(cx - 8, kTop + 1), c.p(cx + 8, kTop + 1), c.p(cx, kTop - 7), col);
+  }
   switch (c.u.page) {
     case PgFracture: fracture(c); break;
     case PgGlitter: glitter(c); break;
@@ -837,24 +842,20 @@ namespace {
 
 float segLabels(Ctx& c, const char* id, float right, float y, const char* const* labels, int count, int cur, int* picked) {
   const Look& L = c.L;
-  float widths[8], total = 4;
-  for (int i = 0; i < count; ++i) widths[i] = textSize(c, fMono(), 10.5f, labels[i]).x + 16, total += widths[i] + 2;
+  float widths[8], total = -3;
+  for (int i = 0; i < count; ++i) widths[i] = textSize(c, fMono(), 10.5f, labels[i]).x + 16, total += widths[i] + 3;
   const float x = right - total, h = 24;
-  rect(c, x, y, total, h, L.cell, 4);
-  rectLine(c, x, y, total, h, L.line, 4);
-  float cx = x + 2;
+  float cx = x;
   ImGui::PushID(id);
   for (int i = 0; i < count; ++i) {
     char bid[8];
     std::snprintf(bid, sizeof bid, "##%d", i);
     bool hov = false;
-    if (hit(c, bid, cx, y + 2, widths[i], h - 4, &hov)) *picked = i;
-    if (i == cur) {
-      rect(c, cx, y + 2, widths[i], h - 4, L.accentBg, 3);
-      rectLine(c, cx, y + 2, widths[i], h - 4, L.accent, 3);
-    }
-    textC(c, fMono(), 10.5f, cx + widths[i] * 0.5f, y + 5, i == cur ? L.accentInk : L.text2, labels[i]);
-    cx += widths[i] + 2;
+    if (hit(c, bid, cx, y, widths[i], h, &hov)) *picked = i;
+    face(c, cx, y, widths[i], h, i == cur, hov, pink(L));
+    textC(c, i == cur ? fMonoBold() : fMono(), 10.5f, cx + widths[i] * 0.5f, y + 5, i == cur ? pink(L) : hov ? L.text : L.text2,
+          labels[i]);
+    cx += widths[i] + 3;
   }
   ImGui::PopID();
   return total;
@@ -881,9 +882,9 @@ void rowLabel(Ctx& c, float y, const char* name, const char* sub) {
 void drawSettings(Ctx& c) {
   const Look& L = c.L;
   // dim everything else (a click there closes the sheet: drawEditor)
-  c.dl->AddRectFilled(c.p(0, 46), c.p(690, kH), theme::withAlpha(theme::rgb(0x000000), 0.38f));
-  rect(c, 690, 46, kW - 690, kH - 46, L.side, 0);
-  c.dl->AddLine(c.p(690, 46), c.p(690, kH), L.line, c.s(1));
+  c.dl->AddRectFilled(c.p(0, 50), c.p(690, kH), ImGui::GetColorU32(ImGuiCol_ModalWindowDimBg));  // the theme's own dimming colour
+  rect(c, 690, 50, kW - 690, kH - 50, L.side, 0);
+  c.dl->AddLine(c.p(690, 50), c.p(690, kH), L.line, c.s(1));
   text(c, fBold(), 16, ImVec2(708, 63), L.text, tr("Settings"));
   closeCross(c, "##setclose", 1058, 60, tr("Close settings"), [&] { c.u.settings = false; });
   const float R = 1082;
@@ -966,9 +967,8 @@ void drawSettings(Ctx& c) {
         c.u.lastPreset = 0, c.u.presetName = in->presets[0].name;
       }
     }
-    rect(c, 708, 494, bw, 28, hov ? theme::mix(L.panel2, L.text, 0.06f) : L.panel2, 4);
-    rectLine(c, 708, 494, bw, 28, L.line, 4);
-    textC(c, fReg(), 12, 708 + bw * 0.5f, 500, L.text, lab);
+    face(c, 708, 494, bw, 28, false, hov, pink(L));
+    textC(c, fReg(), 12, 708 + bw * 0.5f, 500, hov ? L.text : L.text2, lab);
   }
   textR(c, fMono(), 10.5f, R, 502, L.text3, "Chater 1.0");
 }
@@ -1001,12 +1001,12 @@ void drawPresets(Ctx& c, float y0) {
   const PluginInfo* in = findPlugin(kType);
   if (!in) return;
   Prefs& pr = prefs(c.a);
-  rect(c, 14, y0, 1072, kBottom - y0, L.panel, 10);
+  dusk::card(canvas(c), 14, y0, 1072, kBottom - y0);
   // search
   {
     const ImVec2 p0 = c.p(28, y0 + 14);
-    rect(c, 28, y0 + 14, 294, 30, L.cell, 6);
-    rectLine(c, 28, y0 + 14, 294, 30, L.line, 6);
+    rect(c, 28, y0 + 14, 294, 30, L.cell, 3);
+    rectLine(c, 28, y0 + 14, 294, 30, L.line, 3);
     ImGui::SetCursorScreenPos(ImVec2(p0.x + c.s(6), p0.y + c.s(4)));
     ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
     ImGui::PushStyleColor(ImGuiCol_Text, theme::vec(L.text));

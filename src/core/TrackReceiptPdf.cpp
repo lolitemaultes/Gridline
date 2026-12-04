@@ -305,6 +305,24 @@ void songCard(Page& w, const SongRow& s, int index) {
   hy += wrapped(&d, x + 14, hy, s.artist.empty() ? "Artist unknown" : s.artist, 9.5, false, lw, 12, kDim);
   if (!s.sourceName.empty()) hy += 1 + wrapped(&d, x + 14, hy + 1, s.sourceName, 7.5, false, lw, 9.5, kFaint);
   if (s.checkName) hy += 2 + wrapped(&d, x + 14, hy + 2, "Check artist and title: guessed from the file name.", 7.5, true, lw, 9.5, kDanger);
+  // What the song page says: the licence, the song's details and the page (a link).
+  if (const OnlineInfo& on = s.fields.online; on.state == "found") {
+    hy += 3 + wrapped(&d, x + 14, hy + 3, "Licence: " + on.licence, 8.5, true, lw, 11, kInk);
+    std::string details;
+    for (const std::string* v : {&on.year, &on.genres, &on.key, &on.label, &on.region})
+      if (!v->empty()) details += (details.empty() ? "" : "  \xC2\xB7  ") + *v;
+    if (!details.empty()) hy += wrapped(&d, x + 14, hy, details, 7.5, false, lw, 9.5, kDim);
+    const std::string page = pdf::Doc::fit(on.url, 7.5, false, lw);
+    d.fillColor(kText);
+    d.text(x + 14, hy + 7.5, page, 7.5);
+    d.link(x + 14, hy, pdf::Doc::textWidth(page, 7.5), 9.5, on.url);
+    hy += 9.5;
+    std::string from = "From the Tracklib song page";
+    if (!on.date.empty()) from += ", read " + on.date;
+    hy += wrapped(&d, x + 14, hy, from + ".", 7, false, lw, 9, kFaint);
+  } else if (on.state == "missing") {
+    hy += 3 + wrapped(&d, x + 14, hy + 3, "Licence details: not found online.", 7.5, false, lw, 9.5, kFaint);
+  }
   const double hh = std::max(40.0, hy - y + 4);
   d.fillColor(kSongs[index % 6]);
   d.rect(x, y, 3, hh);

@@ -87,7 +87,7 @@ and the editor always opens on the main page.
   **Mod** for a slow chorus in the tail, and **Freeze**, which holds the tail for as long as it is
   on); a tempo echo with ping-pong and **Diffuse**, which blurs each repeat a little more; and the
   last stage: low and high cut, tilt, duck, dry/wet, output and a safety limiter.
-- **Motion** (top bar): two tempo sways (sine, triangle, ramp, steps or drift), an input follower
+- **Motion** (a button on the plugin header row): two tempo sways (sine, triangle, ramp, steps or drift), an input follower
   and up to eight links from a sway, the follower or the breaks themselves to any continuous
   control.
 

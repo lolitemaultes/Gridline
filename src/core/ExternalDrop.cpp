@@ -399,7 +399,10 @@ Plan plan(const std::vector<Item>& items, const std::vector<browse::DropItem>& k
         break;
       }
       case DropAction::NewSamplerChannel:
-        if (ctx.insertHere)
+        if (ctx.onChannel && !ctx.targetName.empty() && !ctx.targetUsesSample)  // a row whose instrument plays no sample: kept
+          parts.push_back(n == 1 ? fmt(i18n::tr("add a sampler channel below %s (it stays as it is)"), ctx.targetName.c_str())
+                                 : fmt(i18n::tr("add %d sampler channels below %s (it stays as it is)"), n, ctx.targetName.c_str()));
+        else if (ctx.insertHere)
           parts.push_back(n == 1 ? std::string(i18n::tr("insert a sampler channel here")) : fmt(i18n::tr("insert %d sampler channels here"), n));
         else
           parts.push_back(n == 1 ? std::string(i18n::tr("add a sampler channel")) : fmt(i18n::tr("add %d sampler channels"), n));

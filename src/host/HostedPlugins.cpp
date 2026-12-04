@@ -60,6 +60,7 @@ HostedClass makeHostedClass(const ScannedClass& c, const std::string& bundle, co
   h.sidechain = c.sidechainChannels > 0;
   h.eventInput = c.eventInput;
   h.eventOutput = c.eventOutput;
+  h.ara = c.ara;  // K-91
   h.inputChannels = c.inputChannels;
   h.outputChannels = c.outputChannels;
   h.auxOutputs = c.auxOutputs;
@@ -155,6 +156,7 @@ std::string& gChildExe = *new std::string;
 namespace {
 
 thread_local bool tRenderWorker = false;  // inside a UiThreadRenderScope
+thread_local bool tOfflineBuild = false;  // GitHub #92: inside an OfflineBuildScope
 
 struct UiTask {
   const std::function<void()>* fn;
@@ -179,6 +181,16 @@ void callOnUiThread(const std::function<void()>& fn) {
 
 UiThreadRenderScope::UiThreadRenderScope() { tRenderWorker = true; }
 UiThreadRenderScope::~UiThreadRenderScope() { tRenderWorker = false; }
+
+OfflineBuildScope::OfflineBuildScope() : was_(tOfflineBuild) { tOfflineBuild = true; }
+OfflineBuildScope::~OfflineBuildScope() { tOfflineBuild = was_; }
+
+void callOnUiThreadForRender(const std::function<void()>& fn) {  // K-91
+  if (tRenderWorker)
+    callOnUiThread(fn);
+  else
+    fn();
+}
 
 void runUiThreadTasks() {
   for (;;) {
@@ -442,24 +454,34 @@ class Core final : public HostedInstance {
     return ok;
   }
   void prepareHost(const PluginState& st, double sr) {
+    const bool offline = tOfflineBuild;  // (this thread's: the call may go on to the interface thread)
     if (renderWorker_ && std::this_thread::get_id() != creator_) {
-      callOnUiThread([&] { prepareHostSafe(st, sr); });
+      callOnUiThread([&] { prepareHostSafe(st, sr, offline); });
       return;
     }
-    prepareHostSafe(st, sr);
+    prepareHostSafe(st, sr, offline);
   }
-  void prepareHostSafe(const PluginState& st, double sr) {
+  void prepareHostSafe(const PluginState& st, double sr, bool offline) {
     crash::InsideScope inside("a plugin taking its state:", cls_->name);
     try {
-      prepareHostNow(st, sr);
+      prepareHostNow(st, sr, offline);
     } catch (...) {
       reportThrow();
       b_->markLost();
     }
   }
-  void prepareHostNow(const PluginState& st, double sr) {
+  void prepareHostNow(const PluginState& st, double sr, bool offline) {
     for (size_t k = 0; k < ids_.size(); ++k) base_[k].store(k < st.params.size() ? st.params[k] : std::nanf(""), std::memory_order_relaxed);
     if (uiBlocked()) return;
+    // GitHub #92: an offline render's instance is in its offline mode before it is prepared, so the
+    // latency it reports is the one it renders with (its first block would switch it otherwise,
+    // after the program was built on its realtime latency).
+    if (offline && opts_.notifyRender && offlineApplied_ != 1) {
+      suspend();
+      b_->setOffline(true);
+      offlineApplied_ = 1;
+      resume();
+    }
     // k078-collabplug: a state still arriving from a collaborator is not loaded; the plugin keeps
     // what it has until the state itself is in the song.
     const bool pending = isPendingPluginData(st.data);
@@ -493,6 +515,9 @@ class Core final : public HostedInstance {
         }
         readbackPending_ = true;  // reports the song's own values (nothing changes)
         readbackFromSong_ = true;
+        if (offline) takeRestartsNow();
+        syncLatencyNow();
+        noteTail();
         resetSchedule();
         resume();
         return;
@@ -517,9 +542,52 @@ class Core final : public HostedInstance {
       fixups_.clear();
       readbackPending_ = true;
       readbackFromSong_ = false;
+      if (offline) takeRestartsNow();
+      syncLatencyNow();
     }
+    noteTail();
     resetSchedule();
     resume();
+  }
+  // GitHub #92: never left out while silent: Keep processing in silence, or an effect that asks for
+  // an infinite tail (VST3 kInfiniteTail: process calls even with silence in; a recorder, an
+  // analyser). Instruments keep the GitHub #66 rule (chip emulations report an infinite tail and
+  // rest), unless the option is on. Audio thread.
+  bool keepsRunning(bool effect) const { return opts_.keepRunning || (effect && infiniteTail_.load(std::memory_order_relaxed)); }
+  void noteTail() {
+    int tail = 0;
+    try {
+      tail = uiBlocked() || !b_->active() ? 0 : b_->tailNow();
+    } catch (...) {
+      b_->markLost();
+    }
+    infiniteTail_.store(tail >= (1 << 28), std::memory_order_relaxed);
+  }
+  // GitHub #92: a latency the plugin reports now and has not announced (yet) is taken at once (the
+  // instance is suspended): many plugins tell a change their state brought later, from their own
+  // interface thread (which an export's build does not wait for), and some never do.
+  void syncLatencyNow() {
+    if (!b_->active()) return;
+    const int now = b_->latencyNow();
+    if (now >= 0 && now != b_->latency()) b_->restart(kRestartLatency);
+  }
+  // Whether a latency restart would change nothing: the plugin reports what it was activated with.
+  bool latencyInEffect() {
+    const int now = b_->latencyNow();
+    return now >= 0 && now == b_->latency();
+  }
+  // GitHub #92: the restarts (latency, reload, parameter list) the plugin asked for while it took its
+  // state, made now (the instance is suspended) instead of with the next pumpUi, which an offline
+  // render's instances never get: the build reads the latency they bring. The events stay for
+  // pumpUi, which reports them as usual without making their restarts again.
+  void takeRestartsNow() {
+    const size_t from = early_.size();
+    b_->drainHostEvents(early_);
+    int32_t flags = 0;
+    for (size_t k = from; k < early_.size(); ++k)
+      if (early_[k].kind == HostEvent::Restart) flags |= early_[k].flags & (kRestartReload | kRestartLatency | kRestartParamInfo);
+    if (flags) b_->restart(flags);
+    earlyDone_ = early_.size();
   }
 
   void pumpUi(UiUpdate& u) override {
@@ -547,8 +615,12 @@ class Core final : public HostedInstance {
     b_->idle();
     if (b_->awaitingAnswer()) return;  // busy (out of process): what it has comes with its answer, a later frame
     events_.clear();
+    events_.swap(early_);  // GitHub #92: the events takeRestartsNow took (their restarts made)
+    const size_t restarted = std::min(earlyDone_, events_.size());
+    earlyDone_ = 0;
     b_->drainHostEvents(events_);
-    for (const auto& e : events_) {
+    for (size_t ei = 0; ei < events_.size(); ++ei) {
+      const HostEvent& e = events_[ei];
       switch (e.kind) {
         case HostEvent::PerformEdit: {
           int k = indexOf(e.id);
@@ -564,7 +636,10 @@ class Core final : public HostedInstance {
           u.gestureEnd = true;
           break;
         case HostEvent::Restart:
-          if (e.flags & (kRestartReload | kRestartLatency | kRestartParamInfo)) {
+          // GitHub #92: a latency change already in effect (taken when the state loaded, by the poll
+          // below, or announced again from inside its own activation) needs no second restart: a
+          // plugin that announces one every time it is activated would otherwise restart for good.
+          if (ei >= restarted && ((e.flags & (kRestartReload | kRestartParamInfo)) || ((e.flags & kRestartLatency) && !latencyInEffect()))) {
             suspend();
             b_->restart(e.flags);
             resetSchedule();
@@ -581,6 +656,23 @@ class Core final : public HostedInstance {
           break;
         case HostEvent::BeginEdit:
           break;
+      }
+    }
+    // GitHub #92: a latency change the plugin did not announce (or announced while it was being
+    // activated) is looked for a few times a second and taken like an announced one, so playback
+    // compensates it too. A plugin that reports a new value again after every activation is left
+    // as it is (it would restart for good).
+    if (++latencyPoll_ >= kLatencyPollEvery) {
+      latencyPoll_ = 0;
+      noteTail();
+      const int now = latencyPollOff_ ? -1 : b_->latencyNow();
+      if (now >= 0 && now != b_->latency()) {
+        suspend();
+        b_->restart(kRestartLatency);
+        resetSchedule();
+        resume();
+        const int after = b_->latencyNow();
+        latencyPollOff_ = after >= 0 && after != b_->latency();
       }
     }
     // Values the processor changed itself go to the controller.
@@ -1092,6 +1184,12 @@ class Core final : public HostedInstance {
   std::atomic<bool> suspended_{false}, busy_{false};
   std::thread::id creator_;
   bool renderWorker_ = false;
+  std::vector<HostEvent> early_;  // GitHub #92: taken by takeRestartsNow, for the next pumpUi
+  size_t earlyDone_ = 0;          // how many of them had their restart made
+  static constexpr int kLatencyPollEvery = 15;  // GitHub #92: pumps (UI frames) between looks at the latency
+  int latencyPoll_ = 0;
+  bool latencyPollOff_ = false;
+  std::atomic<bool> infiniteTail_{false};  // GitHub #92: see keepsRunning
   int offlineApplied_ = 0;               // audio thread / UI while suspended
   std::atomic<int> offlineRequest_{-1};  // audio → UI
   // audio-thread scheduling
@@ -1143,6 +1241,8 @@ class HostedGenerator final : public Generator {
     return mpe() ? static_cast<float>(core_->options().mpeBendRange) : static_cast<float>(channelBendRange());
   }
   void prepareHost(const PluginState& state, double sampleRate) override { core_->prepareHost(state, sampleRate); }
+  // GitHub #92: Keep processing in silence: never rested (like the channel's own Keep running).
+  bool mayRest() const override { return !core_->keepsRunning(false); }
   int latencySamples() const override { return core_->totalLatency(); }
   bool stale() const override { return core_->stale(); }
   int auxOutputCount() const override { return auxCount_; }
@@ -1626,7 +1726,8 @@ class HostedEffect final : public Effect {
   // next block.
   void reset() override { soundOff_ = true; }
   // GitHub #66: one that takes notes may be played with nothing coming in: it keeps running.
-  bool restsWhenFaint() const override { return !core_->backend()->hasEventInput(); }
+  // GitHub #92: nor one that must hear silence too (Keep processing in silence, an infinite tail).
+  bool restsWhenFaint() const override { return !core_->backend()->hasEventInput() && !core_->keepsRunning(true); }
   void setSideIo(const SideIo& io) override { io_ = io; }
   void prepareHost(const PluginState& state, double sampleRate) override { core_->prepareHost(state, sampleRate); }
   int latencySamples() const override { return core_->totalLatency(); }
@@ -1867,6 +1968,10 @@ void finishEntry(Service& sv, ScanResult r) {
   std::lock_guard<std::mutex> w(sv.writeLock);
   // K-71: an unchanged plugin is registered already (the browser's plugin list only grows).
   ScanResult* old = sv.cache.slot(r.bundle, r.format);
+  // GitHub #92: failed scans of the unchanged entry in a row (scanAgainLater).
+  const bool failedNow = !r.ok || !r.failed.empty();
+  r.failedScans = failedNow ? (old && old->mtime == r.mtime && (!old->ok || !old->failed.empty()) ? old->failedScans : 0) + 1 : 0;
+  if (!failedNow) r.transient = false;
   // K-437: plugins never found on this computer before are kept off the internet when that is the
   // default (the known list outlives the cache, so a rebuilt cache does not make them new).
   if (r.ok) {
@@ -1947,10 +2052,18 @@ void logScan(ScanLogRun& run, const ScanResult& r, const ScanReport& rep, int at
   appendScanLog(run.file, text);
 }
 
-// One pass over `todo`, `jobs` children at once (K-71). attempt 0: crashes and timeouts go to `retry`
-// (when given) instead of the cache.
+// GitHub #92: an entry's result that may pass on another try: it failed with an error, a crash or a
+// timeout, or loaded with some of its plugins failing.
+bool mayPassAgain(const ScanResult& r, const ScanReport& rep) {
+  if (rep.outcome == ScanReport::Outcome::Cancelled) return false;
+  return r.ok ? !r.failed.empty() : scanRetryable(rep);
+}
+
+// One pass over `todo`, `jobs` children at once (K-71). attempt 0: what may pass on another try
+// (mayPassAgain) goes to `retry` (when given) instead of the cache, its result to `first`. The retry
+// pass (attempt 1) keeps the first try's result when that one listed more plugins.
 void scanPassOf(Service& sv, const std::string& exe, const std::vector<std::pair<std::string, std::string>>& todo, size_t jobs, int attempt,
-                ScanLogRun& log, std::vector<size_t>* retry) {
+                ScanLogRun& log, std::vector<size_t>* retry, std::map<size_t, ScanResult>* first = nullptr) {
   if (todo.empty()) return;
   jobs = std::max<size_t>(1, std::min(jobs, todo.size()));
   {
@@ -1986,12 +2099,19 @@ void scanPassOf(Service& sv, const std::string& exe, const std::vector<std::pair
         sv.slots[slot] = {};
       }
       if (sv.cancel.load()) return;  // a cancelled scan is not a result: never cached
-      const bool again = retry && !r.ok && scanRetryable(rep);
+      r.transient = mayPassAgain(r, rep);  // GitHub #92
+      const bool again = retry && r.transient;
       logScan(log, r, rep, attempt, again);
       if (again) {
         std::lock_guard<std::mutex> g(retryLock);
         retry->push_back(i);
+        if (first) first->emplace(i, std::move(r));
         continue;
+      }
+      if (first) {  // the retry pass: `first` holds the first try's results by this pass's index
+        std::lock_guard<std::mutex> g(retryLock);
+        const auto it = first->find(i);
+        if (it != first->end() && it->second.classes.size() > r.classes.size()) r = std::move(it->second);
       }
       finishEntry(sv, std::move(r));
     }
@@ -2025,12 +2145,17 @@ void scanEntries(Service& sv, const std::string& exe, const std::vector<std::pai
   }
   log.header = scanLogHeader(scanLogTime(), static_cast<int>(todo.size()), static_cast<int>(jobs));
   std::vector<size_t> retry;
-  scanPassOf(sv, exe, todo, jobs, 0, log, scanRetries() ? &retry : nullptr);
+  std::map<size_t, ScanResult> firstTry;  // GitHub #92: by index in `todo`
+  scanPassOf(sv, exe, todo, jobs, 0, log, scanRetries() ? &retry : nullptr, &firstTry);
   if (sv.cancel.load() || retry.empty()) return;
   std::sort(retry.begin(), retry.end());  // in the order they were found
   std::vector<std::pair<std::string, std::string>> again;
-  for (size_t i : retry) again.push_back(todo[i]);
-  scanPassOf(sv, exe, again, 1, 1, log, nullptr);
+  std::map<size_t, ScanResult> firstByAgain;  // the first tries by index in `again`
+  for (size_t k = 0; k < retry.size(); ++k) {
+    again.push_back(todo[retry[k]]);
+    if (auto it = firstTry.find(retry[k]); it != firstTry.end()) firstByAgain.emplace(k, std::move(it->second));
+  }
+  scanPassOf(sv, exe, again, 1, 1, log, nullptr, &firstByAgain);
 }
 }  // namespace
 
@@ -2084,7 +2209,15 @@ void scanPass(Service& sv, const std::string& exe, bool force) {
     for (const auto& [fid, e] : found) byFormat[fid].push_back(e);
     for (const Format& f : formats()) {
       const std::vector<std::string>& mine = byFormat[f.id];
-      for (auto& e : force ? mine : sv.cache.stale(mine, f.id)) todo.push_back({f.id, e});
+      std::vector<std::string> due = force ? mine : sv.cache.stale(mine, f.id);
+      // GitHub #92: an unchanged entry whose last scan failed in a way that may pass another time
+      // is tried again (scanAgainLater), unless retries are off (tests of many broken plugins).
+      if (!force && scanRetries()) {
+        const std::set<std::string> found(mine.begin(), mine.end()), have(due.begin(), due.end());
+        for (const ScanResult& c : sv.cache.entries())  // (one walk: a big collection has thousands)
+          if (c.format == f.id && scanAgainLater(c) && found.count(c.bundle) && !have.count(c.bundle)) due.push_back(c.bundle);
+      }
+      for (auto& e : due) todo.push_back({f.id, e});
     }
     // Forget entries that were removed (or whose folder or format was switched off).
     const std::set<std::pair<std::string, std::string>> have(found.begin(), found.end());

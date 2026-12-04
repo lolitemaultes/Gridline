@@ -71,9 +71,9 @@ void testHelper() {
 Measurement timedMeasurement() {
   Measurement m;
   m.mode = "song";
-  m.files.push_back(FileIn{"/s/Night Garden vocals 90bpm.wav", 30, true, false, {}});
-  m.files.push_back(FileIn{"/s/Night Garden drums 90bpm.wav", 30, true, false, {}});
-  m.files.push_back(FileIn{"/s/Paper Moon keys.wav", 30, true, false, {}});
+  m.files.push_back(FileIn{"/s/Night Garden vocals 90bpm.wav", 30, true, false, {}, {}, {}});
+  m.files.push_back(FileIn{"/s/Night Garden drums 90bpm.wav", 30, true, false, {}, {}, {}});
+  m.files.push_back(FileIn{"/s/Paper Moon keys.wav", 30, true, false, {}, {}, {}});
   Area a0, a1;
   a0.name = "Song one", a0.a = 0, a0.b = 10, a0.bar0 = 1, a0.bar1 = 5;
   a1.name = "Song two", a1.a = 10, a1.b = 20, a1.bar0 = 6, a1.bar1 = 10;

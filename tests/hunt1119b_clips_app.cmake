@@ -32,7 +32,8 @@ function(run tag script)
        "{\"format\": \"gridline-settings\", \"values\": {\"ui.layoutChosen\": true, \"ui.layout\": \"live\", \"keys.profile\": \"live\", \"ui.menuStyle\": \"live\"}}\n")
   set(ENV{GRIDLINE_CONFIG_HOME} "${cfg}")
   set(ENV{HOME} "${cfg}/home")
-  file(WRITE "${OUT}/${tag}.txt" "${script}")
+  # c080-clips-c: Clips' browser is a drawer, closed on a new start: these checks open it first.
+  file(WRITE "${OUT}/${tag}.txt" "2 layout show live.browser\n${script}")
   execute_process(COMMAND "${APP}" --hidden --no-ui-sounds --no-update-check --fixed-dt 16 --size 1440x900 --dev-input "${OUT}/${tag}.txt"
                   RESULT_VARIABLE rc OUTPUT_VARIABLE o ERROR_VARIABLE err TIMEOUT 180)
   file(WRITE "${OUT}/${tag}.log" "${o}\n${err}")
@@ -267,6 +268,7 @@ ok("after a 3/4 scene launched, an inserted scene pushes the clip one row down, 
 
 # ================================ 5 ================================
 # Analog Synth dragged from the browser's list (where the list stands at 960 x 600) onto track 1
+# (row 258: the category chips wrap to two rows at this size)
 set(S "4 typing off\n8 key tab\n20 move 110 258\n22 down 0\n")
 foreach(i RANGE 1 30)
   math(EXPR fi "22 + ${i}")
@@ -282,7 +284,7 @@ file(WRITE "${cfg}/gridline/settings.json"
      "{\"format\": \"gridline-settings\", \"values\": {\"ui.layoutChosen\": true, \"ui.layout\": \"live\", \"keys.profile\": \"live\", \"ui.menuStyle\": \"live\"}}\n")
 set(ENV{GRIDLINE_CONFIG_HOME} "${cfg}")
 set(ENV{HOME} "${cfg}/home")
-file(WRITE "${OUT}/small.txt" "${S}")
+file(WRITE "${OUT}/small.txt" "2 layout show live.browser\n${S}")
 execute_process(COMMAND "${APP}" --hidden --no-ui-sounds --no-update-check --fixed-dt 16 --size 960x600 --dev-input "${OUT}/small.txt"
                 RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 180)
 if(NOT rc EQUAL 0)

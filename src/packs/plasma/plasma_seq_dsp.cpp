@@ -44,7 +44,9 @@ void Arp::reset() {
   phase_ = 0;
   gateLeft_ = -1;
   soundingN_ = 0;
+  strumN_ = 0;
   veloCur_ = 1;
+  veloAge_ = 0;
   first_ = true;
   launched_ = false;
   heldKey_.fill(0);
@@ -107,6 +109,7 @@ void Arp::run(const ArpSlot& s, const float* off, int n, double sr, double tempo
   auto stopAll = [&](int at) {
     for (int i = 0; i < soundingN_; ++i) out.push({sounding_[i], 0, false, at});
     soundingN_ = 0;
+    strumN_ = 0;
   };
   if (count == 0) {
     stopAll(0);
@@ -133,7 +136,9 @@ void Arp::run(const ArpSlot& s, const float* off, int n, double sr, double tempo
   const int shift = s.shift + static_cast<int>(std::lround(off[1] * 24));
   const int offset = s.offset + static_cast<int>(std::lround(off[3] * 8));
   const int repeats = std::max(1, s.repeats + static_cast<int>(std::lround(off[4] * 8)));
-  const double gate = std::clamp(static_cast<double>(s.gate) * std::pow(2.0, off[5] * 2.0), 0.01, 4.0);
+  // K-398: imported arps modulate Gate additively on the 0..200% gate span so Gate=0% + macro mod works.
+  const double gate = s.srcGrid ? std::clamp(static_cast<double>(s.gate) + static_cast<double>(off[5]) * 2.0, 0.01, 4.0)
+                                : std::clamp(static_cast<double>(s.gate) * std::pow(2.0, off[5] * 2.0), 0.01, 4.0);
   const float chance = std::clamp(s.chance + off[6], 0.f, 1.f);
   const double retrigBeats = rateBeats(s.retrigDiv, false, false, off[7]);
   const float vDecay = std::clamp(s.veloDecay + off[8] * 0.5f, 0.f, 1.f), vTarget = std::clamp(s.veloTarget + off[9] * 0.5f, 0.f, 1.f);
@@ -159,7 +164,7 @@ void Arp::run(const ArpSlot& s, const float* off, int n, double sr, double tempo
   auto restart = [&]() {
     pos_ = 0, repeat_ = 0, transStep_ = 0, transDir_ = 1, cycles_ = 0, step_ = 0;
     cycle_.clear();
-    if (s.veloRetrig) veloCur_ = 1;
+    if (s.veloRetrig) veloCur_ = 1, veloAge_ = 0;
   };
   // J-138: phase_ = position on the step grid (steps), next_ = grid index of the next step.
   auto join = [&]() {  // on the song grid: the next step is the first grid step from here
@@ -169,6 +174,7 @@ void Arp::run(const ArpSlot& s, const float* off, int n, double sr, double tempo
   if (first_) {
     restart();
     veloCur_ = 1;
+    veloAge_ = 0;
     // imported: the first launch plays a step at once and the next ones on the grid; later launches
     // (keys again after all were released) wait for the grid step (measured)
     if (songGrid && s.retrigLaunch && !launched_) phase_ = next_ = beat / stepBeats;
@@ -185,6 +191,26 @@ void Arp::run(const ArpSlot& s, const float* off, int n, double sr, double tempo
     join();  // the song jumped (loop, seek) or the rate changed: back onto its grid
   }
   newNote_ = false;
+  auto emitAt = [&](int kk, float v, double noteGate, int at) {
+    if (kk < 0 || kk > 127) return;
+    for (int j = 0; j < soundingN_; ++j) {
+      if (sounding_[j] == kk) {
+        out.push({kk, 0, false, at});
+        out.push({kk, v, true, at});
+        soundingGate_[j] = noteGate;
+        return;
+      }
+    }
+    if (soundingN_ >= 16) {
+      out.push({sounding_[0], 0, false, at});
+      for (int j = 1; j < soundingN_; ++j) sounding_[j - 1] = sounding_[j], soundingGate_[j - 1] = soundingGate_[j];
+      --soundingN_;
+    }
+    out.push({kk, v, true, at});
+    sounding_[soundingN_] = kk;
+    soundingGate_[soundingN_] = noteGate;
+    ++soundingN_;
+  };
   for (int i = 0; i < n; ++i) {
     if (s.retrigRate) {
       retrigAcc_ += beatsPerSample;
@@ -195,13 +221,40 @@ void Arp::run(const ArpSlot& s, const float* off, int n, double sr, double tempo
         else phase_ = 0, next_ = 0;
       }
     }
-    if (gateLeft_ > 0) {
+    // K-398: fire pending strummed chord notes as their per-note strum delays elapse.
+    for (int k = 0; k < strumN_;) {
+      strumQ_[k].delay -= stepsPerSample;
+      if (strumQ_[k].delay <= 1e-9) {
+        emitAt(strumQ_[k].key, strumQ_[k].vel, strumQ_[k].gate, i);
+        strumQ_[k] = strumQ_[--strumN_];
+      } else {
+        ++k;
+      }
+    }
+    // K-398: per-note gate countdowns allow Gate > 100% overlapping notes to ring out cleanly.
+    if (s.srcGrid) {
+      if (s.shape != ArpChord) {
+        for (int j = 0; j < soundingN_;) {
+          soundingGate_[j] -= stepsPerSample;
+          if (soundingGate_[j] <= 0.0) {
+            out.push({sounding_[j], 0, false, i});
+            sounding_[j] = sounding_[--soundingN_];
+            soundingGate_[j] = soundingGate_[soundingN_];
+          } else {
+            ++j;
+          }
+        }
+      }
+    } else if (gateLeft_ > 0) {
       gateLeft_ -= stepsPerSample;
       if (gateLeft_ <= 0 && s.shape != ArpChord) stopAll(i);
     }
     const bool due = phase_ >= swungAt(next_) - 1e-9;
     phase_ += stepsPerSample;
+    const double ageNow = veloAge_;
+    veloAge_ += 1.0 / sr;
     if (!due) continue;
+    const long long firedGridStep = static_cast<long long>(std::llround(next_));
     next_ = std::floor(next_ + 1e-9) + 1;  // (a launch between grid steps rejoins the grid)
     // next step
     if (repeat_ <= 0) {
@@ -230,7 +283,8 @@ void Arp::run(const ArpSlot& s, const float* off, int n, double sr, double tempo
       chanceHold_ = chance >= 1.f || rngUni(rng_) < chance;  // "pre": one roll for the repeated group
     }
     --repeat_;
-    stopAll(i);
+    const bool patStep = s.shape == ArpPattern && !s.steps.empty();
+    if (!s.srcGrid) stopAll(i);
     const bool fire = s.chancePre ? chanceHold_ : (chance >= 1.f || rngUni(rng_) < chance);
     int idx = cycle_.empty() ? 0 : cycle_[static_cast<size_t>((pos_ + offset % std::max(1, static_cast<int>(cycle_.size())) + static_cast<int>(cycle_.size())) % static_cast<int>(cycle_.size()))];
     if (repeat_ <= 0) ++pos_;
@@ -238,62 +292,128 @@ void Arp::run(const ArpSlot& s, const float* off, int n, double sr, double tempo
     if (!fire) continue;
     float vel = 0.8f;
     if (s.velo) {
-      veloCur_ = veloCur_ + (vTarget - veloCur_) * vDecay;
+      if (s.srcGrid) {
+        // K-398: imported arp velocity decay ramps linearly in seconds (stored scaled by 1/100) from 1.0 to vTarget.
+        const double decaySec = std::max(1e-4, static_cast<double>(s.veloDecay) * 100.0 + static_cast<double>(off[8]) * 4.0);
+        veloCur_ = static_cast<float>(1.0 + (static_cast<double>(vTarget) - 1.0) * std::min(1.0, ageNow / decaySec));
+      } else {
+        veloCur_ = veloCur_ + (vTarget - veloCur_) * vDecay;
+      }
       vel = std::clamp(veloCur_, 0.02f, 1.f);
     }
     const int tshift = shift == 0 ? 12 : shift;
-    auto emit = [&](int k, float v) {
+    auto emit = [&](int k, float v, double noteGate = 1.0) {
       int kk = k + transStep_ * tshift + transpose;
       kk = snapToScale(kk, scale, key);
-      if (kk < 0 || kk > 127 || soundingN_ >= 16) return;
+      if (kk < 0 || kk > 127) return;
+      if (s.srcGrid) {
+        emitAt(kk, v, noteGate, i);
+        return;
+      }
+      if (soundingN_ >= 16) return;
+      for (int j = 0; j < soundingN_; ++j)
+        if (sounding_[j] == kk) return;
       out.push({kk, v, true, i});
       sounding_[soundingN_++] = kk;
     };
-    if (s.shape == ArpPattern && !s.steps.empty()) {
+    if (patStep) {
       // J-201: steps sit on a grid of 0.25 pattern time per arp step (the editor's columns, and the
       // source format's pattern clips: measured, a gap of 0.5 plays as two steps of the rate);
       // columns without a step are rests. The pattern repeats after patternBeats (at least
       // the last step).
       int cols = std::max(1, static_cast<int>(std::lround(s.patternBeats / 0.25f)));
       for (const auto& q : s.steps) cols = std::max(cols, static_cast<int>(std::lround(q.time / 0.25f)) + 1);
-      const int col = (step_ - 1) % cols;
-      const ArpSlot::Step* hit = nullptr;
-      for (const auto& q : s.steps)
-        if (static_cast<int>(std::lround(q.time / 0.25f)) == col) {
-          hit = &q;
-          break;
-        }
-      if (!hit) continue;  // a rest
-      const auto& st = *hit;
-      if (s.stepMode == 3 && !st.accent) continue;  // accents only
-      const int row = st.row;
-      const int wraps = row >= 0 ? row / count : -((-row + count - 1) / count);
-      const int base = sorted_[static_cast<size_t>(((row % count) + count) % count)];
-      int k = base;
-      if (wraps != 0) {
-        // rows past the held notes: octave, custom interval, repeat, or skip (phantom plays them as octaves)
-        switch (s.wrap) {
-          case 1: k = base + wraps * wrapPitch; break;
-          case 2: k = base; break;
-          case 3:
-            if (!phantom) continue;
-            k = base + 12 * wraps;
-            break;
-          default: k = base + 12 * wraps; break;
-        }
+      // K-398: when LaunchRetrig and BeatRetrig are off on a song-synced imported pattern, the column locks to the song grid.
+      int col = (step_ - 1) % cols;
+      if (s.srcGrid && songGrid && !s.retrigLaunch && !s.retrigNote && !s.retrigFirst && !s.retrigRate) {
+        col = static_cast<int>(((firedGridStep % cols) + cols) % cols);
       }
-      emit(k, std::clamp(st.vel * (st.accent ? 1.25f : 1.f), 0.02f, 1.f));
-      // a step's length in steps (0.25 pattern time = one step), times the gate
-      double g = static_cast<double>(st.len) / 0.25 / std::max(1e-3, static_cast<double>(s.patTime)) * gate;
-      if (s.stepMode == 1) g = std::max(g, 1.0);      // tie: hold to the next step
-      else if (s.stepMode == 2) g *= 0.5;             // short
-      gateLeft_ = std::max(0.02, g);
+      float colStrum = 0.f;
+      if (s.srcGrid) {
+        for (const auto& st : s.steps)
+          if (static_cast<int>(std::lround(st.time / 0.25f)) == col && st.row == -26 && st.strum != 0.f) {
+            colStrum = st.strum;
+            break;
+          }
+      }
+      bool anyHit = false;
+      double maxGate = 0.0;
+      for (const auto& st : s.steps) {
+        if (static_cast<int>(std::lround(st.time / 0.25f)) != col) continue;
+        if (s.stepMode == 3 && !st.accent) continue;  // accents only
+        const int row = st.row;
+        if (s.srcGrid && row < -24) continue;  // imported non-note control lane
+        if (!anyHit && s.srcGrid && gate <= 1.0) stopAll(i);  // keep ringing notes across rests until their own gate ends
+        // a step's length in steps (0.25 pattern time = one step), times the gate
+        double g = static_cast<double>(st.len) / 0.25 / std::max(1e-3, static_cast<double>(s.patTime)) * gate;
+        if (s.stepMode == 1) g = std::max(g, 1.0);  // tie: hold to the next step
+        else if (s.stepMode == 2) g *= 0.5;         // short
+        g = std::max(0.02, g);
+        const int wraps = row >= 0 ? row / count : -((-row + count - 1) / count);
+        const int base = sorted_[static_cast<size_t>(((row % count) + count) % count)];
+        const float velMul = (s.srcGrid ? 2.f : 1.f) * (st.accent ? 1.25f : 1.f) * (s.velo ? vel : 1.f);
+        if (s.srcGrid && s.stepAction == 1) {
+          // K-398: Imported StepAction=Chord plays chord inversions over the held notes:
+          // row = q * count + rem (0 <= rem < count) inverts the first `rem` notes up an octave,
+          // wraps group `q` by wrapRange (0 when wrapRange == 0, else q % (wrapRange + 1)),
+          // shifts wrapped groups by wrapPitch in Transpose mode or 12 otherwise, and spreads
+          // voice j by j * shift semitones when TransposeShift is set.
+          const int qRaw = row >= 0 ? row / count : -((-row + count - 1) / count);
+          const int rem = row - qRaw * count;
+          const int wr = std::max(0, s.rangeWrap + static_cast<int>(std::lround(off[12] * 3.f)));
+          const int q = wr > 0 ? (qRaw % (wr + 1)) : 0;
+          const int wrapStep = s.wrap == 1 ? wrapPitch : 12;
+          const double strumSpan = std::fabs(static_cast<double>(colStrum));
+          const bool strumDown = colStrum < 0.f;
+          for (int j = 0; j < count; ++j) {
+            const int bk = sorted_[static_cast<size_t>(j)];
+            const float hv = heldVel_[static_cast<size_t>(bk)];
+            const int note = bk + j * shift + (j < rem ? 12 : 0) + q * wrapStep;
+            const float nv = std::clamp(st.vel * hv * velMul, 0.02f, 1.f);
+            if (strumSpan > 1e-4 && count > 1) {
+              const int ord = strumDown ? (count - 1 - j) : j;
+              const double dly = strumSpan * static_cast<double>(ord) / static_cast<double>(count - 1);
+              int kk = snapToScale(note + transStep_ * tshift + transpose, scale, key);
+              if (dly <= 1e-6) emitAt(kk, nv, g, i);
+              else if (kk >= 0 && kk <= 127 && strumN_ < 16) strumQ_[strumN_++] = {kk, nv, dly, g};
+            } else {
+              emit(note, nv, g);
+            }
+          }
+        } else {
+          int k = base;
+          if (wraps != 0) {
+            // rows past the held notes: octave, custom interval, repeat, or phantom note
+            switch (s.wrap) {
+              case 1: k = base + wraps * wrapPitch; break;
+              case 2: k = base; break;
+              case 3:
+                if (s.srcGrid) {
+                  k = std::clamp(s.phantomNote + static_cast<int>(std::lround(off[13] * 127.f)), 0, 127);
+                } else {
+                  if (!phantom) continue;
+                  k = base + 12 * wraps;
+                }
+                break;
+              default: k = base + 12 * wraps; break;
+            }
+          }
+          const float hv = s.srcGrid ? heldVel_[static_cast<size_t>(base)] : 1.f;
+          emit(k, std::clamp(st.vel * hv * velMul, 0.02f, 1.f), g);
+        }
+        maxGate = std::max(maxGate, g);
+        anyHit = true;
+      }
+      if (!anyHit) continue;  // a rest
+      gateLeft_ = maxGate;
     } else if (idx < 0) {  // chord
-      for (int k : sorted_) emit(k, s.velo ? vel : heldVel_[static_cast<size_t>(k)]);
+      if (s.srcGrid) stopAll(i);
+      for (int k : sorted_) emit(k, s.velo ? vel : heldVel_[static_cast<size_t>(k)], gate);
       gateLeft_ = gate;
     } else {
+      if (s.srcGrid) stopAll(i);
       const int k = sorted_[static_cast<size_t>(std::clamp(idx, 0, count - 1))];
-      emit(k, s.velo ? vel : heldVel_[static_cast<size_t>(k)]);
+      emit(k, s.velo ? vel : heldVel_[static_cast<size_t>(k)], gate);
       gateLeft_ = gate;
     }
   }
@@ -338,7 +458,7 @@ void ClipPlayer::noteOff(int) {
 }
 
 void ClipPlayer::run(const ClipSlot& c, const float* off, int n, double sr, double tempo, double beat, bool playing, double swing,
-                     int swingDiv, SeqOut& out, float* laneValues, int laneCount) {
+                     int swingDiv, SeqOut& out, float* laneValues, int laneCount, int clipSlot) {
   // swing: notes on odd positions of the swing division start late
   const double sw = std::clamp((swing - 0.5) * 2.0, 0.0, 1.0) / 3.0;
   const double swDiv = swingDivBeats(swingDiv);
@@ -364,7 +484,12 @@ void ClipPlayer::run(const ClipSlot& c, const float* off, int n, double sr, doub
   if (c.trip) rate *= 1.5;
   if (c.dot) rate /= 1.5;
   const double beatsPerSample = (c.bpm ? tempo / 60.0 : 2.0) / sr * rate;
-  const double startOff = c.startOffset + off[2] * len;
+  auto wrapPos = [&](double p) {
+    const double r = std::fmod(p, len);
+    return r < 0.0 ? r + len : r;
+  };
+  double startOff = c.startOffset + off[2] * len;
+  if (c.srcSpan && c.span == 3 && !song_) startOff += static_cast<double>(trigKey_ - 60) * 0.25;
   if (song_) {
     // a launched clip follows the song position while the transport runs, whatever the keys do
     if (!playing) {
@@ -376,19 +501,19 @@ void ClipPlayer::run(const ClipSlot& c, const float* off, int n, double sr, doub
     if (!running_) running_ = true, pos_ = -1;
     held_ = 1, finishing_ = false;
     if (c.bpm && c.mode == 0) {
-      const double want = std::fmod(beat * rate + startOff, len);
+      const double want = wrapPos(beat * rate + startOff);
       double d = std::fabs(want - pos_);
       d = std::min(d, len - d);
       if (pos_ >= 0 && d > 0.01) stopAll(0), pos_ = -1;  // the song jumped
       if (pos_ < 0) pos_ = want, dir_ = 1;
     } else if (pos_ < 0) {
-      pos_ = std::fmod(std::max(0.0, startOff), len);
+      pos_ = wrapPos(startOff);
       dir_ = c.mode == 1 ? -1 : 1;
       if (c.mode == 1) pos_ = len - pos_;
     }
   }
   if (running_ && held_ <= 0) {
-    if (c.noteGate || (c.srcSpan && c.mode == 8)) {  // note gate (or a held static clip): stops with the keys
+    if (c.noteGate || (c.srcSpan && (c.mode == 8 || c.span == 1 || c.span == 2 || c.span == 3))) {  // note gate, static, or keyboard-spanned clip: stops with the keys
       running_ = false;
       holding_ = false;
       stopAll(0);
@@ -397,8 +522,9 @@ void ClipPlayer::run(const ClipSlot& c, const float* off, int n, double sr, doub
     }
   }
   if (held_ > 0) finishing_ = false;
-  if (!running_ || c.notes.empty()) return;
-  const int trans = c.transpose + static_cast<int>(std::lround(off[0] * 24)) + (c.span == 0 ? 0 : trigKey_ - 60);
+  if (!running_ || (c.notes.empty() && c.lanes.empty())) return;
+  const int trans = c.transpose + static_cast<int>(std::lround(off[0] * 24)) +
+                    (c.span == 0 || (c.srcSpan && c.span == 3) ? 0 : trigKey_ - 60);
   // a note's velocity: imported keyboard clips scale it by twice the key's velocity (velocity
   // trigger on) or pass it as it is; Plasma's own clips by the key's velocity over 0.8
   auto noteVel = [&](float v) {
@@ -439,14 +565,14 @@ void ClipPlayer::run(const ClipSlot& c, const float* off, int n, double sr, doub
   }
   if (pos_ < 0) {
     waitBeats_ = -1;
-    pos_ = c.retrig || !playing ? std::fmod(std::max(0.0, startOff), len) : std::fmod(beat * rate + startOff, len);
+    pos_ = c.retrig || !playing ? wrapPos(startOff) : wrapPos(beat * rate + startOff);
     dir_ = c.mode == 1 ? -1 : 1;
     if (c.mode == 1) pos_ = len - pos_;
   }
   if (c.srcSpan && c.mode == 8) {
     // static: the notes at the clip's start position sound while the key is held
     if (!holding_) {
-      const double p = std::fmod(std::max(0.0, startOff), len);
+      const double p = wrapPos(startOff);
       for (size_t i = 0; i < c.notes.size(); ++i) {
         const auto& nt = c.notes[i];
         if (nt.mute || !(nt.start <= p + 1e-6 && p < nt.start + nt.len)) continue;
@@ -454,7 +580,7 @@ void ClipPlayer::run(const ClipSlot& c, const float* off, int n, double sr, doub
         float v = 0;
         if (!startNote(i, nt, k, v)) continue;
         if (on_[static_cast<size_t>(k)]) out.push({k, 0, false, 0});
-        out.push({k, noteVel(v), true, 0});
+        out.push({k, noteVel(v), true, 0, clipSlot, static_cast<int>(i)});
         on_[static_cast<size_t>(k)] = 1;
       }
       holding_ = true;
@@ -476,7 +602,7 @@ void ClipPlayer::run(const ClipSlot& c, const float* off, int n, double sr, doub
         if (startNote(i, nt, k, v)) {
           const int at = std::clamp(static_cast<int>(base + std::fabs(s0 - lo) / beatsPerSample), 0, n - 1);
           if (on_[static_cast<size_t>(k)]) out.push({k, 0, false, at});
-          out.push({k, noteVel(v), true, at});
+          out.push({k, noteVel(v), true, at, clipSlot, static_cast<int>(i)});
           on_[static_cast<size_t>(k)] = 1;
         }
       }

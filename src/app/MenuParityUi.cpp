@@ -349,7 +349,10 @@ void printItems(App& a, ObjectId channel, bool useful) {
   const Channel* c = s.channel(channel);
   const Pattern* p = s.pattern(a.curPattern);
   if (!c || !p) return;
-  if ((!useful || !c->noteFx.empty()) && ImGui::MenuItem(i18n::tr("Bake note effects into the pattern"), nullptr, false, !c->noteFx.empty())) {
+  const bool clipsWords = livelook::active(a);  // clips-audit (F11): a clip and its notes editor there
+  if ((!useful || !c->noteFx.empty()) &&
+      ImGui::MenuItem(clipsWords ? i18n::tr("Bake note effects into the clip") : i18n::tr("Bake note effects into the pattern"), nullptr, false,
+                      !c->noteFx.empty())) {
     a.later([&a, pid = p->id, channel, name = p->name] {
       if (burnNoteFxToPattern(a.doc, pid, channel)) a.notify(i18n::tr("Note effects baked into ") + name);
       else a.notify(i18n::tr("Nothing to bake: the channel has no notes or steps here"));
@@ -365,7 +368,7 @@ void printItems(App& a, ObjectId channel, bool useful) {
   };
   if (info && !info->sequencerParams.empty()) {
     if (sequencerPartsOn(s, channel)) {  // arpeggiator and clip player both on: one of them, so nothing doubles
-      if (ImGui::BeginMenu(i18n::tr("Write the sequence to the piano roll"))) {
+      if (ImGui::BeginMenu(clipsWords ? i18n::tr("Write the sequence into the clip") : i18n::tr("Write the sequence to the piano roll"))) {
         if (ImGui::MenuItem(i18n::tr("The arpeggiator's notes"))) print(SeqPart::Arpeggiator);
         ui::Hint("Writes what the arpeggiator plays and switches the arpeggiator and the clip player off");
         if (ImGui::MenuItem(i18n::tr("The clip player's notes"))) print(SeqPart::ClipPlayer);
@@ -373,7 +376,9 @@ void printItems(App& a, ObjectId channel, bool useful) {
         ImGui::EndMenu();
       }
     } else {
-      if (ImGui::MenuItem(i18n::tr("Write the sequence to the piano roll"), nullptr, false, sequencerOn(s, channel))) print(SeqPart::Whole);
+      if (ImGui::MenuItem(clipsWords ? i18n::tr("Write the sequence into the clip") : i18n::tr("Write the sequence to the piano roll"), nullptr, false,
+                          sequencerOn(s, channel)))
+        print(SeqPart::Whole);
       ui::Hint(sequencerOn(s, channel) ? "Plays the instrument's own sequencer over the pattern, writes its notes into the piano roll and switches the sequencer off"
                                        : "Switch the instrument's sequencer on to write what it plays into the piano roll");
     }
@@ -655,9 +660,21 @@ void timeFormatMenu(App& a) {
   }
 }
 
+// GitHub #92: Smooth keeps its own choice (off at first: its Stop stops where the playhead is), so
+// the box shows what Stop does in the layout it is ticked in.
+static const char* returnToSeekKey() {
+  return layoutui::active() == layout::Preset::Logic ? "transport.smoothRememberSeek" : "transport.rememberSeek";
+}
+
+bool returnsToSeek(const App& a) {
+  return a.settings.getBool("transport.rememberSeek") ||
+         (layoutui::active() == layout::Preset::Logic && a.settings.getBool("transport.smoothRememberSeek"));
+}
+
 void stopMenuItems(App& a) {
-  const bool on = a.settings.getBool("transport.rememberSeek");
-  if (ImGui::MenuItem(i18n::tr("Stop returns to the set position"), nullptr, on)) a.settings.set("transport.rememberSeek", !on);
+  const char* key = returnToSeekKey();
+  const bool on = a.settings.getBool(key);
+  if (ImGui::MenuItem(i18n::tr("Stop returns to the set position"), nullptr, on)) a.settings.set(key, !on);
   const bool stopEnd = a.settings.getBool("transport.stopAtEnd");
   if (ImGui::MenuItem(i18n::tr("Stop at end of song"), nullptr, stopEnd)) a.settings.set("transport.stopAtEnd", !stopEnd);
   ui::Hint(i18n::tr("Off: Song mode loops back to the start at the end of the song. On: playback stops at the end instead."));
@@ -680,6 +697,10 @@ void stopPressed(App& a) {
 // R02-11: the Tracks layout stops as the reference does: Space and the first Stop stop where the
 // playhead is; Stop while stopped goes to the start, or to the cycle's start when Cycle is on.
 void tracksStop(App& a) {
+  if (a.engine.playing() && a.settings.getBool("transport.smoothRememberSeek")) {
+    stopPressed(a);  // GitHub #92: "Stop returns to the set position" ticked in Smooth
+    return;
+  }
   if (a.engine.playing()) {
     a.engine.pause();
     a.engine.releaseAllNotes();
@@ -765,7 +786,7 @@ bool playPressed(App& a) {
   char b[256];
   std::snprintf(b, sizeof b, i18n::tr("Stopped %s"), ownPlaybackName(a, own).c_str());
   gPlayHint = std::string(b) + "   (" +
-              i18n::tr(a.engine.mode() == PlayMode::Song ? "press Play again to play the song" : "press Play again to play the pattern") + ")";
+              (a.engine.mode() == PlayMode::Song ? i18n::tr("press Play again to play the song") : i18n::tr("press Play again to play the pattern")) + ")";
   gPlayHintUntil = a.now + 4.0;
   std::printf("play: stopped plugin playback (%s)\n", ownPlaybackName(a, own).c_str());  // (dev checks read it)
   std::fflush(stdout);

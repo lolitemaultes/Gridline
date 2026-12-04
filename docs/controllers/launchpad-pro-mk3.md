@@ -64,7 +64,8 @@ and **Projects** are always the unit's own.
 ### Session: Studio and Smooth
 
 The grid shows the arrangement: rows are tracks, columns are bars, and each pad has the colour of the clip
-on that track at that bar. The bar under the play position is lit.
+on that track at that bar. The bar under the play position is lit. It stays on the arrangement while the
+Pads window is open too; the unit plays the clip grid in the Clips layout.
 
 - **Press a pad** to move the play position to that bar and select the clip there.
   **Shift + pad** selects without moving.

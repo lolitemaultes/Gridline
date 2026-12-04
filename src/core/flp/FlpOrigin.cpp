@@ -189,6 +189,8 @@ uint64_t fingerprintLinks(const Song& s, const IndexMap& m) {
     h.i(l.cc).i(l.midiChannel).i(m.owner(l.owner)).i(l.index).f(l.min).f(l.max).i(static_cast<int>(l.source)).i(l.port).i(static_cast<int>(l.curve))
         .s(l.formula).i(l.invert).i(static_cast<int>(l.takeover)).i(static_cast<int>(l.encoder)).f(l.sensitivity).i(static_cast<int>(l.button))
         .i(static_cast<int>(l.action));
+  for (const auto& l : s.links)  // 0.7.9 (only links with their own curve settings: older fingerprints stay)
+    if (!l.curveShape.isDefault()) h.tag("curve").i(l.curveShape.steps).f(l.curveShape.bend).i(static_cast<int>(l.curveShape.points.size()));
   return h.h;
 }
 
@@ -198,6 +200,8 @@ uint64_t fingerprintModLinks(const Song& s, const IndexMap& m) {
   for (const auto& l : s.modLinks)
     h.i(m.owner(l.sourceOwner)).i(l.sourceSlot).i(l.sourceOutput).i(m.owner(l.owner)).i(l.index).f(l.min).f(l.max).i(static_cast<int>(l.curve))
         .s(l.formula).f(l.smoothMs).i(l.enabled);
+  for (const auto& l : s.modLinks)  // 0.7.9 (as above)
+    if (!l.curveShape.isDefault()) h.tag("curve").i(l.curveShape.steps).f(l.curveShape.bend).i(static_cast<int>(l.curveShape.points.size()));
   return h.h;
 }
 

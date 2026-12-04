@@ -69,7 +69,7 @@ const SuiteDescs& suiteDescs() {
       c.clap_version = CLAP_VERSION_INIT;
       c.id = m->clapId.c_str();
       c.name = m->name.c_str();
-      c.vendor = "Gridline";
+      c.vendor = m->vendor.empty() ? gl::suite::kVendor : m->vendor.c_str();
       c.url = "https://github.com/lolitemaultes/Gridline";
       c.manual_url = "";
       c.support_url = "";

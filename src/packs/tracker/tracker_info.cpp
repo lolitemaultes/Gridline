@@ -41,8 +41,8 @@ void appendInfos(std::vector<PluginInfo>& v) {
       {"Square Pad", {snd(5), {trk::PTicks, 8.0f}}},
       {"Crunchy Pulse", {snd(1), {trk::PInterp, static_cast<float>(trk::InterpNone)}, {trk::PAmiga, 1.0f}}},
   };
-  p.editorWidth = 860;
-  p.editorMinWidth = 660;
+  p.editorWidth = 1220;  // K-467: the entry rail and two pages (the Tracker layout keeps 860)
+  p.editorMinWidth = 900;
   v.push_back(p);
 }
 

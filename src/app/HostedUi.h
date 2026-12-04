@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include "../host/PluginPrefs.h"
+#include "../core/DeviceChainLayout.h"
 #include "PluginUI.h"
 
 union SDL_Event;
@@ -49,6 +50,9 @@ void captureHostedStates(App& a);
 // The plugin's own programs (factory presets): selecting one reads the
 // parameters back into the song and captures the new state.
 bool selectHostedProgram(App& a, const PluginTarget& t, int index);
+// B2: the name and format label (VST3, CLAP, VST2, AU, LV2) a plugin window's header shows for a
+// third-party plugin, installed or missing (its saved identity), from the state alone.
+void hostedHeaderName(const PluginState& st, std::string& name, std::string& format);
 // Replaces the instance by a fresh one (after a crash; keeps the song's state).
 void reloadHostedPlugin(App& a, const PluginTarget& t);
 // "Run in sandbox" for every instance of a hosted type (plugin manager,
@@ -80,7 +84,8 @@ bool openHostedEditor(App& a, const PluginTarget& t);  // false (with a toast) w
 // sandbox's own window) are never set aside. False: no such window, or a sandboxed one.
 // 0.7.8: kHideCovered: a Gridline dialog (or, where overlays cannot get windows of their own, a menu,
 // popup, tooltip or notice) is open over the window: it steps aside until that closes (PluginWindow.cpp).
-enum HostedEditorHide : unsigned { kHideAll = 1u, kHideTrack = 2u, kHideCovered = 4u, kHideAny = ~0u };
+// 0.8.0 (K-404): kHideChain: inline Device chain slot collapsed, scrolled off-screen, panel closed or minimized.
+enum HostedEditorHide : unsigned { kHideAll = 1u, kHideTrack = 2u, kHideCovered = 4u, kHideChain = 8u, kHideAny = ~0u };
 bool setHostedEditorHidden(const PluginTarget& t, bool hidden, unsigned reasons = kHideAny);
 bool hostedEditorHidden(const PluginTarget& t);
 std::vector<PluginTarget> openHostedEditorTargets();  // every open plugin window, shown or set aside
@@ -224,6 +229,53 @@ void devCoverDocked(int frames);
 void collabFlushStates(App& a);
 // Something here changed the plugin (a preset loaded through Gridline): its new state is written.
 void collabTouch(App& a, const PluginTarget& t);
+
+// K-404 part 2 (0.8.0): native view embedding inside Studio's Device chain.
+struct ChainEmbedInfo {
+  devchain::HostedSlotMode mode = devchain::HostedSlotMode::CompactCard;
+  devchain::EmbedFallbackReason reason = devchain::EmbedFallbackReason::None;
+  int nativeW = 0;         // negotiated native view width (window units)
+  int nativeH = 0;         // negotiated native view height (window units)
+  float logicalW = 0.0f;   // negotiated width in ImGui logical units
+  float logicalH = 0.0f;   // negotiated height in ImGui logical units
+  bool attached = false;   // real native child view is currently attached
+  bool shown = false;      // native child view is currently visible (not covered/hidden)
+  bool canResize = false;  // plugin supports dynamic resizing to fit panel height
+};
+// True when the plugin's floating window or standalone pane (###channelsettings / ###fxeditor) is
+// open — false when only embedded inline inside Studio's Device chain (single-editor guarantee).
+bool standaloneWindowOpen(App& a, const PluginTarget& t);
+// Brings an open floating window / standalone pane to the front (unhiding if set aside).
+void focusStandaloneWindow(App& a, const PluginTarget& t);
+// Closes an open floating window / standalone pane so the Device chain can embed it inline.
+void closeStandaloneWindow(App& a, const PluginTarget& t);
+// True when the target's native interface is currently embedded inside Studio's Device chain.
+bool isChainEmbedded(const PluginTarget& t);
+// Immediately hides and detaches an inline Device chain native view.
+void detachChainEmbed(const PluginTarget& t, const char* why = nullptr);
+void detachAllChainEmbeds(const char* why = nullptr);
+// Evaluates embed eligibility & negotiated size for `availBodyH` (ImGui logical px) before laying
+// out the Device chain row. Never creates or leaves an unshown editor attached.
+ChainEmbedInfo probeChainEmbed(App& a, const PluginTarget& t, float availBodyH, float maxBodyW);
+// Draws the Device chain inline native view slot at the current cursor, attaching or smoothly
+// resizing the real native child view. Returns true if embedded (or opening); returns false if
+// fallback to the compact card should be drawn this frame.
+bool drawChainInterface(App& a, const PluginTarget& t, float bodyW, float bodyH, float maxBodyW, bool unclippedInViewport);
+// K-404: in-process offscreen compositing of visible docked native child views into a top-down RGB
+// screenshot buffer (pure AppKit view caching on macOS; zero screen-recording APIs; no-op elsewhere).
+void compositeDockedViewsForScreenshot(SDL_Window* win, unsigned char* topDownRgb, int fbW, int fbH);
+// K-142: tracks whether Gridline's main window is visible & unminimized/unoccluded. Becoming false
+// immediately hides & detaches every inline Device chain native view so IdlePace returns to sleep.
+void setMainWindowVisible(bool visible);
+bool mainWindowVisible();
+// K-142: true when any hosted editor is currently visible on screen (or an external sandbox window
+// is actively in use). False lets IdlePace enter deep sleep cleanly.
+bool hasVisibleHostedEditor();
+// K-142: true when a separate OS floating / external plugin window is open & shown (may remain
+// visible even when Gridline's main window is hidden/occluded).
+bool hasFloatingOrExternalEditor();
+// Dev (tests): simulates Wayland (no native embedding) to test compact-card fallback on any OS.
+void devSimulateWayland(bool on);
 }  // namespace hostedui
 
 // Plugin window body for hosted types: editor button, plugin info and the

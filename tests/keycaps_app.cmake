@@ -91,12 +91,9 @@ expect_lines("Studio, the default and Dvorak + QWERTY keys"
     "keys label tools.stopSound: Ctrl+H [Ctrl+H]"
     "keys label tools.stopSound: Ctrl+H [Ctrl+H]")
 
-# 3. Clips' set: Help > Keyboard shortcuts on F1 and Ctrl+/, each choice on a US computer. On macOS
-# Clips shows Ctrl as Cmd.
+# 3. Clips' set: Help > Keyboard shortcuts on F1 and Ctrl+/, each choice on a US computer. (K-452: one
+# notation in every layout; the test runs in the text notation, GRIDLINE_DEV_KEY_TEXT=1.)
 set(M Ctrl)
-if(CMAKE_HOST_APPLE)
-  set(M Cmd)
-endif()
 file(WRITE "${OUT}/cfg/gridline/settings.json" "{\"version\": 1, \"values\": {\"general.launcher\": false, \"keys.profile\": \"live\"}}")
 run_app(choices "2 keys system qwerty
 4 keys label help.shortcuts

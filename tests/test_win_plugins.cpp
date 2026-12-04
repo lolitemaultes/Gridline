@@ -66,8 +66,10 @@ void testRetryable() {
     return host::scanRetryable(r);
   };
   expect(with(O::TimedOut) && with(O::Crashed), "retry: timeouts and crashes are tried again alone");
-  expect(!with(O::Failed) && !with(O::NotForThisComputer) && !with(O::TooMuchMemory) && !with(O::Cancelled) && !with(O::Listed),
-         "retry: a plugin that said why it failed, one for another computer, one that used too much memory, a cancel: not");
+  // (GitHub #92: a first load that ends with an error is tried again alone too: some plugins only load the second time)
+  expect(with(O::Failed), "retry: a plugin whose first load ended with an error is tried again alone");
+  expect(!with(O::NotForThisComputer) && !with(O::TooMuchMemory) && !with(O::Cancelled) && !with(O::Listed),
+         "retry: one for another computer, one that used too much memory, a cancel: not");
 }
 
 // ---- 2. the scan log

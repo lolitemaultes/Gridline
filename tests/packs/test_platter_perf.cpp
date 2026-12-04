@@ -104,7 +104,11 @@ struct Rig {
     m.recordAs = pl::RecAutomation;
     doc.editChannel(ch, "", [&](Channel& c) {
       c.plugin.data = pl::formatData(a, m);
-      for (int k = 0; k < pl::kDecks; ++k) c.plugin.params[static_cast<size_t>(pl::deckParam(k, pl::DKeyLock))] = keyLock ? 1.f : 0.f;
+      for (int k = 0; k < pl::kDecks; ++k) {
+        c.plugin.params[static_cast<size_t>(pl::deckParam(k, pl::DKeyLock))] = keyLock ? 1.f : 0.f;
+        // (c080: sync starts off; these passes were written with it on: deck B, 100 BPM, at 1.2x)
+        c.plugin.params[static_cast<size_t>(pl::deckParam(k, pl::DSync))] = 1.f;
+      }
     });
     eng = std::make_unique<AudioEngine>(kSr);
     rebuild();
@@ -847,22 +851,29 @@ void testPassNull(const std::string& a, const std::string& b, int liveBlock, int
            "an edited control lane changes the replay from the edit on (the same before it)");
     setPts(eq, eqOrig);
   }
-  // the position lane: a jump added at 1 s (on deck A)
+  // the position lane: a jump added at 3 s (on deck A)
+  // (c080: the speed lock now corrects by at most 1 %, so in a pass, which keeps the motor's
+  // start-up, it is still catching the start-up up at 1 s; a point drawn inside that curved part
+  // reshapes it from the last point before; at 3 s the lane is a straight line again)
   const std::vector<AutoPoint> posOrig = lanePts(pl::PTrackA);
   {
-    const double t = 44100.0 * 384.0 / 88200.0;  // ticks at 1 s
+    const double t = 3 * 44100.0 * 384.0 / 88200.0;  // ticks at 3 s
     const double v = autoedit::valueAt(posOrig, t);
     std::vector<AutoPoint> pts = posOrig;
     AutoPoint p0, p1;
     p0.pos = static_cast<Tick>(t), p0.value = static_cast<float>(v), p0.shape = AutoShape::Curve;
     p1 = p0;
     p1.value = static_cast<float>(v + 0.02), p1.shape = AutoShape::Hold;
+    // (c080-mixxx-jog: the mouse still moves the record at 3 s, so the lane has a point on every
+    // step there, at fractions of a tick; the drawn jump replaces that tick's points, which keeps
+    // the lane in order of time; added after them, the jump sat before points it comes after)
+    pts.erase(std::remove_if(pts.begin(), pts.end(), [&](const AutoPoint& q) { return q.pos == p0.pos; }), pts.end());
     autoedit::addPoint(pts, p0);
     autoedit::addPoint(pts, p1);
     setPts(pl::PTrackA, pts);
     const PassResult ed = replay(r, 256, from, false);
-    const size_t first = firstDiff(live.L, ed.L, 0, kPass);
     const size_t at = static_cast<size_t>(static_cast<double>(p0.pos) * 88200.0 / 384.0);
+    const size_t first = firstDiff(live.L, ed.L, 0, kPass);
     std::printf("# a jump drawn into A's position lane at sample %zu: the first changed sample is %zu\n", at, first);
     expect(first + pl::kStep >= at && first <= at + 2 * pl::kStep && maxDiff(live.L, ed.L, at, at + 4000) > 0.01,
            "a jump drawn into the position lane: the record jumps there (the same before it)");
@@ -1095,7 +1106,7 @@ void testOldParams() {
   s.params.resize(pl::kLegacyPCount);
   normalizePluginState(s);
   bool defaults = static_cast<int>(s.params.size()) == pl::PCount;
-  for (int p = pl::PTrackA; p < pl::PCount && defaults; ++p) {
+  for (int p = pl::PTrackA; p <= pl::PBendB && defaults; ++p) {
     const auto& d = findPlugin(pl::kType)->params[static_cast<size_t>(p)];
     defaults = s.params[static_cast<size_t>(p)] == static_cast<float>(d.def);
   }

@@ -149,6 +149,11 @@ float snapshotAlpha();
 // floating part opened or closed): place it again. False in Studio and for every other home (the
 // window keeps its own placement).
 bool floatHome(App& a, const char* stableName, ImVec2 want, ImVec2* pos, ImVec2* size, bool* retile = nullptr);
+// c080 (Smooth audit L10): where a floating window that opens centred on the main window (the channel
+// window, an effect window) centres instead in Smooth: the middle of the tracks region, so it opens
+// over the tracks, not over the Library and the inspector. False in the other layouts (and before the
+// shell is built): the window keeps its own placement.
+bool smoothFloatCentre(App& a, ImVec2* centre);
 
 // Dev report of the shell (--dev-input "shell dump"): every region's node rectangle, visibility and windows.
 std::string shellReport(App& a);

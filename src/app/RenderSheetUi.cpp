@@ -1,5 +1,6 @@
 // Gridline: render MIDI to audio (K-254), the interface. See RenderSheetUi.h.
 #include "RenderSheetUi.h"
+#include "LiveLook.h"
 #include "../core/ThreadJoin.h"
 #include "../core/ThreadName.h"
 #include <algorithm>
@@ -1150,7 +1151,9 @@ bool menuBody(App& a, const srcrender::Source& src) {
   ui::Hint("Every destination and option: through what, length, tail, slices and format");
   if (src.kind == Kind::Channel) {
     ImGui::Separator();
-    if (ImGui::MenuItem(i18n::tr("The whole pattern (every channel)..."), nullptr, false, !gJobRunning)) {
+    // clips-audit (F11): Clips has clips and tracks, not patterns and channels
+    if (ImGui::MenuItem(livelook::active(a) ? i18n::tr("The whole clip (every track in it)...") : i18n::tr("The whole pattern (every channel)..."), nullptr,
+                        false, !gJobRunning)) {
       openSheet(a, sr::patternSource(src.pattern));
       chosen = true;
     }

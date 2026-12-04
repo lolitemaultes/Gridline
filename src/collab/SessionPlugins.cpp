@@ -208,6 +208,8 @@ std::vector<std::string> pendingStates(const Song& s) {
   forEachHosted(s, [&](const PluginState& p) {
     if (isPendingPluginData(p.data)) v.push_back(p.data);
   });
+  for (const auto& d : s.ara)  // K-91: ARA archives still arriving
+    if (isPendingPluginData(d.archive)) v.push_back(d.archive);
   return v;
 }
 
@@ -316,6 +318,35 @@ bool Session::stateLoading(const std::string& pendingData, float* progress) cons
   auto it = incoming_.find(rel);
   if (it != incoming_.end() && progress && it->second.total) *progress = static_cast<float>(it->second.have) / static_cast<float>(it->second.total);
   return true;
+}
+
+// K-91: ARA archives. A big one becomes a .glstate file like a plugin's state; a computer without the
+// plug-in keeps it as it came and passes it on (host/ara/AraSession.h never writes a document it
+// cannot host).
+void Session::araToReplica(Json& song) {
+  Json* docs = song.find("ara") ? &song.object["ara"] : nullptr;
+  if (!docs || !docs->is(Json::Type::Array)) return;
+  for (Json& d : docs->array) {
+    Json* a = d.is(Json::Type::Object) && d.find("archive") ? &d.object["archive"] : nullptr;
+    if (!a || !a->is(Json::Type::String) || a->str.empty()) continue;
+    bool tooBig = false;
+    std::string shared = stateToReplica(a->str, &tooBig);
+    if (tooBig) {
+      if (onNotice && tooBigNoticed_.insert("ara:" + d.text("type")).second)
+        onNotice(d.text("name") + ": " + i18n::tr("its edits are too large to share (over 64 MB), so collaborators keep the ones they have."), false);
+      d.object.erase("archive");
+      continue;
+    }
+    a->str = std::move(shared);
+  }
+}
+
+void Session::araToLocal(Json& song) const {
+  Json* docs = song.find("ara") ? &song.object["ara"] : nullptr;
+  if (!docs || !docs->is(Json::Type::Array)) return;
+  for (Json& d : docs->array)
+    if (Json* a = d.is(Json::Type::Object) && d.find("archive") ? &d.object["archive"] : nullptr; a && a->is(Json::Type::String))
+      a->str = stateToLocal(a->str);  // still arriving: the pending name stays (the session waits)
 }
 
 // ------------------------------------------------------------- local -> shared ----

@@ -2,6 +2,7 @@ Reset
 --------------------------------
 Copy value
 Paste value
+Copy note reference
 Set to >
 --------------------------------
 Show automation
@@ -18,6 +19,7 @@ Edit MIDI map…
 Reset
 Copy value
 Paste value
+Copy note reference
 Set to >
 Set to > Minimum
 Set to > Centre

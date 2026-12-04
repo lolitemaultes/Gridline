@@ -16,7 +16,9 @@
 #include <type_traits>
 #include <unordered_map>
 #include "Groove.h"
+#include "HeldFeatures.h"
 #include "Params.h"
+#include "../engine/pitch/ScribeCommands.h"
 #include "lua/src/lauxlib.h"
 #include "lua/src/lua.h"
 
@@ -1669,6 +1671,75 @@ int t_setPosition(lua_State* L) {
   return 0;
 }
 
+// ============================================================== scribe ====
+// K-84 phase 6: project.scribe.run{clip = id | channel = n, op = "...", notes = {...}, ...} (the arguments
+// of engine/pitch/ScribeCommands.h): the result's notes as a table; an error raises.
+Json luaToJson(lua_State* L, int idx, int depth) {
+  idx = lua_absindex(L, idx);
+  switch (lua_type(L, idx)) {
+    case LUA_TBOOLEAN: {
+      Json j;
+      j.type = Json::Type::Bool;
+      j.boolean = lua_toboolean(L, idx) != 0;
+      return j;
+    }
+    case LUA_TNUMBER: return Json::makeNumber(lua_tonumber(L, idx));
+    case LUA_TSTRING: return Json::makeString(lua_tostring(L, idx));
+    case LUA_TTABLE: {
+      if (depth > 4) luaL_error(L, "scribe: arguments nested too deeply");
+      const lua_Integer n = static_cast<lua_Integer>(lua_rawlen(L, idx));
+      if (n > 0) {
+        Json a = Json::makeArray();
+        for (lua_Integer i = 1; i <= std::min<lua_Integer>(n, 4096); ++i) {
+          lua_rawgeti(L, idx, i);
+          a.array.push_back(luaToJson(L, -1, depth + 1));
+          lua_pop(L, 1);
+        }
+        return a;
+      }
+      Json o = Json::makeObject();
+      lua_pushnil(L);
+      while (lua_next(L, idx) != 0) {
+        if (lua_type(L, -2) == LUA_TSTRING) o.object[lua_tostring(L, -2)] = luaToJson(L, -1, depth + 1);
+        lua_pop(L, 1);
+      }
+      return o;
+    }
+    default: return Json();
+  }
+}
+void pushJson(lua_State* L, const Json& j) {
+  switch (j.type) {
+    case Json::Type::Bool: lua_pushboolean(L, j.boolean); break;
+    case Json::Type::Number: lua_pushnumber(L, j.number); break;
+    case Json::Type::String: lua_pushlstring(L, j.str.data(), j.str.size()); break;
+    case Json::Type::Array:
+      lua_createtable(L, static_cast<int>(j.array.size()), 0);
+      for (size_t i = 0; i < j.array.size(); ++i) {
+        pushJson(L, j.array[i]);
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+      }
+      break;
+    case Json::Type::Object:
+      lua_createtable(L, 0, static_cast<int>(j.object.size()));
+      for (const auto& [k, v] : j.object) {
+        pushJson(L, v);
+        lua_setfield(L, -2, k.c_str());
+      }
+      break;
+    default: lua_pushnil(L); break;
+  }
+}
+int sb_run(lua_State* L) {
+  luaL_checktype(L, 1, LUA_TTABLE);
+  const Json a = luaToJson(L, 1, 0);
+  charge(L, a.text("op", "list") == "list" ? kCostRead * 16 : kCostEdit);
+  const pitch::scribe::cmd::Result r = pitch::scribe::cmd::run(doc(L), a);
+  if (!r.ok) return luaL_error(L, "scribe: %s", r.error.c_str());
+  pushJson(L, r.data);
+  return 1;
+}
+
 // Every module table is read-only for scripts (a proxy with a locked
 // metatable), so one script cannot replace a function another part relies on.
 void module(lua_State* L, const char* name, const luaL_Reg* fns) {
@@ -1842,6 +1913,8 @@ void openProjectApi(Vm& vm, ProjectHost& h) {
   module(L, "markers", mkFns);
   module(L, "selection", selFns);
   module(L, "transport", trFns);
+  static const luaL_Reg sbFns[] = {{"run", sb_run}, {nullptr, nullptr}};
+  if (held::scribe()) module(L, "scribe", sbFns);  // K-84 phase 6 (held for 0.8.0: HeldFeatures.h)
   // `project` itself is read-only too.
   lua_newtable(L);  // proxy
   lua_insert(L, -2);

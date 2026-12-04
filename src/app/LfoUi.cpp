@@ -18,6 +18,7 @@
 #include "../core/Macros.h"
 #include "../core/Params.h"
 #include "App.h"
+#include "CurveUi.h"
 #include "LayoutPresets.h"
 #include "TrackerView.h"
 #include "LayoutShellUi.h"
@@ -453,6 +454,17 @@ void showTheKnob(App& a, ParamId pid) {
   }
 }
 
+// 0.7.9: the key of an LFO target's curve (its popover, its drawn editor): the top bit set, so it is never
+// an LFO's own id in the point editor.
+uint64_t curveKey(ObjectId lfoId, ParamId target) {
+  return ((target.packed() * 0x9E3779B97F4A7C15ull) ^ (static_cast<uint64_t>(lfoId) << 20) ^ 0x4C46430000000000ull) | (1ull << 63);
+}
+curveui::Commit targetCurveCommit(App& a, ObjectId lfoId, ParamId target) {
+  return [&a, lfoId, target](const char* lb, const curveui::Edit& fn, uint64_t mk) {
+    a.doc.editLfoLink(lfoId, target, std::string("LFO: ") + lb, [&](ModLink& x) { fn(x.curve, x.curveShape); }, mk);
+  };
+}
+
 // ---- the target settings (popover and knob menu) --------------------------
 void targetSettingsBody(App& a, ObjectId lfoId, ParamId target, bool inMenu) {
   const auto& P = pal();
@@ -528,13 +540,16 @@ void targetSettingsBody(App& a, ObjectId lfoId, ParamId target, bool inMenu) {
     if (ui::Segmented("##inv", kInv, 2, &inv)) edit("invert LFO target", [inv](ModLink& x) { x.invert = inv == 1; });
   }
   {
+    // 0.7.9: the curve as a picture with the LFO's position on it; a click opens the curve popover.
     row(i18n::N_("Curve"));
-    if (ui::BeginCombo("##curve", tr(modCurveName(l.curve)), 160)) {
-      for (int c = 0; c < static_cast<int>(ModCurve::Formula); ++c)
-        if (ImGui::Selectable(tr(modCurveName(static_cast<ModCurve>(c))), c == static_cast<int>(l.curve)))
-          edit("change LFO curve", [c](ModLink& x) { x.curve = static_cast<ModCurve>(c); });
-      ImGui::EndCombo();
-    }
+    curveui::Options co;
+    co.colour = colour(L->colour);
+    co.place = "lfoset";
+    const curveui::Commit commit = [&](const char* lb, const curveui::Edit& fn, uint64_t mk) {
+      edit((std::string("LFO: ") + lb).c_str(), [&](ModLink& x) { fn(x.curve, x.curveShape); }, mk);
+    };
+    curveui::chip(a, "##curve", curveKey(lfoId, target), l.curve, l.curveShape, curveui::linkInput(a, l), ImVec2(rowW - labelW, ImGui::GetFrameHeight()),
+                  commit, co);
   }
   {
     float sm = l.smoothMs;
@@ -1420,7 +1435,7 @@ void rateRow(App& a, const SongLfo& l, float x0, float x1, float y, float h) {
 // how far (a centred bar in the source's colour and the amount). At most `maxRows`, then "+n more";
 // with `addRow`, "+ Add target" last. The height used.
 constexpr float kTRowH = 24;
-float targetRows(App& a, const SongLfo& l, float x0, float x1, float y, int maxRows, bool addRow, DevCard* dev) {
+float targetRows(App& a, const SongLfo& l, float x0, float x1, float y, int maxRows, bool addRow, DevCard* dev, bool curves = false) {
   const auto& P = pal();
   const Song& s = a.doc.song();
   ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1435,6 +1450,7 @@ float targetRows(App& a, const SongLfo& l, float x0, float x1, float y, int maxR
     ImGui::PushID(k++);
     const ImVec2 r0(x0, y), r1(x1, y + kTRowH);
     ImGui::SetCursorScreenPos(r0);
+    if (curves) ImGui::SetNextItemAllowOverlap();  // (the curve picture on the row takes its own clicks)
     const bool click = ImGui::InvisibleButton("##t", ImVec2(r1.x - r0.x, kTRowH));
     const bool rc = ImGui::IsItemClicked(ImGuiMouseButton_Right);
     const bool hov = ImGui::IsItemHovered();
@@ -1450,7 +1466,10 @@ float targetRows(App& a, const SongLfo& l, float x0, float x1, float y, int maxR
     // The amount: a 40 px track, filled from its middle by the amount, the number after it.
     const std::string amt = amountText(*m);
     const float aw = std::ceil(textW(mf, fsLabel(), "-100%")), bw = 40;
-    const float ax = x1 - 6 - aw, bx = ax - 8 - bw;
+    const float ax = x1 - 6 - aw;
+    // 0.7.9 (the inspector): the target's curve, a small picture with the LFO's position on it.
+    const float cw = curves ? 28.0f : 0.0f;
+    const float bx = ax - 8 - bw - (curves ? cw + 10 : 0.0f);
     dl->AddLine(ImVec2(bx, cy), ImVec2(bx + bw, cy), theme::withAlpha(P.text, 0.14f), 2.0f);
     const float mid = bx + bw * 0.5f, amtF = m->mode == kModAbsolute ? (m->max - m->min) : m->amount;
     const float fx = mid + std::clamp(amtF, -1.0f, 1.0f) * bw * 0.5f * (m->invert ? -1.0f : 1.0f);
@@ -1459,6 +1478,14 @@ float targetRows(App& a, const SongLfo& l, float x0, float x1, float y, int maxR
     else if (m->direction == kModBothWays) dl->AddLine(ImVec2(mid - std::fabs(fx - mid), cy), ImVec2(mid + std::fabs(fx - mid), cy), fc, 2.0f);
     else dl->AddLine(ImVec2(mid, cy), ImVec2(fx, cy), fc, 2.0f);
     text(dl, mf, fsLabel(), ImVec2(x1 - 6 - textW(mf, fsLabel(), amt.c_str()), cy - fsLabel() * 0.5f - 1), m->enabled ? P.textDim : P.textFaint, amt.c_str());
+    if (curves) {
+      curveui::Options co;
+      co.colour = c;
+      co.place = "lfo";
+      const ModLink ml = *m;
+      curveui::miniPreview(a, "##crv", curveKey(l.id, pid), ml.curve, ml.curveShape, curveui::linkInput(a, ml), ImVec2(bx + bw + 10, cy - 8), ImVec2(cw, 16),
+                           targetCurveCommit(a, l.id, pid), co);
+    }
     // Owner (dim) then the control.
     const std::string full = lfo::targetLabel(s, pid);
     const size_t at = full.rfind(" \xC2\xB7 ");
@@ -1531,11 +1558,11 @@ constexpr int kGrids[] = {0, 4, 8, 16, 32, 64};
 constexpr int kGridCount = 6;
 int gTool = 0;        // 0 points, 1 pencil
 int gGrid = 0;        // index into kGrids
-int gSelPoint = -1;   // the selected point (of gSelPointLfo)
-ObjectId gSelPointLfo = kNoId;
+int gSelPoint = -1;   // the selected point (of gSelPointKey: an LFO's id, or a drawn curve's key)
+uint64_t gSelPointKey = 0;
 // A gesture in progress: shown from gEditPts, written as one edit when the mouse is let go.
 bool gEditing = false;
-ObjectId gEditLfo = kNoId;
+uint64_t gEditKey = 0;
 std::vector<LfoPoint> gEditPts;
 int gDragIdx = -1, gCurveIdx = -1;
 float gCurveStart = 0, gDragY0 = 0;
@@ -1611,7 +1638,7 @@ float shapeTools(App& a, const SongLfo& l, float x0, float x1, float y) {
   y += h + 6;
   {
     const std::vector<LfoPoint> pts = pointsOf(l);
-    const bool has = gSelPointLfo == l.id && gSelPoint >= 0 && gSelPoint < static_cast<int>(pts.size());
+    const bool has = gSelPointKey == l.id && gSelPoint >= 0 && gSelPoint < static_cast<int>(pts.size());
     static const char* const kKinds[] = {i18n::N_("Line"), i18n::N_("Smooth"), i18n::N_("Step")};
     static const char* const kKindHints[] = {i18n::N_("A straight line to the next point (drag its middle to bend it)"),
                                              i18n::N_("A smooth curve, flat at both points"), i18n::N_("Holds this point's value until the next point")};
@@ -1638,38 +1665,67 @@ float shapeTools(App& a, const SongLfo& l, float x0, float x1, float y) {
   return h + 6 + h;
 }
 
-// The editor in [mn, mx]: the drawn cycle, its points and the lines' bend handles.
+// The point editor in [mn, mx]: an LFO's drawn cycle or (0.7.9) a drawn mapping curve, its points and
+// the lines' bend handles. `key` names what is edited (an LFO's id, or a curve's key with the top bit
+// set): the gesture in progress and the selected point belong to it.
+struct PointTarget {
+  uint64_t key = 0;
+  std::vector<LfoPoint> pts;     // board space: y -1..1
+  bool wrap = true;              // an LFO cycle (the last point runs on to the first); else a curve, flat outside its points
+  bool steps = false;            // an LFO's flat steps between the points
+  bool forceCommit = false;      // write the points even when unchanged (an LFO that is not drawn yet)
+  ImU32 colour = 0;
+  const SongLfo* lfo = nullptr;  // the LFO (its pencil, its wave picture)
+  std::function<void(const char*, std::vector<LfoPoint>)> commit;
+  double input = -1;             // a curve: the source now (the dot), 0..1
+  bool selected = false;         // the handles show at rest
+};
 ImVec2 gDevEditor0, gDevEditor1;
-void shapeEditor(App& a, const SongLfo& l, ImVec2 mn, ImVec2 mx) {
+ImVec2 gDevCurveEditor0, gDevCurveEditor1;
+uint64_t gDevCurveKey = 0;
+// A curve's points (board space) in the curve's own space (y 0..1), and back.
+std::vector<LfoPoint> toUnit(std::vector<LfoPoint> v) {
+  for (auto& p : v) p.y = (p.y + 1.0f) * 0.5f;
+  return v;
+}
+std::vector<LfoPoint> toBoard(std::vector<LfoPoint> v) {
+  for (auto& p : v) p.y = p.y * 2.0f - 1.0f;
+  return v;
+}
+void pointEditor(App& a, const PointTarget& t, ImVec2 mn, ImVec2 mx) {
   const auto& P = pal();
-  gDevEditor0 = mn, gDevEditor1 = mx;
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  const ImU32 c = colour(l.colour);
+  const ImU32 c = t.colour;
   ImGui::SetCursorScreenPos(mn);
   ImGui::InvisibleButton("##drawn", ImVec2(mx.x - mn.x, mx.y - mn.y), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
   const bool hov = ImGui::IsItemHovered();
   const float pad = 8;
   auto toScreen = [&](const LfoPoint& p) { return ImVec2(mn.x + p.x * (mx.x - mn.x), mx.y - pad - (p.y + 1) * 0.5f * (mx.y - mn.y - pad * 2)); };
-  auto fromScreen = [&](ImVec2 s) {
-    return std::make_pair(std::clamp((s.x - mn.x) / (mx.x - mn.x), 0.0f, 1.0f), std::clamp(((mx.y - pad - s.y) / (mx.y - mn.y - pad * 2)) * 2 - 1, -1.0f, 1.0f));
+  auto fromScreen = [&](ImVec2 sp) {
+    return std::make_pair(std::clamp((sp.x - mn.x) / (mx.x - mn.x), 0.0f, 1.0f), std::clamp(((mx.y - pad - sp.y) / (mx.y - mn.y - pad * 2)) * 2 - 1, -1.0f, 1.0f));
   };
-  const bool mine = gEditing && gEditLfo == l.id;
-  std::vector<LfoPoint> pts = mine ? gEditPts : pointsOf(l);
+  const bool mine = gEditing && gEditKey == t.key;
+  std::vector<LfoPoint> pts = mine ? gEditPts : t.pts;
   const int steps = gridSteps();
   const ImVec2 m = ImGui::GetIO().MousePos;
   // What is under the pointer: a point, or a straight line's bend handle.
   int near = -1, nearCurve = -1;
-  SongLfo shown = l;
+  SongLfo shown = t.lfo ? *t.lfo : SongLfo{};
   shown.points = pts;
   shown.shape = LfoShape::Drawn;
   lfo::DrawnTable table{};
-  lfo::buildTable(shown, table);
-  auto valueAt = [&](float x) { return table[static_cast<size_t>(std::clamp(static_cast<int>(x * lfo::kTableSize), 0, lfo::kTableSize - 1))]; };
+  if (t.wrap) lfo::buildTable(shown, table);
+  const std::vector<LfoPoint> unit = t.wrap ? std::vector<LfoPoint>{} : toUnit(pts);
+  auto valueAt = [&](float x) {
+    if (!t.wrap) return static_cast<float>(drawnCurveAt(unit.data(), static_cast<int>(unit.size()), x) * 2.0 - 1.0);
+    return table[static_cast<size_t>(std::clamp(static_cast<int>(x * lfo::kTableSize), 0, lfo::kTableSize - 1))];
+  };
   std::vector<ImVec2> handles(pts.size(), ImVec2(-1e9f, -1e9f));
   for (size_t i = 0; i < pts.size(); ++i) {
     const ImVec2 sp = toScreen(pts[i]);
     if (std::hypot(sp.x - m.x, sp.y - m.y) < 8) near = static_cast<int>(i);
-    if (pts[i].kind != kLfoPointCurve || l.drawnSteps || pts.size() < 2) continue;
+    if (pts[i].kind != kLfoPointCurve || t.steps || pts.size() < 2) continue;
+    if (!t.wrap && i + 1 >= pts.size()) continue;  // a curve's last point: nothing after it
     const float x0 = pts[i].x, x1 = i + 1 < pts.size() ? pts[i + 1].x : pts[0].x + 1.0f;
     if (x1 - x0 < 0.03f) continue;
     float hx = (x0 + x1) * 0.5f;
@@ -1678,46 +1734,48 @@ void shapeEditor(App& a, const SongLfo& l, ImVec2 mn, ImVec2 mx) {
     handles[i] = toScreen(hp);
     if (near < 0 && std::hypot(handles[i].x - m.x, handles[i].y - m.y) < 7) nearCurve = static_cast<int>(i);
   }
-  const bool pencil = gTool == 1;
+  const bool pencil = gTool == 1 && t.lfo;
+  const bool lfoEdit = t.lfo != nullptr;
   // Starting a gesture.
   if (ImGui::IsItemActivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-    gEditing = true, gEditLfo = l.id, gEditPts = pts, gDragIdx = -1, gCurveIdx = -1;
-    gSelected = l.id;
+    gEditing = true, gEditKey = t.key, gEditPts = pts, gDragIdx = -1, gCurveIdx = -1;
+    if (t.lfo) gSelected = t.lfo->id;
     const auto [fx, fy] = fromScreen(m);
     if (pencil) {
       gStroke = {{fx, fy}};
-      gEditPts = lfo::drawStroke(l, gStroke, steps);
+      gEditPts = lfo::drawStroke(*t.lfo, gStroke, steps);
       gEditLabel = "draw LFO shape";
     } else if (near >= 0) {
-      gDragIdx = near, gSelPoint = near, gSelPointLfo = l.id;
-      gEditLabel = "move LFO point";
+      gDragIdx = near, gSelPoint = near, gSelPointKey = t.key;
+      gEditLabel = lfoEdit ? "move LFO point" : "move curve point";
     } else if (nearCurve >= 0) {
       gCurveIdx = nearCurve, gCurveStart = pts[static_cast<size_t>(nearCurve)].curve, gDragY0 = m.y;
-      gSelPoint = nearCurve, gSelPointLfo = l.id;
-      gEditLabel = "bend LFO line";
-    } else if (static_cast<int>(pts.size()) < kLfoMaxPoints) {
+      gSelPoint = nearCurve, gSelPointKey = t.key;
+      gEditLabel = lfoEdit ? "bend LFO line" : "bend curve line";
+    } else if (static_cast<int>(pts.size()) < (t.wrap ? kLfoMaxPoints : kCurveMaxPoints)) {
       LfoPoint np{lfo::snapX(fx, steps), fy, 0.0f, steps >= 2 ? kLfoPointStep : kLfoPointCurve};
-      if (np.x >= 1.0f) np.x = 0.0f;
+      if (t.wrap && np.x >= 1.0f) np.x = 0.0f;
       gEditPts.push_back(np);
       std::stable_sort(gEditPts.begin(), gEditPts.end(), [](const LfoPoint& x, const LfoPoint& y) { return x.x < y.x; });
       for (size_t i = 0; i < gEditPts.size(); ++i)
         if (gEditPts[i] == np) gDragIdx = static_cast<int>(i);
-      gSelPoint = gDragIdx, gSelPointLfo = l.id;
-      gEditLabel = "add LFO point";
+      gSelPoint = gDragIdx, gSelPointKey = t.key;
+      gEditLabel = lfoEdit ? "add LFO point" : "add curve point";
     }
   }
   // Going on.
-  if (gEditing && gEditLfo == l.id && ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+  if (gEditing && gEditKey == t.key && ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
     const auto [fx, fy] = fromScreen(m);
     if (pencil && !gStroke.empty()) {
       if (std::fabs(fx - gStroke.back().first) > 0.001f || std::fabs(fy - gStroke.back().second) > 0.005f) {
         gStroke.emplace_back(fx, fy);
-        gEditPts = lfo::drawStroke(l, gStroke, steps);
+        gEditPts = lfo::drawStroke(*t.lfo, gStroke, steps);
       }
     } else if (gDragIdx >= 0 && gDragIdx < static_cast<int>(gEditPts.size()) && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 1.0f)) {
       LfoPoint& p = gEditPts[static_cast<size_t>(gDragIdx)];
       const float lo = gDragIdx > 0 ? gEditPts[static_cast<size_t>(gDragIdx) - 1].x : 0.0f;
-      const float hi = gDragIdx + 1 < static_cast<int>(gEditPts.size()) ? gEditPts[static_cast<size_t>(gDragIdx) + 1].x : 1.0f - 1.0f / lfo::kTableSize;
+      const float end = t.wrap ? 1.0f - 1.0f / lfo::kTableSize : 1.0f;
+      const float hi = gDragIdx + 1 < static_cast<int>(gEditPts.size()) ? gEditPts[static_cast<size_t>(gDragIdx) + 1].x : end;
       p.x = std::clamp(lfo::snapX(fx, steps), lo, hi);
       p.y = fy;
     } else if (gCurveIdx >= 0 && gCurveIdx < static_cast<int>(gEditPts.size())) {
@@ -1726,17 +1784,17 @@ void shapeEditor(App& a, const SongLfo& l, ImVec2 mn, ImVec2 mx) {
     }
   }
   // Done: one edit (one undo step; one change for the others in a shared session).
-  if (ImGui::IsItemDeactivated() && gEditing && gEditLfo == l.id) {
+  if (ImGui::IsItemDeactivated() && gEditing && gEditKey == t.key) {
     gEditing = false;
-    if (gEditPts != pointsOf(l) || l.shape != LfoShape::Drawn) setPoints(a, l.id, gEditLabel, gEditPts);
+    if ((gEditPts != t.pts || t.forceCommit) && t.commit) t.commit(gEditLabel, gEditPts);
     gStroke.clear();
     gDragIdx = gCurveIdx = -1;
     pts = gEditPts;
   }
   if (hov && near >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && pts.size() > 1) {
     pts.erase(pts.begin() + near);
-    setPoints(a, l.id, "remove LFO point", pts);
-    if (gSelPointLfo == l.id) gSelPoint = -1;
+    if (t.commit) t.commit(lfoEdit ? "remove LFO point" : "remove curve point", pts);
+    if (gSelPointKey == t.key) gSelPoint = -1;
   }
   if (hov) ui::Hint(pencil ? "Draw the shape: drag across it (with a grid, each cell becomes a step)"
                            : "Click to add a point, drag to move it, drag a line's middle to bend it, right-click a point to remove it");
@@ -1751,12 +1809,42 @@ void shapeEditor(App& a, const SongLfo& l, ImVec2 mn, ImVec2 mx) {
       dl->AddLine(ImVec2(x, mn.y + 1), ImVec2(x, mx.y - 1), theme::withAlpha(P.text, k % 4 == 0 ? 0.12f : 0.06f));
     }
   }
-  shown.phase = 0, shown.depth = 1, shown.offset = 0, shown.unipolar = false;
-  drawWave(a, dl, mn, mx, shown, 1.0f, steps < 2, false);
-  const bool showMarks = hov || mine || gSelected == l.id;
+  if (t.wrap) {
+    shown.phase = 0, shown.depth = 1, shown.offset = 0, shown.unipolar = false;
+    drawWave(a, dl, mn, mx, shown, 1.0f, steps < 2, false);
+  } else {
+    // A drawn curve: a faint straight line for reference, the curve filled under its line, the dot.
+    const float y0 = mx.y - pad, y1 = mn.y + pad;
+    if (steps < 2)
+      for (int k = 1; k < 4; ++k) {
+        const float x = std::round(mn.x + (mx.x - mn.x) * static_cast<float>(k) / 4.0f) + 0.5f;
+        dl->AddLine(ImVec2(x, mn.y + 1), ImVec2(x, mx.y - 1), theme::withAlpha(P.text, 0.05f));
+      }
+    dl->AddLine(ImVec2(mn.x + 1, y0), ImVec2(mx.x - 1, y1), theme::withAlpha(P.text, 0.10f));
+    const int n = std::max(16, static_cast<int>(mx.x - mn.x));
+    std::vector<ImVec2> line;
+    line.reserve(static_cast<size_t>(n) + 1);
+    for (int i = 0; i <= n; ++i) {
+      const float x = static_cast<float>(i) / static_cast<float>(n);
+      line.push_back(toScreen(LfoPoint{x, valueAt(x), 0, 0}));
+    }
+    for (int i = 0; i + 1 < static_cast<int>(line.size()); ++i) {
+      const ImVec2 p0 = line[static_cast<size_t>(i)], p1 = line[static_cast<size_t>(i) + 1];
+      dl->AddQuadFilled(ImVec2(p0.x, y0), p0, p1, ImVec2(p1.x, y0), theme::withAlpha(c, 0.12f));
+    }
+    dl->AddPolyline(line.data(), static_cast<int>(line.size()), c, ImDrawFlags_None, 1.6f);
+    if (t.input >= 0) {
+      const float ix = static_cast<float>(std::clamp(t.input, 0.0, 1.0));
+      const ImVec2 dc = toScreen(LfoPoint{ix, valueAt(ix), 0, 0});
+      dl->AddLine(ImVec2(dc.x, mn.y + 1), ImVec2(dc.x, mx.y - 1), theme::withAlpha(c, 0.30f));
+      dl->AddCircleFilled(dc, 4.0f, c, 16);
+      dl->AddCircle(dc, 4.0f, P.surface950, 16, 1.0f);
+    }
+  }
+  const bool showMarks = hov || mine || t.selected;
   for (size_t i = 0; i < pts.size(); ++i) {
     const ImVec2 sp = toScreen(pts[i]);
-    const bool selP = gSelPointLfo == l.id && gSelPoint == static_cast<int>(i);
+    const bool selP = gSelPointKey == t.key && gSelPoint == static_cast<int>(i);
     const float r = static_cast<int>(i) == near || selP ? 5.0f : 3.5f;
     dl->AddCircleFilled(sp, r, c, 12);
     dl->AddCircle(sp, r, P.field, 12, 1.5f);
@@ -1767,6 +1855,21 @@ void shapeEditor(App& a, const SongLfo& l, ImVec2 mn, ImVec2 mx) {
       dl->AddQuadFilled(ImVec2(h.x, h.y - hr), ImVec2(h.x + hr, h.y), ImVec2(h.x, h.y + hr), ImVec2(h.x - hr, h.y), theme::withAlpha(P.text, 0.55f));
     }
   }
+}
+void shapeEditor(App& a, const SongLfo& l, ImVec2 mn, ImVec2 mx) {
+  gDevEditor0 = mn, gDevEditor1 = mx;
+  PointTarget t;
+  t.key = l.id;
+  t.pts = pointsOf(l);
+  t.wrap = true;
+  t.steps = l.drawnSteps;
+  t.forceCommit = l.shape != LfoShape::Drawn;
+  t.colour = colour(l.colour);
+  t.lfo = &l;
+  const ObjectId id = l.id;
+  t.commit = [&a, id](const char* label, std::vector<LfoPoint> p) { setPoints(a, id, label, std::move(p)); };
+  t.selected = gSelected == l.id;
+  pointEditor(a, t, mn, mx);
 }
 
 // ---- the calm cards and the inspector ------------------------------------
@@ -1961,7 +2064,7 @@ void inspector(App& a, ImVec2 mn, ImVec2 mx) {
     text(dl, ImGui::GetFont(), fs, ImVec2(rx0, ry + (kTRowH - fs) * 0.5f - 1), P.textDim, tr("Moves nothing yet: drag the handle onto any knob"));
     ry += kTRowH;
   }
-  ry += targetRows(a, l, rx0 - 6, rx1 + 6, ry, 64, true, nullptr);
+  ry += targetRows(a, l, rx0 - 6, rx1 + 6, ry, 64, true, nullptr, true);
   ImGui::SetCursorScreenPos(ImVec2(lx0, std::max(ly - 12, ry) + 2));  // (no scroll for the margin alone)
   ImGui::Dummy(ImVec2(1, 1));
   ImGui::PopID();
@@ -2352,7 +2455,10 @@ void drawBoard(App& a) {
     }
   } else {
     flags = layoutui::dockFlags(title.c_str(), flags);
-    ImGui::SetNextWindowSize(ImVec2(1200, 760), ImGuiCond_FirstUseEver);
+    // clips-audit: never taller or wider than the work area under the layout's bars (760 px reached over Clips'
+    // control bar and under its status line at 1280x800)
+    const ImVec2 area = ui::DialogArea();
+    ImGui::SetNextWindowSize(ImVec2(std::min(1200.0f, area.x), std::min(760.0f, area.y)), ImGuiCond_FirstUseEver);
   }
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
   const bool vis = ImGui::Begin(title.c_str(), &a.showLfoBoard, flags);
@@ -2749,7 +2855,7 @@ void devCommand(App& a, const std::vector<std::string>& args, int frame) {
     gTool = args.size() > 1 ? std::clamp(std::atoi(args[1].c_str()), 0, 1) : 0;
     if (args.size() > 2) gGrid = std::clamp(std::atoi(args[2].c_str()), 0, kGridCount - 1);
   } else if (sub == "selpoint") {  // lfo selpoint <n> <point index>
-    gSelPointLfo = lfoAt(1), gSelPoint = args.size() > 2 ? std::atoi(args[2].c_str()) : -1;
+    gSelPointKey = lfoAt(1), gSelPoint = args.size() > 2 ? std::atoi(args[2].c_str()) : -1;
   } else if (sub == "points") {  // lfo points <n>: print its drawn points
     if (const SongLfo* l = s.lfo(lfoAt(1))) {
       std::printf("[lfo] points %zu shape %s\n", l->points.size(), lfo::shapeName(l->shape));
@@ -2819,6 +2925,63 @@ void devCommand(App& a, const std::vector<std::string>& args, int frame) {
     }
   }
   std::fflush(stdout);
+}
+
+// ---- 0.7.9: the point editor for a drawn mapping curve ---------------------------
+void curvePointEditor(App& a, uint64_t key, const std::vector<LfoPoint>& pts, ImU32 colour, ImVec2 mn, ImVec2 mx, double input,
+                      const PointsCommit& commit) {
+  gDevCurveEditor0 = mn, gDevCurveEditor1 = mx, gDevCurveKey = key;
+  PointTarget t;
+  t.key = key;
+  t.pts = toBoard(pts.empty() ? std::vector<LfoPoint>{{0.0f, 0.0f, 0.0f, kLfoPointCurve}, {1.0f, 1.0f, 0.0f, kLfoPointCurve}} : pts);
+  t.wrap = false;
+  t.colour = colour;
+  t.input = input;
+  t.selected = true;
+  t.forceCommit = pts.empty();
+  t.commit = [commit](const char* label, std::vector<LfoPoint> p) {
+    if (commit) commit(label, toUnit(std::move(p)));
+  };
+  pointEditor(a, t, mn, mx);
+}
+
+float curvePointTools(App& a, uint64_t key, const std::vector<LfoPoint>& unitPts, float x0, float x1, float y, const PointsCommit& commit) {
+  const float h = 22;
+  const std::vector<LfoPoint> pts =
+      unitPts.empty() ? std::vector<LfoPoint>{{0.0f, 0.0f, 0.0f, kLfoPointCurve}, {1.0f, 1.0f, 0.0f, kLfoPointCurve}} : unitPts;
+  const bool has = gSelPointKey == key && gSelPoint >= 0 && gSelPoint < static_cast<int>(pts.size());
+  static const char* const kKinds[] = {i18n::N_("Line"), i18n::N_("Smooth"), i18n::N_("Step")};
+  static const char* const kKindHints[] = {i18n::N_("A straight line to the next point (drag its middle to bend it)"),
+                                           i18n::N_("A smooth curve, flat at both points"), i18n::N_("Holds this point's value until the next point")};
+  int k = has ? pts[static_cast<size_t>(gSelPoint)].kind : -1;
+  const int before = k;
+  if (miniSeg(a, "##ckind", kKinds, 3, &k, ImVec2(x0, y), h, nullptr, kKindHints) && has && k != before && commit) {
+    std::vector<LfoPoint> v = pts;
+    v[static_cast<size_t>(gSelPoint)].kind = static_cast<uint8_t>(k);
+    commit("change curve point", v);
+  }
+  const float wr = smallButtonWidth("Reset"), wi = smallButtonWidth("Invert");
+  float bx = x1 - wr - 6 - wi;
+  if (smallButton(a, "##cinvert", "Invert", ImVec2(bx, y), h, "Turn the curve upside down") && commit) {
+    std::vector<LfoPoint> v = pts;
+    for (auto& p : v) p.y = 1.0f - p.y;
+    commit("invert curve", v);
+  }
+  bx += wi + 6;
+  if (smallButton(a, "##creset", "Reset", ImVec2(bx, y), h, "Back to a straight line") && commit) {
+    commit("reset curve", {{0.0f, 0.0f, 0.0f, kLfoPointCurve}, {1.0f, 1.0f, 0.0f, kLfoPointCurve}});
+    if (gSelPointKey == key) gSelPoint = -1;
+  }
+  return h;
+}
+
+void curveEditorRect(ImVec2& mn, ImVec2& mx, int& selected) {
+  mn = gDevCurveEditor0, mx = gDevCurveEditor1;
+  selected = gSelPointKey == gDevCurveKey ? gSelPoint : -1;
+}
+
+void select(App& a, ObjectId id) {
+  if (a.doc.song().lfo(id)) gSelected = id;
 }
 
 }  // namespace gl::lfoui

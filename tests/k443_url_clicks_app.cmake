@@ -11,6 +11,11 @@
 # Import from URL do.
 #   cmake -DAPP=<gridline-app> -DTOOL=<fake_media_tool> -DOUT=<dir> -P k443_url_clicks_app.cmake
 cmake_minimum_required(VERSION 3.16)
+# The stand-in yt-dlp / ffmpeg must be built (target gridline_fake_media_tool): without it every fetch
+# waits out its time limit and the failure reads like a broken dialog.
+if(NOT EXISTS "${TOOL}" OR IS_DIRECTORY "${TOOL}")
+  message(FATAL_ERROR "FAIL: the stand-in media tool is not built (${TOOL}): build the gridline_fake_media_tool target")
+endif()
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 set(ENV{SDL_AUDIODRIVER} "dummy")
@@ -139,15 +144,17 @@ ${importSteps}55 urlimport has sel \"${wav}\"
 verify("Tracker entry menu" sel gl.tracker "^Entry 03$")
 check("Tracker entry menu: the file is in, then out (${c0} -> ${c1} -> ${c2})" c0 EQUAL 0 AND c1 GREATER 0 AND c2 EQUAL 0)
 
-# The Multisampler: a zone first (a sample file), then its menu's "Replace from URL...": still one
-# zone, now the imported file.
+# The Multisampler: a zone first (the title band's "Add", a sample file), then a right-click on its row
+# in the zone list and that menu's "Replace from URL...": still one zone, now the imported file. A new
+# Multisampler shows its factory set (10 zones); the first sample added to it untouched takes their place, so the
+# added file is zone 1, the only one.
 file(COPY_FILE "${CMAKE_CURRENT_LIST_DIR}/../assets/sounds/classic/save.wav" "${OUT}/First Zone.wav")
-run(multisampler "4 atitem \"ADD\"
+run(multisampler "4 atitem \"Add\"
 5 down 0
 6 up 0
 7 dialogok \"${OUT}/First Zone.wav\"
 10 urlimport has open \"First Zone\"
-12 atitem \"row\"
+12 atitem \"Zone 1\"
 13 down 1
 14 up 1
 18 atitem \"Replace from URL...\"
@@ -175,7 +182,7 @@ if(nz EQUAL 3)
   string(REGEX MATCH ": ([0-9]+) type" _ "${z2}")
   check("Multisampler: undo brings the zone's file back (${CMAKE_MATCH_1})" CMAKE_MATCH_1 EQUAL 1)
 endif()
-verify("Multisampler zone menu" open gl.multisampler "^Multisampler \\(Zone [0-9]+\\)$")
+verify("Multisampler zone menu" open gl.multisampler "^Multisampler \\(Zone 1\\)$")
 check("Multisampler zone menu: the zone holds the file, then not (${c0} -> ${c1} -> ${c2})" c0 EQUAL 0 AND c1 GREATER 0 AND c2 EQUAL 0)
 
 # The Plasma wavetable editor: "URL"

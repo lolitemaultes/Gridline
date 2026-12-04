@@ -421,7 +421,8 @@ int main() {
       for (size_t i = 0; i < L.size(); ++i) L[i] = R[i] = static_cast<float>(0.1 * std::sin(6.283185307179586 * 1234 * static_cast<double>(i) / kSr));
       for (int pos = 0; pos < 48000; pos += 256) pl::fxProcess(*bank->unit[0], pl::FxDistortion, slot0(st), L.data() + pos, R.data() + pos, std::min(256, 48000 - pos), c, nullptr, 0);
       int steps = 0;
-      for (size_t i = 1; i < L.size(); ++i) steps += L[i] != L[i - 1];
+      // (counted after the first 10 ms: an imported unit fades in over its first samples, K-398 r21)
+      for (size_t i = 481; i < L.size(); ++i) steps += L[i] != L[i - 1];
       expect(steps > 480 && steps < 510, ("downsample at drive 100 changes " + std::to_string(steps) + " times a second (source 495)").c_str());
     }
     dist({{"kParamMode", str("kDownsample")}, {"kParamDrive", num(0)}});

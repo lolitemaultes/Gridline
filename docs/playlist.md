@@ -37,6 +37,67 @@ Groups stay together:
 Each move is one undo step, is saved with the project and reaches collaborators. Moving tracks
 changes only the arrangement you are working on.
 
+## Arrangements
+
+A project can hold several arrangements of the same patterns and sounds. The arrangement switcher
+in the header (in Studio, Clips, Smooth and the Tracker alike) shows the arrangement you are on,
+with a dot while it plays. Click it for the list, with each arrangement's length in bars, and pick
+one to switch to it. The same list has **New arrangement**, **Duplicate arrangement**, **Rename
+arrangement**, **Move arrangement up** and **Move arrangement down**, and **Delete arrangement**
+(when there is more than one). The Export audio window can render the current arrangement, a
+chosen one or every arrangement (see [docs/rendering.md](rendering.md#the-export-audio-window)).
+
+## Playing to the end of the song
+
+In Song mode, playback goes back to the start when it reaches the end of the song (in Clips, the
+end of the arrangement) and plays on. To stop there instead, tick **Stop at end of song** in the
+Stop button's right-click menu. Exports always end at the end of the song.
+
+## Clip menus
+
+Right-click a clip to delete it; hold the right button and sweep over clips to delete each one it
+touches. The clip's menu opens from the arrow at the start of its name, or with a right-click on
+the name. Every kind of clip has its menu in the same order: the clip's name, how to open it, its
+switches (mute, loop, reverse), its settings and tools in submenus (a pattern clip's split and
+merge commands are under **Split and merge**), render, the Stage, and **Delete** last. An audio
+clip's gain, pan, pitch and fades are in its **Gain, pan, pitch and fades** submenu, and an
+automation clip says what it drives in the hint of **Edit automation...**.
+
+## Gain and pan of audio clips
+
+Each audio clip has its own gain (from -96 dB, which is silence, to +36 dB) and pan. Point at a
+clip and drag the small handle that shows on it up or down to set the gain; a dashed line and a
+dB readout show the level while you drag. Gain and pan are also in the clip menu's **Gain, pan,
+pitch and fades** submenu and in the [Audio clip window](audio-clip-editor.md). A clip whose gain
+or pan is changed shows it in its name strip. Both play in exports too.
+
+## Cutting audio clips on transients
+
+When you cut or slice an audio clip, the cut can land on the nearest transient (the start of a
+hit) instead of the grid: tick **Snap to transients** in the snap menu. Hold Ctrl+Alt while you
+cut to flip it for that cut.
+
+## Audio clips, tempo and pitch
+
+Switching a clip or its sampler to Stretch, or giving a sample its tempo, locks its clips to the
+song's bars and beats, so they stay in place when the tempo changes. Setting the sample's tempo
+back to 0 unlocks them.
+
+The root note and fine tune of the channel that plays an audio clip (set in the Audio clip window,
+the sampler or the channel rack) change the clip's pitch: it plays higher or lower exactly as the
+channel's notes on C5 do, and keeps its length. This works in every time mode and for clips
+launched in Clips.
+
+## Renaming a pattern
+
+Right-click a pattern in the top bar's pattern picker or its list, in the Browser's current
+project, in the playlist header or in the Tracker's pattern bank, and choose **Rename...**.
+
+## ARA plugins
+
+An installed plugin that supports ARA 2 can edit an audio clip directly: choose **Edit in ARA
+plug-in** in the clip's menu. See [docs/ara.md](ara.md).
+
 ## Rendering clips
 
 Right-click a clip, or open an audio clip's header drop-down, and choose **Render clip to audio**. The clip is rendered on its own (its track's effects and its automation included, nothing else in the song) over exactly its length, and replaces itself with an audio clip on the same track, at the same start and of the same length, muted if it was muted. The new audio plays on a sampler channel named after the clip with "(rendered)", and the render is sample for sample what the clip played. **Render clip to file...** saves the same render as a WAV file instead.

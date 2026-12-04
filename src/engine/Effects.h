@@ -126,6 +126,14 @@ class Effect {
   }
   // UI thread, Program build: true when this instance must be replaced (see Generator::stale).
   virtual bool stale() const { return false; }
+  // K-400b: true when this effect, with `state`, is meant to be monitored through while recording
+  // (a live pitch corrector's few ms): low-latency monitoring keeps it in the path even though it
+  // reports a latency. Called on the UI thread with latencyFor().
+  virtual bool liveMonitorSafe(const PluginState& state, double sampleRate) const {
+    (void)state;
+    (void)sampleRate;
+    return false;
+  }
   // Controller effects: current control outputs (0..1), as listed in
   // PluginInfo::outputs. Returns how many were written. Read after processAux().
   virtual int controlOutputs(float* out, int max) const {
@@ -148,5 +156,7 @@ void setTestEffectFactory(EffectFactory f);
 int effectLatency(const PluginState& state, double sampleRate);
 // Waveshaper transfer function (shared with its editor).
 double waveshaperCurve(const PluginState& s, double x);
+// Analyzer (gl.analyzer): lock-free read of the newest stereo L/R frames (false if unavailable).
+bool analyzerReadStereo(const Effect* fx, float* outL, float* outR, size_t n, size_t* written = nullptr);
 
 }  // namespace gl

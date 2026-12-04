@@ -199,7 +199,7 @@ PluginInfo harmorInfo() {
       {"Swept band", Ov{{flt(0, 0, PfF1Type), 1}, {flt(0, 0, PfF1Cut), 0.55f}, {flt(0, 0, PfF1Res), 0.6f}, {flt(0, 0, PfF1Width), 0.3f},
                         {pf(0, PfVibrato), 15}, {pf(0, PfUniOrder), 3}, {FxRvOn, 1}, {FxRvMix, 0.3f}}},
   };
-  p.editorWidth = 1100;
+  p.editorWidth = 1020;
   return p;
 }
 

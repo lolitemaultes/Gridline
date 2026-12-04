@@ -226,9 +226,16 @@ int main() {
     c.targetUsesSample = false;
     c.targetName = "Lead";
     p = xdrop::plan(items, kindsOf(items), c, {});
-    expect(p.steps[0].action == DropAction::ReplaceInstrument && p.steps[1].action == DropAction::NewSamplerChannel,
-           "J-97 row of a synth: becomes a sampler with the first file, the rest new channels");
-    expect(contains(p.label, "replace Lead with a sampler playing Kick.wav"), "J-97 hint: replace with a sampler");
+    expect(p.steps[0].action == DropAction::NewSamplerChannel && p.steps[1].action == DropAction::NewSamplerChannel,
+           "row of a synth: it stays, every file a new sampler channel below it");
+    expect(contains(p.label, "add 2 sampler channels below Lead (it stays as it is)"), "hint: new channels below the kept synth");
+    c.targetType = "gl.scribe";  // a pitch editor's row is never replaced by a drop
+    c.targetName = "Vocal";
+    p = xdrop::plan({items[0]}, kindsOf({items[0]}), c, {});
+    expect(p.steps.size() == 1 && p.steps[0].action == DropAction::NewSamplerChannel && contains(p.label, "below Vocal"),
+           "row of a pitch editor: a new sampler channel below");
+    c.targetType = "gl.synth";
+    c.targetName = "Lead";
     p = xdrop::plan(items, kindsOf(items), c, shift);
     expect(p.steps[0].action == DropAction::NewSamplerChannel, "J-97 Shift on a synth row: new channels");
   }

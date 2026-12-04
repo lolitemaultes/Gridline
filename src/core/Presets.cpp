@@ -9,6 +9,7 @@
 #include "Json.h"
 #include "Project.h"
 #include "ProjectInterop.h"
+#include "../host/PresetFormats.h"
 #include "../packs/plasma/plasma.h"
 
 namespace gl {
@@ -17,18 +18,27 @@ namespace fs = std::filesystem;
 
 namespace {
 
-std::vector<PresetEntry> listDir(const fs::path& base) {
+std::string lowerExt(const fs::path& p) {
+  std::string e = p.extension().u8string();
+  for (char& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return e;
+}
+
+std::vector<PresetEntry> listDir(const fs::path& base, bool plasmaFormats = false) {
   std::vector<PresetEntry> out;
   std::error_code ec;
   if (!fs::is_directory(base, ec)) return out;
   for (fs::recursive_directory_iterator it(base, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
        it.increment(ec)) {
-    if (!it->is_regular_file(ec) || it->path().extension() != ".json") continue;
+    if (!it->is_regular_file(ec)) continue;
+    const std::string ext = lowerExt(it->path());
+    const bool ok = ext == ".json" || (plasmaFormats && (ext == ".plasmapreset" || ext == ".serumpreset" || ext == ".fxp"));
+    if (!ok) continue;
     PresetEntry e;
-    e.name = it->path().stem().string();
-    e.folder = fs::relative(it->path().parent_path(), base, ec).generic_string();
+    e.name = it->path().stem().u8string();
+    e.folder = fs::relative(it->path().parent_path(), base, ec).generic_u8string();
     if (e.folder == ".") e.folder.clear();
-    e.file = it->path().string();
+    e.file = it->path().u8string();
     out.push_back(std::move(e));
   }
   std::sort(out.begin(), out.end(), [](const PresetEntry& a, const PresetEntry& b) {
@@ -55,6 +65,7 @@ Json stateJson(const PluginState& st) {
   j.object["params"] = std::move(p);
   if (!st.data.empty()) j.object["data"] = Json::makeString(st.data);
   if (!st.ins.empty()) j.object["ins"] = Json::makeString(st.ins);
+  if (!st.warp.empty()) j.object["warp"] = Json::makeString(st.warp);
   return j;
 }
 
@@ -68,6 +79,7 @@ PluginState stateFrom(const Json& j) {
   if (const Json* p = j.find("params"); p && p->is(Json::Type::Array) && p->array.size() < s.params.size()) s.params.resize(p->array.size());
   s.data = j.text("data");
   s.ins = j.text("ins");
+  s.warp = j.text("warp");
   normalizePluginState(s);
   return s;
 }
@@ -88,17 +100,24 @@ std::string safePresetName(const std::string& name) {
 }
 
 std::vector<PresetEntry> listPresets(const std::string& root, const std::string& type) {
-  return listDir(fs::path(root) / type);
+  return listDir(fs::path(root) / type, type == packs::plasma::kType);
 }
 
 bool loadPreset(const std::string& file, const std::string& type, PluginState& out) {
-  if (type == packs::plasma::kType && isForeignPresetFile(file)) {  // Serum presets open in Plasma
+  const std::string ext = lowerExt(fs::u8path(file));
+  if (type == packs::plasma::kType && (ext == ".serumpreset" || ext == ".fxp" || ext == ".vital" || ext == ".vitalbank")) {
     packs::plasma::ImportReport rep;
     return packs::plasma::openPresetFile(file, out, rep);
   }
+  if (isHostedType(type) && host::presets::isPluginPresetExtension(file)) {
+    return host::presets::importForPlugin(file, type, out);
+  }
   Json j;
-  if (!readJson(file, j) || j.text("type") != type) return false;
+  if (!readJson(file, j)) return false;
+  const std::string ftype = j.text("type");
+  if (ftype != type && !(ext == ".plasmapreset" && type == packs::plasma::kType && ftype.empty())) return false;
   out = stateFrom(j);
+  if (out.type.empty()) out.type = type;
   // K-435: the samples it carries ("<name> samples/x.wav" beside it), and files saved under an older
   // place of Gridline's own folders found where they are now.
   resolveStateFiles(out, fs::u8path(file).parent_path().u8string(), gridlineFileRoots());
@@ -108,7 +127,7 @@ bool loadPreset(const std::string& file, const std::string& type, PluginState& o
 std::string foreignPresetType(const std::string& file) {
   std::string e = fs::u8path(file).extension().string();
   for (char& ch : e) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-  return e == ".serumpreset" || e == ".fxp" ? packs::plasma::kType : "";
+  return e == ".serumpreset" || e == ".fxp" || e == ".plasmapreset" || e == ".vital" || e == ".vitalbank" ? packs::plasma::kType : "";
 }
 bool isForeignPresetFile(const std::string& file) { return !foreignPresetType(file).empty(); }
 

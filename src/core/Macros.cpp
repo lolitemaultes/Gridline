@@ -7,11 +7,12 @@
 namespace gl::macro {
 
 bool isMacroParam(ParamId pid) {
-  return pid.owner != kSongId && pid.index >= kLayerMacroBase && pid.index < kLayerMacroBase + static_cast<uint32_t>(kLayerMacros);
+  return pid.index >= kLayerMacroBase && pid.index < kLayerMacroBase + static_cast<uint32_t>(kLayerMacros);
 }
 
 LayerMacro* find(Song& s, ObjectId owner, int k) {
-  if (k < 0 || k >= kLayerMacros || owner == kSongId || owner == kNoId) return nullptr;
+  if (k < 0 || k >= kLayerMacros || owner == kNoId) return nullptr;
+  if (owner == kSongId) return k < kPerfMacros ? &s.perform.macros[static_cast<size_t>(k)] : nullptr;  // K-100: the performance macros
   if (Channel* c = s.channel(owner)) return &c->macros[static_cast<size_t>(k)];
   if (MixerTrack* m = s.mixerTrack(owner)) return &m->macros[static_cast<size_t>(k)];
   return nullptr;
@@ -58,6 +59,8 @@ bool assigned(const Song& s, ObjectId owner, int k) {
 
 std::vector<ParamId> assignedMacros(const Song& s) {
   std::vector<ParamId> out;
+  for (int k = 0; k < kPerfMacros; ++k)  // K-100: the performance macros first
+    if (assigned(s, kSongId, k)) out.push_back(layerMacroParam(kSongId, k));
   for (const auto& c : s.channels)
     for (int k = 0; k < kLayerMacros; ++k)
       if (assigned(s, c.id, k)) out.push_back(layerMacroParam(c.id, k));
@@ -135,6 +138,10 @@ bool rename(Document& d, ObjectId owner, int k, const std::string& nm) {
   const LayerMacro* m = find(d.song(), owner, k);
   const std::string n = nm.substr(0, 24);
   if (!m || m->name == n) return false;
+  if (owner == kSongId) {  // K-100
+    d.editSong("rename macro", [&](Song& s) { s.perform.macros[static_cast<size_t>(k)].name = n; });
+    return true;
+  }
   if (d.song().channel(owner)) return d.editChannel(owner, "rename macro", [&](Channel& c) { c.macros[static_cast<size_t>(k)].name = n; });
   return d.editMixerTrack(owner, "rename macro", [&](MixerTrack& t) { t.macros[static_cast<size_t>(k)].name = n; });
 }

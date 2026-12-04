@@ -159,7 +159,8 @@ enum ColorMap { CmSource = kColorGroups, CmCount };
 enum ColorSource { CsNoteColour, CsVelocity, CsPitchClass, CsOctave };
 // "gl.notescript" — Note Script: per-note formulas (data = 3 lines: pitch,
 // velocity, gate). Knobs a, b, c are formula variables.
-enum NoteScript { NsA, NsB, NsC, NsEnable, NsCount };
+// Knobs d..h (Note Script 2) are appended after Enabled; saves with four values get them at 0.5.
+enum NoteScript { NsA, NsB, NsC, NsEnable, NsD, NsE, NsF, NsG, NsH, NsCount };
 
 // --------------------------------------------------------------- utilities
 // "gl.patcher" / "gl.patcherfx" — Patch Host. data = JSON graph; 8 macros.

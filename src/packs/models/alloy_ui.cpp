@@ -1,45 +1,45 @@
-// Gridline — Alloy editor on the reference metallic timbre generator's 560 ×
-// 640 form (its test keyboard row replaced by an options row): master level /
-// coarse / fine rails, the X / Y modulation pad, magic dust and the patch
-// notes on top; the timbre rails (richness, pre-decay, decay, release,
-// fullness, morph), the two seeds, unison rails and the filter block; the
-// articulator / timbre EQ editor (target + part selectors, curve editor and
-// its envelope / LFO knobs) with the harmonic comb and the 3-band mix EQ; the
-// chorus, delay and reverb rails; then portamento / key / velocity / quality.
-#include "../../app/App.h"
-#include "metal_widgets.h"
+// Gridline — Alloy (gl.alloy) editor, 1020 x 648 design px (approved layout, option A):
+//   top bar   quality, declick, alternate decay, master volume, the partial count and the seeds, output
+//   row 1     the note's partials at the strike, after 0.4 s and after 1.4 s (the engine's own seeded
+//             timbre maths for a middle C, mapping curves at rest); the X / Y pad, magic dust, coarse,
+//             fine, harmonic comb, the 3-band mix EQ response and the patch notes
+//   row 2     timbre (seeds, richness, pre-decay, decay, release, fullness, morph); unison and the
+//             filter with the portamento and key options; the articulator and timbre EQ curve editor
+//             with the articulator's envelope and LFO knobs
+//   row 3     chorus, delay and reverb; the 3-band mix EQ bands and the velocity / EQ options
+// Every control is the parameter's own (drag, double-click reset, right-click menu, undo, sync).
+// Curves go through setPluginState as one undo step (merged while dragging).
+#include <cstdint>
+#include <map>
+#include "../../core/PluginInfo.h"
+#include "../../engine/Dsp.h"
+#include "../synths/synths_dusk_ui.h"
+#include "metal.h"
+#include "models_dusk.h"
+#include "../spacefx/hb2_row.h"
 
 namespace gl::packs::models::metal {
 
-using namespace ui;
-
 namespace {
 
-constexpr float kW = 560, kH = 604;
-
-const skin::Skin& alSkin() {
-  static const skin::Skin k = [] {
-    skin::Skin s = skin::Skin::fl(bgr(5327684), bgr(4077875), bgr(5064767), bgr(9536893), bgr(5064767), bgr(11117983));
-    s.select = skin::hex(bgr(3188991));  // orange chorus / selection fill
-    s.accent2 = skin::hex(bgr(3188991));
-    s.handle = skin::hex(bgr(5393737));
-    s.lcdBg = skin::hex(bgr(8810862));
-    s.lcdText = skin::hex(0xEFF3F7);
-    s.pillBg = skin::hex(bgr(3946805));
-    s.graphBg = skin::hex(0x2E3238);
-    s.graphGrid = skin::hex(0x3A3F46);
-    s.graphGridStrong = skin::hex(0x4A5059);
-    s.graphCurve = skin::hex(bgr(10782331));
-    return s;
-  }();
-  return k;
-}
+namespace dx = synths::duskx;
+constexpr float kW = 1020, kH = 648;
 
 struct AlUi {
   int target = AaVolume;  // 0..12 articulators, 13..16 timbre EQ curves
   int part = 0;           // 0 envelope, 1 LFO, 2..5 key / velocity / X / Y maps
   int sel = -1;
 };
+AlUi& uiOf(const PluginTarget& t) {
+  static std::map<uint64_t, AlUi> m;
+  return m[t.key()];
+}
+
+float pv(const PluginState& st, int k, float def) {
+  return k >= 0 && static_cast<size_t>(k) < st.params.size() ? st.params[static_cast<size_t>(k)] : def;
+}
+int pi(const PluginState& st, int k, int def) { return static_cast<int>(std::lround(pv(st, k, static_cast<float>(def)))); }
+std::string fmtF(double v, const char* f) { return duskFmt(v, f); }
 
 void commit(App& a, const PluginTarget& t, const PluginState& st, const AlloyData& d, const char* label) {
   PluginState ns = st;
@@ -47,18 +47,336 @@ void commit(App& a, const PluginTarget& t, const PluginState& st, const AlloyDat
   if (!(ns == st)) setPluginState(a, t, ns, label, (t.key() * 1099511628211ull) ^ 0x416C6C6Full);
 }
 
-// Small selector box cycling through `items` (click: next, right-click: previous).
-bool cycleBox(const flk::Ctx& c, const char* id, float x, float y, float w, float h, const char* const* items, int n, int& v) {
-  const ImVec2 p0 = c.F.p(x, y), p1 = c.F.p(x + w, y + h);
-  skin::lcd(c.dl, p0, p1, c.K, items[std::clamp(v, 0, n - 1)], c.F.font(8.5f));
-  ImGui::SetCursorScreenPos(p0);
-  ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)),
-                         ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
-  bool ch = false;
-  if (ImGui::IsItemClicked(0)) v = (v + 1) % n, ch = true;
-  if (ImGui::IsItemClicked(1)) v = (v + n - 1) % n, ch = true;
-  if (ImGui::IsItemHovered()) c.a.setHint("Click: next · right-click: previous");
-  return ch;
+// ------------------------------------------------------------------ formatters (stored units → shown values)
+std::string fPct(double v, double full) { return fmtF(100.0 * v / full, "%.0f%%"); }
+std::string fBip128(double v) { return fmtF(100.0 * v / 128.0, "%+.0f%%"); }
+std::string fMix128(double v) { return fmtF(100.0 * (v + 128.0) / 256.0, "%.0f%%"); }  // -128..128 → 0..100 %
+// Decay / release time law of the engine: 50 ms .. 20 s over the knob.
+double decayMsOf(double d) { return (std::pow(21.0, std::clamp(d, 0.0, 1.0)) - 1.0) * 997.5 + 50.0; }
+std::string fMs(double ms) { return ms >= 1000.0 ? fmtF(ms / 1000.0, "%.2f s") : fmtF(ms, "%.0f ms"); }
+std::string fDecay(double v) { return v >= 10000.0 ? std::string("Hold") : fMs(decayMsOf(v / 10000.0)); }
+std::string fRelease(double v) { return fMs(decayMsOf(v / 10000.0)); }
+double eqHz(double v) { return 20.0 * std::pow(1000.0, std::clamp(v / 65536.0, 0.0, 1.0)); }
+std::string fHz(double hz) { return hz >= 1000.0 ? fmtF(hz / 1000.0, "%.2f kHz") : fmtF(hz, "%.0f Hz"); }
+std::string fEqHz(double v) { return fHz(eqHz(v)); }
+std::string fEqW(double v) { return fmtF(0.1 + 4.0 * std::clamp(v / 65536.0, 0.0, 1.0), "%.2f oct"); }
+std::string fEqDb(double v) { return fmtF(v / 100.0, "%+.1f dB"); }
+std::string fScale(double v) { return fmtF(v / 128.0, "%.2fx"); }
+// Filter cutoff in Hz for the chosen type (the engine's law; band types top out lower).
+double cutoffHz(double v, int type) {
+  const double c = std::clamp(v / 256.0, 0.0, 1.0), e = c > 0 ? std::pow(1501.0, c) - 1.0 : 0.0;
+  const bool band = type == 1 || type == 2;
+  const double fn = band ? std::min(e * 0.0003999333333333333, 1.0001) : type == 3 ? std::min(e * 0.0003999333333333333, 0.6001) : e * 0.0006646666666666667;
+  return (fn + (band || type == 3 ? 0.0001 : 0.003)) * 22050.0;
+}
+
+// ------------------------------------------------------------------ spectrum preview
+// The engine's seeded timbre (alloy_dsp.cpp buildTimbre) for a middle C with the mapping curves at
+// rest: candidate levels from the two seeds and morph, the fullness tilt, the comb, the forced /
+// impulse / decay timbre EQs, the strongest harmonics within the oscillator budget, then each one's
+// pre-decay and decay over time.
+uint32_t hashU(uint32_t a, uint32_t b) {
+  uint32_t h = a * 0x9E3779B1u ^ (b + 0x7F4A7C15u) * 0x85EBCA77u;
+  h ^= h >> 15;
+  h *= 0x2C1B3C6Du;
+  h ^= h >> 12;
+  h *= 0x297A2D39u;
+  h ^= h >> 15;
+  return h;
+}
+float hashF(uint32_t a, uint32_t b) { return static_cast<float>(hashU(a, b) >> 8) / 16777216.0f; }
+
+struct Snap {
+  std::vector<float> params;
+  std::string data;
+  std::vector<int> k;                  // harmonic numbers kept
+  std::vector<float> l0, l1, l2;       // levels at 0, 0.4 s and 1.4 s
+  int candidates = 0;
+  bool randomSeed = false;
+};
+const Snap& snapOf(const PluginTarget& t, const PluginState& st, const AlloyData& d) {
+  static std::map<uint64_t, Snap> cache;
+  Snap& s = cache[t.key()];
+  if (!s.k.empty() && s.params == st.params && s.data == st.data) return s;
+  s.params = st.params, s.data = st.data;
+  s.k.clear(), s.l0.clear(), s.l1.clear(), s.l2.clear();
+  auto eqUsed = [&](int e) { return !d.eq[static_cast<size_t>(e)].pts.empty(); };
+  auto eqAt = [&](int e, double x) {
+    const hm::Curve& c = d.eq[static_cast<size_t>(e)];
+    return static_cast<float>(hm::curveAt(c, std::max(1e-9, hm::curveLength(c)) * std::clamp(x, 0.0, 1.0)));
+  };
+  const int richness = std::clamp(pi(st, AlRichness, 9), 1, 11);
+  const int harmonics = std::min(32768, 1 << (richness + 4));
+  const double note = 60.0 + pv(st, AlCoarse, 0) + pv(st, AlFine, 0) / 100.0;
+  const double f0 = dsp::noteToHz(note);
+  const int nyqH = std::max(1, static_cast<int>(44100.0 * 0.45 / std::max(1.0, f0)));
+  const int K = std::min({harmonics, nyqH, 4096});
+  const int s1 = pi(st, AlSeed1, 1), s2 = pi(st, AlSeed2, 0);
+  s.randomSeed = s1 <= 0 || s2 <= 0;
+  uint32_t seed1 = s1 > 0 ? hashU(static_cast<uint32_t>(s1) + 19u, 499u) : hashU(1u, 77u);
+  if (pi(st, AlKeySeed, 0)) seed1 = hashU(60u + static_cast<uint32_t>(std::max(0, s1)) + 20u, 173u);
+  const uint32_t seed2 = s2 > 0 ? hashU(static_cast<uint32_t>(s2) + 19u, 499u) : hashU(21u, 307u);
+  const float morph = std::clamp(pv(st, AlMorph, 300) / 1000.0f, 0.0f, 1.0f);
+  const float full = std::clamp(pv(st, AlFullness, 0) / 1000.0f, -1.0f, 1.0f);
+  const float tilt = -1.6f + 1.25f * full;
+  const float preAmt = std::clamp(pv(st, AlPreDecay, 100) / 1000.0f, 0.0f, 1.0f);
+  const double decayK = pv(st, AlDecay, 4000) >= 10000.0f ? -1.0 : pv(st, AlDecay, 4000) / 10000.0;
+  const int comb = pi(st, AlComb, 0);
+  const bool alt = pi(st, AlAltDecay, 0) != 0;
+  std::vector<float> cand;
+  std::vector<int> candK;
+  cand.reserve(static_cast<size_t>(K));
+  candK.reserve(static_cast<size_t>(K));
+  for (int k = 1; k <= K; ++k) {
+    if (comb >= 1 && comb <= 4 && k % (comb + 1) == 0) continue;
+    if (comb >= 5 && comb <= 7 && k > 1 && k % (comb - 2) != 0) continue;
+    const uint32_t hk = static_cast<uint32_t>(k);
+    const float r1 = hashF(seed1, hk), r2 = hashF(seed2, hk);
+    const float t1 = r1 * r1 * r1 * r1, t2 = r2 * r2 * r2 * r2;
+    float lvl = (t1 * (1 - morph) + t2 * morph) * std::pow(static_cast<float>(k), tilt);
+    if (k <= 2) lvl = std::max(lvl, 0.35f * std::pow(static_cast<float>(k), tilt));
+    const double ex = std::clamp(std::log2(static_cast<double>(k)) / 15.0, 0.0, 1.0);
+    if (eqUsed(AeForced)) lvl = std::max(lvl, eqAt(AeForced, ex) * std::pow(static_cast<float>(k), tilt));
+    if (eqUsed(AeImpulse)) lvl *= std::pow(4.0f, (eqAt(AeImpulse, ex) - 0.5f) * 2.0f);
+    cand.push_back(lvl);
+    candK.push_back(k);
+  }
+  s.candidates = static_cast<int>(cand.size());
+  const int uni = std::clamp(pi(st, AlUniOrder, 1), 1, 9);
+  const int budget = std::max(8, 320 / uni);
+  std::vector<int> order(cand.size());
+  for (size_t i = 0; i < order.size(); ++i) order[i] = static_cast<int>(i);
+  int n = static_cast<int>(cand.size());
+  if (n > budget) {
+    std::nth_element(order.begin(), order.begin() + budget, order.end(), [&](int x, int y) { return cand[static_cast<size_t>(x)] > cand[static_cast<size_t>(y)]; });
+    n = budget;
+  }
+  float sum2 = 0;
+  for (int i = 0; i < n; ++i) sum2 += cand[static_cast<size_t>(order[static_cast<size_t>(i)])] * cand[static_cast<size_t>(order[static_cast<size_t>(i)])];
+  const float norm = sum2 > 1e-18f ? 1.0f / std::sqrt(sum2) : 0.0f;
+  for (int i = 0; i < n; ++i) {
+    const int c = order[static_cast<size_t>(i)];
+    const int k = candK[static_cast<size_t>(c)];
+    const double ex = std::clamp(std::log2(static_cast<double>(k)) / 15.0, 0.0, 1.0);
+    double tauMs = decayK < 0 ? 1e9 : decayMsOf(decayK);
+    if (eqUsed(AeDecay)) tauMs *= std::pow(4.0, (eqAt(AeDecay, ex) - 0.5) * 2.0);
+    tauMs /= 1.0 + (alt ? 0.05 : 0.18) * std::log2(static_cast<double>(k));
+    const double lvl = cand[static_cast<size_t>(c)] * norm;
+    const double a1 = lvl * (1 - preAmt), a2 = lvl * preAmt * 3.0;
+    auto at = [&](double sec) {
+      const double e1 = tauMs > 1e8 ? 1.0 : std::exp(-sec * 6.9 / (tauMs * 0.001));
+      const double e2 = std::exp(-sec * 6.9 / (std::max(5.0, tauMs * 0.04) * 0.001));
+      return static_cast<float>(a1 * e1 + a2 * e2);
+    };
+    s.k.push_back(k);
+    s.l0.push_back(at(0.0));
+    s.l1.push_back(at(0.4));
+    s.l2.push_back(at(1.4));
+  }
+  return s;
+}
+
+void drawSpectrum(const dusk::Canvas& cv, const PluginState& st, const Snap& s, ImVec2 p0, ImVec2 p1) {
+  const auto& C = cv.c;
+  const ImU32 c1 = C.mod, c2 = theme::litRole(theme::role::kLfo[0]);
+  const float x0 = p0.x + cv.d(30.0f), x1 = p1.x - cv.d(10.0f), y0 = p0.y + cv.d(22.0f), y1 = p1.y - cv.d(16.0f);
+  constexpr double kTop = 3.0, kBot = -60.0, kMaxH = 512.0;
+  auto fx = [&](double k) { return x0 + static_cast<float>(std::log2(std::clamp(k, 1.0, kMaxH)) / std::log2(kMaxH)) * (x1 - x0); };
+  auto dy = [&](double db) { return y0 + static_cast<float>((kTop - std::clamp(db, kBot, kTop)) / (kTop - kBot)) * (y1 - y0); };
+  ImGui::PushFont(app().fontMono, cv.font(9.0f));
+  for (double db : {0.0, -20.0, -40.0}) {
+    const float y = dy(db);
+    dusk::dashedLine(cv.dl, ImVec2(x0, y), ImVec2(x1, y), db == 0.0 ? C.gridLine : C.gridSub, cv.d(2.0f), cv.d(3.0f));
+    const std::string lb = fmtF(db, "%.0f");
+    const ImVec2 ts = ui::TextSizeExact(lb.c_str());
+    cv.dl->AddText(ImVec2(x0 - cv.d(5.0f) - ts.x, y - ts.y * 0.5f), C.textDim, lb.c_str());
+  }
+  for (int k = 1; k <= 512; k *= 2) {
+    const float x = fx(k);
+    cv.dl->AddLine(ImVec2(x, y0), ImVec2(x, y1), C.gridSub, 1.0f);
+    const std::string lb = fmtF(k, "%.0ff");
+    const ImVec2 ts = ui::TextSizeExact(lb.c_str());
+    cv.dl->AddText(ImVec2(std::clamp(x - ts.x * 0.5f, x0, x1 - ts.x), y1 + cv.d(3.0f)), C.textDim, lb.c_str());
+  }
+  ImGui::PopFont();
+  float ref = 1e-9f;
+  for (float v : s.l0) ref = std::max(ref, v);
+  auto bar = [&](size_t i, const std::vector<float>& l, ImU32 col, float thick, float dxp) {
+    const double db = 20.0 * std::log10(std::max(1e-9f, l[i] / ref));
+    if (db <= kBot) return;
+    const float x = fx(s.k[i]) + cv.d(dxp);
+    cv.dl->AddLine(ImVec2(x, y1), ImVec2(x, dy(db)), col, cv.d(thick));
+  };
+  for (size_t i = 0; i < s.k.size(); ++i) {
+    if (s.k[i] > kMaxH) continue;
+    bar(i, s.l0, C.hot, 1.6f, 0.0f);
+    bar(i, s.l1, c1, 1.6f, 0.0f);
+    bar(i, s.l2, c2, 1.6f, 0.0f);
+  }
+  ImGui::PushFont(app().fontMono, cv.font(9.0f));
+  float lx = p0.x + cv.d(8.0f);
+  const float ly = p0.y + cv.d(5.0f);
+  lx = dusk::legendItem(cv, ImVec2(lx, ly), C.hot, false, "Strike", C.textDim);
+  lx = dusk::legendItem(cv, ImVec2(lx, ly), c1, false, "0.4 s", C.textDim);
+  lx = dusk::legendItem(cv, ImVec2(lx, ly), c2, false, "1.4 s", C.textDim);
+  char note[80];
+  std::snprintf(note, sizeof note, "Middle C · %d of %d partials%s", static_cast<int>(s.k.size()), s.candidates,
+                s.randomSeed ? " · seed 0 varies per note" : "");
+  const ImVec2 ts = ui::TextSizeExact(note);
+  if (lx + ts.x < p1.x - cv.d(8.0f)) cv.dl->AddText(ImVec2(p1.x - cv.d(8.0f) - ts.x, ly), C.textDim, note);
+  ImGui::PopFont();
+  (void)st;
+}
+
+// Response of the 3-band mix EQ (the engine's biquads at 44.1 kHz; a band at 0 dB is bypassed).
+void drawMixEq(const dusk::Canvas& cv, const PluginState& st, ImVec2 p0, ImVec2 p1, ImU32 col) {
+  const auto& C = cv.c;
+  dsp::Biquad bq[3];
+  bool on[3];
+  for (int k = 0; k < 3; ++k) {
+    const double hz = eqHz(pv(st, AlEqFreq1 + k, 0)), db = pv(st, AlEqLevel1 + k, 0) / 100.0;
+    const double bw = 0.1 + 4.0 * std::clamp(pv(st, AlEqWidth1 + k, 17500) / 65536.0, 0.0, 1.0);
+    const double q = 1.0 / (2.0 * std::sinh(std::log(2.0) / 2.0 * bw));
+    const int type = pi(st, AlEqType1 + k, k);
+    on[k] = std::fabs(db) > 0.01;
+    bq[k].set(type == 0 ? dsp::Biquad::LowShelf : type == 2 ? dsp::Biquad::HighShelf : dsp::Biquad::Peak, 44100.0, hz, q, db);
+  }
+  const float x0 = p0.x + cv.d(6.0f), x1 = p1.x - cv.d(6.0f), y0 = p0.y + cv.d(18.0f), y1 = p1.y - cv.d(6.0f);
+  auto fx = [&](double hz) { return x0 + static_cast<float>(std::log(hz / 20.0) / std::log(1000.0)) * (x1 - x0); };
+  auto dy = [&](double db) { return (y0 + y1) * 0.5f - static_cast<float>(std::clamp(db, -18.0, 18.0) / 18.0) * (y1 - y0) * 0.5f; };
+  dusk::dashedLine(cv.dl, ImVec2(x0, dy(0)), ImVec2(x1, dy(0)), C.gridLine, cv.d(2.0f), cv.d(3.0f));
+  constexpr int N = 96;
+  ImVec2 pts[N + 1];
+  for (int i = 0; i <= N; ++i) {
+    const double hz = 20.0 * std::pow(1000.0, static_cast<double>(i) / N);
+    double m = 1.0;
+    for (int k = 0; k < 3; ++k)
+      if (on[k]) m *= bq[k].magnitude(hz, 44100.0);
+    pts[i] = ImVec2(fx(hz), dy(20.0 * std::log10(std::max(1e-6, m))));
+  }
+  dusk::glowPoly(cv.dl, pts, N + 1, col, cv.d(1.5f), C.dark);
+  for (int k = 0; k < 3; ++k) {
+    const double hz = eqHz(pv(st, AlEqFreq1 + k, 0));
+    double m = 1.0;
+    for (int j = 0; j < 3; ++j)
+      if (on[j]) m *= bq[j].magnitude(hz, 44100.0);
+    const ImVec2 c(fx(hz), dy(20.0 * std::log10(std::max(1e-6, m))));
+    cv.dl->AddCircleFilled(c, cv.d(3.2f), C.wellBg, 12);
+    cv.dl->AddCircle(c, cv.d(3.2f), on[k] ? col : C.textFaint, 12, cv.d(1.4f));
+  }
+  ImGui::PushFont(app().fontMonoBold, cv.font(9.0f));
+  cv.dl->AddText(ImVec2(p0.x + cv.d(6.0f), p0.y + cv.d(3.0f)), C.textDim, "Mix EQ");
+  ImGui::PopFont();
+}
+
+// ------------------------------------------------------------------ articulator / timbre EQ editor
+void curveCard(App& a, const PluginTarget& t, const PluginState& st, AlloyData& d, const dusk::Canvas& cv, AlUi& u, float x, float y, float w,
+               ImU32 col) {
+  const auto& C = cv.c;
+  ImGui::PushID("curves");
+  constexpr int total = AaCount + AeCount;
+  const bool isEq = u.target >= AaCount;
+  const char* tname = isEq ? kAlloyEqNames[u.target - AaCount] : kAlloyArtNames[u.target];
+  if (dusk::button(cv, "##tgtPrev", x, y, 22, 22, "<", false, "Previous articulator or timbre EQ curve")) u.target = (u.target + total - 1) % total, u.sel = -1;
+  {
+    const ImVec2 p0 = cv.p(x + 26, y), p1 = cv.p(x + 196, y + 22);
+    ImGui::SetCursorScreenPos(p0);
+    if (ImGui::InvisibleButton("##tgtPick", ImVec2(p1.x - p0.x, p1.y - p0.y))) ImGui::OpenPopup("##tgtMenu");
+    const bool hov = ImGui::IsItemHovered();
+    cv.dl->AddRectFilled(p0, p1, hov ? theme::mix(C.fieldBg, C.raisedTop, 0.25f) : C.fieldBg, cv.d(3.5f));
+    cv.dl->AddRect(p0, p1, hov ? C.onBorder : C.fieldBorder, cv.d(3.5f), 0, 1.0f);
+    ImGui::PushFont(nullptr, cv.font(10.0f));
+    const float ty = theme::textTop(ImGui::GetFont(), cv.font(10.0f), p0.y, p1.y - p0.y);
+    theme::textEllipsis(cv.dl, ImGui::GetFont(), cv.font(10.0f), ImVec2(p0.x + cv.d(7.0f), ty), p1.x - p0.x - cv.d(24.0f), col, tname);
+    ImGui::PopFont();
+    dusk::chevronDown(cv.dl, ImVec2(p1.x - cv.d(9.0f), (p0.y + p1.y) * 0.5f), cv.d(2.8f), C.textDim);
+    if (hov) a.setHint("Choose the articulator or timbre EQ curve to edit");
+    if (ImGui::BeginPopup("##tgtMenu")) {
+      ImGui::TextDisabled("%s", "Articulators");
+      for (int i = 0; i < AaCount; ++i) {
+        ImGui::PushID(i);
+        if (ImGui::Selectable(kAlloyArtNames[i], u.target == i)) u.target = i, u.sel = -1;
+        ImGui::PopID();
+      }
+      ImGui::Separator();
+      ImGui::TextDisabled("%s", "Timbre EQ");
+      for (int i = 0; i < AeCount; ++i) {
+        ImGui::PushID(1000 + i);
+        if (ImGui::Selectable(kAlloyEqNames[i], u.target == AaCount + i)) u.target = AaCount + i, u.sel = -1;
+        ImGui::PopID();
+      }
+      ImGui::EndPopup();
+    }
+  }
+  if (dusk::button(cv, "##tgtNext", x + 200, y, 22, 22, ">", false, "Next articulator or timbre EQ curve")) u.target = (u.target + 1) % total, u.sel = -1;
+  const bool hasEnv = !isEq && u.target < kAlloyEnvArts;
+  if (!isEq && !hasEnv && u.part < 2) u.part = 2;
+  hm::Curve* c;
+  float neutral;
+  bool timeAxis = false;
+  if (isEq) {
+    c = &d.eq[static_cast<size_t>(u.target - AaCount)];
+    neutral = alloyEqNeutral(u.target - AaCount);
+  } else {
+    AlloyArtData& A = d.arts[static_cast<size_t>(u.target)];
+    neutral = A.bipolar ? 0.5f : 1.0f;
+    if (u.part == 0) c = &A.env, timeAxis = true;
+    else if (u.part == 1) c = &A.lfo;
+    else c = &A.maps[static_cast<size_t>(u.part - 2)];
+  }
+  const bool envOrLfo = !isEq && u.part <= 1;
+  if (envOrLfo) {
+    const bool on = c->enabled;
+    if (dusk::button(cv, "##curveOn", x + 230, y, 50, 22, on ? "On" : "Off", on, "Switch this envelope or LFO on or off")) {
+      c->enabled = !on;
+      commit(a, t, st, d, on ? "Disable curve" : "Enable curve");
+    }
+  }
+  if (dusk::button(cv, "##curveReset", x + w - 58, y, 58, 22, "Reset", false, "Put this curve back to its default")) {
+    const AlloyData def;
+    if (isEq) *c = def.eq[static_cast<size_t>(u.target - AaCount)];
+    else if (u.part == 0) *c = def.arts[static_cast<size_t>(u.target)].env;
+    else if (u.part == 1) *c = def.arts[static_cast<size_t>(u.target)].lfo;
+    else *c = def.arts[static_cast<size_t>(u.target)].maps[static_cast<size_t>(u.part - 2)];
+    u.sel = -1;
+    commit(a, t, st, d, "Reset curve");
+  }
+  float gy = y + 28;
+  if (!isEq) {
+    static const char* kParts[6] = {"Env", "LFO", "Key", "Vel", "X", "Y"};
+    static const char* kHints[6] = {"Envelope over time", "LFO cycle", "Mapping over the key", "Mapping over the velocity", "Mapping over mod X",
+                                    "Mapping over mod Y"};
+    const int first = hasEnv ? 0 : 2;
+    int idx = u.part - first;
+    if (dusk::pageTabs(cv, "##part", kParts + first, 6 - first, &idx, col, x, gy, true, 0.0f, kHints + first)) u.part = idx + first, u.sel = -1;
+    gy += 28;
+  }
+  const float gh = y + (hasEnv ? 146 : 202) - gy;
+  auto [g0, g1] = dusk::well(cv, x, gy, w, gh);
+  {
+    char cap[96];
+    if (isEq) std::snprintf(cap, sizeof cap, "%s across the harmonics (left: the fundamental)", tname);
+    else std::snprintf(cap, sizeof cap, "%s (%s)", u.part == 0 ? "Envelope" : u.part == 1 ? "LFO cycle" : "Mapping", d.arts[static_cast<size_t>(u.target)].bipolar ? "bipolar" : "unipolar");
+    ImGui::PushFont(app().fontMono, cv.font(9.0f));
+    cv.dl->AddText(ImVec2(g0.x + cv.d(8.0f), g0.y + cv.d(4.0f)), C.textDim, cap);
+    ImGui::PopFont();
+  }
+  if (duskCurveEdit(a, cv, "##alcurve", g0, g1, *c, timeAxis, neutral, u.sel, col)) {
+    if (envOrLfo) c->enabled = true;
+    commit(a, t, st, d, "Edit curve");
+  }
+  if (hasEnv) {
+    static const char* kL[AkCount] = {"Attack", "Decay", "Sustain", "Release", "LFO rate", "Tension", "Skew", "Width"};
+    const float cw = w / 8.0f;
+    for (int k = 0; k < AkCount; ++k) {
+      std::function<std::string(double)> f;
+      if (k == AkSustain || k >= AkLfoTension) f = fBip128;
+      else if (k == AkLfoSpeed) f = [](double v) { return fPct(v, 40000.0); };
+      else f = fScale;
+      dx::knobCompact(a, t, cv, alKnob(u.target, k), x + cw * (k + 0.5f), y + 152, 20, kL[k], cw, k < 4 ? col : C.mod, false, false, f, 9.0f, 9.0f);
+    }
+  }
+  ImGui::PopID();
 }
 
 }  // namespace
@@ -67,179 +385,209 @@ void drawAlloy(App& a, const PluginTarget& t, float width) {
   const PluginState* sp = t.state(a.doc.song());
   if (!sp) return;
   const PluginState st = *sp;
-  const skin::Skin& K = alSkin();
-  skin::Form F = skin::Form::fit(width, kW);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::panel(dl, F.o, F.p(kW, kH), K, 4);
-  flk::Ctx c{a, t, F, K, dl};
-  AlUi& u = stateFor<AlUi>(t);
   AlloyData d;
   if (!parseAlloy(st.data, d)) d = AlloyData{};
+  AlUi& u = uiOf(t);
   ImGui::PushID("gl.alloy");
-  // ---- master + modulation + notes
-  flk::vsl(c, AlVolume, 11, 4, 20, 64, "Vol");
-  flk::vsl(c, AlCoarse, 44, 4, 20, 64, "Crs");
-  flk::vsl(c, AlFine, 67, 4, 20, 64, "Fine");
-  skin::xyPad(a, t, AlModX, AlModY, F.p(99, 8), F.sz(77, 77), K, "X / Y");
-  flk::text(c, 184, 12, "MODULATION");
-  flk::wheel(c, AlModX, 184, 26, 22, nullptr);
-  flk::wheel(c, AlModY, 184, 56, 22, nullptr);
-  flk::text(c, 210, 32, "X");
-  flk::text(c, 210, 62, "Y");
-  flk::chk(c, AlModSmooth, 222, 70, 70, 14, "SMOOTH");
-  flk::wheel(c, AlDust, 262, 14, 28, "Dust");
+  hb2::trace(t, "gl.alloy", false);  // B2 dev check: no band controls of its own
+  const dusk::Canvas cv = dusk::begin(width, kW, kH);
+  const auto& C = cv.c;
+  const ImU32 violet = theme::litRole(theme::role::kLfo[0]), rose = theme::litRole(theme::role::kLfo[7]);
+  const Snap& snap = snapOf(t, st, d);
+  // ---- top bar
+  dusk::card(cv, 8, 8, 1004, 36);
+  dx::comboFieldCompact(a, t, cv, AlQuality, 16, 15, 160, 22, "Quality", C.mod, 9.8f);
+  dx::toggleTone(a, t, cv, AlDeclick, 182, 15, 96, 22, "Declick", true, C.led, 9.8f);
+  dx::toggleTone(a, t, cv, AlAltDecay, 284, 15, 96, 22, "Alt decay", true, C.led, 9.8f);
+  dx::valueBarCompact(a, t, cv, AlVolume, 386, 15, 200, 22, "Master", C.hot, 9.8f, [](double v) { return fPct(v, 128.0); });
+  dx::toggleTone(a, t, cv, AlAutoLoud, 592, 15, 110, 22, "Auto level", true, C.led, 9.8f);
   {
-    const ImVec2 i0 = F.p(320, 8), i1 = F.p(527, 84);
-    dl->AddRectFilled(i0, i1, skin::hex(bgr(3419686)), 3);
-    std::string info = d.info.empty() ? std::string("(no notes)") : d.info;
-    dl->PushClipRect(i0, i1, true);
-    float y = 12;
-    size_t at = 0;
-    for (int line = 0; line < 6 && at <= info.size(); ++line) {
-      size_t nl = info.find('\n', at);
-      if (nl == std::string::npos) nl = info.size();
-      skin::text(dl, F.p(326, y), K.textDim, info.substr(at, std::min<size_t>(nl - at, 48)).c_str(), F.font(8));
-      y += 11;
-      at = nl + 1;
-    }
-    dl->PopClipRect();
+    char v[64];
+    std::snprintf(v, sizeof v, "%d partials · seeds %d / %d", static_cast<int>(snap.k.size()), pi(st, AlSeed1, 1), pi(st, AlSeed2, 0));
+    dusk::readout(cv, 708, 15, 274, 22, "Note", v, 0.0f, 0, false, C.text);
+    dusk::meterBar(cv, 990, 13, 14, 26, dusk::tapPeakDb(t.tap(a)));
   }
-  // ---- timbre
-  flk::text(c, 12, 100, "TIMBRE");
-  flk::chk(c, AlDeclick, 95, 100, 61, 13, "DECLICK");
-  flk::chk(c, AlAltDecay, 160, 100, 72, 13, "ALT DECAY");
-  flk::vsl(c, AlRichness, 12, 118, 20, 66, "Rich");
-  flk::vsl(c, AlPreDecay, 39, 118, 20, 66, "Pre");
-  flk::vsl(c, AlDecay, 66, 118, 20, 66, "Dec");
-  flk::vsl(c, AlRelease, 93, 118, 20, 66, "Rel");
-  flk::vsl(c, AlFullness, 120, 118, 20, 66, "Full");
-  flk::vsl(c, AlMorph, 154, 118, 20, 66, "Morph");
-  flk::text(c, 188, 122, "SEED 2");
-  flk::digi(c, AlSeed2, 187, 134, 42, 18);
-  flk::text(c, 188, 160, "SEED 1");
-  flk::digi(c, AlSeed1, 187, 172, 42, 18);
-  // ---- unison
-  flk::text(c, 250, 100, "UNISON");
-  flk::text(c, 247, 160, "ORD");
-  flk::digi(c, AlUniOrder, 247, 172, 28, 18);
-  flk::vsl(c, AlUniPan, 285, 118, 20, 66, "Pan");
-  flk::vsl(c, AlUniVol, 312, 118, 20, 66, "Vol");
-  flk::vsl(c, AlUniPitch, 339, 118, 20, 66, "Pitch");
-  flk::vsl(c, AlUniPhase, 366, 118, 20, 66, "Phase");
-  // ---- filter
-  flk::section(c, 400, 92, 156, 122, "Filter");
-  flk::menu(c, AlFltType, 464, 98, 88, 17);
-  flk::menu(c, AlFltMode, 464, 118, 88, 17);
-  flk::wheel(c, AlCutoff, 462, 142, 42, "Freq");
-  flk::wheel(c, AlReso, 515, 150, 34, "Res");
-  flk::chk(c, AlFltFlat, 408, 184, 46, 14, "FLAT");
-  // ---- articulator / timbre EQ editor
-  static const char* const targets[AaCount + AeCount] = {
-      "Volume",        "Filter freq",   "Filter reso",  "Pitch",       "Unison pitch", "Unison phase",  "Pre-decay",   "Decay time",
-      "Release time",  "Fullness",      "Morphing",     "Rotation",    "EQ shifting",  "Forced harm.",  "Impulse EQ",  "Decay EQ",
-      "Release EQ"};
-  static const char* const parts[6] = {"Envelope", "LFO", "Key map", "Velocity map", "Mod X map", "Mod Y map"};
-  if (cycleBox(c, "##tgt", 10, 222, 164, 18, targets, AaCount + AeCount, u.target)) u.sel = -1;
-  const bool isEq = u.target >= AaCount;
-  const bool hasEnv = !isEq && u.target < kAlloyEnvArts;
-  if (!isEq) {
-    if (!hasEnv && u.part < 2) u.part = 2;
-    int pv = u.part;
-    if (cycleBox(c, "##part", 206, 222, 164, 18, parts, 6, pv)) {
-      if (!hasEnv && pv < 2) pv = pv == 1 ? 5 : 2;
-      u.part = pv, u.sel = -1;
-    }
-  }
-  flk::text(c, 378, 226, "COMB");
-  flk::menu(c, AlComb, 404, 222, 46, 18);
+  // ---- row 1: spectrum; modulation, dust, mix EQ, notes
+  dusk::card(cv, 8, 52, 620, 186);
+  dusk::cardStripe(cv, 8, 52, 620, C.hot);
   {
-    hm::Curve* cv;
-    float neutral;
-    bool timeAxis = false;
-    if (isEq) {
-      cv = &d.eq[static_cast<size_t>(u.target - AaCount)];
-      neutral = alloyEqNeutral(u.target - AaCount);
-    } else {
-      AlloyArtData& A = d.arts[static_cast<size_t>(u.target)];
-      neutral = A.bipolar ? 0.5f : 1.0f;
-      if (u.part == 0) cv = &A.env, timeAxis = true;
-      else if (u.part == 1) cv = &A.lfo;
-      else cv = &A.maps[static_cast<size_t>(u.part - 2)];
+    char right[64];
+    std::snprintf(right, sizeof right, "Decay %s · fullness %+.0f%%", fDecay(pv(st, AlDecay, 4000)).c_str(), pv(st, AlFullness, 0) / 10.0);
+    dusk::caption(cv, 16, 59, 604, "PARTIALS OVER TIME", right, C.hot);
+    auto [s0, s1] = dusk::well(cv, 16, 74, 604, 156);
+    drawSpectrum(cv, st, snap, s0, s1);
+  }
+  dusk::card(cv, 636, 52, 376, 186);
+  dusk::cardStripe(cv, 636, 52, 376, C.mod);
+  {
+    char right[32];
+    std::snprintf(right, sizeof right, "Dust %.0f%%", pv(st, AlDust, 430) / 10.0);
+    dusk::caption(cv, 644, 59, 360, "MODULATION · DUST · MIX EQ", right, C.mod);
+    auto [x0, x1] = dusk::well(cv, 644, 74, 132, 126);
+    {
+      const float mx = std::clamp(pv(st, AlModX, 256) / 512.0f, 0.0f, 1.0f), my = std::clamp(pv(st, AlModY, 256) / 512.0f, 0.0f, 1.0f);
+      const ImVec2 c(x0.x + mx * (x1.x - x0.x), x1.y - my * (x1.y - x0.y));
+      dusk::dashedLine(cv.dl, ImVec2(x0.x, c.y), ImVec2(x1.x, c.y), C.gridLine, cv.d(2.0f), cv.d(3.0f));
+      dusk::dashedLine(cv.dl, ImVec2(c.x, x0.y), ImVec2(c.x, x1.y), C.gridLine, cv.d(2.0f), cv.d(3.0f));
+      dusk::glowDot(cv.dl, c, cv.d(5.0f), C.hot, C.dark);
+      ImGui::PushFont(app().fontMono, cv.font(9.0f));
+      cv.dl->AddText(ImVec2(x0.x + cv.d(5.0f), x0.y + cv.d(3.0f)), C.textDim, "X / Y");
+      const std::string xy = fmtF(mx * 100.0, "%.0f%%") + " · " + fmtF(my * 100.0, "%.0f%%");
+      const ImVec2 ts = ui::TextSizeExact(xy.c_str());
+      cv.dl->AddText(ImVec2(x1.x - cv.d(5.0f) - ts.x, x1.y - cv.d(3.0f) - ts.y), C.textDim, xy.c_str());
+      ImGui::PopFont();
+      dusk::graphDrag(a, t, "##xyDrag", x0, x1, AlModX, AlModY, "X / Y: drag to move both modulation sources");
     }
-    if (curveEdit(c, "##curve", 9, 245, 429, 140, *cv, timeAxis, neutral, u.sel)) {
-      if (!isEq && u.part <= 1) cv->enabled = true;
-      commit(a, t, st, d, "edit curve");
+    dx::toggleTone(a, t, cv, AlModSmooth, 644, 206, 132, 22, "Mod smooth", true, C.mod, 9.6f);
+    dx::knobCompact(a, t, cv, AlDust, 826, 76, 30, "Magic dust", 92, C.mod, false, false, [](double v) { return fPct(v, 1000.0); });
+    dx::valueBarCompact(a, t, cv, AlCoarse, 782, 146, 88, 20, "Coarse", C.hot, 9.4f, [](double v) { return fmtF(v, "%+.0f st"); });
+    dx::valueBarCompact(a, t, cv, AlFine, 782, 170, 88, 20, "Fine", C.hot, 9.4f, [](double v) { return fmtF(v, "%+.0f ct"); });
+    dx::comboFieldCompact(a, t, cv, AlComb, 782, 206, 88, 22, "Comb", C.led, 9.4f);
+    auto [e0, e1] = dusk::well(cv, 876, 74, 128, 76);
+    drawMixEq(cv, st, e0, e1, C.led);
+    auto [n0, n1] = dusk::well(cv, 876, 156, 128, 72);
+    ImGui::PushFont(app().fontMonoBold, cv.font(9.0f));
+    cv.dl->AddText(ImVec2(n0.x + cv.d(6.0f), n0.y + cv.d(3.0f)), C.textDim, "Patch notes");
+    ImGui::PopFont();
+    ImGui::PushFont(nullptr, cv.font(9.0f));
+    cv.dl->PushClipRect(n0, n1, true);
+    const std::string info = d.info.empty() ? std::string("No notes") : d.info;
+    // Word-wrapped notes (the patch's own text).
+    cv.dl->AddText(ImGui::GetFont(), cv.font(9.0f), ImVec2(n0.x + cv.d(6.0f), n0.y + cv.d(17.0f)), d.info.empty() ? C.textFaint : C.text, info.c_str(),
+                   info.c_str() + info.size(), n1.x - n0.x - cv.d(12.0f));
+    cv.dl->PopClipRect();
+    ImGui::PopFont();
+  }
+  // ---- row 2: timbre; unison and filter; articulators
+  dusk::card(cv, 8, 246, 300, 220);
+  dusk::cardStripe(cv, 8, 246, 300, C.hot);
+  {
+    dusk::caption(cv, 16, 253, 284, "TIMBRE");
+    dx::valueBarCompact(a, t, cv, AlSeed1, 16, 268, 140, 20, "Seed 1", C.hot, 9.4f, [](double v) { return v < 0.5 ? std::string("Random") : fmtF(v, "%.0f"); });
+    dx::valueBarCompact(a, t, cv, AlSeed2, 160, 268, 140, 20, "Seed 2", C.mod, 9.4f, [](double v) { return v < 0.5 ? std::string("Random") : fmtF(v, "%.0f"); });
+    const float cw = 284.0f / 3.0f, x0 = 16.0f + cw * 0.5f;
+    dx::knobCompact(a, t, cv, AlRichness, x0, 296, 26, "Richness", cw, C.hot, false, false, [](double v) { return fmtF(v, "%.0f"); });
+    dx::knobCompact(a, t, cv, AlPreDecay, x0 + cw, 296, 26, "Pre-decay", cw, C.hot, false, false, [](double v) { return fPct(v, 1000.0); });
+    dx::knobCompact(a, t, cv, AlDecay, x0 + cw * 2, 296, 26, "Decay", cw, C.hot, true, false, fDecay);
+    dx::knobCompact(a, t, cv, AlRelease, x0, 360, 26, "Release", cw, C.hot, false, false, fRelease);
+    dx::knobCompact(a, t, cv, AlFullness, x0 + cw, 360, 26, "Fullness", cw, C.hot, false, false, [](double v) { return fmtF(v / 10.0, "%+.0f%%"); });
+    dx::knobCompact(a, t, cv, AlMorph, x0 + cw * 2, 360, 26, "Morph", cw, C.mod, false, false, [](double v) { return fPct(v, 1000.0); });
+    dx::toggleTone(a, t, cv, AlKeySeed, 16, 436, 92, 22, "Key > seed", true, C.hot, 9.4f);
+    dx::toggleTone(a, t, cv, AlRelLink, 112, 436, 92, 22, "Release link", true, C.hot, 9.4f);
+    dx::toggleTone(a, t, cv, AlOneVoicePerKey, 208, 436, 92, 22, "1 voice / key", true, C.hot, 9.4f);
+  }
+  dusk::card(cv, 314, 246, 330, 220);
+  dusk::cardStripe(cv, 314, 246, 330, C.mod);
+  {
+    const int ft = std::clamp(pi(st, AlFltType, 0), 0, 3);
+    char right[48];
+    std::snprintf(right, sizeof right, "Unison %d · %s", std::clamp(pi(st, AlUniOrder, 1), 1, 9),
+                  pi(st, AlFltMode, 1) == 0 ? "filter off" : fHz(cutoffHz(pv(st, AlCutoff, 128), ft)).c_str());
+    dusk::caption(cv, 322, 253, 314, "UNISON · FILTER", right, C.mod);
+    dx::valueBarCompact(a, t, cv, AlUniOrder, 322, 268, 84, 20, "Unison", C.mod, 9.4f, [](double v) { return fmtF(v, "%.0f"); });
+    dx::comboFieldCompact(a, t, cv, AlFltType, 410, 268, 132, 20, nullptr, C.led, 9.6f);
+    dx::comboFieldCompact(a, t, cv, AlFltMode, 546, 268, 90, 20, "Slope", C.led, 9.6f);
+    const float cw = 52.0f, x0 = 322.0f + cw * 0.5f;
+    dx::knobCompact(a, t, cv, AlUniPan, x0, 296, 24, "Pan", cw, C.mod, false, false, [](double v) { return fPct(v, 128.0); });
+    dx::knobCompact(a, t, cv, AlUniVol, x0 + cw, 296, 24, "Volume", cw, C.mod, false, false, [](double v) { return fPct(v, 128.0); });
+    dx::knobCompact(a, t, cv, AlUniPitch, x0 + cw * 2, 296, 24, "Pitch", cw, C.mod, false, false, [](double v) { return fPct(v, 256.0); });
+    dx::knobCompact(a, t, cv, AlUniPhase, x0 + cw * 3, 296, 24, "Phase", cw, C.mod, false, false, [](double v) { return fPct(v, 128.0); });
+    dx::knobCompact(a, t, cv, AlCutoff, 590, 296, 30, "Cutoff", 96, C.led, true, false, [ft](double v) { return fHz(cutoffHz(v, ft)); });
+    dx::knobCompact(a, t, cv, AlReso, 590, 364, 24, "Resonance", 96, C.led, false, false, [](double v) { return fPct(v, 256.0); });
+    dx::toggleTone(a, t, cv, AlPorta, 322, 362, 100, 22, "Portamento", true, C.hot, 9.4f);
+    dx::toggleTone(a, t, cv, AlPortaVar, 426, 362, 100, 22, "Variable", true, C.hot, 9.4f);
+    dx::comboFieldCompact(a, t, cv, AlPortaLimit, 322, 390, 204, 22, "Glide limit", C.hot, 9.4f);
+    dx::toggleTone(a, t, cv, AlKeyPitch, 322, 436, 100, 22, "Key > pitch", true, C.mod, 9.4f);
+    dx::toggleTone(a, t, cv, AlFltFlat, 426, 436, 100, 22, "Flat reso", true, C.led, 9.4f);
+  }
+  dusk::card(cv, 650, 246, 362, 220);
+  dusk::cardStripe(cv, 650, 246, 362, violet);
+  {
+    char right[48];
+    std::snprintf(right, sizeof right, "%d articulators · %d EQ curves", AaCount, AeCount);
+    dusk::caption(cv, 658, 253, 346, "ARTICULATORS · TIMBRE EQ", right, violet);
+    curveCard(a, t, st, d, cv, u, 658, 268, 346, violet);
+  }
+  // ---- row 3: effects; mix EQ and options
+  dusk::card(cv, 8, 474, 640, 166);
+  dusk::cardStripe(cv, 8, 474, 640, rose);
+  {
+    char right[64];
+    std::snprintf(right, sizeof right, "Chorus %s · delay %s · reverb %s", pi(st, AlChOrder, 4) > 0 ? "on" : "off", pi(st, AlDlOn, 0) ? "on" : "off",
+                  pi(st, AlRvOn, 0) ? "on" : "off");
+    dusk::caption(cv, 16, 481, 624, "EFFECTS", right, rose);
+    dusk::subCard(cv, 16, 496, 184, 138, C.mod);
+    dx::valueBarCompact(a, t, cv, AlChOrder, 24, 506, 168, 20, "Chorus order", C.mod, 9.4f, [](double v) { return v < 0.5 ? std::string("Off") : fmtF(v, "%.0f"); });
+    static const char* kCh[6] = {"Depth", "Speed", "Delay", "Spread", "Cross", "Mix"};
+    for (int k = 0; k < 6; ++k) {
+      std::function<std::string(double)> f;
+      if (k == 0 || k == 1) f = [](double v) { return fPct(v, 1024.0); };
+      else if (k == 2 || k == 3) f = [](double v) { return fPct(v, 128.0); };
+      else if (k == 4) f = fBip128;
+      else f = fMix128;
+      dx::vFader(a, t, cv, AlChDepth + k, 24 + 28.0f * (k + 0.5f), 534, 58, kCh[k], 28, C.mod, true, f, 9.0f, 9.0f);
     }
-    if (!isEq && u.part <= 1) {
-      bool on = cv->enabled;
-      if (flk::btn(c, "##on", 12, 390, 34, 16, on ? "ON" : "OFF", on)) {
-        cv->enabled = !on;
-        commit(a, t, st, d, on ? "disable curve" : "enable curve");
+    dusk::subCard(cv, 206, 496, 204, 138, C.hot);
+    dx::toggleTone(a, t, cv, AlDlOn, 214, 506, 52, 20, "On", true, C.hot, 9.4f);
+    dx::toggleTone(a, t, cv, AlDlTempo, 270, 506, 64, 20, "Tempo", true, C.hot, 9.4f);
+    dx::comboFieldCompact(a, t, cv, AlDlMode, 338, 506, 64, 20, nullptr, C.hot, 9.0f);
+    static const char* kDl[4] = {"Feedback", "Time", "Offset", "Volume"};
+    const bool tempo = pi(st, AlDlTempo, 1) != 0;
+    for (int k = 0; k < 4; ++k) {
+      std::function<std::string(double)> f;
+      if (k == 0) f = [](double v) { return fPct(v, 127.0); };
+      else if (k == 1) f = [tempo](double v) { return tempo ? fmtF(v / 192.0, "%.2f beat") : fMs(v / 384.0 * 1000.0); };
+      else if (k == 2) f = [](double v) { return fmtF(100.0 * v / 512.0, "%+.0f%%"); };
+      else f = fMix128;
+      dx::vFader(a, t, cv, AlDlFeedback + k, 214 + 47.0f * (k + 0.5f), 534, 58, kDl[k], 47, C.hot, true, f, 9.0f, 9.0f);
+    }
+    dusk::subCard(cv, 416, 496, 224, 138, C.led);
+    // K-464: Classic (lit for projects saved before) is the original reverb, which leaves out low
+    // cut, high cut, predelay and its tempo switch, diffusion and damping: those faders dim.
+    const bool classic = st.params.size() <= static_cast<size_t>(AlRvClassic) || pi(st, AlRvClassic, 0) != 0;
+    dx::toggleTone(a, t, cv, AlRvOn, 424, 506, 40, 20, "On", true, C.led, 9.4f);
+    dx::toggleTone(a, t, cv, AlRvTempo, 468, 506, 52, 20, "Tempo", true, classic ? C.textFaint : C.led, 9.4f);
+    dx::toggleTone(a, t, cv, AlRvClassic, 524, 506, 56, 20, "Classic", true, C.led, 9.4f);
+    dx::valueBarCompact(a, t, cv, AlRvColor, 584, 506, 48, 20, "Col", C.led, 9.4f, [](double v) { return fmtF(v, "%.0f"); });
+    const int rv[8] = {AlRvLowCut, AlRvHighCut, AlRvPredelay, AlRvRoom, AlRvDiffusion, AlRvDecay, AlRvDamp, AlRvWet};
+    static const char* kRv[8] = {"Low", "High", "Pre", "Room", "Diff", "Decay", "Damp", "Wet"};
+    const bool rvTempo = pi(st, AlRvTempo, 0) != 0;
+    for (int k = 0; k < 8; ++k) {
+      std::function<std::string(double)> f;
+      switch (k) {
+        case 0: f = [](double v) { return alloyRvLowCutOn(static_cast<float>(v)) ? fmtF(v, "%.0f") : std::string("Off"); }; break;
+        case 1: f = [](double v) { return alloyRvHighCutOn(static_cast<float>(v)) ? fmtF(v / 10.0, "%.1fk") : std::string("Off"); }; break;
+        case 6: f = [](double v) { return fmtF(v / 10.0, "%.1fk"); }; break;
+        case 2: f = [rvTempo](double v) { return rvTempo ? fmtF(v / 192.0, "%.2f beat") : fMs(v / 384.0 * 1000.0); }; break;
+        case 3: case 4: f = [](double v) { return fmtF(v, "%.0f%%"); }; break;
+        case 5: f = [](double v) { return fmtF(v / 10.0, "%.1f s"); }; break;
+        default: f = fMix128; break;
       }
-    }
-    if (hasEnv) {
-      const int base = u.part == 1 ? AkLfoSpeed : AkAttack;
-      static const char* envL[4] = {"Att", "Dec", "Sus", "Rel"};
-      static const char* lfoL[4] = {"Speed", "Tens", "Skew", "Width"};
-      for (int k = 0; k < 4; ++k)
-        flk::wheel(c, alKnob(u.target, base + k), 70 + k * 56, 389, 22, u.part == 1 ? lfoL[k] : envL[k],
-                   skin::WheelBigLine | (base + k == AkSustain || base + k >= AkLfoTension ? skin::WheelCentered : 0));
+      const bool inert = classic && (k == 0 || k == 1 || k == 2 || k == 4 || k == 6);
+      dx::vFader(a, t, cv, rv[k], 424 + 26.0f * (k + 0.5f), 534, 58, kRv[k], 26, inert ? C.textFaint : C.led, true, f, 9.0f, 9.0f);
     }
   }
-  // ---- mix EQ
-  flk::text(c, 446, 258, "EQ");
-  for (int k = 0; k < 3; ++k) {
-    const float x = 464 + k * 32;
-    static const char* const eqT[3] = {"LS", "PK", "HS"};
-    flk::digi(c, AlEqType1 + k, x, 240, 24, 14, eqT[std::clamp(prmi(st, AlEqType1 + k, k), 0, 2)]);
-    flk::vsl(c, AlEqLevel1 + k, x, 258, 20, 82, nullptr);
-    flk::wheel(c, AlEqFreq1 + k, x - 5, 352, 28, nullptr);
-    flk::wheel(c, AlEqWidth1 + k, x - 5, 386, 28, nullptr);
+  dusk::card(cv, 656, 474, 356, 166);
+  dusk::cardStripe(cv, 656, 474, 356, C.led);
+  {
+    dusk::caption(cv, 664, 481, 340, "MIX EQ · VELOCITY · EQ SCALE");
+    for (int k = 0; k < 3; ++k) {
+      const float bx = 664 + k * 114.0f;
+      ImGui::PushID(k);
+      dx::comboFieldCompact(a, t, cv, AlEqType1 + k, bx, 496, 110, 20, nullptr, C.led, 9.4f);
+      dx::valueBarCompact(a, t, cv, AlEqLevel1 + k, bx, 520, 110, 20, "Level", C.led, 9.2f, fEqDb);
+      dx::valueBarCompact(a, t, cv, AlEqFreq1 + k, bx, 544, 110, 20, "Freq", C.led, 9.2f, fEqHz);
+      dx::valueBarCompact(a, t, cv, AlEqWidth1 + k, bx, 568, 110, 20, "Width", C.led, 9.2f, fEqW);
+      ImGui::PopID();
+    }
+    dx::toggleTone(a, t, cv, AlVelVol, 664, 594, 110, 20, "Vel > volume", true, rose, 9.2f);
+    dx::toggleTone(a, t, cv, AlVelAttTime, 778, 594, 110, 20, "Vel > attack", true, rose, 9.2f);
+    dx::toggleTone(a, t, cv, AlVelAttLen, 892, 594, 112, 20, "Vel > length", true, rose, 9.2f);
+    dx::toggleTone(a, t, cv, AlNatScale, 664, 616, 168, 18, "Natural EQ scale", true, C.led, 9.2f);
+    dx::toggleTone(a, t, cv, AlNatWeight, 836, 616, 168, 18, "Natural EQ weighting", true, C.led, 9.2f);
   }
-  flk::text(c, 446, 362, "F");
-  flk::text(c, 446, 396, "W");
-  // ---- chorus / delay / reverb
-  flk::section(c, 4, 428, 168, 122, "Chorus");
-  flk::text(c, 6, 474, "ORD");
-  flk::digi(c, AlChOrder, 7, 486, 24, 18);
-  static const char* chL[6] = {"Dep", "Spd", "Dly", "Spr", "X", "Mix"};
-  for (int k = 0; k < 6; ++k) flk::vsl(c, AlChDepth + k, 36 + k * 22, 448, 18, 82, chL[k], skin::hex(bgr(3188991)));
-  flk::section(c, 178, 428, 160, 122, "Delay");
-  flk::tog(c, AlDlOn, 248, 431, 32, 14, "ON");
-  flk::tog(c, AlDlTempo, 284, 431, 50, 14, "TEMPO");
-  static const char* dmodes[4] = {"NORM", "PING", "INV", "INV PP"};
-  flk::sw(c, AlDlMode, 184, 452, 54, 72, dmodes, 4);
-  static const char* dlL[4] = {"Fb", "Time", "Ofs", "Vol"};
-  for (int k = 0; k < 4; ++k) flk::vsl(c, AlDlFeedback + k, 245 + k * 22, 452, 18, 78, dlL[k]);
-  flk::section(c, 344, 428, 212, 122, "Reverb");
-  flk::tog(c, AlRvOn, 452, 431, 32, 14, "ON");
-  flk::tog(c, AlRvTempo, 488, 431, 50, 14, "TEMPO");
-  flk::text(c, 348, 474, "COL");
-  flk::digi(c, AlRvColor, 348, 486, 24, 18);
-  static const char* rvL[9] = {"LC", "HC", "Pre", "Room", "Diff", "Dec", "HD", "", "Wet"};
-  for (int k = 0; k < 9; ++k) {
-    if (k == 7) continue;  // colour has its own digit box
-    const int prm = AlRvLowCut + k;
-    flk::vsl(c, prm, 379 + (k > 7 ? 7 : k) * 22, 452, 18, 78, rvL[k]);
-  }
-  // ---- options row (reference: options menu)
-  flk::section(c, 4, 556, 552, 44, "Voice");
-  flk::tog(c, AlPorta, 70, 562, 44, 15, "PORTA");
-  flk::tog(c, AlPortaVar, 118, 562, 44, 15, "VAR");
-  flk::menu(c, AlPortaLimit, 166, 561, 70, 17);
-  flk::tog(c, AlKeyPitch, 244, 562, 54, 15, "KEY>PIT");
-  flk::tog(c, AlKeySeed, 302, 562, 58, 15, "KEY>SEED");
-  flk::tog(c, AlOneVoicePerKey, 364, 562, 54, 15, "1/KEY");
-  flk::menu(c, AlQuality, 424, 561, 70, 17);
-  flk::tog(c, AlAutoLoud, 498, 562, 54, 15, "AUTO LVL");
-  flk::tog(c, AlVelVol, 70, 581, 54, 15, "VEL>VOL");
-  flk::tog(c, AlVelAttTime, 128, 581, 62, 15, "VEL>ATT");
-  flk::tog(c, AlVelAttLen, 194, 581, 62, 15, "VEL>LEN");
-  flk::tog(c, AlRelLink, 260, 581, 62, 15, "REL LINK");
-  flk::tog(c, AlNatScale, 326, 581, 62, 15, "NAT SCALE");
-  flk::tog(c, AlNatWeight, 392, 581, 62, 15, "NAT WGT");
+  dusk::end(cv);
   ImGui::PopID();
-  F.end(kW, kH);
 }
 
 }  // namespace gl::packs::models::metal

@@ -626,7 +626,12 @@ void Flow::work() {
       fs::remove_all(into, ec);
       fs::create_directories(into, ec);
       std::string out;
-      if (env_.run({"tar", "-xf", file, "-C", into.u8string()}, 300, &out) != 0) return fail("could not unpack " + P(file).filename().u8string());
+      // -z for a .tar.gz: OpenBSD's tar does not find the gzip itself when it reads (GNU tar,
+      // bsdtar and BusyBox do, and take -z too).
+      const std::string fname = P(file).filename().u8string();
+      const bool gz = (fname.size() > 7 && fname.compare(fname.size() - 7, 7, ".tar.gz") == 0) ||
+                      (fname.size() > 4 && fname.compare(fname.size() - 4, 4, ".tgz") == 0);
+      if (env_.run({"tar", gz ? "-xzf" : "-xf", file, "-C", into.u8string()}, 300, &out) != 0) return fail("could not unpack " + fname);
       // One top folder, "Gridline-<v>-<system>-<arch>".
       fs::path top;
       int n = 0;

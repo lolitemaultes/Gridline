@@ -9,6 +9,7 @@
 //     survives broken text, and is empty for the default state (nothing written).
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <set>
 #include <string>
 #include "Check.h"
@@ -113,16 +114,20 @@ int main() {
     float deviceH2 = 0;
     for (const auto& pl : v2)
       if (pl.id == "live.device") deviceH2 = pl.rect.h;
-    // K-112c checkpoint 57 (N56-08): 236 px, the clip band's height too (one detail view). Checkpoint 58
-    // (N57-05/06/15): it grows with the window, up to 320 px.
-    expect(deviceH == 236 && deviceH2 == 320, "the Live device band: 236 px at 1440 x 900, 320 px on a large screen");
+    // K-112c checkpoint 57 (N56-08): the clip band's height too (one detail view). Checkpoint 58 (N57-05/06/15):
+    // it grows with the window. c080-clips-c (Stage tiles): about 330 px at 1440 x 900 (40 %), up to 460 px.
+    char msg[160];
+    std::snprintf(msg, sizeof msg, "the Live device band: about 330 px at 1440 x 900 (%.0f), 460 px on a large screen (%.0f)",
+                  static_cast<double>(deviceH), static_cast<double>(deviceH2));
+    expect(deviceH == std::floor(818 * 0.40f) && deviceH2 == 460, msg);
   }
   {  // K-112c (round 45): a new Clips set shows one detail band (devices); clip and device bands take turns.
+    // c080-clips-c: the browser is a closed drawer.
     const layout::Shell& sh = layout::shell(Preset::Live);
     layout::State st;
-    expect(layout::visible(sh, st, "live.browser") && layout::visible(sh, st, "live.device") && !layout::visible(sh, st, "live.clip") &&
+    expect(!layout::visible(sh, st, "live.browser") && layout::visible(sh, st, "live.device") && !layout::visible(sh, st, "live.clip") &&
                !layout::visible(sh, st, "live.mixer"),
-           "Clips default: the browser and the device band, no clip band, no mixer band");
+           "Clips default: the device band, the browser closed (a drawer), no clip band, no mixer band");
     layout::setVisible(sh, st, "live.clip", true);
     expect(layout::visible(sh, st, "live.clip") && !layout::visible(sh, st, "live.device"), "showing the clip band hides the device band");
     {  // K-112c checkpoint 57 (N56-08): and takes its height: the main view does not jump
@@ -134,7 +139,7 @@ int main() {
       for (const auto& pl : layout::solve(Preset::Live, 1432, 818, {})) {
         if (pl.id == "live.main") mainH0 = pl.rect.h;
       }
-      expect(clipH == 236 && mainH == mainH0, "the clip band is as tall as the device band: the main view keeps its height");
+      expect(clipH == std::floor(818 * 0.40f) && mainH == mainH0, "the clip band is as tall as the device band: the main view keeps its height");
     }
     layout::setVisible(sh, st, "live.device", true);
     expect(!layout::visible(sh, st, "live.clip") && layout::visible(sh, st, "live.device"), "and the other way round");
@@ -160,9 +165,21 @@ int main() {
         expect(dh > 0 && dh == ch, "the clip view is as tall as the device view at every window height");
       }
     }
+    // c080-clips-c (clips-audit P8): the mixer (and Stage, docked in it) takes the detail band's place and height.
     layout::setVisible(sh, st, "live.mixer", true);
-    expect(layout::visible(sh, st, "live.mixer") && layout::visible(sh, st, "live.device"), "the mixer band is not in the group");
-    expect(layout::defaultVersion(Preset::Live) == 2 && layout::defaultVersion(Preset::Logic) == 1, "the Clips default replaces saved layouts once");
+    expect(layout::visible(sh, st, "live.mixer") && !layout::visible(sh, st, "live.device") && !layout::visible(sh, st, "live.clip"),
+           "the mixer band is in the group: it takes the detail band's place");
+    {
+      float mixH = 0;
+      for (const auto& pl : layout::solve(Preset::Live, 1432, 818, st))
+        if (pl.id == "live.mixer") mixH = pl.rect.h;
+      expect(mixH == std::floor(818 * 0.40f), "the mixer band (and Stage) is as tall as the detail band");
+    }
+    {  // an old state with both the device band and the mixer shown (before the group): one band, the first
+      const layout::State old = layout::fromJson(Preset::Live, "{\"shown\":[\"live.mixer\"]}");
+      expect(layout::visible(sh, old, "live.device") != layout::visible(sh, old, "live.mixer"), "an old state with the mixer shown: one band at a time");
+    }
+    expect(layout::defaultVersion(Preset::Live) == 3 && layout::defaultVersion(Preset::Logic) == 1, "the Clips default replaces saved layouts once");
   }
 
   // Region state.
@@ -195,8 +212,9 @@ int main() {
   // K-297: a region's divider the person dragged keeps its place (fixed bands too), within the limits.
   {
     layout::State st;
-    st.regionSize["live.device"] = 260;
+    st.regionSize["live.device"] = 380;
     st.regionSize["live.browser"] = 340;
+    layout::setVisible(layout::shell(Preset::Live), st, "live.browser", true);  // c080-clips-c: the drawer opened
     const std::string text = layout::toJson(st);
     expect(layout::fromJson(Preset::Live, text) == st, "dragged region sizes round-trip through the settings text");
     expect(layout::fromJson(Preset::Logic, text).regionSize.empty(), "another layout drops them");
@@ -205,7 +223,7 @@ int main() {
       if (pl.id == "live.device") deviceH = pl.rect.h;
       if (pl.id == "live.browser") browserW = pl.rect.w;
     }
-    expect(deviceH == 260, "a fixed band takes the height it was dragged to");
+    expect(deviceH == 380, "a fixed band takes the height it was dragged to");
     expect(browserW == 340, "a side region takes the width it was dragged to");
     st.regionSize["live.device"] = 2000;
     for (const auto& pl : layout::solve(Preset::Live, 1432, 818, st))
@@ -214,7 +232,7 @@ int main() {
     st.regionSize.clear();
     for (const auto& pl : layout::solve(Preset::Live, 1432, 500, st))
       if (pl.id == "live.device") deviceH = pl.rect.h;
-    expect(deviceH == 180, "the default size on a short window: the band's minimum (checkpoint 58)");
+    expect(deviceH == std::floor(500 * 0.40f), "the default size on a short window: 40 % of it, over the band's 180 px minimum (checkpoint 58)");
     const layout::State member = layout::fromJson(Preset::Logic, "{\"shown\":[\"logic.lower\"],\"member\":{\"logic.lower\":\"Mixer\"},\"size\":{\"logic.lower|Mixer\":300},\"region\":{\"logic.lower\":200}}");
     float lowerH = 0;
     for (const auto& pl : layout::solve(Preset::Logic, 1432, 818, member))

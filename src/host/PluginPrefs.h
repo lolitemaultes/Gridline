@@ -39,16 +39,19 @@ struct HostOptions {
   int mpeBendRange = 48;  // semitones of a full MPE bend (the MPE standard's default)
   // 0.7.8: where its own interface opens (EditorLayout.h kChoiceSetting / kChoiceInside / kChoiceOwnWindow).
   int window = 0;
+  // GitHub #92: never left out while nothing comes in and the transport is stopped (a recorder, an
+  // analyser): the engine calls it every block. Off: it rests like any silent plugin (GitHub #66).
+  bool keepRunning = false;
   bool operator==(const HostOptions& o) const {
     return fixedBuffers == o.fixedBuffers && fixedSize == o.fixedSize && maxBuffers == o.maxBuffers && notifyRender == o.notifyRender &&
            modulation == o.modulation && genericEditor == o.genericEditor && notePitch == o.notePitch && mpeBendRange == o.mpeBendRange &&
-           window == o.window;
+           window == o.window && keepRunning == o.keepRunning;
   }
   bool operator!=(const HostOptions& o) const { return !(*this == o); }
   // Options that need a new instance when they change.
   bool sameStructure(const HostOptions& o) const {
     return fixedBuffers == o.fixedBuffers && (!fixedBuffers || fixedSize == o.fixedSize) && maxBuffers == o.maxBuffers &&
-           modulation == o.modulation && notePitch == o.notePitch && mpeBendRange == o.mpeBendRange;
+           modulation == o.modulation && notePitch == o.notePitch && mpeBendRange == o.mpeBendRange && keepRunning == o.keepRunning;
   }
 };
 

@@ -44,6 +44,16 @@ ImU32 mix(ImU32 a, ImU32 b, float t) {
 }
 ImU32 lighten(ImU32 c, float t) { return mix(c, (c & IM_COL32_A_MASK) | 0x00FFFFFFu, t); }
 ImU32 darken(ImU32 c, float t) { return mix(c, c & IM_COL32_A_MASK, t); }
+// Smooth audit (L4): an LCD's well and digits. In Dark as before; in Light the well is a light recess
+// (taken 30 % toward black it was a mid-grey slab) and the digits are deepened until they read at 4.5:1.
+ImU32 lcdBgOf(ImU32 field) { return darken(field, theme::isDark() ? 0.3f : 0.1f); }
+ImU32 lcdTextOn(ImU32 tc, ImU32 bg) {
+  const bool dark = theme::isDark();
+  if (dark && theme::contrastRatio(tc, bg) >= 1.5f) return tc;  // K-177: the stock themes keep their colours
+  const float want = dark ? 3.0f : 4.5f;
+  for (int i = 0; i < 16 && theme::contrastRatio(tc, bg) < want; ++i) tc = mix(tc, theme::contrastText(bg), 0.15f);
+  return tc;
+}
 float luma(ImU32 c) {
   return (0.2126f * static_cast<float>((c >> IM_COL32_R_SHIFT) & 0xFF) + 0.7152f * static_cast<float>((c >> IM_COL32_G_SHIFT) & 0xFF) +
           0.0722f * static_cast<float>((c >> IM_COL32_B_SHIFT) & 0xFF)) /
@@ -549,14 +559,13 @@ void Painter::menu(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* const* item
   }
 }
 void Painter::field(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* txt, int state, int caret, bool lcd) {
-  const ImU32 bg = lcd ? darken(tk.field, 0.3f) : tk.field;
+  const ImU32 bg = lcd ? lcdBgOf(tk.field) : tk.field;
   sunken(dl, p0, p1, tk.radiusSm, bg);
   if (state & (Active | Focus)) dl->AddRect(p0, p1, alpha(tk.hot, 0.8f), tk.radiusSm, 0, 1.0f);
   ImU32 tc = (state & Disabled) ? tk.textFaint : lcd ? tk.fieldText : tk.text;
   // K-177: a field taken to mid grey by the theme brightness: the digits move toward the readable
   // side until they read (the stock themes are above this floor and keep their colours).
-  if (lcd && theme::contrastRatio(tc, bg) < 1.5f)
-    for (int i = 0; i < 12 && theme::contrastRatio(tc, bg) < 3.0f; ++i) tc = mix(tc, theme::contrastText(bg), 0.15f);
+  if (lcd) tc = lcdTextOn(tc, bg);
   const float fs = lcd ? std::min(18.0f, (p1.y - p0.y) * 0.62f) : 13;
   textIn(dl, lcd ? Font::MonoBold : Font::Mono, fs, p0, p1, tc, txt);
   if (caret >= 0) {
@@ -883,6 +892,11 @@ void tabs(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* const* l, int n, int
 void dropdown(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* t, int s) { cur().dropdown(dl, p0, p1, t, s); }
 void menu(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* const* items, int n, int hover, int checked) { cur().menu(dl, p0, p1, items, n, hover, checked); }
 void field(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* t, int s, int caret, bool lcd) { cur().field(dl, p0, p1, t, s, caret, lcd); }
+ImU32 lcdWell() { return lcdBgOf(cur().tk.field); }
+ImU32 lcdInk() {  // as Painter::field (K-177)
+  const Painter& p = cur();
+  return lcdTextOn(p.tk.fieldText, lcdBgOf(p.tk.field));
+}
 void stepper(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* t, int s, int side) { cur().stepper(dl, p0, p1, t, s, side); }
 void stepPad(ImDrawList* dl, ImVec2 p0, ImVec2 p1, bool on, bool alt, float vel, bool playing, int s, ImU32 tint) {
   cur().stepPad(dl, p0, p1, on, alt, vel, playing, s, tint);

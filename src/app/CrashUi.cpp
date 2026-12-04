@@ -242,8 +242,9 @@ int64_t unixNow() {
 std::string copyPath() { return (fs::u8path(gCopy.dir) / (gCopy.sid + ".gridline")).u8string(); }  // K-121: the new name
 
 void writeMeta(const std::string& original, int64_t saved) {
-  std::ofstream f(fs::u8path(gCopy.dir) / (gCopy.sid + ".meta"), std::ios::trunc);
-  f << "original=" << original << "\nsaved=" << saved << "\n";
+  // K-472 V0: replaced whole (a temp file and a rename), never left cut short.
+  writeFileAtomic((fs::u8path(gCopy.dir) / (gCopy.sid + ".meta")).u8string(),
+                  "original=" + original + "\nsaved=" + std::to_string(saved) + "\n");
 }
 
 // Forked child after a crash, a copy of this process's memory: the song as it was.
@@ -363,16 +364,13 @@ void frame(App& a) {
   gCopy.haveCopy = true;
   gCopy.writing.store(true);
   gCopy.writer = std::thread([text = std::move(text), file = copyPath(), original = !a.projectPath.empty() ? a.projectPath : a.openedFrom] { gl::threads::setName("gl-crash-copy");
-    const std::string tmp = file + ".writing";
-    {
-      std::ofstream f(fs::u8path(tmp), std::ios::binary | std::ios::trunc);
-      f.write(text.data(), static_cast<std::streamsize>(text.size()));
-    }
-    std::error_code ec;
-    fs::rename(fs::u8path(tmp), fs::u8path(file), ec);
-    gCopy.lastOk.store(!ec);
-    if (!ec) writeMeta(original, unixNow());
-    else logging::warning("app", "Could not write the recovery copy");
+    // K-472 V0: a temp file, every write and the close checked, synced, then renamed: a full disk or a
+    // failing drive never replaces the last good copy with a cut-short one.
+    std::string err;
+    const bool ok = writeFileSynced(file, text, &err);
+    gCopy.lastOk.store(ok);
+    if (ok) writeMeta(original, unixNow());
+    else logging::warning("app", "Could not write the recovery copy: " + err);
     gCopy.writing.store(false);
   });
 }

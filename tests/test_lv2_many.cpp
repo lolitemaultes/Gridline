@@ -254,8 +254,16 @@ void testService(const std::string& dir, const std::string& folder, const std::s
   ss << f.rdbuf();
   expect(ss.str().find(fs::path(big).filename().string()) != std::string::npos && ss.str().find(uriOf(bigCount - 1)) != std::string::npos,
          "service: the bundle is in plugin-cache.json");
+  // GitHub #92: a bundle some of whose plugins did not load is tried once more alone in the same scan,
+  // and by the next scan (an app start); after that it waits for a change or a Retry.
   run();
-  expect(first == 1 && starts(dir, big) - before == 1, "service: a later scan does not scan the cached bundle again");
+  const int second = starts(dir, big) - before - first;
+  run();
+  const int third = starts(dir, big) - before - first - second;
+  std::printf("service: scans of the big bundle: %d, %d, %d\n", first, second, third);
+  expect(first == 2, "service: the bundle with a plugin that did not load is tried again alone in its first scan (GitHub #92)");
+  expect(second == 2, "service: and in the next scan (GitHub #92)");
+  expect(third == 0, "service: a later scan does not scan the cached bundle again");
   host::shutdownScan();
 }
 

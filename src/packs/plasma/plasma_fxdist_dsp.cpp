@@ -154,8 +154,8 @@ float fxDistTable(int mode, float drive, float x) {
     case 2: y = hardClip(d, u); break;
     case 3: y = diode1(d, u); break;
     case 4: y = diode2(d, u); break;
-    case 5: y = stepped(linearFold, d, u); break;
-    case 6: y = stepped(sineFold, d, u); break;
+    case 5: y = d < 0.1 ? linearFold(d, u) : stepped(linearFold, d, u); break;
+    case 6: y = d < 0.1 ? sineFold(d, u) : stepped(sineFold, d, u); break;
     case 7: y = zeroSquare(d, u); break;
     case 9: y = asymmetric(d, u); break;
     case 10: y = rectify(d, u); break;
@@ -166,6 +166,16 @@ float fxDistTable(int mode, float drive, float x) {
     default: return static_cast<float>(0.5 * in);
   }
   return static_cast<float>(0.5 * kFull * y);
+}
+
+// K-398: the oscillator warp's folds turn their gain continuously (1 + 2128 d^3 / 2125 d^3); the ten crossfaded drive
+// steps above blend two fold counts instead (measured on a saw at 25 / 75 %: one continuous fold gain fits the
+// reference's harmonics within 1.2 / 0.2 dB, the crossfade misses them by up to 20 dB).
+float fxDistFold(int mode, float drive, float x) {
+  if (mode != 5 && mode != 6) return fxDistTable(mode, drive, x);
+  const double d = drive > 0 ? std::min(static_cast<double>(drive), 1.0) : 0.0;
+  const double u = (x == x ? std::clamp(static_cast<double>(x), -kInputLimit, kInputLimit) : 0.0) / kFull;
+  return static_cast<float>(0.5 * kFull * (mode == 5 ? linearFold(d, u) : sineFold(d, u)));
 }
 
 }  // namespace gl::packs::plasma

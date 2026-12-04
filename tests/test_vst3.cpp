@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 #include "Check.h"
 #include "Hermetic.h"
@@ -15,7 +16,13 @@
 #include "core/Project.h"
 #include "engine/AudioEngine.h"
 #include "engine/Render.h"
+#include "core/MidiRecord.h"
+#include "engine/Program.h"
+#include "host/Dylib.h"
 #include "host/HostedPlugins.h"
+#include "host/KeyForward.h"
+#include "host/PluginPrefs.h"
+#include "vst3/Probe.h"
 #include "host/vst3/Vst3HostObjects.h"
 #include "host/vst3/Vst3Module.h"
 #include "host/vst3/Vst3Plugin.h"
@@ -220,7 +227,7 @@ void testCatalogue() {
   expect(s->params.size() == 3 && s->params[0].name == "Gain" && s->params[1].kind == ParamKind::Toggle &&
              s->params[2].kind == ParamKind::Choice && s->params[2].choices.size() == 3,
          "synth parameters: Gain, toggle, 3-way choice");
-  expect(g->params.size() == 2 && g->params[0].name == "Level", "effect parameters: bypass excluded");
+  expect(g->params.size() == 3 && g->params[0].name == "Level" && g->params[2].name == "Linear", "effect parameters: bypass excluded");
   PluginState d = defaultPluginState(kSynth);
   expect(d.params.size() == 3 && std::fabs(d.params[0] - 0.5f) < 1e-6f, "default state uses scanned defaults");
   expect(isHostedType(kSynth) && !isHostedType("gl.synth"), "hosted type prefix");
@@ -525,7 +532,539 @@ void testSlideVelocity() {
   unsetenv("GRIDLINE_TEST_NOTE_VOLUME");
 }
 
+// GitHub #90: a preset changed inside the plugin's own interface (the plugin asks the host to reload
+// the component and reread its values), a state loaded through the host and a program change leave
+// the instrument playing the typing keyboard's notes typed while the interface has the keyboard (the
+// keys it gets are copied to Gridline: host/KeyForward.h KeyCopies, as the Windows hook and the X11
+// watcher use it).
+void testPresetKeepsTypedNotes() {
+  auto g = createGenerator(kSynth);
+  expect(g != nullptr, "GitHub #90: the instrument instantiates");
+  if (!g) return;
+  host::HostedInstance* hi = host::hostedInstance(g.get());
+  vst3::Plugin* pl = hi ? vst3::pluginOf(hi->backend()) : nullptr;
+  expect(pl != nullptr, "GitHub #90: the VST3 plugin is reachable");
+  if (!pl) return;
+  PluginState st = defaultPluginState(kSynth);
+  g->prepareHost(st, 48000);
+  host::UiUpdate u;
+  hi->pumpUi(u);
+
+  TypingKeyboard typing;
+  host::KeyCopies copies;
+  int noteId = 100;
+  // One key typed while the interface's own (non-text) view has the keyboard: the copy reaches the
+  // typing keyboard, whose note goes to the instrument. The peak while held and after the release.
+  auto typeKey = [&](int usage) {
+    std::vector<float> L, R;
+    if (copies.copy(usage, 0, true, false, true))
+      for (int note : typing.press(usage)) g->noteOn(++noteId, note, 1.0f, 0);
+    runGen(*g, st, L, R, 2048);
+    const float held = peak(L);
+    if (copies.copy(usage, 0, false, false, true) && !typing.release(usage).empty()) g->noteOff(noteId, 0);
+    L.clear();
+    R.clear();
+    runGen(*g, st, L, R, 2048);
+    return std::make_pair(held, peak(L, 1024));
+  };
+
+  const auto before = typeKey(29);  // Z
+  expect(before.first > 0.1f && before.second == 0.0f, "GitHub #90: a typed key plays the instrument and its release ends the note");
+
+  // A preset picked in the plugin's interface: restartComponent(kReloadComponent | kParamValuesChanged).
+  pl->setParamNormalized(4, 0.9);
+  u = host::UiUpdate{};
+  hi->pumpUi(u);
+  expect(pl->active() && pl->hasEventInput(), "GitHub #90: the reload after a preset leaves the plugin active with its note input");
+  expect(u.captureState, "GitHub #90: the preset's state is taken into the song");
+  std::string data;
+  expect(hi->captureState(data) && !data.empty(), "GitHub #90: the state after the preset is read");
+  const auto afterPreset = typeKey(6);  // C
+  expect(afterPreset.first > 0.1f && afterPreset.second == 0.0f, "GitHub #90: typed keys still play after a preset picked in the plugin's interface");
+
+  // A preset (state) loaded through the host: the song's state changes and the plugin takes it.
+  std::string other;
+  {
+    auto g2 = createGenerator(kSynth);
+    host::HostedInstance* h2 = g2 ? host::hostedInstance(g2.get()) : nullptr;
+    if (g2) g2->prepareHost(defaultPluginState(kSynth), 48000);
+    if (h2) h2->captureState(other);
+  }
+  expect(!other.empty() && other != data, "GitHub #90: a second, different state to load");
+  st.data = other;
+  g->prepareHost(st, 48000);
+  expect(pl->active(), "GitHub #90: the plugin stays active after a state load");
+  const auto afterLoad = typeKey(25);  // V
+  expect(afterLoad.first > 0.1f && afterLoad.second == 0.0f, "GitHub #90: typed keys still play after a state loaded through the host");
+
+  // A program from Gridline's list, then the plugin asks for a reload again.
+  if (hi->programCount() > 2) {
+    expect(hi->selectProgram(2), "GitHub #90: a program is selected");
+    u = host::UiUpdate{};
+    hi->pumpUi(u);
+  }
+  pl->setParamNormalized(4, 0.4);
+  u = host::UiUpdate{};
+  hi->pumpUi(u);
+  const auto afterProgram = typeKey(5);  // B
+  expect(afterProgram.first > 0.1f && afterProgram.second == 0.0f, "GitHub #90: typed keys still play after a program change and a second reload");
+
+  // Typed into one of the interface's text fields: the key stays there and nothing plays.
+  expect(!copies.copy(29, 0, true, true, true), "GitHub #90: a key typed into the interface's text field is not copied");
+  std::vector<float> L, R;
+  runGen(*g, st, L, R, 1024);
+  expect(peak(L, 512) == 0.0f, "GitHub #90: a key kept by a text field plays nothing");
+}
+
 }  // namespace
+
+// GitHub #92: an export lines the tracks up as playback does with plugins whose latency follows their
+// state (a lookahead or oversampling setting) or their offline mode. The test effect's state can hold
+// two latencies (realtime, offline: added to its fixed 32) that it really delays its output by, and
+// it announces a change with restartComponent. Before the fix an export's fresh instance was
+// measured before it took its state (and before it went offline), so the file came out late.
+std::string latentGainState(int32_t extra, int32_t extraOffline) {
+  std::string c;
+  auto put = [&c](const void* p, size_t n) { c.append(static_cast<const char*>(p), n); };
+  const double g = 0.5, sc = 0.0;  // unity level, no sidechain
+  put(&g, sizeof g);
+  put(&sc, sizeof sc);
+  put(&extra, sizeof extra);
+  put(&extraOffline, sizeof extraOffline);
+  return host::encodeState(c, "");
+}
+
+void testExportCompensatesStateLatency() {
+  auto song = [](const std::string& data) {
+    Document d(makeEmptySong());
+    d.setParam(songParam(SongParam::Tempo), 120.0, false);
+    ObjectId pat = d.song().patterns[0].id;
+    ObjectId ch = d.addChannel("vst", kSynth);
+    d.addNote(pat, ch, {0, 96, 69, 127});
+    d.addNote(pat, ch, {192, 96, 72, 100});
+    d.addClip(pat, 0, 0);
+    ObjectId track = d.song().mixer[1].id;
+    d.setSlotPlugin(track, 0, kGain);
+    d.routeChannel(ch, track);
+    Song s = d.song();
+    s.mixer[1].slots[0].plugin.data = data;
+    return s;
+  };
+  // Where the first sound starts in a render (the onset), and the largest difference to `ref`.
+  auto onset = [](const AudioBuffer& b) {
+    for (size_t i = 0; i < b.frames; ++i)
+      if (std::fabs(b.plane(0)[i]) > 1e-4f) return static_cast<long>(i);
+    return -1L;
+  };
+  auto diff = [](const AudioBuffer& a, const AudioBuffer& b) {
+    if (a.frames != b.frames) return 1e9f;
+    float m = 0;
+    for (size_t i = 0; i < a.frames; ++i) m = std::max(m, std::fabs(a.plane(0)[i] - b.plane(0)[i]));
+    return m;
+  };
+  for (const TailMode tail : {TailMode::Cut, TailMode::Leave}) {
+    RenderJob job;
+    job.sampleRate = 48000;
+    job.tail = tail;
+    const char* tn = tail == TailMode::Cut ? " (cut)" : " (tail)";
+    const RenderResult ref = renderAudio(song(latentGainState(0, 0)), job);
+    const Song stSong = song(latentGainState(300, 300));  // (the same in both modes)
+    const ObjectId tid = stSong.mixer[1].id;
+    const RenderResult st = renderAudio(stSong, job);
+    const RenderResult off = renderAudio(song(latentGainState(0, 500)), job);
+    const long r0 = onset(ref.audio);
+    expect(ref.error.empty() && r0 >= 0 && ref.audio.peak() > 0.1f, (std::string("GitHub #92: the reference export sounds") + tn).c_str());
+    expect(onset(st.audio) == r0, (std::string("GitHub #92: a latency the plugin's state brings is compensated in the export") + tn).c_str());
+    expect(diff(ref.audio, st.audio) < 1e-5f, (std::string("GitHub #92: the export equals the latency-free one, sample for sample") + tn).c_str());
+    expect(onset(off.audio) == r0, (std::string("GitHub #92: a latency the plugin's offline mode brings is compensated") + tn).c_str());
+    expect(diff(ref.audio, off.audio) < 1e-5f, (std::string("GitHub #92: the offline-mode export equals the latency-free one") + tn).c_str());
+    expect(st.trackLatency.count(tid) == 1 && st.trackLatency.at(tid) == 332,
+           (std::string("GitHub #92: the track reports the plugin's latency after its state (332)") + tn).c_str());
+  }
+  // With compensation off the export is as late as the plugin (what playback without it does too).
+  RenderJob raw;
+  raw.sampleRate = 48000;
+  raw.pdc = false;
+  const RenderResult a = renderAudio(song(latentGainState(0, 0)), raw);
+  const RenderResult b = renderAudio(song(latentGainState(300, 300)), raw);
+  expect(onset(b.audio) == onset(a.audio) + 300, "GitHub #92: compensation off: the export is 300 samples later");
+  // The live (realtime) instance keeps its realtime latency and still takes the state's restart.
+  auto fx = createEffect(kGain);
+  expect(fx != nullptr, "GitHub #92: the effect instantiates");
+  if (!fx) return;
+  PluginState ps = defaultPluginState(kGain);
+  ps.data = latentGainState(300, 500);
+  fx->prepareHost(ps, 48000);
+  host::HostedInstance* hi = host::hostedInstance(fx.get());
+  host::UiUpdate u;
+  if (hi) hi->pumpUi(u);
+  expect(fx->latencySamples() == 332, "GitHub #92: a playback instance reports its realtime latency once its restart is made");
+}
+
+// ---- GitHub #92 (follow-up, 2026-11-30): a latency switched while playing (a linear phase mode),
+// plugins that tell such a change late or never, and what a plugin recording to disk needs.
+
+GridlineVst3Probe* probe() {
+  const std::string bin = vst3::bundleBinaryPath(kBundle);
+  void* h = host::dl::loaded(bin);
+  if (!h) h = host::dl::open(bin, nullptr, true);
+  void* f = h ? host::dl::sym(h, "gridline_vst3_probe") : nullptr;
+  return f ? host::toFunction<GridlineVst3Probe* (*)()>(f)() : nullptr;
+}
+
+// The gain's state with its optional values (see TestPlugin.cpp): flags 1 = infinite tail, 2 = latency
+// changes never announced, 4 = Linear on.
+std::string gainStateFlags(int32_t flags) {
+  std::string c;
+  auto put = [&c](const void* p, size_t n) { c.append(static_cast<const char*>(p), n); };
+  const double g = 0.5, sc = 0.0;
+  const int32_t zero = 0;
+  put(&g, sizeof g);
+  put(&sc, sizeof sc);
+  put(&zero, sizeof zero);
+  put(&zero, sizeof zero);
+  put(&flags, sizeof flags);
+  return host::encodeState(c, "");
+}
+
+int gainParam(const char* name) {
+  const PluginInfo* pi = findPlugin(kGain);
+  if (!pi) return -1;
+  for (size_t k = 0; k < pi->params.size(); ++k)
+    if (pi->params[k].name == name) return static_cast<int>(k);
+  return -1;
+}
+
+long onsetOf(const std::vector<float>& v, float level = 1e-4f) {
+  for (size_t i = 0; i < v.size(); ++i)
+    if (std::fabs(v[i]) > level) return static_cast<long>(i);
+  return -1;
+}
+
+// Where the hosted gain sits, the three ways a track gets an effect's signal (GitHub #92):
+//   Insert: synth A -> track 1 (gain in slot 0) -> master; synth B -> track 2 -> master;
+//   Send:   synth A -> track 1 -> master, and track 1 sends to track 3 (the gain) -> master;
+//   Bus:    synths A and B -> track 1 and 2, both routed into track 3 (the gain), which goes to master,
+//           and synth C -> track 4 -> master (the path compensated against the bus).
+enum class Place { Insert, Send, Bus };
+const char* placeName(Place p) { return p == Place::Insert ? "insert" : p == Place::Send ? "send" : "bus"; }
+
+struct LatencyRig {
+  Document d{makeEmptySong()};
+  ObjectId pat = kNoId, fxTrack = kNoId;
+  ProgramBuilder b;
+  std::shared_ptr<const Program> prog;
+  std::unique_ptr<AudioEngine> e;
+  explicit LatencyRig(Place place) {
+    d.setParam(songParam(SongParam::Tempo), 120.0, false);
+    pat = d.song().patterns[0].id;
+    const ObjectId t1 = d.song().mixer[1].id, t2 = d.song().mixer[2].id, t3 = d.song().mixer[3].id, t4 = d.song().mixer[4].id;
+    auto synth = [&](ObjectId track) {
+      ObjectId ch = d.addChannel("vst", kSynth);
+      d.addNote(pat, ch, {0, 96 * 16, 69, 127});
+      d.routeChannel(ch, track);
+    };
+    synth(t1);
+    synth(t2);
+    if (place == Place::Insert) {
+      fxTrack = t1;
+    } else if (place == Place::Send) {
+      fxTrack = t3;
+      d.setSend(t1, t3, 1.0f);
+    } else {
+      fxTrack = t3;
+      synth(t4);
+      d.setSend(t1, t3, 1.0f);
+      d.setSend(t2, t3, 1.0f);
+    }
+    d.addClip(pat, 0, 0);
+    d.setSlotPlugin(fxTrack, 0, kGain);
+    // (a state with the optional values: its 32 samples are a real delay, as a plugin's latency is)
+    d.editMixerTrack(fxTrack, "state", [&](MixerTrack& m) { m.slots[0].plugin.data = gainStateFlags(0); });
+    b.setSampleRate(48000);
+    b.setPdc(true);
+    rebuild();
+  }
+  void rebuild() {
+    prog = b.build(d.song());
+    if (!e) {
+      e = std::make_unique<AudioEngine>(48000);
+      e->setRestInstruments(false);
+      e->setLooping(false);
+      e->setMode(PlayMode::Pattern);
+      e->setPattern(pat);
+    }
+    e->setProgram(prog);
+  }
+  host::HostedInstance* gain() const {
+    auto rt = b.effectRuntime(fxTrack, 0);
+    return rt && rt->fx ? host::hostedInstance(rt->fx.get()) : nullptr;
+  }
+  // One interface frame for the hosted plugins (pumpHostedPlugins).
+  void frame() {
+    if (host::HostedInstance* hi = gain()) {
+      host::UiUpdate u;
+      hi->pumpUi(u);
+      for (const auto& ed : u.edits) d.setParam(slotParam(fxTrack, 0, ed.index), ed.value, true);
+    }
+  }
+  void run(std::vector<float>& L, int frames) {
+    std::vector<float> R(static_cast<size_t>(frames));
+    L.assign(static_cast<size_t>(frames), 0.f);
+    for (int at = 0; at < frames; at += 256) e->process(L.data() + at, R.data() + at, std::min(256, frames - at));
+  }
+  // Plays the pattern from its start for `frames` after the lines held their history out (stopped).
+  std::vector<float> measure(int frames) {
+    std::vector<float> L;
+    e->stop();
+    run(L, 60000);  // (longer than any line: what it held comes out while stopped, unheard here)
+    e->setPosition(0);
+    e->play();
+    run(L, frames);
+    return L;
+  }
+};
+
+void testLiveLatencySwitch() {
+  const int linear = gainParam("Linear");
+  expect(linear >= 0, "GitHub #92: the test gain has its Linear switch");
+  GridlineVst3Probe* pr = probe();
+  expect(pr != nullptr, "GitHub #92: the test plugin's probe");
+  if (linear < 0 || !pr) return;
+  for (const Place place : {Place::Insert, Place::Send, Place::Bus})
+    for (const bool fromAudio : {false, true}) {
+      const std::string tag = std::string(" (") + placeName(place) + (fromAudio ? ", switched on the audio thread)" : ", switched in its interface)");
+      LatencyRig rig(place);
+      host::HostedInstance* hi = rig.gain();
+      expect(hi != nullptr && rig.prog->outputLatency == 32, ("GitHub #92: the gain plays, 32 samples compensated" + tag).c_str());
+      if (!hi) continue;
+      const std::vector<float> before = rig.measure(96000);
+      const long ref = onsetOf(before);
+      const float refPeak = peak(before);
+      // Playing: Linear goes on.
+      std::vector<float> L;
+      rig.e->play();
+      rig.run(L, 12000);
+      const int restarts = pr->latencyRestarts[fromAudio ? 0 : 1];
+      if (fromAudio) {  // automation, a link or a knob in Gridline: the engine sends it, the plugin switches in process()
+        rig.d.setParam(slotParam(rig.fxTrack, 0, linear), 1.0, false);
+        rig.rebuild();
+        rig.run(L, 512);
+      } else {  // its own interface: the edit, the switch and the announcement on the interface thread
+        hi->backend()->setParamNormalized(14, 1.0);
+      }
+      expect(pr->latencyRestarts[fromAudio ? 0 : 1] == restarts + 1, ("GitHub #92: the plugin announced its new latency" + tag).c_str());
+      rig.frame();  // the next interface frame makes the restart
+      expect(rig.b.latencyChanged(), ("GitHub #92: the playing program sees the new latency at the next frame" + tag).c_str());
+      rig.rebuild();
+      expect(rig.prog->outputLatency == 48032, ("GitHub #92: the rebuilt program compensates the whole second (48032 samples)" + tag).c_str());
+      expect(!rig.b.latencyChanged(), ("GitHub #92: and stays built (no rebuild every frame)" + tag).c_str());
+      rig.frame();
+      rig.frame();
+      expect(!rig.b.latencyChanged() && hi->backend()->latency() == 48032, ("GitHub #92: no further restarts" + tag).c_str());
+      const std::vector<float> after = rig.measure(96000);
+      const long on = onsetOf(after);
+      std::printf("GitHub #92 %s: onset %ld -> %ld, peak %.3f -> %.3f\n", tag.c_str(), ref, on, static_cast<double>(refPeak),
+                  static_cast<double>(peak(after)));
+      expect(ref >= 0 && on == ref + 48000, ("GitHub #92: everything arrives one second later, together" + tag).c_str());
+      // Lined up: the paths add up at full level from the first sample (a late path would leave the
+      // first second at the level of one path only).
+      expect(std::fabs(peak(after, static_cast<size_t>(on), static_cast<size_t>(on) + 4800) - peak(before, static_cast<size_t>(ref), static_cast<size_t>(ref) + 4800)) < 1e-3f,
+             ("GitHub #92: the paths are lined up as before the switch" + tag).c_str());
+      expect(std::fabs(peak(after) - refPeak) < 1e-3f, ("GitHub #92: the same level as before the switch" + tag).c_str());
+      // And off again.
+      if (fromAudio) {
+        rig.d.setParam(slotParam(rig.fxTrack, 0, linear), 0.0, false);
+        rig.rebuild();
+        rig.run(L, 512);
+      } else {
+        hi->backend()->setParamNormalized(14, 0.0);
+      }
+      rig.frame();
+      expect(rig.b.latencyChanged(), ("GitHub #92: Linear off is seen too" + tag).c_str());
+      rig.rebuild();
+      expect(rig.prog->outputLatency == 32 && onsetOf(rig.measure(96000)) == ref, ("GitHub #92: back to 32 samples, the same onset" + tag).c_str());
+      // An export straight after the switch (its interface: the state the app captures first).
+      if (place == Place::Insert && !fromAudio) {
+        hi->backend()->setParamNormalized(14, 1.0);
+        rig.frame();
+        std::string data;
+        expect(hi->captureState(data), "GitHub #92: the state after the switch is captured");
+        Song s = rig.d.song();
+        s.mixer[1].slots[0].plugin.data = data;
+        Song r = rig.d.song();
+        r.mixer[1].slots[0].plugin.data = gainStateFlags(0);
+        RenderJob job;
+        job.sampleRate = 48000;
+        const RenderResult got = renderAudio(s, job), want = renderAudio(r, job);
+        float worst = got.audio.frames == want.audio.frames ? 0.f : 1e9f;
+        for (size_t i = 0; i < got.audio.frames && i < want.audio.frames; ++i)
+          worst = std::max(worst, std::fabs(got.audio.plane(0)[i] - want.audio.plane(0)[i]));
+        std::printf("GitHub #92: export after the switch: %zu frames, worst difference %g, track latency %d\n", got.audio.frames,
+                    static_cast<double>(worst), got.trackLatency.count(s.mixer[1].id) ? got.trackLatency.at(s.mixer[1].id) : -1);
+        expect(got.error.empty() && worst < 1e-5f, "GitHub #92: an export straight after the switch equals the latency-free one");
+      }
+    }
+}
+
+// A plugin that changes its latency and tells nobody (or tells later, from its own thread): a state
+// that brings it (a preset, an undo, an export's fresh instance) and a switch made in its interface.
+void testUnannouncedLatency() {
+  const int linear = gainParam("Linear");
+  if (linear < 0) return;
+  // An export of a state whose latency is never announced: compensated all the same.
+  {
+    LatencyRig rig(Place::Insert);
+    Song quiet = rig.d.song(), ref = rig.d.song();
+    quiet.mixer[1].slots[0].plugin.data = gainStateFlags(2 | 4);  // Linear on, never announced
+    quiet.mixer[1].slots[0].plugin.params[static_cast<size_t>(linear)] = 1.0f;
+    ref.mixer[1].slots[0].plugin.data = gainStateFlags(0);
+    RenderJob job;
+    job.sampleRate = 48000;
+    const RenderResult got = renderAudio(quiet, job), want = renderAudio(ref, job);
+    float worst = got.audio.frames == want.audio.frames ? 0.f : 1e9f;
+    for (size_t i = 0; i < got.audio.frames && i < want.audio.frames; ++i)
+      worst = std::max(worst, std::fabs(got.audio.plane(0)[i] - want.audio.plane(0)[i]));
+    const auto tl = got.trackLatency.find(quiet.mixer[1].id);
+    std::printf("GitHub #92: unannounced state latency export: worst %g, track latency %d\n", static_cast<double>(worst),
+                tl == got.trackLatency.end() ? -1 : tl->second);
+    expect(got.error.empty() && worst < 1e-5f && tl != got.trackLatency.end() && tl->second == 48032,
+           "GitHub #92: an export of a state whose latency is never announced is compensated (48032 samples)");
+  }
+  auto setSlot = [](LatencyRig& rig, const PluginState& st) {
+    rig.d.editMixerTrack(rig.fxTrack, "state", [&](MixerTrack& m) { m.slots[0].plugin = st; });
+  };
+  // Playback: the same state loaded into the playing instance (a preset, an undo).
+  {
+    LatencyRig rig(Place::Insert);
+    PluginState st = rig.d.song().mixer[1].slots[0].plugin;
+    st.data = gainStateFlags(2 | 4);
+    st.params[static_cast<size_t>(linear)] = 1.0f;
+    setSlot(rig, st);
+    rig.rebuild();
+    expect(rig.prog->outputLatency == 48032, "GitHub #92: a state loaded while playing brings its latency at once, announced or not");
+  }
+  // Its interface switches (no announcement): found by the next looks at its latency.
+  {
+    LatencyRig rig(Place::Insert);
+    PluginState st = rig.d.song().mixer[1].slots[0].plugin;
+    st.data = gainStateFlags(2);  // quiet, Linear off
+    setSlot(rig, st);
+    rig.rebuild();
+    host::HostedInstance* hi = rig.gain();
+    if (!hi) return;
+    hi->backend()->setParamNormalized(14, 1.0);
+    int frames = 0;
+    while (!rig.b.latencyChanged() && frames < 60) rig.frame(), ++frames;
+    rig.rebuild();
+    std::printf("GitHub #92: an unannounced switch was found after %d frames\n", frames);
+    expect(frames <= 20 && rig.prog->outputLatency == 48032, "GitHub #92: an unannounced switch in its interface is found within a third of a second");
+  }
+  // A hosted instrument (on a channel) whose state brings a latency it never announces.
+  {
+    LatencyRig rig(Place::Insert);
+    const ObjectId ch = rig.d.song().channels[1].id;
+    PluginState st = rig.d.song().channels[1].plugin;
+    std::string comp, ctrl;
+    host::decodeState(st.data, comp, ctrl);
+    if (comp.empty()) {
+      host::HostedInstance* syn = host::hostedInstance(rig.b.channelRuntime(ch)->gen.get());
+      std::string data;
+      if (syn && syn->captureState(data)) host::decodeState(data, comp, ctrl);
+    }
+    const double la = 6000;
+    comp.resize(std::min<size_t>(comp.size(), 2 * sizeof(double) + sizeof(int32_t) + sizeof(double)));
+    comp.append(reinterpret_cast<const char*>(&la), sizeof la);
+    st.data = host::encodeState(comp, ctrl);
+    rig.d.editChannel(ch, "state", [&](Channel& c) { c.plugin = st; });
+    rig.rebuild();
+    std::printf("GitHub #92: instrument latency: output latency %d\n", rig.prog->outputLatency);
+    // (track 1's path: the gain's 32; track 2's: the instrument's 6000, the larger)
+    expect(rig.prog->outputLatency == 6000, "GitHub #92: an instrument's unannounced latency from its state is compensated (on a channel)");
+  }
+}
+
+// GitHub #92 (MRecorder): what a plugin that records to disk needs from its host.
+void testRecorderNeeds() {
+  GridlineVst3Probe* pr = probe();
+  if (!pr) return;
+  Document d(makeEmptySong());
+  const ObjectId track = d.song().mixer[1].id;
+  d.setSlotPlugin(track, 0, kGain);
+  auto runStopped = [&](const std::string& data, bool keepRunning, int seconds) {
+    Song s = d.song();
+    s.mixer[1].slots[0].plugin.data = data;
+    host::HostOptions o = host::hostOptions(kGain);
+    o.keepRunning = keepRunning;
+    host::setHostOptions(kGain, o);
+    ProgramBuilder b;
+    b.setSampleRate(48000);
+    AudioEngine e(48000);
+    e.setRestInstruments(true);  // the default (Rest silent instruments)
+    e.setProgram(b.build(s));
+    std::vector<float> L(256), R(256);
+    const int32_t from = pr->gainBlocks;
+    int lastCall = -1;
+    for (int at = 0; at < seconds * 48000; at += 256) {
+      const int32_t was = pr->gainBlocks;
+      e.process(L.data(), R.data(), 256);
+      if (pr->gainBlocks != was) lastCall = at;
+    }
+    host::setHostOptions(kGain, host::HostOptions{});
+    return std::make_pair(pr->gainBlocks - from, lastCall);
+  };
+  const auto rests = runStopped(gainStateFlags(0), false, 10);
+  std::printf("GitHub #92: stopped, silence in: %d blocks, last call at %.2f s\n", rests.first, rests.second / 48000.0);
+  expect(rests.second < 6 * 48000, "GitHub #92: (an ordinary effect fed silence with the transport stopped rests, GitHub #66)");
+  const auto kept = runStopped(gainStateFlags(0), true, 10);
+  expect(kept.second >= 10 * 48000 - 512, "GitHub #92: Keep processing in silence: called every block, the transport stopped, silence in");
+  const auto tail = runStopped(gainStateFlags(1), false, 10);
+  expect(tail.second >= 10 * 48000 - 512, "GitHub #92: an effect asking for an infinite tail is called every block (VST3 kInfiniteTail)");
+
+  // The transport as the plugin sees it: stopped, playing, recording; the rate; realtime or offline.
+  Song s = d.song();
+  ProgramBuilder b;
+  b.setSampleRate(48000);
+  AudioEngine e(48000);
+  e.setRestInstruments(false);
+  e.setProgram(b.build(s));
+  e.setLooping(false);
+  e.setMode(PlayMode::Pattern);
+  e.setPattern(s.patterns[0].id);
+  std::vector<float> L(256), R(256);
+  e.process(L.data(), R.data(), 256);
+  const sv::ProcessContext stopped = pr->gainContext;
+  expect(pr->gainMode == sv::kRealtime && pr->setupRate == 48000 && pr->setupMode == sv::kRealtime, "GitHub #92: realtime processing at the project's rate");
+  expect(!(stopped.state & sv::ProcessContext::kPlaying) && stopped.sampleRate == 48000, "GitHub #92: stopped: not playing, the rate in the context");
+  e.process(L.data(), R.data(), 256);
+  expect(pr->gainContext.projectTimeSamples == stopped.projectTimeSamples, "GitHub #92: stopped: the position stands");
+  e.play();
+  e.process(L.data(), R.data(), 256);
+  const sv::ProcessContext p1 = pr->gainContext;
+  e.process(L.data(), R.data(), 256);
+  const sv::ProcessContext p2 = pr->gainContext;
+  expect((p2.state & sv::ProcessContext::kPlaying) && !(p2.state & sv::ProcessContext::kRecording), "GitHub #92: playing: kPlaying, not recording");
+  std::printf("GitHub #92: playing: project time %lld -> %lld, continuous %lld -> %lld\n", static_cast<long long>(p1.projectTimeSamples),
+              static_cast<long long>(p2.projectTimeSamples), static_cast<long long>(p1.continousTimeSamples), static_cast<long long>(p2.continousTimeSamples));
+  expect(std::llabs(p2.projectTimeSamples - p1.projectTimeSamples - 256) <= 1 && p2.continousTimeSamples - p1.continousTimeSamples == 256,
+         "GitHub #92: playing: the position moves by the block, sample for sample");
+  e.setRecording(true);
+  e.process(L.data(), R.data(), 256);
+  expect((pr->gainContext.state & sv::ProcessContext::kRecording) != 0, "GitHub #92: recording: kRecording");
+  e.setRecording(false);
+  e.stop();
+  // An export: the offline mode (Notify about rendering mode, on by default).
+  RenderJob job;
+  job.sampleRate = 44100;
+  Document d2(d.song());
+  const ObjectId ch = d2.addChannel("vst", kSynth);
+  d2.addNote(d2.song().patterns[0].id, ch, {0, 96, 69, 127});
+  d2.addClip(d2.song().patterns[0].id, 0, 0);
+  d2.routeChannel(ch, d2.song().mixer[1].id);
+  const RenderResult r = renderAudio(d2.song(), job);
+  expect(r.error.empty() && pr->gainMode == sv::kOffline && pr->setupMode == sv::kOffline && pr->setupRate == 44100,
+         "GitHub #92: an export runs it offline, at the export's rate");
+}
 
 int main() {
   gl::test::hermeticTestEnv("vst3");
@@ -537,5 +1076,10 @@ int main() {
   testProjectAndRender();
   testControllerLink();
   testSlideVelocity();
+  testPresetKeepsTypedNotes();
+  testExportCompensatesStateLatency();
+  testLiveLatencySwitch();
+  testUnannouncedLatency();
+  testRecorderNeeds();
   return finish();
 }

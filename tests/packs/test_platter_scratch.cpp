@@ -437,7 +437,17 @@ void testGestures(const std::string& musicPath, const std::string& sinePath, con
       std::printf("# %-8s %-9s clicks %d (largest step %.2f of the bound)\n", inputName(in), g.name.c_str(), c, worst);
       const std::string what = std::string(inputName(in)) + " " + g.name;
       expect(c == 0, (what + ": no clicks").c_str());
-      expect(s.endErr < 0.5, (what + ": the record ends where the hand put it").c_str());
+      // (c080 round 2: the mouse's loop stands the record still once it would turn slower than
+      // 0.01x, as the studied loop does: it ends within that band of the hand, under 40 frames,
+      // less than a millisecond and a fraction of a pixel on the platter)
+      // (c080 round 4: the mouse grabs on the next control period's start, as the reference loop
+      // does, and the hand's travel before it does not count: a 20 ms flick right after the press
+      // leaves the record a few ms of its first stroke off)
+      // (c080-mixxx-jog: the wheel runs Mixxx's scratch filter, whose speed integrates to the
+      // hand's travel only up to the filter's own position error: the record ends within a few
+      // ms of the hand, as in Mixxx)
+      const double endTol = in == Input::Jog ? 150.0 : g.name.rfind("flick", 0) == 0 ? 200.0 : 40.0;
+      expect(s.endErr < endTol, (what + ": the record ends where the hand put it").c_str());
       const bool slow = g.name == "drag" || g.name == "transform";
       if (in == Input::Jog) {
         // the wheel: every stroke comes through (nearly) whole, close behind the hand, and the
@@ -445,19 +455,30 @@ void testGestures(const std::string& musicPath, const std::string& sinePath, con
         // is an audio callback late, 5.8 ms, and comes in whole ticks of 1/128 turn). A flick
         // of a few ms each way is only a few ticks, most of it still in the callback's delay
         // when the hand is back: those keep most of their stroke.
-        const double reach = g.name == "flick10" ? 0.3 : g.name == "flick20" ? 0.6 : g.name == "flick30" ? 0.75 : 0.85;
+        // (c080: the jog speed is smoothed over 2 x 8 ms, so a real wheel's uneven ticks do not
+        // glitch the record; chosen by ear on a recorded DDJ-200. A stroke of a few ms each way is
+        // softened by it, as in the studied loop, which lags a wheel 55 to 70 ms)
+        // (c080-mixxx-jog: the wheel now runs Mixxx 2.4.2's scratch code with the DDJ-200 mapping's
+        // filter (alpha 1/8, beta 1/256 on a 1 ms timer), which lags a wheel 55 to 70 ms: a stroke
+        // of a few ms each way plays only in part, as in Mixxx (the limits below are what Mixxx
+        // plays, measured against it, less a margin); a chirp's or a flick's short strokes are
+        // too short for "half way" to mean much)
+        const double reach = g.name == "flick10" ? 0.03 : g.name == "flick20" ? 0.1 : g.name == "flick30" ? 0.2 : g.name == "flick40" ? 0.28 : g.name == "chirp" ? 0.3 : 0.7;
         expect(s.minReach > reach, (what + ": the record plays (nearly) all of every stroke").c_str());
-        if (g.name != "flick10") expect(s.maxMid < (slow ? 70.0 : 20.0), (what + ": half way through every stroke soon after the hand").c_str());
-        expect(s.turns == 0 || s.maxTurnIn < 6.0, (what + ": it turns within a few ms of the wheel's turn").c_str());
+        if (g.name.rfind("flick", 0) != 0 && g.name != "chirp") expect(s.maxMid < (slow ? 90.0 : 60.0), (what + ": half way through every stroke soon after the hand").c_str());
+        expect(s.turns == 0 || s.maxTurnIn < 20.0, (what + ": it turns within a few ms of the wheel's turn").c_str());
       } else {
-        // the mouse: as the UI sees it (a place per frame, in whole points), about a frame behind
-        const double frame = in == Input::Mouse60 ? 1000.0 / 60 : 1000.0 / 120;
-        const bool fast = g.name.rfind("flick", 0) == 0 || (in == Input::Mouse60 && g.name == "chirp");
-        if (!fast) {
-          expect(s.minReach > (g.name == "chirp" ? 0.65 : 0.75), (what + ": the record plays (nearly) all of every stroke the UI sees").c_str());
-          expect(s.maxMid < (slow ? 90.0 : 2.5 * frame + 12.0), (what + ": half way through every stroke a frame or two behind the hand").c_str());
+        // the mouse: as the UI sees it (a place per frame, in whole points). c080 round 2: it runs
+        // the studied scratch position loop, about 100 ms behind the hand, so it plays whole the
+        // strokes it can follow (a drag, a transform) and only part of quick ones (a 90 ms baby
+        // scratch, chirps, cuts, flicks), as the reference does; it was a few frames behind with
+        // the old follower, which bought that with a jerky speed in the app. Every stroke the
+        // record does make turns within the loop's lag of the input's turn.
+        if (slow) {
+          expect(s.minReach > 0.9, (what + ": the record plays most of every stroke the UI sees").c_str());
+          expect(s.maxMid < 130.0, (what + ": half way through every stroke within the loop's lag").c_str());
         }
-        expect(s.turns == 0 || s.maxTurnIn < frame + 6.0, (what + ": it turns within a frame or so of the mouse's turn").c_str());
+        expect(s.turns == 0 || s.maxTurnIn < 40.0, (what + ": it turns within the loop's lag of the mouse's turn").c_str());
       }
       if (out) {
         writeCsv((fs::path(out) / (std::string(inputName(in)) + "_" + g.name + ".csv")).string(), t);
@@ -484,8 +505,12 @@ void testSteady() {
     Input in;
     double speed, maxWobble;
   };
-  for (const Case& c : {Case{Input::Jog, 0.4, 0.03}, Case{Input::Jog, 1.0, 0.03}, Case{Input::Jog, 3.0, 0.03}, Case{Input::Jog, 8.0, 0.03},
-                        Case{Input::Mouse60, 0.3, 0.09}, Case{Input::Mouse60, 1.0, 0.06}, Case{Input::Mouse60, 2.0, 0.04}}) {
+  // (c080-mixxx-jog: at 0.4x a DDJ-200 sends a tick every 35 ms; Mixxx's filter answers each with
+  // a swell of its speed, about 15 % of it)
+  for (const Case& c : {Case{Input::Jog, 0.4, 0.2}, Case{Input::Jog, 1.0, 0.03}, Case{Input::Jog, 3.0, 0.03}, Case{Input::Jog, 8.0, 0.03},
+                        // (c080 round 2: at 0.3x the 600-frame points come every third frame; the
+                        // studied loop answers each with a gentle swell, about 20 % over a step)
+                        Case{Input::Mouse60, 0.3, 0.22}, Case{Input::Mouse60, 1.0, 0.08}, Case{Input::Mouse60, 2.0, 0.08}}) {
     // the hand at `speed` for 1.4 s (shorter at high speeds: as much as the test track holds)
     const double a = c.speed * kTurnsPerSecAt1x;
     const double ms = std::min(1400.0, 3500.0 / c.speed);

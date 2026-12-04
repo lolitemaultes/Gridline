@@ -63,7 +63,11 @@ moves it up and down from there. Its settings:
 - **Moves**: **Around the knob** (by the **Amount**, minus 100 to plus 100 percent) or **Between two
   values** (the LFO sweeps from one value to another and the knob's own setting is ignored).
 - **Direction**: both ways, up only or down only.
-- **Invert**, the **Curve** the movement follows, and **Smoothing**.
+- **Invert**, the **Curve** the movement follows, and **Smoothing**. The curve shows as a small
+  picture with the source's position as a moving dot; click it to pick one: the fixed curves,
+  **Steps** with your own count from 2 to 32, **Exponential** and **S curve** with a bend (a slider, or
+  drag the picture), or **Drawn**, drawn with the same points as a drawn LFO shape (Line, Smooth and
+  Step). Each target has its own curve, and macro and controller links have the same choice.
 - **Show the knob** opens the window with the control, **Disable** stops this LFO moving it (the link
   stays), **Remove target** removes the link.
 

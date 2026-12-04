@@ -58,8 +58,8 @@ int main() {
   expect(edzoom::globalSize(0.87) == 0.85f && edzoom::globalSize(1.13) == 1.15f, "global size: 5 % steps");
   {
     Settings st;
-    expect(st.getNumber("ui.pluginWindowSize") == 0.75 && edzoom::globalSize(st.getNumber("ui.pluginWindowSize")) == edzoom::kGlobalDefault,
-           "setting ui.pluginWindowSize: 75 % by default");
+    expect(st.getNumber("ui.pluginWindowSize") == 1.0 && edzoom::globalSize(st.getNumber("ui.pluginWindowSize")) == edzoom::kGlobalDefault,
+           "setting ui.pluginWindowSize: 100 % by default");
     expect(!st.getBool("ui.pluginWindowFit"), "setting ui.pluginWindowFit: off by default (editors do not grow on large screens)");
   }
   {

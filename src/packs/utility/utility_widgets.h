@@ -9,6 +9,7 @@
 #include "../../app/Theme.h"
 #include "../../app/Widgets.h"
 #include "utility_rt.h"
+#include "../../core/NoteText.h"
 
 namespace gl::packs::utility {
 
@@ -81,6 +82,11 @@ void editorSpectro(App& a, const PluginTarget& t, float width);
 void editorMeter(App& a, const PluginTarget& t, float width);
 void editorClock(App& a, const PluginTarget& t, float width);
 void editorNotes(App& a, const PluginTarget& t, float width);
+// Dev checks of the Notes editor (utility_notes_ui.cpp): "notesed set|dump|focus|caret|state".
+bool notesDevCommand(App& a, const std::string& cmd, const std::vector<std::string>& args);
+// c080: a time stamp reference at a song tick ("gl:t/<ticks>", label "m:ss.t"), and what a click on a reference does.
+notetext::Ref timeRef(App& a, Tick t);
+void openRef(App& a, const notetext::Ref& r, int clicks);
 // utility_bankeq_ui.cpp
 void editorBankEq(App& a, const PluginTarget& t, float width);
 

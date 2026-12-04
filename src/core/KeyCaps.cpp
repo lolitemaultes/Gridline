@@ -2,6 +2,7 @@
 #include "KeyCaps.h"
 #include <array>
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <unordered_set>
 #include "I18n.h"
@@ -241,6 +242,49 @@ std::string formatText(const std::string& text) {
   return keycaps::format(c);
 }
 
+bool glyphNotation() {
+#ifdef __APPLE__
+  static const bool text = [] {
+    const char* e = std::getenv("GRIDLINE_DEV_KEY_TEXT");
+    return e && *e && *e != '0';
+  }();
+  return !text;
+#else
+  return false;
+#endif
+}
+
+std::string display(const keys::Chord& c) {
+  if (!c.valid() || !glyphNotation()) return keycaps::format(c);
+  const bool separate = keys::keymap().separateCmd();
+  const bool ctrl = separate && (c.mods & keys::kCtrl);
+  const bool cmd = (c.mods & keys::kCmd) || (!separate && (c.mods & keys::kCtrl));
+  std::string s;
+  if (ctrl) s += "\xE2\x8C\x83";                   // Control
+  if (c.mods & keys::kAlt) s += "\xE2\x8C\xA5";    // Option
+  if (c.mods & keys::kShift) s += "\xE2\x87\xA7";  // Shift
+  if (cmd) s += "\xE2\x8C\x98";                    // Command
+  static const std::pair<keys::Key, const char*> kGlyphs[] = {
+      {keys::Key::Enter, "\xE2\x86\xA9"},  {keys::Key::Backspace, "\xE2\x8C\xAB"}, {keys::Key::Delete, "\xE2\x8C\xA6"},
+      {keys::Key::Escape, "\xE2\x8E\x8B"}, {keys::Key::Tab, "\xE2\x87\xA5"},       {keys::Key::Up, "\xE2\x86\x91"},
+      {keys::Key::Down, "\xE2\x86\x93"},   {keys::Key::Left, "\xE2\x86\x90"},      {keys::Key::Right, "\xE2\x86\x92"},
+      {keys::Key::PageUp, "\xE2\x87\x9E"}, {keys::Key::PageDown, "\xE2\x87\x9F"},  {keys::Key::Home, "\xE2\x86\x96"},
+      {keys::Key::End, "\xE2\x86\x98"}};
+  std::string key;
+  for (const auto& [k, g] : kGlyphs)
+    if (c.key == k) key = g;
+  if (key.empty()) key = keycaps::keyName(c.key);
+  s += key;
+  if (positionOf(c.key) == 0) s += std::string(" (") + i18n::tr("no key") + ")";
+  return s;
+}
+
+std::string displayText(const std::string& text) {
+  const keys::Chord c = keys::parse(text);
+  if (!c.valid() || keys::format(c) != text) return text;
+  return display(c);
+}
+
 // ---- Keys named inside a sentence ----
 
 namespace {
@@ -269,20 +313,17 @@ std::string cmdKey(const char* id, const char* fixed) {
   const keys::Keymap& km = keys::keymap();
   const std::vector<keys::Chord>& b = km.bindings(id);
   for (const keys::Chord& c : b)
-    if (c.key == f.key && foldCmd(c.mods) == foldCmd(f.mods)) return keycaps::format(f);  // as written
+    if (c.key == f.key && foldCmd(c.mods) == foldCmd(f.mods)) return keycaps::display(f);  // as written
   // The set has no key for it (and the person took none away): the sentence as written.
-  if (b.empty()) return km.customized(id) ? std::string(i18n::tr("no key")) : keycaps::format(f);
-  // The set's (or the person's) own key, spelt as the menus spell it.
+  if (b.empty()) return km.customized(id) ? std::string(i18n::tr("no key")) : keycaps::display(f);
+  // The set's (or the person's) own key, spelt as the menus spell it (K-452: one notation, display()).
   keys::Chord c = b.front();
-  bool cmd = (f.mods & keys::kCmd) != 0;  // a Clips sentence written with Cmd
-#ifdef __APPLE__
-  cmd = cmd || (km.profile() == keys::Profile::Live && !km.separateCmd());  // Clips on a Mac: Ctrl shows as Cmd
-#endif
-  if (cmd && (c.mods & keys::kCtrl) && !(c.mods & keys::kCmd)) c.mods = static_cast<uint8_t>((c.mods & ~keys::kCtrl) | keys::kCmd);
-  return keycaps::format(c);
+  if ((f.mods & keys::kCmd) && (c.mods & keys::kCtrl) && !(c.mods & keys::kCmd))  // a Clips sentence written with Cmd
+    c.mods = static_cast<uint8_t>((c.mods & ~keys::kCtrl) | keys::kCmd);
+  return keycaps::display(c);
 }
 
-std::string fixedKey(const char* fixed) { return fixed ? formatText(fixed) : std::string(); }
+std::string fixedKey(const char* fixed) { return fixed ? displayText(fixed) : std::string(); }
 
 std::string fill(const char* text, std::initializer_list<std::string> keyTexts) {
   const char* t = i18n::tr(text ? text : "");

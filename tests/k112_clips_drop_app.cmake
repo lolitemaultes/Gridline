@@ -143,7 +143,7 @@ if(n2 GREATER n1)
   string(SUBSTRING "${newlog}" ${n2} -1 demolog)
   string(SUBSTRING "${newlog}" 0 ${n2} newlog)
 endif()
-foreach(rv "live.browser 1" "live.device 1" "live.clip 0" "live.mixer 0")
+foreach(rv "live.browser 0" "live.device 1" "live.clip 0" "live.mixer 0")  # c080-clips-c: the browser a closed drawer
   string(REPLACE " " " visible " rx "${rv}")
   string(FIND "${newlog}" "region ${rx} " hit)
   check("a new Clips set's default: region ${rx}" hit GREATER -1)

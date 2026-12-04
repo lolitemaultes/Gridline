@@ -23,6 +23,12 @@
 #include <string>
 #include "Platform.h"
 #include "Json.h"
+#if defined(_WIN32)
+#include <io.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include "NoteBend.h"
 #include "Params.h"
 #include "PatternAutomation.h"
@@ -239,6 +245,10 @@ Json pluginToJson(const PluginState& p) {
     Json w;
     if (jsonParse(p.loupeWarp, w) && w.is(Json::Type::Object)) j.object["loupeWarp"] = std::move(w);
   }
+  if (!p.model.empty()) {  // K-84: a structured plugin document (Scribe's notes), an object
+    Json m;
+    if (jsonParse(p.model, m) && m.is(Json::Type::Object)) j.object["model"] = std::move(m);
+  }
   return j;
 }
 
@@ -404,6 +414,7 @@ void channelExtrasToJson(const Channel& c, Json& jc) {
     jc.object["automationLanes"] = std::move(arr);
   }
   if (!c.notes.empty()) jc.object["notes"] = str(c.notes);  // K-128
+  if (!c.braid.empty()) jc.object["braid"] = str(c.braid);  // K-405
 }
 
 void channelExtrasFromJson(const Json& jc, Channel& c) {
@@ -497,6 +508,7 @@ void channelExtrasFromJson(const Json& jc, Channel& c) {
     }
   }
   c.notes = jc.text("notes");  // K-128
+  c.braid = jc.text("braid");  // K-405
 }
 
 void noteToJson(const Note& n, Json& jn) {
@@ -646,6 +658,7 @@ PluginState pluginFromJson(const Json* j) {
   if (const Json* o = j->find("ident"); o && o->is(Json::Type::Object)) p.ident = jsonCompact(*o);
   if (const Json* o = j->find("warp"); o && o->is(Json::Type::Object)) p.warp = jsonCompact(*o);
   if (const Json* o = j->find("loupeWarp"); o && o->is(Json::Type::Object)) p.loupeWarp = jsonCompact(*o);
+  if (const Json* o = j->find("model"); o && o->is(Json::Type::Object)) p.model = jsonCompact(*o);  // K-84
   if (const Json* a = j->find("params"); a && a->is(Json::Type::Array))
     for (const auto& v : a->array) p.params.push_back(static_cast<float>(v.is(Json::Type::Number) ? v.number : 0));
   if (const Json* a = j->find("shown"); a && a->is(Json::Type::Array))  // K-112c
@@ -732,6 +745,26 @@ void clipArrangementToJson(const Clip& c, Json& jc) {
     }
     jc.object["warp"] = std::move(arr);
   }
+  if (c.kind == ClipKind::Audio && !c.scribe.empty()) {  // K-84: the Scribe clip link, an object
+    Json o;
+    if (jsonParse(c.scribe, o) && o.is(Json::Type::Object)) jc.object["scribe"] = std::move(o);
+  }
+  if (!c.layers.empty()) {  // K-100: loop layers, [{"source", "pass", "gain"?, "muted"?, "solo"?, audio: "offset", "seconds", "bpm"}]
+    Json arr = Json::makeArray();
+    for (const ClipLayer& l : c.layers) {
+      Json jl = Json::makeObject();
+      jl.object["source"] = num(l.source);
+      jl.object["pass"] = num(l.pass);
+      if (l.gain != 1.0f) jl.object["gain"] = num(l.gain);
+      if (l.muted) jl.object["muted"] = boolean(true);
+      if (l.solo) jl.object["solo"] = boolean(true);
+      if (l.offset != 0) jl.object["offset"] = num(l.offset);
+      if (l.seconds != 0) jl.object["seconds"] = num(l.seconds);
+      if (l.bpm != 0) jl.object["bpm"] = num(l.bpm);
+      arr.array.push_back(std::move(jl));
+    }
+    jc.object["layers"] = std::move(arr);
+  }
 }
 
 void clipArrangementFromJson(const Json& jc, Clip& c) {
@@ -800,6 +833,25 @@ void clipArrangementFromJson(const Json& jc, Clip& c) {
     }
     normalizeWarp(c.warp);
   }
+  c.scribe.clear();  // K-84
+  if (const Json* o = jc.find("scribe"); o && o->is(Json::Type::Object) && c.kind == ClipKind::Audio) c.scribe = jsonCompact(*o);
+  c.layers.clear();  // K-100: loop layers
+  if (const Json* jl = jc.find("layers"); jl && jl->is(Json::Type::Array)) {
+    for (const Json& e : jl->array) {
+      if (!e.is(Json::Type::Object) || static_cast<int>(c.layers.size()) >= kMaxClipLayers) continue;
+      ClipLayer l;
+      l.source = jsonInt<ObjectId>(std::max(0.0, e.num("source", 0)));
+      if (l.source == kNoId) continue;
+      l.pass = jsonInt<int>(std::clamp(e.num("pass", 1), 1.0, 99999.0));
+      l.gain = static_cast<float>(std::clamp(e.num("gain", 1), 0.0, 2.0));
+      l.muted = flag(e, "muted");
+      l.solo = flag(e, "solo");
+      l.offset = std::clamp(e.num("offset", 0), 0.0, 1e7);
+      l.seconds = std::clamp(e.num("seconds", 0), 0.0, 1e7);
+      l.bpm = std::clamp(e.num("bpm", 0), 0.0, 1000.0);
+      c.layers.push_back(l);
+    }
+  }
 }
 
 void arrangementToJson(const Song& s, Json& j) {
@@ -849,6 +901,7 @@ void arrangementToJson(const Song& s, Json& j) {
         jm.object["keyScale"] = num(m.keyScale);
       }
       if (!m.meterForPatterns) jm.object["meterForPatterns"] = boolean(false);  // K-179
+      if (m.id != kNoId) jm.object["noteId"] = num(static_cast<double>(m.id));  // c080
       arr.array.push_back(std::move(jm));
     }
     j.object["markers"] = std::move(arr);
@@ -875,6 +928,7 @@ bool arrangementFromJson(const Json& j, Song& s, const std::function<bool(const 
       m.action = static_cast<MarkerAction>(jsonInt<int>(std::clamp(jm.num("action", 0), 0.0, static_cast<double>(static_cast<int>(MarkerAction::Count) - 1))));
       m.keyRoot = jsonInt<int>(std::clamp(jm.num("keyRoot", -1), -1.0, 11.0));  // J-31
       m.keyScale = jsonInt<int>(std::clamp(jm.num("keyScale", 0), 0.0, 64.0));
+      m.id = static_cast<ObjectId>(std::clamp(jm.num("noteId", 0), 0.0, 4e9));  // c080: note references
       m.meterForPatterns = flag(jm, "meterForPatterns", true);  // K-179
       s.markers.push_back(std::move(m));
     }
@@ -1081,6 +1135,8 @@ void patternExtrasFromJson(const Json& jp, Pattern& p, const Song& s) {
 const PlaylistTrack kEmptyTrack{};  // K-314 B-03: what a track shown on this computer only is saved as
 
 void trackExtrasToJson(const PlaylistTrack& t, Json& jt) {
+  if (t.id != kNoId) jt.object["noteId"] = num(static_cast<double>(t.id));  // c080: note references
+  if (t.xfade != 0) jt.object["xfade"] = num(t.xfade);  // K-100: the crossfader side
   if (t.launch != LaunchGrid::FourBeats) jt.object["launch"] = num(static_cast<int>(t.launch));
   if (t.pad != PadMode::Trigger) jt.object["pad"] = num(static_cast<int>(t.pad));
   if (t.follow != FollowMode::Loop) jt.object["follow"] = num(static_cast<int>(t.follow));
@@ -1117,7 +1173,9 @@ void trackExtrasToJson(const PlaylistTrack& t, Json& jt) {
 }
 
 void trackExtrasFromJson(const Json& jt, PlaylistTrack& t) {
-  auto e = [&](const char* k, int dflt, int count) { return jsonInt<int>(std::clamp(jt.num(k, dflt), 0.0, static_cast<double>(count - 1))); };
+  t.id = static_cast<ObjectId>(std::clamp(jt.num("noteId", 0), 0.0, 4e9));  // c080: note references
+  t.xfade = static_cast<uint8_t>(std::clamp(jt.num("xfade", 0), 0.0, 2.0));  // K-100
+  auto e =[&](const char* k, int dflt, int count) { return jsonInt<int>(std::clamp(jt.num(k, dflt), 0.0, static_cast<double>(count - 1))); };
   t.launch = static_cast<LaunchGrid>(e("launch", static_cast<int>(LaunchGrid::FourBeats), static_cast<int>(LaunchGrid::Count)));
   t.pad = static_cast<PadMode>(e("pad", 0, static_cast<int>(PadMode::Count)));
   t.follow = static_cast<FollowMode>(e("follow", 0, static_cast<int>(FollowMode::Count)));
@@ -1175,6 +1233,9 @@ Json scenesToJson(const std::vector<SceneInfo>& scenes) {
     if (!sc.follow.isDefault()) {
       e.object["follow"] = followToJson(sc.follow);
     }
+    if (sc.id != kNoId) {  // c080: note references
+      e.object["noteId"] = num(static_cast<double>(sc.id));
+    }
     js.array.push_back(std::move(e));
   }
   return js;
@@ -1189,6 +1250,7 @@ std::vector<SceneInfo> scenesFromJson(const Json* js) {
     SceneInfo sc;
     if (e.is(Json::Type::Object)) {
       sc.name = e.text("name", "");
+      sc.id = static_cast<ObjectId>(std::clamp(e.num("noteId", 0), 0.0, 4e9));  // c080: note references
       sc.color = static_cast<Rgb>(std::clamp(e.num("color", 0), 0.0, 16777215.0));
       sc.tempo = std::clamp(e.num("tempo", 0), 0.0, 999.0);  // grid2-1118
       if (sc.tempo > 0 && sc.tempo < 10) {
@@ -1294,6 +1356,24 @@ void songExtrasToJson(const Song& s, Json& j) {
       jw.array.push_back(std::move(e));
     }
     j.object["pluginWindows"] = std::move(jw);
+  }
+  if (!s.perform.isDefault()) {  // K-100: the crossfader and the performance macros (song-wide)
+    Json jp = Json::makeObject();
+    if (s.perform.xfade != 0.5f) jp.object["xfade"] = num(s.perform.xfade);
+    if (s.perform.xfadeCurve != 0) jp.object["xfadeCurve"] = num(s.perform.xfadeCurve);
+    bool anyMacro = false;
+    for (const LayerMacro& m : s.perform.macros) anyMacro = anyMacro || !(m == LayerMacro{});
+    if (anyMacro) {
+      Json jm = Json::makeArray();
+      for (const LayerMacro& m : s.perform.macros) {
+        Json e = Json::makeObject();
+        if (!m.name.empty()) e.object["name"] = Json::makeString(m.name);
+        if (m.value != 0) e.object["value"] = num(m.value);
+        jm.array.push_back(std::move(e));
+      }
+      jp.object["macros"] = std::move(jm);
+    }
+    j.object["perform"] = std::move(jp);
   }
   if (!s.workspaceCopy.empty()) {  // K-237: the opt-in copy of the person's workspaces {layout id: set as JSON text}
     Json jw = Json::makeObject();
@@ -1407,6 +1487,7 @@ void songExtrasToJson(const Song& s, Json& j) {
             jm.object["keyScale"] = num(m.keyScale);
           }
           if (!m.meterForPatterns) jm.object["meterForPatterns"] = boolean(false);  // K-179
+          if (m.id != kNoId) jm.object["noteId"] = num(static_cast<double>(m.id));  // c080
           marks.array.push_back(std::move(jm));
         }
         ja.object["markers"] = std::move(marks);
@@ -1453,6 +1534,21 @@ bool songExtrasFromJson(const Json& j, Song& s, const std::function<bool(const J
       if (e.array[0].str.empty() || e.array[1].str.empty()) continue;
       Song::PortLink l{e.array[0].str, e.array[1].str};
       if (std::find(s.portLinks.begin(), s.portLinks.end(), l) == s.portLinks.end()) s.portLinks.push_back(std::move(l));
+    }
+  }
+  s.perform = PerformSettings{};  // K-100
+  if (const Json* jp = j.find("perform"); jp && jp->is(Json::Type::Object)) {
+    const double xf = jp->num("xfade", 0.5);
+    s.perform.xfade = std::isfinite(xf) ? static_cast<float>(std::clamp(xf, 0.0, 1.0)) : 0.5f;
+    s.perform.xfadeCurve = static_cast<uint8_t>(std::clamp(jp->num("xfadeCurve", 0), 0.0, 2.0));
+    if (const Json* jm = jp->find("macros"); jm && jm->is(Json::Type::Array)) {
+      for (size_t k = 0; k < jm->array.size() && k < static_cast<size_t>(kPerfMacros); ++k) {
+        const Json& e = jm->array[k];
+        if (!e.is(Json::Type::Object)) continue;
+        s.perform.macros[k].name = e.text("name").substr(0, 24);
+        const double v = e.num("value", 0);
+        s.perform.macros[k].value = std::isfinite(v) ? static_cast<float>(std::clamp(v, 0.0, 1.0)) : 0.0f;
+      }
     }
   }
   if (const Json* jl = j.find("live"); jl && jl->is(Json::Type::Object)) {
@@ -1574,6 +1670,7 @@ bool songExtrasFromJson(const Json& j, Song& s, const std::function<bool(const J
           m.action = static_cast<MarkerAction>(jsonInt<int>(std::clamp(jm.num("action", 0), 0.0, static_cast<double>(static_cast<int>(MarkerAction::Count) - 1))));
           m.keyRoot = jsonInt<int>(std::clamp(jm.num("keyRoot", -1), -1.0, 11.0));  // J-31
           m.keyScale = jsonInt<int>(std::clamp(jm.num("keyScale", 0), 0.0, 64.0));
+      m.id = static_cast<ObjectId>(std::clamp(jm.num("noteId", 0), 0.0, 4e9));  // c080: note references
           m.meterForPatterns = flag(jm, "meterForPatterns", true);  // K-179
           a.markers.push_back(std::move(m));
         }
@@ -1741,6 +1838,7 @@ Json mixerTrackToJson(const MixerTrack& m) {
   if (m.freeze.frozen()) jm.object["freeze"] = freezeToJson(m.freeze);  // K-87
   if (m.hibernate) jm.object["hibernate"] = boolean(true);
   if (Json mc = macrosToJson(m.macros); !mc.is(Json::Type::Null)) jm.object["macros"] = std::move(mc);  // K-245
+  if (!m.braid.empty()) jm.object["braid"] = str(m.braid);  // K-405
   return jm;
 }
 
@@ -1787,6 +1885,40 @@ Json lfoToJson(const SongLfo& l) {
   if (l.quantise != d.quantise) jl.object["quantise"] = num(l.quantise);
   if (l.roll != d.roll) jl.object["roll"] = num(static_cast<double>(l.roll));
   return jl;
+}
+
+void curveShapeToJson(const CurveShape& c, Json& o) {
+  if (c.steps != kCurveDefaultSteps) o.object["curveSteps"] = num(c.steps);
+  if (c.bend != kCurveDefaultBend) o.object["curveBend"] = num(c.bend);
+  if (!c.points.empty()) {
+    Json pts = Json::makeArray();
+    for (const auto& p : c.points) {
+      Json jp = Json::makeArray();
+      jp.array.push_back(num(p.x));
+      jp.array.push_back(num(p.y));
+      jp.array.push_back(num(p.curve));
+      if (p.kind != kLfoPointCurve) jp.array.push_back(num(p.kind));
+      pts.array.push_back(std::move(jp));
+    }
+    o.object["curvePoints"] = std::move(pts);
+  }
+}
+
+void curveShapeFromJson(const Json& o, CurveShape& c) {
+  c = CurveShape{};
+  c.steps = jsonInt<int>(std::clamp(o.num("curveSteps", kCurveDefaultSteps), static_cast<double>(kCurveMinSteps), static_cast<double>(kCurveMaxSteps)));
+  c.bend = static_cast<float>(std::clamp(o.num("curveBend", kCurveDefaultBend), -1.0, 1.0));
+  if (const Json* pts = o.find("curvePoints"); pts && pts->is(Json::Type::Array))
+    for (const auto& jp : pts->array) {
+      if (!jp.is(Json::Type::Array) || jp.array.size() < 2 || c.points.size() >= static_cast<size_t>(kCurveMaxPoints) * 2) continue;
+      auto at = [&](size_t k, double lo, double hi) {
+        return k < jp.array.size() && jp.array[k].is(Json::Type::Number) ? static_cast<float>(std::clamp(jp.array[k].number, lo, hi)) : 0.0f;
+      };
+      LfoPoint pt{at(0, 0, 1), at(1, 0, 1), at(2, -1, 1)};
+      pt.kind = static_cast<uint8_t>(std::lround(at(3, 0, 2)));
+      c.points.push_back(pt);
+    }
+  normalizeCurveShape(c);
 }
 
 bool lfoFromJson(const Json& jl, SongLfo& l) {
@@ -1914,6 +2046,12 @@ Json songToJson(const Song& s, bool withFlOrigin) {
     j.object["stageRooms"] = std::move(a);
   }
   if (!s.flExportGridline.empty()) j.object["flExportGridline"] = Json::makeString(s.flExportGridline);  // K-110
+  if (s.strictXm || s.xmChannels != 0) {  // K-433 (GitHub #81): omitted when off/default so normal projects are byte-identical
+    Json xm = Json::makeObject();
+    if (s.strictXm) xm.object["enabled"] = boolean(true);
+    if (s.xmChannels != 0) xm.object["channels"] = num(s.xmChannels);
+    j.object["strictXm"] = std::move(xm);
+  }
   if (!s.trackReceipt.empty()) {  // J-219: the Track Receipt's typed fields
     Json tr;
     if (jsonParse(s.trackReceipt, tr) && tr.type == Json::Type::Object) j.object["trackReceipt"] = std::move(tr);
@@ -2020,6 +2158,7 @@ Json songToJson(const Song& s, bool withFlOrigin) {
     if (l.action != RemoteAction::None) jl.object["action"] = num(static_cast<int>(l.action));
     if (!l.oscAddress.empty()) jl.object["osc"] = Json::makeString(l.oscAddress);  // OSC links
     if (l.hiRes) jl.object["hires"] = num(1);  // a 14-bit CC
+    curveShapeToJson(l.curveShape, jl);  // 0.7.9
     links.array.push_back(std::move(jl));
   }
   j.object["links"] = std::move(links);
@@ -2043,6 +2182,7 @@ Json songToJson(const Song& s, bool withFlOrigin) {
     if (l.mode != kModAbsolute) jl.object["mode"] = num(l.mode);
     if (l.direction != kModBothWays) jl.object["direction"] = num(l.direction);
     if (l.invert) jl.object["invert"] = boolean(true);
+    curveShapeToJson(l.curveShape, jl);  // 0.7.9
     mods.array.push_back(std::move(jl));
   }
   j.object["modLinks"] = std::move(mods);
@@ -2073,6 +2213,46 @@ Json songToJson(const Song& s, bool withFlOrigin) {
     j.object["patternGroups"] = std::move(groups);
   }
   songExtrasToJson(s, j);  // live area, arrangements (see block above)
+  if (!s.historyCheckpoints.empty()) {  // K-98: omitted when empty so untouched projects stay byte-identical
+    Json cps = Json::makeArray();
+    for (const auto& cp : s.historyCheckpoints) {
+      Json jc = Json::makeObject();
+      jc.object["id"] = str(cp.id);
+      jc.object["name"] = str(cp.name);
+      jc.object["timestampIso"] = str(cp.timestampIso);
+      jc.object["summary"] = str(cp.summary);
+      jc.object["channelCount"] = num(cp.channelCount);
+      jc.object["patternCount"] = num(cp.patternCount);
+      jc.object["clipCount"] = num(cp.clipCount);
+      jc.object["noteCount"] = num(cp.noteCount);
+      jc.object["snapshotJson"] = str(cp.snapshotJson());
+      cps.array.push_back(std::move(jc));
+    }
+    j.object["historyCheckpoints"] = std::move(cps);
+  }
+  if (!s.ara.empty()) {  // K-91: ARA documents, omitted when none so other projects stay byte-identical
+    Json docs = Json::makeArray();
+    for (const auto& d : s.ara) {
+      Json jd = Json::makeObject();
+      jd.object["type"] = str(d.type);
+      if (!d.name.empty()) jd.object["name"] = str(d.name);
+      if (!d.vendor.empty()) jd.object["vendor"] = str(d.vendor);
+      if (!d.factoryId.empty()) jd.object["factoryId"] = str(d.factoryId);
+      if (!d.archiveId.empty()) jd.object["archiveId"] = str(d.archiveId);
+      if (!d.archive.empty()) jd.object["archive"] = str(d.archive);
+      Json links = Json::makeArray();
+      for (const auto& l : d.links) {
+        Json jl = Json::makeObject();
+        jl.object["clip"] = num(l.clip);
+        jl.object["modification"] = str(l.modification);
+        links.array.push_back(std::move(jl));
+      }
+      jd.object["links"] = std::move(links);
+      docs.array.push_back(std::move(jd));
+    }
+    j.object["ara"] = std::move(docs);
+  }
+  if (!s.harmony.empty()) j.object["harmony"] = harmony::toJson(s.harmony);  // K-102: omitted when empty (byte-identical)
   if (withFlOrigin && !s.flOrigin.empty()) {  // FL Studio import data for the FL exporter (J-34)
     Json fo = Json::makeObject();
     for (const auto& [k, v] : s.flOrigin.blobs) fo.object[k] = str(b64Encode(v));
@@ -2261,6 +2441,7 @@ void mixerTrackFromJson(const Json& jm, MixerTrack& m) {
   m.freeze = freezeFromJson(jm.find("freeze"));  // K-87
   m.hibernate = flag(jm, "hibernate");
   macrosFromJson(jm.find("macros"), m.macros);  // K-245
+  m.braid = jm.text("braid");  // K-405
 }
 
 // ---- J-111: one element at a time. Collaboration applies a collaborator's
@@ -2418,6 +2599,15 @@ bool songFromJson(const Json& src, Song& out, std::string* err) {
     }
   if (const Json* tr = j.find("trackReceipt"); tr && tr->type == Json::Type::Object) s.trackReceipt = jsonCompact(*tr);  // J-219
   s.flExportGridline = j.text("flExportGridline");  // K-110
+  if (const Json* xm = j.find("strictXm"); xm && xm->is(Json::Type::Object)) {  // K-433 (GitHub #81)
+    s.strictXm = flag(*xm, "enabled");
+    int ch = jsonInt<int>(std::clamp(xm->num("channels", 0), 0.0, 32.0));
+    if (ch > 0) {
+      if (ch < 4) ch = 4;
+      if (ch & 1) ch = std::min(32, ch + 1);
+    }
+    s.xmChannels = ch;
+  }
 
   std::set<ObjectId> ids;
   ObjectId maxId = kSongId;
@@ -2583,6 +2773,7 @@ bool songFromJson(const Json& src, Song& out, std::string* err) {
       l.action = static_cast<RemoteAction>(en("action", static_cast<int>(RemoteAction::Count)));
       l.oscAddress = jl.text("osc");
       l.hiRes = jl.num("hires", 0) != 0 && l.source == RemoteSource::CC && l.cc < 32;
+      curveShapeFromJson(jl, l.curveShape);  // 0.7.9
       if (l.source == RemoteSource::Nrpn || l.source == RemoteSource::Rpn)  // a parameter number of 14 bits
         l.cc = jsonInt<int>(std::clamp(jl.num("cc", 1), 0.0, 16383.0));
       if (l.source == RemoteSource::Osc && l.oscAddress.empty()) continue;  // an OSC link without an address
@@ -2616,6 +2807,7 @@ bool songFromJson(const Json& src, Song& out, std::string* err) {
       l.mode = jl.num("mode", 0) >= 0.5 ? kModAround : kModAbsolute;
       l.direction = static_cast<uint8_t>(jsonInt<int>(std::clamp(jl.num("direction", 0), 0.0, static_cast<double>(kModDownOnly))));
       l.invert = flag(jl, "invert", false);
+      curveShapeFromJson(jl, l.curveShape);  // 0.7.9
       // Drop links whose source or target no longer exists, and duplicate targets (K-247: an LFO's
       // second link to the same target).
       if (!describeParam(s, {l.owner, l.index}) || !isControllerSource(s, l.sourceOwner, l.sourceSlot)) continue;
@@ -2623,6 +2815,48 @@ bool songFromJson(const Json& src, Song& out, std::string* err) {
       s.modLinks.push_back(std::move(l));
     }
   if (!songExtrasFromJson(j, s, takeId, err)) return false;  // live area, arrangements (see block above)
+  if (const Json* cps = j.find("historyCheckpoints"); cps && cps->is(Json::Type::Array)) {  // K-98
+    for (const auto& jc : cps->array) {
+      if (!jc.is(Json::Type::Object) || s.historyCheckpoints.size() >= 256) continue;
+      HistoryCheckpoint cp;
+      cp.id = jc.text("id");
+      cp.name = jc.text("name");
+      cp.timestampIso = jc.text("timestampIso");
+      cp.summary = jc.text("summary");
+      cp.channelCount = jsonInt<int>(std::clamp(jc.num("channelCount", 0), 0.0, 1e6));
+      cp.patternCount = jsonInt<int>(std::clamp(jc.num("patternCount", 0), 0.0, 1e6));
+      cp.clipCount = jsonInt<int>(std::clamp(jc.num("clipCount", 0), 0.0, 1e6));
+      cp.noteCount = jsonInt<int>(std::clamp(jc.num("noteCount", 0), 0.0, 1e8));
+      std::string snap = jc.text("snapshotJson");
+      if (!snap.empty()) cp.snapshot = std::make_shared<const std::string>(std::move(snap));
+      if (!cp.id.empty() && cp.snapshot) s.historyCheckpoints.push_back(std::move(cp));
+    }
+  }
+  if (const Json* docs = j.find("ara"); docs && docs->is(Json::Type::Array)) {  // K-91
+    for (const auto& jd : docs->array) {
+      if (!jd.is(Json::Type::Object) || s.ara.size() >= 64) continue;
+      AraDoc d;
+      d.type = jd.text("type");
+      d.name = jd.text("name");
+      d.vendor = jd.text("vendor");
+      d.factoryId = jd.text("factoryId");
+      d.archiveId = jd.text("archiveId");
+      d.archive = jd.text("archive");
+      if (const Json* links = jd.find("links"); links && links->is(Json::Type::Array))
+        for (const auto& jl : links->array) {
+          if (!jl.is(Json::Type::Object)) continue;
+          AraLink l;
+          l.clip = jsonInt<ObjectId>(std::clamp(jl.num("clip", 0), 0.0, 4.0e9));
+          l.modification = jl.text("modification");
+          if (l.clip != kNoId && !l.modification.empty() && !d.link(l.clip)) d.links.push_back(std::move(l));
+        }
+      if (!d.type.empty()) s.ara.push_back(std::move(d));
+    }
+  }
+  if (const Json* jh = j.find("harmony")) {  // K-102: key and chord tracks (any version: unknown parts skipped)
+    harmony::fromJson(*jh, s.harmony);
+    maxId = std::max(maxId, harmony::maxId(s.harmony));
+  }
   if (const Json* fo = j.find("flOrigin"); fo && fo->is(Json::Type::Object))
     for (const auto& [k, v] : fo->object) {
       std::string bytes;
@@ -2727,7 +2961,46 @@ bool checkWritableTarget(const std::string& path, std::string* err) {
   return true;
 }
 
-bool writeFileAtomic(const std::string& path, const std::string& text, std::string* err) {
+namespace {
+
+// K-472 V0: forces a written file's bytes to the disk. False only when the system says data was lost
+// (an input/output error, a full disk); a file system that cannot sync (some network or FUSE drives)
+// counts as written.
+bool syncWrittenFile(std::FILE* f) {
+#if defined(_WIN32)
+  if (_commit(_fileno(f)) == 0) return true;
+  return errno != EIO && errno != ENOSPC;
+#else
+  const int fd = fileno(f);
+#if defined(__APPLE__)
+  if (::fcntl(fd, F_FULLFSYNC) == 0) return true;  // plain fsync leaves the bytes in the drive's cache
+#endif
+  if (::fsync(fd) == 0) return true;
+  return errno != EIO && errno != ENOSPC
+#ifdef EDQUOT
+         && errno != EDQUOT
+#endif
+      ;
+#endif
+}
+
+// The folder entry of a renamed file is durable only once its folder is synced (POSIX; Windows renames
+// with MOVEFILE_WRITE_THROUGH).
+void syncFolderOf(const std::string& path) {
+#if !defined(_WIN32)
+  std::string dir = std::filesystem::u8path(path).parent_path().u8string();
+  if (dir.empty()) dir = ".";
+  const int fd = ::open(dir.c_str(), O_RDONLY);
+  if (fd >= 0) {
+    ::fsync(fd);
+    ::close(fd);
+  }
+#else
+  (void)path;
+#endif
+}
+
+bool writeFileReplacing(const std::string& path, const std::string& text, std::string* err, bool durable) {
   // J-78: a read-only file is not replaced behind its back (the rename would succeed).
   if (!checkWritableTarget(path, err)) return false;
   // A temp name per call: two writers of one file (e.g. the browser indexer's
@@ -2739,12 +3012,23 @@ bool writeFileAtomic(const std::string& path, const std::string& text, std::stri
   std::FILE* f = std::fopen(tmp.c_str(), "wb");
   if (!f) return fail(err, fileWriteError(path, errno));
   errno = 0;
-  const bool wrote = std::fwrite(text.data(), 1, text.size(), f) == text.size();
-  const int werr = errno;
+  bool wrote = std::fwrite(text.data(), 1, text.size(), f) == text.size();
+  int werr = errno;
+  if (wrote && durable) {  // K-472 V0: the bytes reach the disk before they replace the old file
+    errno = 0;
+    wrote = std::fflush(f) == 0;
+    werr = errno;
+    if (wrote) {
+      errno = 0;
+      wrote = syncWrittenFile(f);
+      werr = errno;
+    }
+  }
+  errno = 0;
   const bool closed = std::fclose(f) == 0;
   const int cerr = errno;
   if (!wrote || !closed) {
-    std::remove(tmp.c_str());  // J-78: no half-written temp left behind (e.g. disk full)
+    std::remove(tmp.c_str());  // J-78: no half-written temp left behind (e.g. disk full); the old file stays
     return fail(err, fileWriteError(path, !wrote ? werr : cerr));
   }
   if (!platform::replaceFile(tmp, path)) {
@@ -2752,11 +3036,22 @@ bool writeFileAtomic(const std::string& path, const std::string& text, std::stri
     std::remove(tmp.c_str());
     return fail(err, fileWriteError(path, e));
   }
+  if (durable) syncFolderOf(path);
   return true;
 }
 
+}  // namespace
+
+bool writeFileAtomic(const std::string& path, const std::string& text, std::string* err) {
+  return writeFileReplacing(path, text, err, false);
+}
+
+bool writeFileSynced(const std::string& path, const std::string& text, std::string* err) {
+  return writeFileReplacing(path, text, err, true);
+}
+
 bool saveProject(const std::string& path, const Song& song, std::string* err) {
-  return writeFileAtomic(path, projectToText(song), err);
+  return writeFileSynced(path, projectToText(song), err);  // K-472 V0: a project survives a power cut
 }
 
 }  // namespace gl

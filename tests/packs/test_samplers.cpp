@@ -3,6 +3,7 @@
 // mapping, Scratch Sampler moves; sound out, extremes, block-size invariance.
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -13,6 +14,8 @@
 #include "../Check.h"
 #include "../Hermetic.h"
 #include "core/AudioBuffer.h"
+#include "core/Json.h"
+#include "core/Project.h"
 #include "core/PluginInfo.h"
 #include "core/WavWriter.h"
 #include "engine/Generators.h"
@@ -685,6 +688,57 @@ int main() {
     double diff = 0;
     for (size_t i = 0; i < a.size(); ++i) diff = std::max(diff, static_cast<double>(std::fabs(a[i] - b[i])));
     expect(diff < 1e-6, "scratch block-size invariant");
+  }
+
+  // ---------------------------------------------------------------- Scratch Sampler: a state saved before the
+  // option A editor (K-401 round 3) loads bit-identical and renders the same audio. The JSON is what a
+  // project saved by the previous editor holds for this plugin (every parameter away from its default, two
+  // edited moves with mutes and segment shapes); the reference samples were rendered by the build before
+  // the layout change (the engine and the saved format are untouched by it).
+  {
+    const char* saved =
+        "{\"type\": \"gl.scratch\", \"params\": [0.65, 0.125, 0.75, 2, 0, 1, 57, 0.5, 0.15, 0.01, 0.25, 0, 0, 1.5, 1], "
+        "\"data\": \"\\nm 0 f00 0,0,1 0.25,0.9,3 0.5,0.2,4 1,0.6,2\\nm 9 5 0,1,0 0.5,0,1 1,1,0\\n\"}";
+    Json j;
+    expect(jsonParse(saved, j), "old scratch state parses");
+    PluginState st = pluginStateFromJson(j);
+    normalizePluginState(st);
+    const float want[ScCount] = {0.65f, 0.125f, 0.75f, 2, 0, 1, 57, 0.5f, 0.15f, 0.01f, 0.25f, 0, 0, 1.5f, 1};
+    bool same = st.type == "gl.scratch" && st.params.size() == static_cast<size_t>(ScCount);
+    for (int k = 0; same && k < ScCount; ++k) same = std::memcmp(&st.params[static_cast<size_t>(k)], &want[k], sizeof(float)) == 0;
+    expect(same, "old scratch state: every parameter loads bit-identical");
+    const std::string data = "\nm 0 f00 0,0,1 0.25,0.9,3 0.5,0.2,4 1,0.6,2\nm 9 5 0,1,0 0.5,0,1 1,1,0\n";
+    expect(st.data == data && serializeScratch(parseScratch(st.data)) == data, "old scratch state: moves and mutes load and re-save unchanged");
+    const ScratchData sd = parseScratch(st.data);
+    expect(sd.moves[0].pts.size() == 4 && sd.moves[0].mutes == 0xF00u && sd.moves[0].pts[2].curve == CurveHold && sd.moves[9].mutes == 5u,
+           "old scratch state: edited moves read back");
+    Json back = pluginStateToJson(st);
+    PluginState st2 = pluginStateFromJson(back);
+    expect(st2.params == st.params && st2.data == st.data, "old scratch state: save and load again keeps it");
+    auto render = [](const PluginState& s) {
+      Rig r("gl.scratch", s.data);
+      r.st = s;
+      r.prepare();
+      std::vector<float> L, R;
+      r.gen->noteOn(1, 57, 1.f, 0);  // Root A3: Pitched, so every key plays A's move (9)
+      r.run(L, R, 12000);
+      r.gen->noteOn(2, 64, 0.8f, 0);
+      r.run(L, R, 12000);
+      r.gen->noteOff(1, 0);
+      r.gen->noteOff(2, 0);
+      r.run(L, R, 8000);
+      return L;
+    };
+    const std::vector<float> L = render(st), L2 = render(st2);
+    expect(L == L2 && finite(L) && peak(L) > 0.01f, "old scratch state: renders, the same after a re-save");
+    // Reference samples from the build before the layout change.
+    const size_t at[8] = {500, 3000, 6000, 9000, 13000, 17000, 22000, 27000};
+    const float ref[8] = {0.0f, 0.0f, 0.392654568f, -2.15208074e-09f, -0.232440844f, -0.0204895288f, -0.0708057135f, -0.0322813652f};
+    double worst = 0;
+    for (int i = 0; i < 8; ++i) worst = std::max(worst, static_cast<double>(std::fabs(L[at[i]] - ref[i])));
+    if (std::getenv("GL_SCRATCH_PRINT_REF"))
+      for (int i = 0; i < 8; ++i) std::printf("%.9g%s", static_cast<double>(L[at[i]]), i < 7 ? ", " : "\n");
+    expect(worst < 1e-5, "old scratch state: renders the same audio as before the layout change");
   }
   return finish();
 }

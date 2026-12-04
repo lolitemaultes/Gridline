@@ -219,7 +219,7 @@ class FormulaTranslator {
     bool random = false;
     std::vector<Val> factors;  // set when the value is a pure product
   };
-  double dKnob = 0;          // value substituted for knob D (Gridline has a, b, c)
+  double dKnob = 0;          // knob D's value (it maps to knob d)
   bool approximate = false;  // a construct was approximated
   bool usedD = false;
 
@@ -463,8 +463,8 @@ class FormulaTranslator {
         {"note", "pitch"}, {"velocity", "vel"}, {"A", "a"}, {"B", "b"}, {"C", "c"}, {"clock", "beat"},
         {"count", "n"},    {"pi", "pi"},        {"e", "e"}, {"True", "1"}, {"False", "0"}};
     if (n == "D") {
-      usedD = true;
-      out = scalar(std::to_string(dKnob));
+      usedD = true;  // knob d (Note Script 2)
+      out = scalar("d");
       return true;
     }
     auto it = vars.find(n);
@@ -665,7 +665,7 @@ bool decodeScript(Context&, const std::vector<Event>& evs, PluginMapping& m) {
       ok = prog.error.empty();
     }
     if (ok) {
-      exact = !tr.approximate && !tr.usedD;
+      exact = !tr.approximate;
     } else {
       formulas.clear();
       body += "# The formulas could not be translated; notes pass unchanged.\n";
@@ -673,8 +673,9 @@ bool decodeScript(Context&, const std::vector<Event>& evs, PluginMapping& m) {
     set(m, mod::NsA, knobValue(ini, "Parameters: A", 0));
     set(m, mod::NsB, knobValue(ini, "Parameters: B", 0));
     set(m, mod::NsC, knobValue(ini, "Parameters: C", 0));
+    set(m, mod::NsD, tr.dKnob);
     body += "# note out: " + *noteF + "\n# velocity out: " + *velF + "\n";
-    if (tr.usedD) body += "# knob D is fixed at " + std::to_string(tr.dKnob) + "\n";
+    if (tr.usedD) body += "# knob D is knob d (needs Note Script 2)\n";
   } else if (isPassThrough(ini)) {
     exact = true;
   } else {
@@ -694,12 +695,12 @@ bool decodeScript(Context&, const std::vector<Event>& evs, PluginMapping& m) {
   }
   m.state.data = body + formulas;
   set(m, mod::NsEnable, 1);
-  // Automation: the script's controls in [Parameters] order; knobs A..C.
+  // Automation: the script's controls in [Parameters] order; knobs A..D.
   std::vector<Link> links;
   std::vector<RawRange> ranges;
   for (size_t i = 0; i < ini.parameters.size(); ++i) {
     const std::string& k = ini.parameters[i].first;
-    int gl = k == "Parameters: A" ? mod::NsA : k == "Parameters: B" ? mod::NsB : k == "Parameters: C" ? mod::NsC : -1;
+    int gl = k == "Parameters: A" ? mod::NsA : k == "Parameters: B" ? mod::NsB : k == "Parameters: C" ? mod::NsC : k == "Parameters: D" ? mod::NsD : -1;
     if (gl < 0 || !noteF) continue;
     links.push_back({static_cast<int>(i), gl, nullptr});
     ranges.push_back({static_cast<int>(i), 0, kVfxKnob});

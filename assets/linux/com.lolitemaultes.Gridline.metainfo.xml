@@ -110,6 +110,12 @@
   </supports>
 
   <releases>
+    <release version="0.7.9" date="2026-12-03">
+      <url type="details">https://github.com/lolitemaultes/Gridline/releases/tag/v0.7.9</url>
+      <description>
+        <p>One header row on every plugin window and redrawn editors for most built-in plugins; Autox, a pitch corrector for voices with a Graph and a Needle view; a chord lane with the song's key; a Pads view to play a song live in every layout; Platter with a tempo fader, turntable-like decks and smoother scratching; ARA plugins that edit audio clips; Note Script 2 with a code editor; one Export audio window with marker areas; Braid, the Device chain as a graph; songs exported as .xm modules; rich text notes and a chat in shared projects; automatic updates on the start screen; a JACK and PipeWire driver on Linux and exclusive mode on Windows; safer backups and saves; Clips and Smooth marked Beta; and many fixes.</p>
+      </description>
+    </release>
     <release version="0.7.8" date="2026-11-23">
       <url type="details">https://github.com/lolitemaultes/Gridline/releases/tag/v0.7.8</url>
       <description>

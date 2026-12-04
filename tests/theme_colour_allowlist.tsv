@@ -42,7 +42,6 @@ src/packs/creative/creative_ui.cpp	1	plugin faceplate
 src/packs/dynamics/dist_fl_ui.cpp	5	plugin faceplate
 src/packs/dynamics/dist_ui.cpp	2	plugin faceplate
 src/packs/dynamics/masterfl_ui.cpp	11	plugin faceplate
-src/packs/dynamics/rack_ui.cpp	2	plugin faceplate
 src/packs/flex/flex_ui.cpp	2	plugin faceplate
 src/packs/models/additive_ui.cpp	1	plugin faceplate
 src/packs/models/alloy_ui.cpp	1	plugin faceplate
@@ -54,8 +53,7 @@ src/packs/models/splinescratch_ui.cpp	3	plugin faceplate
 src/packs/models/stepbass_ui.cpp	2	plugin faceplate
 src/packs/models/string_ui.cpp	4	plugin faceplate
 src/packs/models/twinstring_ui.cpp	4	plugin faceplate
-src/packs/modulation/modulation_ctl_ui.cpp	2	plugin faceplate
-src/packs/modulation/modulation_notefx_ui.cpp	2	plugin faceplate
+src/packs/modulation/modulation_notefx_ui.cpp	1	plugin faceplate
 src/packs/modulation/modulation_patcher_ui.cpp	1	plugin faceplate
 src/packs/modulation/modulation_skin_ui.cpp	5	plugin faceplate palette
 src/packs/plasma/plasma_look_ui.cpp	2	Plasma: the knob centre dot
@@ -65,13 +63,11 @@ src/packs/plasma/plasma_synth_ui.cpp	1	Plasma: the playhead marker on a waveform
 src/packs/chater/chater_pages_ui.cpp	1	Chater: the white keys of the scale keyboard (the tiles keep their colours in every theme)
 src/packs/platter/platter_deck_ui.cpp	5	plugin faceplate (deck)
 src/packs/samplers/samplers_ui.cpp	5	plugin faceplate
-src/packs/samplers/sfz_ui.h	1	plugin faceplate: piano white keys
 src/packs/spacefx/spacefx_ui.cpp	27	plugin faceplate
 src/packs/spectral/spectral_ui.cpp	7	plugin faceplate
 src/packs/spectral/turntable_ui.cpp	11	plugin faceplate
 src/packs/synths/fingerbass_ui.cpp	3	plugin faceplate
 src/packs/synths/matrixfm_ui.cpp	2	plugin faceplate
 src/packs/synths/sawswarm_ui.cpp	5	plugin faceplate
-src/packs/synths/twinva_ui.cpp	4	plugin faceplate
 src/packs/utility/utility_bankeq_ui.cpp	1	plugin faceplate
 src/packs/utility/utility_view_ui.cpp	13	plugin faceplate (scopes)

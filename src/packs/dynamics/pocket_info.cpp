@@ -151,7 +151,8 @@ void appendPocketInfo(std::vector<PluginInfo>& v) {
       {"Wobbly tape", join(slot(0, 43), slot(1, 18))},
       {"Filter sweep", tweak(slot(0, 9), pkParam(0, PkP0 + 1), 0.45f)},
   };
-  p.editorWidth = 760;
+  p.editorWidth = 800;
+  p.ownTitleBand = true;
   v.push_back(p);
 }
 

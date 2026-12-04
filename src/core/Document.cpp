@@ -41,6 +41,12 @@ size_t approxOf(const MixerTrack& m) {
 }
 size_t approxOf(const Clip& c) { return sizeof(Clip) + c.warp.size() * sizeof(WarpMarker); }  // K-85: its warp markers
 size_t approxOf(const AutomationClip& a) { return sizeof(AutomationClip) + a.points.size() * sizeof(AutoPoint); }
+size_t approxOf(const std::string& t) { return sizeof(std::string) + t.size(); }
+size_t approxOf(const FlOrigin& o) {  // an FL import's raw event data: megabytes
+  size_t n = sizeof(FlOrigin);
+  for (const auto& kv : o.blobs) n += 64 + kv.first.size() + kv.second.size();
+  return n;
+}
 template <typename T>
 size_t approxOf(const T&) {
   return sizeof(T);
@@ -164,6 +170,41 @@ class LfoBoardCommand final : public Command {
   static void put(Song& s, const State& st) {
     s.lfos = st.lfos;
     s.modLinks = st.links;
+    s.nextId = st.nextId;
+  }
+  std::string label_;
+  State before_, after_;
+  uint64_t key_;
+};
+
+// K-102: the song's harmony and the next id, as one step; consecutive edits with the same key merge.
+class HarmonyCommand final : public Command {
+ public:
+  struct State {
+    Harmony harmony;
+    ObjectId nextId = kNoId;
+  };
+  HarmonyCommand(std::string label, State before, State after, uint64_t key)
+      : label_(std::move(label)), before_(std::move(before)), after_(std::move(after)), key_(key) {}
+  void apply(Song& s) override { put(s, after_); }
+  void revert(Song& s) override { put(s, before_); }
+  std::string label() const override { return label_; }
+  bool mayMoveTempo() const override { return false; }
+  size_t approxBytes() const override {
+    return 128 + (before_.harmony.chords.size() + after_.harmony.chords.size()) * sizeof(HarmonyChord) +
+           (before_.harmony.keys.size() + after_.harmony.keys.size()) * sizeof(HarmonyKey);
+  }
+  uint64_t mergeKey() const override { return key_; }
+  bool mergeWith(const Command& next) override {
+    auto* n = dynamic_cast<const HarmonyCommand*>(&next);
+    if (!n) return false;
+    after_ = n->after_;
+    return true;
+  }
+
+ private:
+  static void put(Song& s, const State& st) {
+    s.harmony = st.harmony;
     s.nextId = st.nextId;
   }
   std::string label_;
@@ -700,6 +741,11 @@ namespace {
 // (before and after) only when the edit changed them; everything else lives
 // in two small "rest" copies whose large containers are empty. A tempo change
 // on a big project used to keep two full copies of the song per undo step.
+// Every member that can grow with the project belongs on this list: one left off
+// is copied whole into both rest copies of every step (an FL import's flOrigin made
+// each step about 33 MB). Members not compared by Song::operator== (view and session
+// state such as pluginWindows or collabChat) are listed too: an edit that did not
+// change them leaves them as they are on undo and redo.
 #define GL_SONG_BIG_FIELDS(X) \
   X(channels)                 \
   X(patterns)                 \
@@ -713,25 +759,37 @@ namespace {
   X(arrangements)             \
   X(channelGroups)            \
   X(patternGroups)            \
-  X(stageRooms)
+  X(stageRooms)               \
+  X(historyCheckpoints)       \
+  X(lfos)                     \
+  X(rackAutoLanes)            \
+  X(keptSends)                \
+  X(trackReceipt)             \
+  X(flExportGridline)         \
+  X(flOrigin)                 \
+  X(pluginWindows)            \
+  X(workspaceCopy)            \
+  X(collabChat)               \
+  X(portLinks)                \
+  X(ara)
 
 class SongDeltaCommand final : public Command {
  public:
   // `cur` is the song before the edit (left unchanged), `after` the edited copy.
   SongDeltaCommand(std::string label, Song& cur, Song after) : label_(std::move(label)) {
 #define GL_TAKE(f)                                  \
-  if (cur.f != after.f) {                           \
+  if (!(cur.f == after.f)) {                        \
     f##_.changed = true;                            \
     f##_.before = cur.f;                            \
     f##_.after = std::move(after.f);                \
   }                                                 \
-  decltype(Song::f)().swap(after.f); /* frees the capacity too */
+  after.f = decltype(Song::f)(); /* frees the capacity too */
     GL_SONG_BIG_FIELDS(GL_TAKE)
 #undef GL_TAKE
     restAfter_ = std::move(after);
     // The small part of the current song: move its large containers out
     // around the copy so they are not duplicated.
-#define GL_OUT(f) auto f##Tmp = std::move(cur.f); decltype(Song::f)().swap(cur.f);
+#define GL_OUT(f) auto f##Tmp = std::move(cur.f); cur.f = decltype(Song::f)();
     GL_SONG_BIG_FIELDS(GL_OUT)
 #undef GL_OUT
     restBefore_ = cur;
@@ -780,6 +838,23 @@ class SongDeltaCommand final : public Command {
 #undef GL_SONG_BIG_FIELDS
 
 }  // namespace
+
+bool Document::editHarmony(const std::string& label, const std::function<void(Harmony&, Song&)>& fn, uint64_t mergeKey) {
+  Harmony h = song_.harmony;
+  Song ids;  // only its id fields: the edit hands out ids as the song would
+  ids.nextId = song_.nextId;
+  ids.idSlot = song_.idSlot;
+  ids.idStride = song_.idStride;
+  fn(h, ids);
+  harmony::normalize(h);
+  if (h == song_.harmony) return false;
+  HarmonyCommand::State before{song_.harmony, song_.nextId};
+  HarmonyCommand::State after{std::move(h), std::max(song_.nextId, ids.nextId)};
+  if (!mergeKey) undo_.breakMerge();
+  exec(std::make_unique<HarmonyCommand>(label, std::move(before), std::move(after), mergeKey));
+  if (!mergeKey) undo_.breakMerge();
+  return true;
+}
 
 void Document::editSong(const std::string& label, const std::function<void(Song&)>& fn) {
   Song after = song_;
@@ -1695,6 +1770,8 @@ bool Document::editModLink(ParamId target, const std::string& label, const std::
   l->min = std::clamp(l->min, 0.0f, 1.0f);
   l->max = std::clamp(l->max, 0.0f, 1.0f);
   l->smoothMs = std::clamp(l->smoothMs, 0.0f, 10000.0f);
+  if (static_cast<unsigned>(l->curve) >= static_cast<unsigned>(ModCurve::Count)) l->curve = ModCurve::Linear;
+  normalizeCurveShape(l->curveShape);  // 0.7.9
   if (links == song_.modLinks) return true;
   exec(std::make_unique<ModLinksCommand>(label, song_.modLinks, std::move(links), mergeKey));
   return true;
@@ -1830,6 +1907,8 @@ bool Document::editLfoLink(ObjectId lfo, ParamId target, const std::string& labe
   l->mode = l->mode == kModAround ? kModAround : kModAbsolute;
   l->direction = std::min<uint8_t>(l->direction, kModDownOnly);
   l->smoothMs = std::clamp(l->smoothMs, 0.0f, 2000.0f);
+  if (static_cast<unsigned>(l->curve) >= static_cast<unsigned>(ModCurve::Count)) l->curve = ModCurve::Linear;
+  normalizeCurveShape(l->curveShape);  // 0.7.9
   if (links == song_.modLinks) return true;
   exec(std::make_unique<ModLinksCommand>(label, song_.modLinks, std::move(links), mergeKey));
   return true;

@@ -61,8 +61,8 @@ endfunction()
 
 set(D "tracker dump")
 # Edit mode on (Esc); the Kick's editor (Ctrl+Alt+7), floating; Ctrl+Alt+N; Z.
-# The Song page (Ctrl+Alt+2) in front; Ctrl+Alt+N; Z. Expand (the header's button) makes the pattern
-# 32 rows; Ctrl+Alt+N.
+# The Song page (Ctrl+Alt+2) in front; Ctrl+Alt+N; Z. The Kick's window closed (at its design size it
+# covers the header's Expand button); Expand (the header's button) makes the pattern 32 rows; Ctrl+Alt+N.
 key(10 escape "" k0)
 key(17 7 ctrl+alt k1)
 key(26 n ctrl+alt k2)
@@ -79,6 +79,7 @@ ${k4}52 layout dump
 ${k5}62 ${D}
 ${k6}70 ${D}
 72 layout dump
+76 plugwin close
 80 move 508 120
 82 down 0
 83 up 0

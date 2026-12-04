@@ -28,6 +28,7 @@
 #include "MackieUi.h"
 #include "Surfaces.h"
 #include "TrackerView.h"
+#include "PadsView.h"
 
 namespace gl {
 
@@ -128,15 +129,16 @@ void App::openRemoteDialog(ParamId target) {
   linkctl::start(*this);  // k078-linkctl: it opens listening, and only what is moved from now on counts
 }
 
-void App::openRemoteDialog(RemoteAction action) {
+void App::openRemoteDialog(RemoteAction action, uint32_t arg) {
   const auto& links = doc.song().links;
   for (size_t i = 0; i < links.size(); ++i)
-    if (links[i].action == action) {
+    if (links[i].action == action && (!remoteActionHasArg(action) || links[i].index == arg)) {
       openRemoteDialogForLink(static_cast<int>(i));
       return;
     }
   remoteEdit = ControllerLink{};
   remoteEdit.action = action;
+  remoteEdit.index = remoteActionHasArg(action) ? arg : 0;
   remoteEdit.button = RemoteButton::Momentary;
   remoteEditIndex = -1;
   remoteListening = true;
@@ -188,8 +190,12 @@ void App::startPlayback() {
   }
 }
 
-void App::runAction(RemoteAction action, bool fromMmc) {
+void App::runAction(RemoteAction action, bool fromMmc, uint32_t arg) {
   const Song& s = doc.song();
+  if (action >= RemoteAction::LaunchRingSlot && action < RemoteAction::Count) {  // K-100: the Pads view's actions
+    padsview::runAction(*this, action, arg);
+    return;
+  }
   switch (action) {
     case RemoteAction::PlayPause:
       if (engine.playing()) {
@@ -293,6 +299,7 @@ CaptureTime captureTimeOf(const App& a, double stamp) {
 void App::playedNoteOn(ObjectId channel, int pitch, int velocity, double stamp) {
   j31::chordEditorNote(*this, pitch, true);  // J-31: learn chords from MIDI input
   recmore::noteWhileWaiting(*this, channel, pitch, velocity);  // K-123 (0.7.7): the first note starts the take
+  if (padsview::noteOn(*this, channel, pitch, velocity, stamp)) return;  // K-100: a loop layer pass takes it
   // TRK-1118: the Tracker's pattern editor in edit mode (or recording) enters the note as a note key.
   if (trackerview::midiNote(*this, pitch, velocity, true)) {
     return;
@@ -312,6 +319,7 @@ void App::playedNoteOn(ObjectId channel, int pitch, int velocity, double stamp) 
 
 void App::playedNoteOff(ObjectId channel, int pitch, double stamp) {
   j31::chordEditorNote(*this, pitch, false);
+  if (padsview::noteOff(*this, channel, pitch, stamp)) return;  // K-100
   if (trackerview::midiNote(*this, pitch, 0, false)) {  // TRK-1118
     return;
   }
@@ -527,7 +535,7 @@ void App::processMidi() {
       if (ev && ev->delta != 0 && l.encoder == RemoteEncoder::Absolute) continue;  // an increment button on an absolute link
       const double in = ev ? (ev->delta != 0 ? static_cast<double>(ev->delta) : remoteEventInput(l, *ev)) : 0.0;
       if (l.action != RemoteAction::None) {
-        if (ev ? remote.triggerOsc(l, in, false) : remote.trigger(l, m)) runAction(l.action);
+        if (ev ? remote.triggerOsc(l, in, false) : remote.trigger(l, m)) runAction(l.action, false, l.index);
         continue;
       }
       ParamId pid{l.owner, l.index};
@@ -612,7 +620,8 @@ void App::processMidi() {
         for (int i = 0; i < k; ++i)
           recorder.expression(routedChannel(ch[i].midiChannel), j31::incomingPitch(*this, ch[i].key), ch[i].dim, ch[i].value, recordTick(stamp));
     };
-    if (mr.mpe && m.channel() != 0 && (kind == 0xE0 || kind == 0xD0 || (kind == 0xB0 && m.d1 == 74))) {
+    const MpeZoneConfig mpeCfg = mr.mpeConfig();
+    if (mpeCfg.enabled && mpeCfg.isMember(m.channel()) && (kind == 0xE0 || kind == 0xD0 || (kind == 0xB0 && m.d1 == 74))) {
       mpeFeed(e.time);
       continue;
     }
@@ -732,7 +741,7 @@ void App::processMidi() {
       } else if (m.noteOn()) {
         const int pitch = j31::incomingPitch(*this, m.d1);
         playedNoteOn(ch, pitch, m.d2, e.time);  // J-31: snap incoming MIDI to the scale
-        if (r.mpe && m.channel() != 0) mpeFeed(e.time);  // K-99: the note starts with its channel's values
+        if (r.mpeConfig().enabled && r.mpeConfig().isMember(m.channel())) mpeFeed(e.time);  // K-99: the note starts with its channel's values
         // R11-03: Smooth: every other armed or monitored track plays (and records) the note too,
         // as the reference layers them (the engine plays the first one from the input itself).
         if (midiarm::layering(*this) && ch == midiarm::liveChannel(*this) && pitch >= 0 && pitch < 128) {

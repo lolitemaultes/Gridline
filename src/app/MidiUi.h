@@ -32,6 +32,7 @@ bool surfacePort(const std::string& port);
 }  // namespace linkctl
 void remoteLinkMenuItems(App& a, ParamId pid);            // knob / fader context menus
 void actionLinkMenuItems(App& a, RemoteAction action);    // transport buttons
+void actionLinkMenuItems(App& a, RemoteAction action, uint32_t arg);  // K-100: a Pads ring slot action (ControllerLink::index)
 void recordOptionsMenu(App& a);                           // record button menu
 void typingKeyboardMenu(App& a);                          // typing keyboard button menu
 std::string typingKeyName(int key);                       // a typing key as this keyboard's layout names it

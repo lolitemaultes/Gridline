@@ -30,6 +30,7 @@
 #include "../../host/HostedPlugins.h"
 #include "plasma.h"
 #include "plasma_serum.h"
+#include "plasma_vital.h"
 
 namespace gl::packs::plasma {
 
@@ -741,6 +742,12 @@ bool hostedRoot(const PluginState& hosted, Json& meta, Json& root, serum::Serum1
       return false;
     }
     fmt = "VST2 chunk";
+  } else if (data.compare(0, 6, "clap1:") == 0) {
+    if (!host::base64Decode(data.substr(6), bytes)) {
+      err = "damaged plugin state";
+      return false;
+    }
+    fmt = "CLAP state";
   } else {
     err = data.empty() ? "no saved state" : "unsupported state format";
     return false;
@@ -913,7 +920,7 @@ bool serumParamLink(const PluginState& hosted, int index, int& plasmaParam, std:
 
 // ------------------------------------------------------------------ the open path
 const std::vector<std::string>& openableExtensions() {
-  static const std::vector<std::string> e = {".json", ".serumpreset", ".fxp"};
+  static const std::vector<std::string> e = {".plasmapreset", ".json", ".serumpreset", ".fxp", ".vital", ".vitalbank"};
   return e;
 }
 
@@ -936,7 +943,7 @@ bool openPresetBytes(const std::vector<uint8_t>& bytes, const std::string& fileN
     if (ok && rep.presetName.empty()) rep.presetName = fs::u8path(fileName).stem().string();
     return ok;
   }
-  // Plasma's own presets: Gridline preset JSON for gl.plasma
+  // JSON presets: either Vital (.vital) or Gridline native Plasma JSON
   size_t i = 0;
   while (i < n && std::isspace(bytes[i])) ++i;
   if (i < n && bytes[i] == '{') {
@@ -945,6 +952,9 @@ bool openPresetBytes(const std::vector<uint8_t>& bytes, const std::string& fileN
     if (!jsonParse(tmp, j) || !j.is(Json::Type::Object)) {
       rep.error = "damaged preset file";
       return false;
+    }
+    if (vital::isVitalPresetJson(j)) {
+      return vital::importVitalJson(j, fs::u8path(fileName).stem().string(), out, rep);
     }
     // same reader as the preset library (core/Presets.cpp), through a file in memory
     const std::string type = j.text("type", kType);
@@ -967,8 +977,22 @@ bool openPresetBytes(const std::vector<uint8_t>& bytes, const std::string& fileN
   return false;
 }
 
+bool openPresetBankEntry(const std::string& bankPath, const std::string& entryName, PluginState& out, ImportReport& rep) {
+  return importVitalBankEntry(bankPath, entryName, out, rep);
+}
+
 bool openPresetFile(const std::string& path, PluginState& out, ImportReport& rep, const std::vector<std::string>& searchRoots) {
   rep = ImportReport{};
+  std::string ext = fs::u8path(path).extension().string();
+  for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  if (ext == ".vitalbank") {
+    const auto entries = listVitalBankPresets(path);
+    if (entries.empty()) {
+      rep.error = "no presets found in Vital bank";
+      return false;
+    }
+    return importVitalBankEntry(path, entries.front(), out, rep);
+  }
   std::ifstream f(fs::u8path(path), std::ios::binary);
   if (!f) {
     rep.error = "cannot open the file";
@@ -983,14 +1007,20 @@ bool openPresetFile(const std::string& path, PluginState& out, ImportReport& rep
     rep.error = "the file is too large";
     return false;
   }
-  if (bytes[0] == '{') {  // Plasma presets go through the preset library reader (same fields)
-    PluginState st;
-    if (loadPreset(path, kType, st)) {
-      out = st;
-      rep.format = "Plasma preset";
-      rep.presetName = fs::u8path(path).stem().string();
-      rep.ok = true;
-      return true;
+  if (bytes.size() >= 4 && bytes[0] == 'P' && bytes[1] == 'K' && bytes[2] == 3 && bytes[3] == 4) {  // a .vitalbank by content
+    const auto entries = listVitalBankPresets(path);
+    if (!entries.empty()) return importVitalBankEntry(path, entries.front(), out, rep);
+  }
+  if (bytes[0] == '{') {  // Plasma presets go through the preset library reader (same fields); .vital JSON does not
+    if (ext == ".json" || ext == ".plasmapreset") {
+      PluginState st;
+      if (loadPreset(path, kType, st)) {
+        out = st;
+        rep.format = "Plasma preset";
+        rep.presetName = fs::u8path(path).stem().string();
+        rep.ok = true;
+        return true;
+      }
     }
   }
   return openPresetBytes(bytes, fs::u8path(path).filename().string(), out, rep, searchRoots, fs::u8path(path).parent_path().u8string());

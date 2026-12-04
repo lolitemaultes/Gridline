@@ -25,6 +25,7 @@
 #include "../../src/engine/Render.h"
 #include "../../src/packs/models/drums.h"
 #include "../../src/packs/samplers/samplers.h"
+#include "../../src/packs/scribe/scribe.h"
 
 using namespace gl;
 
@@ -151,6 +152,8 @@ int main() {
     // kick gets its longest length so the slide window has sound in it.
     if (c.type == "gl.scratch") ch.plugin.params[packs::samplers::ScKeyMode] = packs::samplers::KeyPitched;
     if (c.type == "gl.kicksculpt") ch.plugin.params[packs::models::dr::KsDuration] = 1.0f;
+    // Scribe follows the song by default (its take plays with the song, notes or not): played by notes here.
+    if (c.type == "gl.scribe") ch.plugin.params[packs::scribe::PFollow] = 0.0f;
     if (c.modelParam >= 0 && c.modelParam < static_cast<int>(ch.plugin.params.size()))
       ch.plugin.params[static_cast<size_t>(c.modelParam)] = static_cast<float>(c.model);
     ch.mixerTrack = s.masterId();

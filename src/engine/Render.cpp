@@ -8,6 +8,7 @@
 #include "Resample.h"
 #include "SampleTap.h"
 #include "../core/MixerOps.h"
+#include "../host/HostedPlugins.h"
 
 // What throws while an offline render runs (the caller's progress callback, an allocation for a
 // very long render) never unwinds through the frame that owns the render's engine: that frame
@@ -36,7 +37,11 @@ GL_RENDER_NOINLINE AudioBuffer renderSongCaught(const Song& source, const Render
     builder.setSampleRate(opt.sampleRate);
     builder.setPdc(opt.pdc);
     builder.setFrozenAudio(opt.frozen.channels, opt.frozen.mixers);
-    auto prog = builder.build(song);
+    std::shared_ptr<const Program> prog;
+    {
+      const host::OfflineBuildScope offlineBuild;  // GitHub #92: hosted plugins report the latency they render with
+      prog = builder.build(song);
+    }
     Tick end = opt.patternMode ? (prog->pattern(opt.pattern) ? prog->pattern(opt.pattern)->length : 0) : prog->songEnd;
     if (end <= start) return AudioBuffer(static_cast<size_t>(opt.channels), 0);
     end += opt.tail;
@@ -195,7 +200,11 @@ GL_RENDER_NOINLINE RenderResult renderAudioCaught(const Song& source, const Rend
     builder.setSampleRate(sr);
     builder.setPdc(job.pdc);
     builder.setFrozenAudio(job.frozen.channels, job.frozen.mixers);
-    auto prog = builder.build(song);
+    std::shared_ptr<const Program> prog;
+    {
+      const host::OfflineBuildScope offlineBuild;  // GitHub #92: hosted plugins report the latency they render with
+      prog = builder.build(song);
+    }
     Tick A = 0, B = 0;
     if (job.scope == RenderScope::Pattern) {
       const ProgPattern* pp = prog->pattern(job.pattern);

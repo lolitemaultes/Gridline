@@ -9,6 +9,7 @@
 #include "Dsp.h"
 #include "Resample.h"
 #include "../core/Lfo.h"
+#include "../core/Perform.h"
 #include "pitch/Kernel.h"
 #include "../packs/edison/edison.h"
 
@@ -1000,6 +1001,18 @@ void AudioEngine::midiEvent(uint8_t status, uint8_t d1, uint8_t d2) {
   if ((status & 0xF0) == 0x90 && d2 > 0) activity_.fetch_add(1, std::memory_order_relaxed);
 }
 
+void AudioEngine::midi2Event(const midi2::UmpPacket& pkt) {
+  size_t h = m2Head_.load(std::memory_order_relaxed);
+  if (h - m2Tail_.load(std::memory_order_acquire) >= kMidiQueue) return;  // full: drop
+  m2queue_[h % kMidiQueue] = pkt;
+  m2Head_.store(h + 1, std::memory_order_release);
+  const auto mt = pkt.messageType();
+  if ((mt == midi2::MessageType::Midi2Channel && pkt.opcode() == static_cast<uint8_t>(midi2::Midi2Opcode::NoteOn)) ||
+      (mt == midi2::MessageType::Midi1Channel && pkt.opcode() == 0x9u && (pkt.words[0] & 0x7Fu) > 0)) {
+    activity_.fetch_add(1, std::memory_order_relaxed);
+  }
+}
+
 void AudioEngine::drainMidi(const Program* p) {
   size_t t = mTail_.load(std::memory_order_relaxed), h = mHead_.load(std::memory_order_acquire);
   constexpr uint32_t kMidiBit = 0x40000000u;
@@ -1032,45 +1045,129 @@ void AudioEngine::drainMidi(const Program* p) {
       if (nf.rt) return false;
     return true;
   };
-  // K-144: MPE input. Member channels' bend, pressure and CC 74 become per-note expression of the
-  // notes they play, on built-in instruments without note processors (hosted plugins get the raw
-  // messages and do MPE themselves).
-  const bool mpe = mpeInput_.load(std::memory_order_relaxed);
-  const float mpeRange = mpeBendRange_.load(std::memory_order_relaxed);
-  auto expressive = [&](const ProgChannel* c) {
-    if (!c || !c->rt->gen || isHostedType(c->plugin.type) || !c->layer.empty()) return false;
+  // K-144 / K-99: Full MPE decoder (Lower/Upper/Both zones, MCM RPN 0x0006, RPN 0x0000).
+  // Strictly allocation-free on the audio thread.
+  if (mpeConfigDirty_.exchange(false, std::memory_order_acquire)) {
+    MpeZoneConfig cfg;
+    cfg.enabled = mpeInput_.load(std::memory_order_relaxed);
+    cfg.mode = static_cast<MpeZoneMode>(mpeZoneMode_.load(std::memory_order_relaxed));
+    cfg.lowerMembers = mpeLowerMembers_.load(std::memory_order_relaxed);
+    cfg.upperMembers = mpeUpperMembers_.load(std::memory_order_relaxed);
+    cfg.lowerBendRange = mpeBendRange_.load(std::memory_order_relaxed);
+    cfg.upperBendRange = mpeUpperBendRange_.load(std::memory_order_relaxed);
+    cfg.masterBendRange = mpeMasterBendRange_.load(std::memory_order_relaxed);
+    cfg.rawPassthrough = mpeRawPassthrough_.load(std::memory_order_relaxed);
+    mpeDecoder_.setConfig(cfg);
+  }
+  auto expressive = [&](const ProgChannel* c, bool rawPass) {
+    if (!c || !c->rt->gen || !c->layer.empty()) return false;
+    if (isHostedType(c->plugin.type) && rawPass) return false;
     for (const auto& nf : c->noteFx)
       if (nf.rt) return false;
     return true;
   };
-  auto memberExpr = [&](int mch, ExprDim d, float v) {  // every note of member channel `mch`
-    for (int n = 0; n < 128; ++n) {
-      if (midiNoteCh_[n] == kNoId || midiNoteSrc_[n] != mch) continue;
-      const ProgChannel* nc = chan(midiNoteCh_[n]);
-      if (expressive(nc)) nc->rt->gen->expr(kMidiBit | static_cast<uint32_t>(n), d, v, 0);
+  auto releaseMpe = [&](int mch) {
+    if (mch < 0 || mch >= 16) return;
+    if (mpeNoteCh_[mch] != kNoId && mpeNoteId_[mch] != 0) {
+      if (const ProgChannel* c = chan(mpeNoteCh_[mch])) liveOff(p, *c, mpeNoteId_[mch]);
     }
+    mpeNoteCh_[mch] = kNoId;
+    mpeNoteId_[mch] = 0;
+    mpeNoteKey_[mch] = -1;
+    mpeSustained_[mch] = false;
+    mpeSostenutoHeld_[mch] = false;
+    mpeSostenutoOff_[mch] = false;
   };
+  constexpr uint32_t kMpeNoteBit = 0x20000000u;
   while (t != h) {
     MidiMsg m = mqueue_[t % kMidiQueue];
     ++t;
     int kind = m.s & 0xF0;
     int mch = m.s & 0x0F;
     int pitch = m.a & 0x7F;
-    const bool member = mpe && mch != 0;
-    if (member && (kind == 0xE0 || kind == 0xD0 || (kind == 0xB0 && m.a == 74))) {
-      // The member channel's state (it also sets a note's starting values before its note-on).
-      const ProgChannel* c = chan(routed(mch));
-      if (c && c->rt->gen && isHostedType(c->plugin.type)) c->rt->gen->midi(m.s, m.a, m.b, 0);
-      if (kind == 0xE0) {
-        const int raw = ((m.b & 0x7F) << 7) | (m.a & 0x7F);
-        bend_[mch] = static_cast<float>(raw - 8192) / 8192.0f * mpeRange;
-        memberExpr(mch, ExprDim::Pitch, bend_[mch]);
-      } else if (kind == 0xD0) {
-        mpePressure_[mch] = static_cast<float>(m.a & 0x7F) / 127.0f;
-        memberExpr(mch, ExprDim::Pressure, mpePressure_[mch]);
-      } else {
-        mpeTimbre_[mch] = static_cast<float>(m.b & 0x7F) / 127.0f;
-        memberExpr(mch, ExprDim::Timbre, mpeTimbre_[mch]);
+    // K-99: with MPE on, a controller can set the zones itself (MCM, RPN 6) and the member
+    // channels' bend range (RPN 0). Off, these controllers are ordinary messages.
+    const bool mpeOn = mpeInput_.load(std::memory_order_relaxed);
+    if (mpeOn && kind == 0xB0 && (m.a == 101 || m.a == 100 || m.a == 6 || m.a == 38)) {
+      MpeEvent rpnEvs[2];
+      const int rn = mpeDecoder_.processMessage(m.s, m.a, m.b, rpnEvs, 2);
+      if (rn > 0 && rpnEvs[0].type == MpeEvent::Type::ZoneChanged) {
+        for (int chIdx = 0; chIdx < 16; ++chIdx)
+          if (!mpeDecoder_.config().isMember(chIdx) && mpeNoteCh_[chIdx] != kNoId) releaseMpe(chIdx);
+        if (const ProgChannel* c = chan(routed(mch)); c && c->rt->gen && isHostedType(c->plugin.type))
+          c->rt->gen->midi(m.s, m.a, m.b, 0);
+        continue;
+      }
+    }
+    const MpeZoneConfig& mpeCfg = mpeDecoder_.config();
+    const bool member = mpeOn && mpeCfg.enabled && mpeCfg.isMember(mch);
+    const bool rawPass = mpeCfg.rawPassthrough;
+    // A member channel's notes, bend, pressure and CC 74 belong to its one note; its other
+    // messages (mod wheel, pedals, program change) take the ordinary path below.
+    const bool memberNote = kind == 0x90 || kind == 0x80;
+    const bool memberExpr = kind == 0xE0 || kind == 0xD0 || (kind == 0xB0 && m.a == 74);
+    if (member && (memberNote || memberExpr)) {
+      if (memberNote) {
+        const uint32_t sn = midiSnap_.load(std::memory_order_relaxed);
+        if (sn & 0xFFF) pitch = snapToScaleMask(pitch, static_cast<int>(sn >> 12), static_cast<uint16_t>(sn & 0xFFF));
+      }
+      if (kind == 0x90 && m.b > 0) hits_.add(routed(mch), 0, pitch, -1, NoteHitBus::Input);
+      const ProgChannel* rc = chan(routed(mch));
+      if (memberNote && rc && rc->rt->gen && rc->rt->gen->rawMidi()) {  // J-150
+        rc->rt->gen->midi(m.s, static_cast<uint8_t>(pitch), m.b, 0);
+        continue;
+      }
+      // Hosted plugins read MPE themselves: the member channel's bend, pressure and CC 74 reach
+      // them raw (their notes arrive on the member channel below). With raw passthrough off they
+      // get the note's pressure and timbre as note expressions instead.
+      if (memberExpr && rc && rc->rt->gen && isHostedType(rc->plugin.type) && rawPass) rc->rt->gen->midi(m.s, m.a, m.b, 0);
+      MpeEvent evs[6];
+      const uint8_t d1 = memberNote ? static_cast<uint8_t>(pitch) : m.a;
+      const int en = mpeDecoder_.processMessage(m.s, d1, m.b, evs, 6);
+      for (int ei = 0; ei < en; ++ei) {
+        const MpeEvent& ev = evs[ei];
+        switch (ev.type) {
+          case MpeEvent::Type::NoteOff: {
+            if (mpeNoteCh_[mch] == kNoId) break;
+            if (mpeSostenutoHeld_[mch])
+              mpeSostenutoOff_[mch] = true;
+            else if (sustain_)
+              mpeSustained_[mch] = true;
+            else
+              releaseMpe(mch);
+            break;
+          }
+          case MpeEvent::Type::NoteOn: {
+            if (mpeNoteCh_[mch] != kNoId) releaseMpe(mch);
+            ObjectId ch = routed(mch);
+            lastLiveChannel_.store(ch, std::memory_order_relaxed);
+            liveNotes_.fetch_add(1, std::memory_order_relaxed);
+            if (const ProgChannel* c = chan(ch)) {
+              float vel = ev.value;
+              if (soft_ && softOn_.load(std::memory_order_relaxed)) vel *= softFactor_.load(std::memory_order_relaxed);
+              const uint32_t nid = kMpeNoteBit | (static_cast<uint32_t>(mch & 15) << 16) | (ev.noteId & 0xFFFFu);
+              liveOn(p, *c, nid, static_cast<float>(ev.key), vel, mch);
+              mpeNoteCh_[mch] = ch;
+              mpeNoteId_[mch] = nid;
+              mpeNoteKey_[mch] = ev.key;
+            }
+            break;
+          }
+          case MpeEvent::Type::PitchBend:
+          case MpeEvent::Type::Pressure:
+          case MpeEvent::Type::Timbre: {
+            if (mpeNoteCh_[mch] == kNoId || mpeNoteId_[mch] == 0) break;
+            const ProgChannel* nc = chan(mpeNoteCh_[mch]);
+            if (expressive(nc, rawPass)) {
+              const ExprDim dim = ev.type == MpeEvent::Type::PitchBend ? ExprDim::Pitch
+                                  : ev.type == MpeEvent::Type::Pressure ? ExprDim::Pressure
+                                                                        : ExprDim::Timbre;
+              nc->rt->gen->expr(mpeNoteId_[mch], dim, ev.value, 0);
+            }
+            break;
+          }
+          default: break;
+        }
       }
       continue;
     }
@@ -1094,16 +1191,10 @@ void AudioEngine::drainMidi(const Program* p) {
       if (const ProgChannel* c = chan(ch)) {
         float vel = m.b / 127.0f;
         if (soft_ && softOn_.load(std::memory_order_relaxed)) vel *= softFactor_.load(std::memory_order_relaxed);
-        float bend = bendable(c) && !member ? bend_[mch] : 0.0f;
+        float bend = bendable(c) ? bend_[mch] : 0.0f;
         liveOn(p, *c, kMidiBit | static_cast<uint32_t>(pitch), static_cast<float>(pitch) + bend, vel, mch);
         midiNoteCh_[pitch] = ch;
         midiNoteSrc_[pitch] = static_cast<uint8_t>(mch);
-        if (member && expressive(c)) {  // K-144: the note starts where its channel's controls are
-          const uint32_t id = kMidiBit | static_cast<uint32_t>(pitch);
-          if (bend_[mch] != 0) c->rt->gen->expr(id, ExprDim::Pitch, bend_[mch], 0);
-          if (mpePressure_[mch] != 0) c->rt->gen->expr(id, ExprDim::Pressure, mpePressure_[mch], 0);
-          if (mpeTimbre_[mch] != 0.5f) c->rt->gen->expr(id, ExprDim::Timbre, mpeTimbre_[mch], 0);
-        }
       }
     } else if (kind == 0x80 || (kind == 0x90 && m.b == 0)) {
       if (midiNoteCh_[pitch] == kNoId) continue;
@@ -1129,13 +1220,17 @@ void AudioEngine::drainMidi(const Program* p) {
       if (const ProgChannel* c = chan(routed(mch)); c && c->rt->gen) c->rt->gen->midi(m.s, m.a, m.b, 0);
       if (m.a == 64) {  // sustain pedal (the instrument has it above; Gridline holds the notes when set to)
         sustain_ = m.b >= 64 && sustainOn_.load(std::memory_order_relaxed);
-        if (!sustain_)
+        if (!sustain_) {
           for (int n = 0; n < 128; ++n)
             if (sustained_[n] && !sostenutoHeld_[n]) release(n);
+          for (int chIdx = 0; chIdx < 16; ++chIdx)
+            if (mpeSustained_[chIdx] && !mpeSostenutoHeld_[chIdx]) releaseMpe(chIdx);
+        }
       } else if (m.a == 66 && sostenutoOn_.load(std::memory_order_relaxed)) {  // sostenuto: holds the notes down now
         bool down = m.b >= 64;
         if (down && !sostenuto_) {
           for (int n = 0; n < 128; ++n) sostenutoHeld_[n] = midiNoteCh_[n] != kNoId && !sustained_[n];
+          for (int chIdx = 0; chIdx < 16; ++chIdx) mpeSostenutoHeld_[chIdx] = mpeNoteCh_[chIdx] != kNoId && !mpeSustained_[chIdx];
         } else if (!down && sostenuto_) {
           for (int n = 0; n < 128; ++n) {
             if (!sostenutoHeld_[n]) continue;
@@ -1148,6 +1243,17 @@ void AudioEngine::drainMidi(const Program* p) {
                 release(n);
             }
           }
+          for (int chIdx = 0; chIdx < 16; ++chIdx) {
+            if (!mpeSostenutoHeld_[chIdx]) continue;
+            mpeSostenutoHeld_[chIdx] = false;
+            if (mpeSostenutoOff_[chIdx]) {
+              mpeSostenutoOff_[chIdx] = false;
+              if (sustain_)
+                mpeSustained_[chIdx] = true;
+              else
+                releaseMpe(chIdx);
+            }
+          }
         }
         sostenuto_ = down;
       } else if (m.a == 67) {  // soft pedal
@@ -1155,11 +1261,140 @@ void AudioEngine::drainMidi(const Program* p) {
       } else if (m.a == 120 || m.a == 123) {  // all sound / all notes off
         for (int n = 0; n < 128; ++n)
           if (midiNoteCh_[n] != kNoId) release(n);
+        for (int chIdx = 0; chIdx < 16; ++chIdx)  // K-99: and the MPE notes
+          if (mpeNoteCh_[chIdx] != kNoId) releaseMpe(chIdx);
         sustain_ = sostenuto_ = soft_ = false;
       }
     }
   }
   mTail_.store(t, std::memory_order_release);
+
+  // K-215: drain MIDI 2.0 UMP high-resolution packets (zero allocation, full 16-bit / 32-bit precision).
+  size_t t2 = m2Tail_.load(std::memory_order_relaxed), h2 = m2Head_.load(std::memory_order_acquire);
+  while (t2 != h2) {
+    const midi2::UmpPacket pkt = m2queue_[t2 % kMidiQueue];
+    ++t2;
+    midi2::HighResMidiEvent ev;
+    if (!midi2::decodePacket(pkt, ev)) continue;
+    const int mch = ev.channel & 0x0F;
+    switch (ev.kind) {
+      case midi2::HighResMidiEvent::Kind::NoteOn: {
+        int pitch = ev.note & 0x7F;
+        const uint32_t sn = midiSnap_.load(std::memory_order_relaxed);
+        if (sn & 0xFFF) pitch = snapToScaleMask(pitch, static_cast<int>(sn >> 12), static_cast<uint16_t>(sn & 0xFFF));
+        hits_.add(routed(mch), 0, pitch, -1, NoteHitBus::Input);
+        if (midiNoteCh_[pitch] != kNoId) release(pitch);
+        const ObjectId ch = routed(mch);
+        lastLiveChannel_.store(ch, std::memory_order_relaxed);
+        liveNotes_.fetch_add(1, std::memory_order_relaxed);
+        float vel = static_cast<float>(ev.normalized);  // exact 16-bit velocity (no 7-bit quantization loss)
+        if (soft_ && softOn_.load(std::memory_order_relaxed)) vel *= softFactor_.load(std::memory_order_relaxed);
+        m2LastVel_.store(vel, std::memory_order_relaxed);
+        if (const ProgChannel* c = chan(ch)) {
+          const float bend = bendable(c) ? bend_[mch] : 0.0f;
+          liveOn(p, *c, kMidiBit | static_cast<uint32_t>(pitch), static_cast<float>(pitch) + bend, vel, mch);
+          midiNoteCh_[pitch] = ch;
+          midiNoteSrc_[pitch] = static_cast<uint8_t>(mch);
+        }
+        break;
+      }
+      case midi2::HighResMidiEvent::Kind::NoteOff: {
+        int pitch = ev.note & 0x7F;
+        const uint32_t sn = midiSnap_.load(std::memory_order_relaxed);
+        if (sn & 0xFFF) pitch = snapToScaleMask(pitch, static_cast<int>(sn >> 12), static_cast<uint16_t>(sn & 0xFFF));
+        if (midiNoteCh_[pitch] == kNoId) break;
+        if (sostenutoHeld_[pitch])
+          sostenutoOff_[pitch] = true;
+        else if (sustain_)
+          sustained_[pitch] = true;
+        else
+          release(pitch);
+        break;
+      }
+      case midi2::HighResMidiEvent::Kind::PitchBend: {
+        const ProgChannel* c = chan(routed(mch));
+        if (c && c->rt->gen && ev.status7) c->rt->gen->midi(ev.status7, ev.data1_7, ev.data2_7, 0);
+        bend_[mch] = static_cast<float>(ev.normalized) * bendRange_[mch].load(std::memory_order_relaxed);
+        for (int n = 0; n < 128; ++n) {
+          if (midiNoteCh_[n] == kNoId || midiNoteSrc_[n] != mch) continue;
+          const ProgChannel* nc = chan(midiNoteCh_[n]);
+          if (bendable(nc)) nc->rt->gen->glide(kMidiBit | static_cast<uint32_t>(n), n + nc->pitchOffset + bend_[mch], 0.004, 0);
+        }
+        break;
+      }
+      case midi2::HighResMidiEvent::Kind::PerNotePitchBend: {
+        const int pitch = ev.note & 0x7F;
+        const float range = mpeInput_.load(std::memory_order_relaxed) ? mpeDecoder_.config().lowerBendRange : bendRange_[mch].load(std::memory_order_relaxed);
+        const float bendSt = static_cast<float>(ev.normalized) * range;
+        m2LastPnBend_.store(bendSt, std::memory_order_relaxed);
+        if (midiNoteCh_[pitch] != kNoId) {
+          const ProgChannel* nc = chan(midiNoteCh_[pitch]);
+          if (expressive(nc, false)) nc->rt->gen->expr(kMidiBit | static_cast<uint32_t>(pitch), ExprDim::Pitch, bendSt, 0);
+        }
+        break;
+      }
+      case midi2::HighResMidiEvent::Kind::PolyPressure: {
+        const int pitch = ev.note & 0x7F;
+        if (midiNoteCh_[pitch] != kNoId) {
+          const ProgChannel* nc = chan(midiNoteCh_[pitch]);
+          if (expressive(nc, false)) nc->rt->gen->expr(kMidiBit | static_cast<uint32_t>(pitch), ExprDim::Pressure, static_cast<float>(ev.normalized), 0);
+        }
+        if (const ProgChannel* c = chan(routed(mch)); c && c->rt->gen && ev.status7)
+          c->rt->gen->midi(ev.status7, ev.data1_7, ev.data2_7, 0);
+        break;
+      }
+      case midi2::HighResMidiEvent::Kind::RegisteredPerNoteCtrl:
+      case midi2::HighResMidiEvent::Kind::AssignablePerNoteCtrl: {
+        const int pitch = ev.note & 0x7F;
+        if (midiNoteCh_[pitch] != kNoId) {
+          const ProgChannel* nc = chan(midiNoteCh_[pitch]);
+          if (expressive(nc, false)) {
+            const ExprDim dim = (ev.controller == 70) ? ExprDim::Pressure : ExprDim::Timbre;
+            nc->rt->gen->expr(kMidiBit | static_cast<uint32_t>(pitch), dim, static_cast<float>(ev.normalized), 0);
+          }
+        }
+        break;
+      }
+      case midi2::HighResMidiEvent::Kind::ControlChange: {
+        m2LastCc_.store(ev.normalized, std::memory_order_relaxed);
+        if (const ProgChannel* c = chan(routed(mch)); c && c->rt->gen && ev.status7)
+          c->rt->gen->midi(ev.status7, ev.data1_7, ev.data2_7, 0);
+        if (ev.controller == 64) {
+          sustain_ = ev.normalized >= 0.5 && sustainOn_.load(std::memory_order_relaxed);
+          if (!sustain_)
+            for (int n = 0; n < 128; ++n)
+              if (sustained_[n] && !sostenutoHeld_[n]) release(n);
+        } else if (ev.controller == 67) {
+          soft_ = ev.normalized >= 0.5;
+        } else if (ev.controller == 120 || ev.controller == 123) {
+          for (int n = 0; n < 128; ++n)
+            if (midiNoteCh_[n] != kNoId) release(n);
+          sustain_ = sostenuto_ = soft_ = false;
+        }
+        break;
+      }
+      case midi2::HighResMidiEvent::Kind::ChannelPressure:
+      case midi2::HighResMidiEvent::Kind::ProgramChange: {
+        if (const ProgChannel* c = chan(routed(mch)); c && c->rt->gen && ev.status7)
+          c->rt->gen->midi(ev.status7, ev.data1_7, ev.data2_7, 0);
+        break;
+      }
+      case midi2::HighResMidiEvent::Kind::PerNoteManagement: {
+        const int pitch = ev.note & 0x7F;
+        if (ev.resetNote && midiNoteCh_[pitch] != kNoId) {
+          const ProgChannel* nc = chan(midiNoteCh_[pitch]);
+          if (expressive(nc, false)) {
+            nc->rt->gen->expr(kMidiBit | static_cast<uint32_t>(pitch), ExprDim::Pitch, 0.0f, 0);
+            nc->rt->gen->expr(kMidiBit | static_cast<uint32_t>(pitch), ExprDim::Pressure, 0.0f, 0);
+            nc->rt->gen->expr(kMidiBit | static_cast<uint32_t>(pitch), ExprDim::Timbre, 0.5f, 0);
+          }
+        }
+        break;
+      }
+      default: break;
+    }
+  }
+  m2Tail_.store(t2, std::memory_order_release);
 }
 
 void AudioEngine::preview(SamplePtr sample, bool own, int64_t loopFrom) {
@@ -3296,6 +3531,13 @@ void AudioEngine::resetMidiState() {
     midiNoteCh_[n] = kNoId;
     sustained_[n] = sostenutoHeld_[n] = sostenutoOff_[n] = false;
   }
+  for (int c = 0; c < 16; ++c) {  // K-99: the MPE notes (their voices end with the rest)
+    mpeNoteCh_[c] = kNoId;
+    mpeNoteId_[c] = 0;
+    mpeNoteKey_[c] = -1;
+    mpeSustained_[c] = mpeSostenutoHeld_[c] = mpeSostenutoOff_[c] = false;
+  }
+  mpeDecoder_.reset();
   sustain_ = sostenuto_ = soft_ = false;
 }
 
@@ -3945,7 +4187,7 @@ void AudioEngine::dispatchLive(const Program* p, int from, int to) {
       // (the event as compiled, times shifted by `origin`: the audio thread never copies a NoteEv)
       startNote(p, ch, it->e, from + static_cast<int>(s - c0), absClock_ + from + (s - c0), spt, origin);
     }
-    if (!lc.audio.empty() && livePieceCount_ < kMaxLivePieces)
+    if ((!lc.audio.empty() || !lc.layerAudio.empty()) && livePieceCount_ < kMaxLivePieces)  // K-100: audio layers too
       livePieces_[livePieceCount_++] = {li, from + static_cast<int>(sa - c0), static_cast<int>(sb - sa),
                                         anchorTick_ - static_cast<double>(origin), sa};
   };
@@ -4084,9 +4326,10 @@ void AudioEngine::dispatchLive(const Program* p, int from, int to) {
 
 void AudioEngine::evaluateLink(const Program* p, const ProgLink& l, int n, double* vars) {
   float src = 0;
-  if (l.srcMacro >= 0) {  // K-169: a channel's macro; K-245: or a mixer track's
+  if (l.srcMacro >= 0) {  // K-169: a channel's macro; K-245: or a mixer track's; K-100: or a performance macro
     src = l.srcChannel >= 0 ? p->channels[static_cast<size_t>(l.srcChannel)].macroLive[static_cast<size_t>(l.srcMacro)]
-                            : p->mixer[static_cast<size_t>(l.srcMixer)].macroLive[static_cast<size_t>(l.srcMacro)];
+          : l.srcMixer >= 0 ? p->mixer[static_cast<size_t>(l.srcMixer)].macroLive[static_cast<size_t>(l.srcMacro)]
+                            : p->perfMacroLive[static_cast<size_t>(std::min(l.srcMacro, kPerfMacros - 1))];
   } else if (l.srcChannel >= 0) {
     const ChannelRuntime* r = p->channels[static_cast<size_t>(l.srcChannel)].rt.get();
     if (!r) return;
@@ -4104,7 +4347,7 @@ void AudioEngine::evaluateLink(const Program* p, const ProgLink& l, int n, doubl
     vars[1] = l.base;
     y = l.formula.eval(vars, &lr.rng);
   } else {
-    y = applyModCurve(l.curve, in);
+    y = applyModCurve(l.curve, in, l.curveSteps, l.curveBend, nullptr, 0, l.curveTable.get());
   }
   y = y < 0 ? 0 : (y > 1 ? 1 : y);
   double target = l.min + y * (l.max - l.min);
@@ -4271,6 +4514,7 @@ void AudioEngine::applyLfoTarget(const Program* p, const ProgLfoTarget& t, int n
     lfo::LinkShape s;
     s.amount = k.amount, s.min = k.min, s.max = k.max, s.mode = k.mode, s.direction = k.direction;
     s.invert = k.invert, s.unipolar = f.unipolar, s.curve = k.curve;
+    s.steps = k.curveSteps, s.bend = k.curveBend, s.table = k.curveTable.get();
     const double y = lfo::linkValue(s, f.value);
     LfoLinkRuntime& lr = *k.rt;
     if (!lr.started || k.smoothMs <= 0) lr.value = y;
@@ -4483,6 +4727,7 @@ void AudioEngine::updateStripGains(const Program* p) {
   for (const auto& m : p->mixer) {
     if (!m.stripLinked) continue;
     double g = dsp::faderGain(m.modVolume, 0.8);
+    if (m.xfSide != 0) g *= perform::xfadeGain(p->xfadeLive, p->xfadeCurve, m.xfSide);  // K-100: the crossfader
     const ProgRoom& room = p->roomOf(m);
     if (room.on && m.depth > 0) g *= depth::gain(m.depth, room.depthK);  // Stage distance (a space chosen)
     const depth::PanGains pg = depth::panGains(p->panLaw, g, roomPan(m.modPan, m.roomW), roomSep(m.sep, m.roomW));
@@ -4598,6 +4843,12 @@ void AudioEngine::applyLinkValue(const Program* p, const ProgLink& l, double nor
         break;
       case ProgLink::SongTempo:  // 0.7.9: live internal-controller link on song tempo (BPM)
         p->modTempo = std::clamp(v, 10.0, 522.0);
+        break;
+      case ProgLink::SongXfade:  // K-100: the crossfader (the strip gains follow in updateStripGains)
+        p->xfadeLive = static_cast<float>(std::clamp(v, 0.0, 1.0));
+        break;
+      case ProgLink::SongMacro:  // K-100: a performance macro (its links read it in the next control block)
+        if (l.param >= 0 && l.param < kPerfMacros) p->perfMacroLive[l.param] = fv;
         break;
       case ProgLink::SongSwing:  // 0.7.9: live internal-controller link on global swing (0..1)
         p->modSwing = static_cast<float>(std::clamp(v, 0.0, 1.0));
@@ -4857,13 +5108,14 @@ void AudioEngine::processDirect(float* L, float* R, int frames) {
     }
     hits_.clear();  // J-165: filled by the commands, MIDI and sequencing below
     syncChannelPitch(p);  // before any note of this block: notes include the pitch the instrument has
-    const size_t cmdsBefore = qTail_.load(std::memory_order_relaxed), midiBefore = mTail_.load(std::memory_order_relaxed);
+    const size_t cmdsBefore = qTail_.load(std::memory_order_relaxed), midiBefore = mTail_.load(std::memory_order_relaxed),
+                 midi2Before = m2Tail_.load(std::memory_order_relaxed);
     const bool heldBefore = heldCount_ > 0 || heldOffCount_ > 0;
     deliverHeld(p);  // K-87: notes that waited for an instrument to load
     drain(p);
     drainMidi(p);
     if (longAsk && !heldBefore && !tPlaying_ && !(done == 0 && hostNew_) && qTail_.load(std::memory_order_relaxed) == cmdsBefore &&
-        mTail_.load(std::memory_order_relaxed) == midiBefore) {
+        mTail_.load(std::memory_order_relaxed) == midiBefore && m2Tail_.load(std::memory_order_relaxed) == midi2Before) {
       // (Whether every node stays at rest is looked at before the graph, graphSleeps: should one
       // wake meanwhile from outside, an editor opened or an event from a plugin's own window in this
       // very buffer, the graph runs on the longer block, its event at the block's start as before.)
@@ -4883,7 +5135,7 @@ void AudioEngine::processDirect(float* L, float* R, int frames) {
       }
     }
     blockInput_ = heldBefore || (done == 0 && hostNew_) || qTail_.load(std::memory_order_relaxed) != cmdsBefore ||
-                  mTail_.load(std::memory_order_relaxed) != midiBefore;  // K-142 (0.7.8 close)
+                  mTail_.load(std::memory_order_relaxed) != midiBefore || m2Tail_.load(std::memory_order_relaxed) != midi2Before;  // K-142 (0.7.8 close)
     if (done == 0 && hostNew_) followHost(p);
     if (p) {  // grid2-1118: a scene follow action or a scene's tempo due now; the block ends at the next one
       sceneStep(p);
@@ -4904,7 +5156,7 @@ void AudioEngine::processDirect(float* L, float* R, int frames) {
   double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   double avail = frames / sr_;
   storeMax(cpuPeak_, cpuMeter_.add(el, avail));
-  cpu_.store(cpuMeter_.load(), std::memory_order_relaxed);
+  if (cpuMeter_.seeded()) cpu_.store(cpuMeter_.load(), std::memory_order_relaxed);
 }
 
 void AudioEngine::copyTaps(const Program* p, int offset, int n) {

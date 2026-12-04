@@ -120,7 +120,8 @@ PluginInfo gmsInfo() {
                        {GAmpR, 4}, {GUniVoices, 4}, {GCutoff, 2500}, {fx(9, FfOn), 1}, {fx(9, FfX), 0.6f}, {fx(9, FfY), 0.3f},
                        {fx(7, FfOn), 1}}},
   };
-  p.editorWidth = 1040;
+  p.editorWidth = 1060;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   return p;
 }
 

@@ -102,8 +102,8 @@ expectMatch(settings "${SET_settings}" "\"ui.layout\": \"live\"" "ui.layout save
 run(menu "12 quit discard\n" "${DEMO}" --menu layouts)
 string(REGEX MATCH "MENUDUMP BEGIN layouts\n([^\n]*\n)*MENUDUMP END" dump "${OUT_menu}")
 expectMatch(menu "${dump}" "Studio" "the menu lists Studio")
-expectMatch(menu "${dump}" "Clips" "the menu lists Clips (saved as live)")
-expectMatch(menu "${dump}" "Smooth" "the menu lists Smooth (saved as logic)")
+expectMatch(menu "${dump}" "Clips[^\n]*Beta" "the menu lists Clips (saved as live), tagged Beta")
+expectMatch(menu "${dump}" "Smooth[^\n]*Beta" "the menu lists Smooth (saved as logic), tagged Beta")
 expectMatch(menu "${dump}" "Tracker" "the menu lists Tracker")
 # K-329: every layout is complete in 0.7.7, none is marked a preview.
 if(dump MATCHES "Preview")

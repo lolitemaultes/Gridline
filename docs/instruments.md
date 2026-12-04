@@ -97,6 +97,8 @@ Plugin type `gl.edison`.
 **Engine:** Effect: an audio editor in a mixer slot that records, cuts, fades and cleans up audio.  
 **Good for:** editing recordings and samples inside the project.
 
+More: [Loupe's manual](plugins/loupe.md).
+
 
 ### Terrace
 
@@ -111,9 +113,6 @@ More: [Terrace's manual](plugins/terrace.md).
 
 
 ## Subtractive and virtual analog
-
-More: [Loupe's manual](plugins/loupe.md).
-
 
 ### Tercet
 
@@ -482,6 +481,14 @@ Plugin type `gl.tracker`.
 
 **Engine:** The Tracker's sample instrument: samples, loops and envelopes as a tracker keeps them.  
 **Good for:** module-style songs and chip sounds.
+
+### Turntable (old)
+
+Plugin type `gl.turntable`.
+
+**Engine:** The earlier scratch deck instrument, kept so older projects open and play as they did. It is no
+longer offered in the plugin picker or the menus; its editor is the same as the Turntable effect's.  
+**Good for:** older projects only. For new ones, use the Turntable effect in a mixer slot, or Platter.
 
 
 ## Drums

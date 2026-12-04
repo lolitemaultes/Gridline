@@ -72,11 +72,34 @@ skin::Skin Skin::shared(ImU32 capOverride) const {
   return k;
 }
 
+Palette themed(const Palette& c) {
+  if (c.themedLight || !skin::lightFaces()) return c;
+  namespace lt = skin::light;
+  const theme::Palette& P = theme::pal();
+  Palette r = c;
+  r.themedLight = true;
+  r.bgTop = P.surface900, r.bgBottom = P.surface900;
+  r.panel = P.surface800, r.panelLine = P.line;
+  r.rail = theme::mix(P.textFaint, P.surface600, 0.12f);  // a knob rail at about 3:1 on the cards
+  r.fill = lt::accent(c.fill), r.fill2 = lt::accent(c.fill2), r.fill3 = lt::accent(c.fill3);
+  r.cap = P.surface600, r.handle = theme::mix(P.paper, P.surface700, 0.25f);
+  r.label = P.textDim, r.text = P.text, r.textDim = P.textDim;
+  r.lcdBg = P.field, r.lcdText = lt::ink(c.lcdText);
+  {  // a white or grey LED of a dark panel lights in the theme's accent on light faces
+    const ImVec4 v = theme::vec(c.led);
+    const float hi = std::max({v.x, v.y, v.z}), lo = std::min({v.x, v.y, v.z});
+    r.led = hi > 0 && (hi - lo) / hi < 0.16f ? lt::accent(P.accent) : lt::accent(c.led);
+  }
+  r.ledOff = P.surface600;
+  r.pointer = P.text;
+  return r;
+}
+
 Skin begin(float width, float formW, float formH, const Palette& pal) {
   Skin k;
   k.o = ImGui::GetCursorScreenPos();
   k.s = width / formW;
-  k.c = pal;
+  k.c = themed(pal);
   audit::group(k.o, k.at(formW, formH), "form");  // J-128
   return k;
 }
@@ -88,6 +111,10 @@ void end(const Skin& k, float formH) {
 
 void background(const Skin& k, float x, float y, float w, float h, ImU32 top, ImU32 bottom, float round) {
   ImDrawList* dl = k.dl();
+  if (skin::lightFaces()) {  // K-457: a dark form background is the theme's panel in Light
+    if (skin::light::surface(top) != top) top = skin::light::panel();
+    if (skin::light::surface(bottom) != bottom) bottom = skin::light::panel();
+  }
   ImVec2 a = k.at(x, y), b = k.at(x + w, y + h);
   audit::group(a, b, "panel");  // J-128: a section for the alignment check
   if (look::styled()) return look::hookPanel(dl, a, b, top);  // J-129 control style
@@ -102,6 +129,7 @@ void background(const Skin& k, float x, float y, float w, float h, ImU32 top, Im
 
 void bevel(const Skin& k, float x, float y, float w, float h, ImU32 fill, ImU32 edge, float round) {
   ImDrawList* dl = k.dl();
+  if (skin::lightFaces()) fill = skin::light::surface(fill), edge = edge ? skin::light::line() : 0;  // K-457
   ImVec2 a = k.at(x, y), b = k.at(x + w, y + h);
   audit::group(a, b, "bevel");  // J-128
   if (look::styled()) return look::hookSection(dl, a, b, fill);  // J-129 control style
@@ -113,7 +141,7 @@ void text(const Skin& k, float x, float y, float w, float h, const char* s, floa
           bool bold) {
   ImDrawList* dl = k.dl();
   ImFont* f = fontFor(mono, bold);
-  float fs = std::max(8.0f, size * k.s);
+  float fs = skin::minCaption(size * k.s);
   ImVec2 ts = f->CalcTextSizeA(fs, FLT_MAX, 0, ui::labelText(s));  // an icon label measures as its text
   ImVec2 a = k.at(x, y), b = k.at(x + w, y + h);
   float tx = align == 1 ? (a.x + b.x - ts.x) * 0.5f : align == 2 ? b.x - ts.x : a.x;
@@ -124,6 +152,7 @@ void text(const Skin& k, float x, float y, float w, float h, const char* s, floa
 }
 
 void lcd(const Skin& k, float x, float y, float w, float h, const char* s, ImU32 bg, ImU32 fg, float size) {
+  if (skin::lightFaces()) bg = skin::light::field(), fg = skin::light::ink(fg);  // K-457: a light display, dark ink
   bevel(k, x, y, w, h, bg, lerp(bg, IM_COL32(0, 0, 0, 255), 0.5f), 2);
   ImDrawList* dl = k.dl();
   ImVec2 a = k.at(x, y), b = k.at(x + w, y + h);
@@ -435,8 +464,14 @@ bool button(const Skin& k, const char* id, float x, float y, float w, float h, c
   bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   ImU32 lc = litCol ? litCol : k.c.led;
   ImU32 bg = lit ? theme::withAlpha(lc, 0.85f) : act ? lerp(k.c.panel, IM_COL32_WHITE, 0.14f) : hov ? lerp(k.c.panel, IM_COL32_WHITE, 0.07f) : k.c.panel;
+  ImU32 fg = lit ? theme::contrastText(lc) : k.c.text;
+  if (skin::lightFaces()) {  // K-457: a lit button is a tinted face with lit ink in Light
+    const ImU32 la = skin::light::accent(lc);
+    bg = lit ? theme::mix(skin::light::card(), la, 0.22f) : act ? theme::mix(k.c.panel, theme::pal().ink, 0.08f) : hov ? theme::mix(k.c.panel, theme::pal().ink, 0.04f) : k.c.panel;
+    fg = lit ? theme::mix(la, theme::pal().ink, 0.35f) : k.c.text;
+  }
   bevel(k, x, y, w, h, bg, k.c.panelLine, 2.5f);
-  if (caption && *caption) text(k, x + 2, y, w - 4, h, caption, size, lit ? theme::contrastText(lc) : k.c.text, 1, false, true);
+  if (caption && *caption) text(k, x + 2, y, w - 4, h, caption, size, fg, 1, false, true);
   return pressed;
 }
 
@@ -463,7 +498,7 @@ int pad(const Skin& k, const char* id, float x, float y, float w, float h, const
   keylight::drawFlash(dl, ImVec2(p.x + 1, p.y + 1), ImVec2(q.x - 1, q.y - 1), k.c.fill2, glow, rd);  // J-77 hit flash
   if (caption && *caption) {
     ImFont* f = app().fontRegular;
-    float fs = std::max(8.0f, k.px(10));
+    float fs = skin::minCaption(k.px(10));
     dl->PushClipRect(ImVec2(p.x + 3, p.y), ImVec2(q.x - 3, q.y), true);
     dl->AddText(f, fs, ImVec2(p.x + k.px(5), q.y - fs - k.px(4)), selected ? k.c.text : k.c.textDim, caption);
     dl->PopClipRect();
@@ -472,7 +507,23 @@ int pad(const Skin& k, const char* id, float x, float y, float w, float h, const
 }
 
 int keyboard(App& a, const PluginTarget& t, const Skin& k, float x, float y, float w, float h, int lowNote, int whites,
-             const KeyColors& kc, int mark, const bool* lit, bool pickOnly) {
+             const KeyColors& kcIn, int mark, const bool* lit, bool pickOnly) {
+  // K-457: on light faces the keys are the theme's piano keys; a neutral (grey / silver)
+  // "pressed" colour of a dark panel lights in the theme's accent instead of a slate grey.
+  KeyColors kc = kcIn;
+  if (skin::lightFaces()) {
+    const theme::Palette& P = theme::pal();
+    kc.white = P.keyWhite, kc.black = P.keyBlack, kc.sep = P.line;
+    const ImVec4 v = theme::vec(kc.pressed);
+    const float hi = std::max({v.x, v.y, v.z}), lo = std::min({v.x, v.y, v.z});
+    const bool vivid = hi > 0.45f && (hi - lo) / hi >= 0.35f;  // a coloured "pressed" keeps its hue; grey, slate or dark: the accent
+    const ImU32 lit = skin::light::accent(vivid ? kc.pressed : P.accent);
+    kc.pressed = theme::mix(P.keyWhite, lit, 0.6f);  // a lit tint of the key, never a dark slab
+    const ImVec4 m = theme::vec(kc.mark);
+    const float mh = std::max({m.x, m.y, m.z}), ml = std::min({m.x, m.y, m.z});
+    const bool markVivid = mh > 0.45f && (mh - ml) / mh >= 0.35f;
+    kc.mark = theme::mix(P.keyWhite, skin::light::accent(markVivid ? kc.mark : P.accent), 0.45f);  // the marked key (root): a tint too
+  }
   static const int wOff[7] = {0, 2, 4, 5, 7, 9, 11};
   static const int bAfter[7] = {1, 1, 0, 1, 1, 1, 0};  // black key after this white key
   ImVec2 p = k.at(x, y), q = k.at(x + w, y + h);
@@ -515,7 +566,13 @@ int keyboard(App& a, const PluginTarget& t, const Skin& k, float x, float y, flo
   for (int i = 0; i < whites; ++i) {
     int note = whiteNote(i);
     float x0 = p.x + i * ww;
-    dl->AddRectFilled(ImVec2(x0 + 0.5f, p.y), ImVec2(x0 + ww - 0.5f, q.y), keyCol(note, kc.white), 2.0f, ImDrawFlags_RoundCornersBottom);
+    ImU32 wc = keyCol(note, kc.white);
+    if (skin::lightFaces()) {  // K-457: a white key never turns into a dark slab on light faces
+      const ImVec4 v = theme::vec(wc);
+      const float l = 0.299f * v.x + 0.587f * v.y + 0.114f * v.z;
+      if (l < 0.72f) wc = theme::mix(wc, kc.white, std::min(1.0f, (0.72f - l) / std::max(0.05f, 1.0f - l) + 0.05f));
+    }
+    dl->AddRectFilled(ImVec2(x0 + 0.5f, p.y), ImVec2(x0 + ww - 0.5f, q.y), wc, 2.0f, ImDrawFlags_RoundCornersBottom);
     if (note % 12 == 0 && ww > 9) {
       char nm[32];
       std::snprintf(nm, sizeof nm, "C%d", note / 12 - 1);

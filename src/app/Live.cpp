@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include "../core/I18n.h"
 #include "../../third_party/imgui/imgui.h"
@@ -11,6 +12,9 @@
 #include "App.h"
 #include "Keys.h"
 #include "LiveLook.h"
+#include "LayoutPresets.h"
+#include "LayoutShellUi.h"
+#include "PadsView.h"
 #include "Theme.h"
 #include "TrackerLook.h"
 #include "TrackerPages.h"
@@ -308,16 +312,50 @@ void drawLivePads(App& a) {
     shownFrames = 0;
     return;
   }
+  const bool smooth = layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic);
+  if (shownFrames == 0 && smooth && !layoutui::hasDevOverride())
+    a.settings.set("ui.layout.logic.view", "pads");  // c080-pads-dock: Smooth opens on it next time too
+  // K-100: opened (from a menu, a key or a link), the Pads view comes to the front of its tab group
+  // (the Tracker's pages; Studio: in front of the floating windows); Clips draws its own grid in the main view.
+  if (shownFrames == 0 && ImGui::GetFrameCount() > 8 && layoutui::active() != layout::Preset::Live && a.focusWindow.empty())
+    a.focusWindow = "Live pads";  // (not when a saved layout opens it at start)
   if (shownFrames == 0) {  // K-79: a first floating open goes over the middle of the window ...
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_FirstUseEver,
                             ImVec2(0.5f, 0.5f));
   }
-  const bool vis = ui::BeginDockWindow("Pads###Live pads", &a.showLivePads, ImVec2(560, 300));
-  if (shownFrames < 3) {  // ... and in front of the floating channel rack (it used to hide the empty-state text)
+  if (smooth) {
+    // c080-pads-dock (user 2026-11-30): in Smooth the pads share the main area with the tracks, a tab each (the
+    // centre draws no tab bar: the main-area switch picks one). A layout saved when they had a region of their
+    // own beside the tracks puts them back with the tracks.
+    for (ImGuiWindow* w : GImGui->Windows)
+      if (std::strcmp(ui::stableWindowName(w->Name), "Playlist") == 0 && w->DockId != 0) {
+        ImGuiWindow* self = ImGui::FindWindowByName("Pads###Live pads");
+        if (!self || self->DockId != w->DockId) ImGui::SetNextWindowDockID(w->DockId, ImGuiCond_Always);
+        // Just opened (or docked back), it comes to the front of the main area: the centre's tab bar is hidden,
+        // so the window is focused there until it is the one shown (as the Tracker brings its pages).
+        if (self && shownFrames < 6 && self->DockIsActive && self->DockNode && self->DockNode->VisibleWindow != self) {
+          layoutui::bringDocked(self);
+          ImGui::FocusWindow(self);
+        }
+        break;
+      }
+  }
+  if (shownFrames == 0 && layoutui::active() == layout::Preset::Studio) {
+    // c080-pads-dock: in Studio a first open (no place saved for the window yet, as in a layout saved before
+    // it docked there by default) docks it as a tab beside the Playlist and the Piano roll. A place the
+    // person gave it (dragged out to float, or docked elsewhere) is saved with the layout and kept.
+    for (ImGuiWindow* w : GImGui->Windows)
+      if (std::strcmp(ui::stableWindowName(w->Name), "Playlist") == 0 && w->DockId != 0) {
+        ImGui::SetNextWindowDockID(w->DockId, ImGuiCond_FirstUseEver);
+        break;
+      }
+  }
+  const bool vis = ui::BeginDockWindow("Pads###Live pads", &a.showLivePads, ImVec2(1100, 560));
+  if (shownFrames < 6) {  // ... and in front of the floating channel rack (it used to hide the empty-state text)
     ImGuiWindow* w = ImGui::GetCurrentWindow();
-    if (!w->DockIsActive) ImGui::BringWindowToDisplayFront(w);
-    ++shownFrames;
+    if (shownFrames < 3 && !w->DockIsActive) ImGui::BringWindowToDisplayFront(w);
+    ++shownFrames;  // (Smooth: its first frames bring it to the front of the main area, above)
   }
   if (!vis) {
     ui::EndDockWindow();
@@ -328,99 +366,12 @@ void drawLivePads(App& a) {
     ui::EndDockWindow();
     return;
   }
-  if (livelook::active(a)) {  // K-112c: in the Live layout the pads are the clip grid (tracks as columns, scenes as rows)
-    livelook::drawClipGrid(a);
+  if (livelook::active(a)) {  // K-112c: in the Live layout the pads are the clip grid (K-100: with the Perform rail beside it)
+    padsview::drawClips(a);
     ui::EndDockWindow();
     return;
   }
-  const auto& P = theme::pal();
-  const Song& s = a.doc.song();
-  const bool live = a.engine.mode() == PlayMode::Live;
-  ui::BeginToolbar("##livetb");
-  {
-    if (ui::TextButton(live ? "Live mode on" : "Live mode off", live, 0,
-                       "Live mode: the transport runs freely and plays only the clips you launch"))
-      a.engine.setMode(live ? PlayMode::Song : PlayMode::Live);
-    ImGui::SameLine(0, theme::kS2);
-    if (ui::TextButton("Stop all", false, 0, "Stop every track at its launch grid")) a.engine.stopAllLive();
-    ImGui::SameLine(0, theme::kS2);
-    arrangementSelector(a, 150);
-  }
-  ui::EndToolbar();
-  if (s.live.areaEnd <= 0) {
-    ImVec2 p0 = ImGui::GetCursorScreenPos(), av = ImGui::GetContentRegionAvail();
-    ui::EmptyState(ImGui::GetWindowDrawList(), p0, ImVec2(p0.x + av.x, p0.y + std::max(av.y, 80.0f)), "No live area",
-                   "Playlist menu \xE2\x86\x92 Live area: clips placed before its end become pads");
-    ImGui::Dummy(av);
-    ui::EndDockWindow();
-    return;
-  }
-  // Rows: playlist tracks with live clips; columns: their clips by position.
-  ImGui::BeginChild("##pads");
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const float rowH = 46.0f, nameW = 120.0f, padW = 92.0f;
-  static ObjectId held = kNoId;
-  const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(a.now) * 8.0f);
-  for (int tr = 0; tr < static_cast<int>(s.tracks.size()); ++tr) {
-    std::vector<int> clips = liveClips(s, tr);
-    if (clips.empty()) continue;
-    ImGui::PushID(tr);
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    const PlaylistTrack& t = s.tracks[static_cast<size_t>(tr)];
-    dl->AddRectFilled(p, ImVec2(p.x + nameW - 6, p.y + rowH - 6), P.surface800, theme::kRadiusSm);
-    dl->AddRectFilled(p, ImVec2(p.x + 4, p.y + rowH - 6), theme::rgb(t.color), theme::kRadiusSm, ImDrawFlags_RoundCornersLeft);
-    theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption + 1, ImVec2(p.x + 10, p.y + 6), nameW - 40, P.text,
-                        playlistTrackName(s, static_cast<size_t>(tr)).c_str());
-    std::string mode = std::string(padModeName(t.pad)) + " \xC2\xB7 " + followModeName(t.follow);
-    theme::textEllipsis(dl, a.fontRegular, theme::kFontLabel, ImVec2(p.x + 10, p.y + 24), nameW - 20, P.textFaint, mode.c_str());
-    ImGui::SetCursorScreenPos(ImVec2(p.x + nameW - 30, p.y + 4));
-    if (ui::IconButton("stop", ui::Icon::Stop, false, 20, "Stop this track")) a.engine.stopLiveTrack(tr);
-    if (ImGui::BeginPopupContextItem("##trlive")) {
-      liveTrackMenu(a, tr);
-      ImGui::EndPopup();
-    }
-    const ObjectId act = a.engine.liveActive(tr), que = a.engine.liveQueued(tr);
-    for (size_t k = 0; k < clips.size(); ++k) {
-      const Clip& c = s.playlist[static_cast<size_t>(clips[k])];
-      ImGui::PushID(static_cast<int>(c.id));
-      ImVec2 q(p.x + nameW + static_cast<float>(k) * padW, p.y);
-      ImGui::SetCursorScreenPos(q);
-      ImGui::InvisibleButton("##pad", ImVec2(padW - 6, rowH - 6));
-      if (ImGui::IsItemActivated()) {
-        if (!live) a.engine.setMode(PlayMode::Live);
-        a.engine.launchClip(c.id);
-        held = c.id;
-      }
-      bool hov = ImGui::IsItemHovered();
-      Rgb rgb = 0x50565E;
-      std::string nm;
-      if (c.kind == ClipKind::Pattern) {
-        if (const Pattern* pt = s.pattern(c.pattern)) rgb = pt->color, nm = pt->name;
-      } else if (c.kind == ClipKind::Audio) {
-        if (const Channel* ch = s.channel(c.source)) rgb = ch->color, nm = ch->name;
-      } else if (const AutomationClip* au = s.automation(c.source)) {
-        rgb = au->color, nm = au->name;
-      }
-      const ImVec2 q1(q.x + padW - 6, q.y + rowH - 6);
-      const bool on = act == c.id, waiting = que == c.id;
-      ImU32 fill = theme::mix(theme::rgb(rgb), P.surface900, on ? 0.15f : hov ? 0.5f : 0.68f);
-      dl->AddRectFilled(q, q1, fill, theme::kRadiusSm);
-      if (on) dl->AddRect(q, q1, P.accent, theme::kRadiusSm, 0, 2.0f);
-      if (waiting) dl->AddRect(q, q1, theme::withAlpha(P.accent, 0.35f + 0.65f * pulse), theme::kRadiusSm, 0, 2.0f);
-      theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption, ImVec2(q.x + 6, q.y + 6), padW - 18, theme::contrastText(fill), nm.c_str());
-      if (on) ui::drawIconFit(dl, ui::Icon::Play, ImVec2(q.x + 7, q1.y - 16), ImVec2(q.x + 15, q1.y - 6), theme::contrastText(fill));
-      ui::Hint("Press to launch (on the track's launch grid) \xC2\xB7 right-click the track's stop button for its live settings");
-      ImGui::PopID();
-    }
-    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + rowH));
-    ImGui::Dummy(ImVec2(nameW + static_cast<float>(clips.size()) * padW, 0));
-    ImGui::PopID();
-  }
-  if (held != kNoId && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-    a.engine.releaseClip(held);
-    held = kNoId;
-  }
-  ImGui::EndChild();
+  padsview::draw(a);  // K-100: Studio and Smooth: the performance view (grid and rail)
   ui::EndDockWindow();
 }
 

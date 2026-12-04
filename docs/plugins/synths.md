@@ -7,7 +7,7 @@ filter + envelopes, modulation, arpeggiator / effects.
 
 | Type | Name | Covers the role of |
 |---|---|---|
-| `gl.analog` | Analog Synth | three-oscillator "simple synth", mini mono/poly synth, 3-osc subtractive synth with FX, supersaw-style synth (unison), classic poly with arpeggiator, Juno-style DCO poly (pulse + saw + sub, PWM, chorus), bass-guitar and FX-gun sounds (presets) |
+| `gl.analog` | Analog Synth | three-oscillator "simple synth", mini mono/poly synth, 3-osc subtractive synth with FX, supersaw-style synth (unison), classic poly with arpeggiator, DCO poly (pulse + saw + sub, PWM, chorus), bass-guitar and FX-gun sounds (presets) |
 | `gl.wavetable` | Isoline | wavetable / "growl" style synths, dual-oscillator synth with mod matrix and effects pages, preset-player style macro sounds |
 
 ## Analog Synth (`gl.analog`)
@@ -30,10 +30,10 @@ voice sum → FX strip (drive → chorus → ping-pong delay → reverb) → pan
 - 4-slot mod matrix: LFO 1/2, mod/filter/amp env, velocity, key, random →
   pitch, osc pitches, pulse width, osc mod depth, cutoff, resonance, volume,
   pan, unison detune, LFO rates, noise.
-- Voice: poly (1–32) with stealing (released voices first, then oldest), mono
+- Voice: poly (1 to 32) with stealing (released voices first, then oldest), mono
   (retrigger) and legato; glide always / only on overlapping notes; unison
-  1–8 with detune and stereo spread; velocity → volume / cutoff.
-- Arpeggiator: up, down, up-down, random, as played; 1–4 octaves; tempo rate;
+  1 to 8 with detune and stereo spread; velocity → volume / cutoff.
+- Arpeggiator: up, down, up-down, random, as played; 1 to 4 octaves; tempo rate;
   gate.
 - Presets (12): Velvet Pad, Rubber Bass, Glass Pluck, Trance Stack, Sync Scream,
   Ring Bells, Arp Bubbles, PWM Strings, Wobble Bass, Fingered Bass, Brass
@@ -46,7 +46,7 @@ voice sum → FX strip (drive → chorus → ping-pong delay → reverb) → pan
   Resonant sweep, Odd to even, Bit steps, Drawbars), 8 morph frames each,
   stored as 11 band-limited mip levels (no aliasing at high notes).
 - Per oscillator: position, warp (bend ±, sync, mirror, crush, FM from the
-  other oscillator) + amount, coarse/fine, level, pan, unison 1–16 with detune,
+  other oscillator) + amount, coarse/fine, level, pan, unison 1 to 16 with detune,
   blend (centre vs. side voices), stereo width, start phase / random phase.
 - Sub (sine/triangle/square, −1/−2 oct) and coloured noise.
 - Two filters (same modes as Analog) with drive and key tracking, serial or
@@ -55,7 +55,8 @@ voice sum → FX strip (drive → chorus → ping-pong delay → reverb) → pan
   an 8-slot modulation matrix (envelopes, LFOs, velocity, key, random, macros
   → pitches, positions, warps, levels, detune, cutoffs/resonances, sub, noise,
   volume, pan, LFO rates) and four macros.
-- FX page (same strip as Analog) shares the panel with the matrix page.
+- The modulation matrix and the effects chain (the same strip as Analog) sit side by side on the
+  editor's one page.
 - Presets (11): Hyper Saw, Formant Choir, Digital Keys, Resonant Drift, Growl
   Bass, Pulse Drift, Drawbar Organ, Glass Bell, Sub Pressure, Macro Morph
   Lead, Vowel Bass.

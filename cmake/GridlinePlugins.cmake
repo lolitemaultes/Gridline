@@ -57,6 +57,7 @@ function(gridline_plugin target format entry viewClass)
   set(name "${GP_NAME}")
   add_library(${target} MODULE ${entry} ${GRIDLINE_PLUGIN_VIEW_SRC} $<TARGET_OBJECTS:gridline_plugin_common> $<TARGET_OBJECTS:gridline_ui> ${GRIDLINE_ICON_OBJS})
   target_link_libraries(${target} PRIVATE gridline_core imgui_core rtmidi ${CMAKE_DL_LIBS})
+  set_property(GLOBAL APPEND PROPERTY GRIDLINE_PLUGIN_MODULES ${target})  # plugin_no_sdl (tests below)
   if(NOT APPLE AND NOT WIN32 AND X11_FOUND)
     target_link_libraries(${target} PRIVATE X11::X11)
   endif()
@@ -328,6 +329,19 @@ if(APPLE)
   add_dependencies(gridline_tests_plugin_build gridline_au)
 endif()
 add_test(NAME plugin_build COMMAND gridline_tests_plugin_build WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+# Every plugin bundle links the interface without SDL (SDL code lives in the program-only
+# sources, e.g. src/app/AraWindowSdl.cpp): no bundle binary has an undefined SDL symbol.
+if(NOT WIN32 AND CMAKE_NM)
+  get_property(gl_plugin_modules GLOBAL PROPERTY GRIDLINE_PLUGIN_MODULES)
+  set(gl_plugin_files "")
+  foreach(t IN LISTS gl_plugin_modules)
+    list(APPEND gl_plugin_files "$<TARGET_FILE:${t}>")
+  endforeach()
+  string(JOIN "|" gl_plugin_files ${gl_plugin_files})  # one argument through ctest
+  add_test(NAME plugin_no_sdl COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} "-DMODULES=${gl_plugin_files}"
+           -P ${CMAKE_SOURCE_DIR}/tests/plugin_no_sdl.cmake)
+endif()
 
 # J-131: the Gridline Suite through Gridline's own plugin host.
 add_executable(gridline_tests_suite tests/test_suite.cpp)

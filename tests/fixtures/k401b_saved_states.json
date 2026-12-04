@@ -1,0 +1,3107 @@
+[
+ {
+  "params": [
+   {
+    "choices": [],
+    "def": 220,
+    "kind": 0,
+    "max": 1000,
+    "min": 40,
+    "name": "Start pitch",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 48,
+    "kind": 0,
+    "max": 200,
+    "min": 25,
+    "name": "End pitch",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.059999999999999998,
+    "kind": 0,
+    "max": 0.5,
+    "min": 0.0050000000000000001,
+    "name": "Sweep",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.45000000000000001,
+    "kind": 0,
+    "max": 2,
+    "min": 0.050000000000000003,
+    "name": "Decay",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.29999999999999999,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Click",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.20000000000000001,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Drive",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.90000000000000002,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Volume",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Key tracking",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Sub",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 4000,
+    "kind": 0,
+    "max": 12000,
+    "min": 1000,
+    "name": "Click tone",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.0040000000000000001,
+    "kind": 0,
+    "max": 0.02,
+    "min": 0.001,
+    "name": "Click length",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 0.02,
+    "min": 0,
+    "name": "Attack",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 20000,
+    "kind": 0,
+    "max": 20000,
+    "min": 200,
+    "name": "Tone",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Variation",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Noise",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.080000000000000002,
+    "kind": 0,
+    "max": 1,
+    "min": 0.0050000000000000001,
+    "name": "Noise decay",
+    "scale": 1
+   },
+   {
+    "choices": [
+     "Exponential",
+     "Linear"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 1,
+    "min": 0,
+    "name": "Sweep curve",
+    "scale": 0
+   }
+  ],
+  "state": {
+   "params": [
+    260.79998779296875,
+    97.625,
+    0.30199998617172241,
+    0.60575002431869507,
+    0.4699999988079071,
+    0.65499997138977051,
+    0.34000000357627869,
+    0,
+    0.70999997854232788,
+    5345,
+    0.012020000256597996,
+    0.0052999998442828655,
+    9110,
+    0.63499999046325684,
+    0.31999999284744263,
+    0.50747501850128174,
+    1
+   ],
+   "type": "gl.kick"
+  }
+ },
+ {
+  "params": [
+   {
+    "choices": [],
+    "def": 0.5,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Tone",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.59999999999999998,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Snappy",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.12,
+    "kind": 0,
+    "max": 1,
+    "min": 0.02,
+    "name": "Body decay",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.20000000000000001,
+    "kind": 0,
+    "max": 1,
+    "min": 0.02,
+    "name": "Noise decay",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 190,
+    "kind": 0,
+    "max": 400,
+    "min": 100,
+    "name": "Tune",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.80000000000000004,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Volume",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 24,
+    "min": 0,
+    "name": "Pitch sweep",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.02,
+    "kind": 0,
+    "max": 0.20000000000000001,
+    "min": 0.002,
+    "name": "Sweep time",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 1800,
+    "kind": 0,
+    "max": 12000,
+    "min": 1000,
+    "name": "Noise band",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Noise width",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Ring mod",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": -1,
+    "name": "Body harmonics",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Click",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 12,
+    "min": -12,
+    "name": "Tone tilt",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": -1,
+    "name": "Pan",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": -1,
+    "name": "Velocity to tone",
+    "scale": 0
+   }
+  ],
+  "state": {
+   "params": [
+    0.23000000417232513,
+    0.41499999165534973,
+    0.60799998044967651,
+    0.29929998517036438,
+    241,
+    0.65499997138977051,
+    8.1599998474121094,
+    0.1059499979019165,
+    8810,
+    0.39500001072883606,
+    0.57999998331069946,
+    -0.4699999988079071,
+    0.44999998807907104,
+    3.2400000095367432,
+    -0.36000001430511475,
+    0.0099999997764825821
+   ],
+   "type": "gl.snare"
+  }
+ },
+ {
+  "params": [
+   {
+    "choices": [],
+    "def": 0.059999999999999998,
+    "kind": 0,
+    "max": 1.5,
+    "min": 0.01,
+    "name": "Decay",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 8000,
+    "kind": 0,
+    "max": 16000,
+    "min": 3000,
+    "name": "Tone",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Open",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.5,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Volume",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.17000000000000001,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Metal",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 205,
+    "kind": 0,
+    "max": 800,
+    "min": 100,
+    "name": "Base freq",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.5,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Width",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "None",
+     "Group"
+    ],
+    "def": 1,
+    "kind": 2,
+    "max": 1,
+    "min": 0,
+    "name": "Choke",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 0.02,
+    "min": 0,
+    "name": "Attack",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Click",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": -1,
+    "name": "Pan",
+    "scale": 0
+   }
+  ],
+  "state": {
+   "params": [
+    0.35269999504089355,
+    8395,
+    1,
+    0.28499999642372131,
+    0.4699999988079071,
+    558.5,
+    0.34000000357627869,
+    0,
+    0.014200000092387199,
+    0.39500001072883606,
+    0.15999999642372131
+   ],
+   "type": "gl.hat"
+  }
+ },
+ {
+  "params": [
+   {
+    "choices": [],
+    "def": 0.25,
+    "kind": 0,
+    "max": 1,
+    "min": 0.050000000000000003,
+    "name": "Decay",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.010999999999999999,
+    "kind": 0,
+    "max": 0.029999999999999999,
+    "min": 0.0040000000000000001,
+    "name": "Spread",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 1300,
+    "kind": 0,
+    "max": 5000,
+    "min": 500,
+    "name": "Tone",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.69999999999999996,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Volume",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 3,
+    "kind": 0,
+    "max": 8,
+    "min": 1,
+    "name": "Hits",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.0035000000000000001,
+    "kind": 0,
+    "max": 0.050000000000000003,
+    "min": 0.002,
+    "name": "Hit decay",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Hit falloff",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.5,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Width",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Stereo spread",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Humanize",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": -1,
+    "name": "Pan",
+    "scale": 0
+   }
+  ],
+  "state": {
+   "params": [
+    0.26850000023841858,
+    0.014790000393986702,
+    3200,
+    0.28499999642372131,
+    4.2899999618530273,
+    0.033440001308917999,
+    0.34000000357627869,
+    0.52499997615814209,
+    0.70999997854232788,
+    0.39500001072883606,
+    0.15999999642372131
+   ],
+   "type": "gl.clap"
+  }
+ },
+ {
+  "params": [
+   {
+    "choices": [],
+    "def": -2.1440000000000001,
+    "kind": 0,
+    "max": 0,
+    "min": -42.200000000000003,
+    "name": "Threshold",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 12,
+    "min": -60,
+    "name": "Post gain",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "At threshold",
+     "At 0 dBFS"
+    ],
+    "def": 1,
+    "kind": 2,
+    "max": 1,
+    "min": 0,
+    "name": "Ceiling",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Off",
+     "2x",
+     "4x"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 2,
+    "min": 0,
+    "name": "Oversampling",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 24,
+    "min": 0,
+    "name": "Input gain",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Mix",
+    "scale": 0
+   }
+  ],
+  "state": {
+   "params": [
+    -32.493999481201172,
+    -30.120000839233398,
+    0,
+    2,
+    11.279999732971191,
+    0.65499997138977051
+   ],
+   "type": "gl.clipper"
+  }
+ },
+ {
+  "params": [
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 2,
+    "min": 0,
+    "name": "Width",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 12,
+    "min": -24,
+    "name": "Mid level",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 12,
+    "min": -24,
+    "name": "Side level",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 30,
+    "min": -30,
+    "name": "Haas delay",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": -1,
+    "name": "Pan",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 2,
+    "min": -2,
+    "name": "L to L",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 2,
+    "min": -2,
+    "name": "R to R",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 2,
+    "min": -2,
+    "name": "R to L",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 2,
+    "min": -2,
+    "name": "L to R",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "None",
+     "Left",
+     "Right",
+     "Both"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 3,
+    "min": 0,
+    "name": "Invert",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": -1,
+    "name": "Dephase",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Before matrix",
+     "After matrix"
+    ],
+    "def": 1,
+    "kind": 2,
+    "max": 1,
+    "min": 0,
+    "name": "Delay position",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 10,
+    "kind": 0,
+    "max": 1000,
+    "min": 10,
+    "name": "Mono below",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 6,
+    "min": -24,
+    "name": "Volume",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": -1,
+    "name": "Separation",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 1.25,
+    "min": 0,
+    "name": "Volume",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": -1,
+    "name": "Phase offset",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Reference engine",
+    "scale": 0
+   }
+  ],
+  "state": {
+   "params": [
+    0.46000000834465027,
+    -9.0600004196166992,
+    -2.4000000953674316,
+    -12.899999618530273,
+    -0.059999998658895493,
+    0.62000000476837158,
+    -0.63999998569488525,
+    0.10000000149011612,
+    0.8399999737739563,
+    1,
+    0.15999999642372131,
+    0,
+    455.5,
+    -4.9499998092651367,
+    -0.36000001430511475,
+    0.63125002384185791,
+    0.37999999523162842,
+    0
+   ],
+   "type": "gl.stereo"
+  }
+ },
+ {
+  "params": [
+   {
+    "choices": [],
+    "def": 140,
+    "kind": 0,
+    "max": 1000,
+    "min": 40,
+    "name": "Low / mid",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 4000,
+    "kind": 0,
+    "max": 16000,
+    "min": 1000,
+    "name": "Mid / high",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 12,
+    "min": -12,
+    "name": "Low",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 12,
+    "min": -12,
+    "name": "Mid",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 12,
+    "min": -12,
+    "name": "High",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 4,
+    "kind": 0,
+    "max": 24,
+    "min": 0,
+    "name": "Drive",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.12,
+    "kind": 0,
+    "max": 1,
+    "min": 0.01,
+    "name": "Release",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": -0.29999999999999999,
+    "kind": 0,
+    "max": 0,
+    "min": -12,
+    "name": "Ceiling",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 20,
+    "kind": 0,
+    "max": 200,
+    "min": 10,
+    "name": "Low cut",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 0,
+    "min": -40,
+    "name": "Low threshold",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 0,
+    "min": -40,
+    "name": "Mid threshold",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 0,
+    "min": -40,
+    "name": "High threshold",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 3,
+    "kind": 0,
+    "max": 20,
+    "min": 1,
+    "name": "Low ratio",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 3,
+    "kind": 0,
+    "max": 20,
+    "min": 1,
+    "name": "Mid ratio",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 3,
+    "kind": 0,
+    "max": 20,
+    "min": 1,
+    "name": "High ratio",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.0030000000000000001,
+    "kind": 0,
+    "max": 0.20000000000000001,
+    "min": 0.0001,
+    "name": "Low attack",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.0030000000000000001,
+    "kind": 0,
+    "max": 0.20000000000000001,
+    "min": 0.0001,
+    "name": "Mid attack",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.0030000000000000001,
+    "kind": 0,
+    "max": 0.20000000000000001,
+    "min": 0.0001,
+    "name": "High attack",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.14999999999999999,
+    "kind": 0,
+    "max": 2,
+    "min": 0.01,
+    "name": "Low release",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.14999999999999999,
+    "kind": 0,
+    "max": 2,
+    "min": 0.01,
+    "name": "Mid release",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.14999999999999999,
+    "kind": 0,
+    "max": 2,
+    "min": 0.01,
+    "name": "High release",
+    "scale": 1
+   },
+   {
+    "choices": [
+     "Compress",
+     "Off",
+     "Mute"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 2,
+    "min": 0,
+    "name": "Low mode",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Compress",
+     "Off",
+     "Mute"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 2,
+    "min": 0,
+    "name": "Mid mode",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Compress",
+     "Off",
+     "Mute"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 2,
+    "min": 0,
+    "name": "High mode",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 2,
+    "min": 0,
+    "name": "Low width",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 2,
+    "min": 0,
+    "name": "Mid width",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 2,
+    "min": 0,
+    "name": "High width",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Low saturation",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Mid saturation",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "High saturation",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "12 dB/oct",
+     "24 dB/oct"
+    ],
+    "def": 1,
+    "kind": 2,
+    "max": 1,
+    "min": 0,
+    "name": "Crossover slope",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 10,
+    "min": 0,
+    "name": "Look-ahead",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Band mix",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.001,
+    "kind": 0,
+    "max": 0.050000000000000003,
+    "min": 0.0001,
+    "name": "Master attack",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 3,
+    "min": 0,
+    "name": "Release 2",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "1",
+     "2",
+     "3",
+     "4",
+     "5",
+     "6",
+     "7",
+     "8"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 7,
+    "min": 0,
+    "name": "Release curve",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 2,
+    "min": 0,
+    "name": "Master width",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Amount",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "None",
+     "Low",
+     "Mid",
+     "High"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 3,
+    "min": 0,
+    "name": "Solo band",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Low",
+     "Mid",
+     "High",
+     "Master"
+    ],
+    "def": 3,
+    "kind": 2,
+    "max": 3,
+    "min": 0,
+    "name": "Edit stage",
+    "scale": 0
+   }
+  ],
+  "state": {
+   "params": [
+    260.79998779296875,
+    7225,
+    2.4000000953674316,
+    -5.1599998474121094,
+    -0.72000002861022949,
+    15.720000267028809,
+    0.3465999960899353,
+    -5.6999998092651367,
+    144.89999389648438,
+    -24.200000762939453,
+    -16.799999237060547,
+    -29.399999618530273,
+    9.5500001907348633,
+    13.064999580383301,
+    7.0799999237060547,
+    0.10104949772357941,
+    0.138031005859375,
+    0.075062498450279236,
+    1.1244000196456909,
+    0.49755001068115234,
+    0.86570000648498535,
+    2,
+    1,
+    2,
+    1.3400000333786011,
+    0.70999997854232788,
+    1.0800000429153442,
+    0.72500002384185791,
+    0.40999999642372131,
+    0.59500002861022949,
+    0,
+    4.6500000953674316,
+    0.64999997615814209,
+    0.016816500574350357,
+    1.559999942779541,
+    1,
+    0.77999997138977051,
+    0.57499998807907104,
+    3,
+    0
+   ],
+   "type": "gl.maximizer"
+  }
+ },
+ {
+  "params": [
+   {
+    "choices": [
+     "Sine",
+     "Triangle",
+     "Square",
+     "Saw up",
+     "Saw down"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 4,
+    "min": 0,
+    "name": "Shape",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Tempo sync",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "4 bars",
+     "2 bars",
+     "1 bar",
+     "1/2",
+     "1/4",
+     "1/8",
+     "1/16"
+    ],
+    "def": 3,
+    "kind": 2,
+    "max": 6,
+    "min": 0,
+    "name": "Rate",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 20,
+    "min": 0.050000000000000003,
+    "name": "Rate (free)",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.69999999999999996,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Pan amount",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Volume amount",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Phase",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": -1,
+    "name": "Pan",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 1.25,
+    "min": 0,
+    "name": "Volume",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Off",
+     "Pan",
+     "Volume"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 2,
+    "min": 0,
+    "name": "LFO target",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.5,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "LFO amount",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.41961669921875,
+    "kind": 0,
+    "max": 0.8392333984375,
+    "min": 0,
+    "name": "LFO speed",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Reference engine",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "1",
+     "2"
+    ],
+    "def": 1,
+    "kind": 2,
+    "max": 1,
+    "min": 0,
+    "name": "LFO law",
+    "scale": 0
+   }
+  ],
+  "state": {
+   "params": [
+    1,
+    0,
+    6,
+    5.7357501983642578,
+    0.4699999988079071,
+    0.65499997138977051,
+    0.34000000357627869,
+    0.05000000074505806,
+    0.88749998807907104,
+    2,
+    0.57999998331069946,
+    0.2223968505859375,
+    0,
+    0
+   ],
+   "type": "gl.autopan"
+  }
+ },
+ {
+  "params": [
+   {
+    "choices": [],
+    "def": 2.5,
+    "kind": 0,
+    "max": 20,
+    "min": 0.10000000000000001,
+    "name": "Decay",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.34999999999999998,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Damping",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.69999999999999996,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Brightness",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.17999999999999999,
+    "kind": 0,
+    "max": 0.5,
+    "min": 0.02,
+    "name": "Pick position",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.5,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Stereo width",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.080000000000000002,
+    "kind": 0,
+    "max": 2,
+    "min": 0.0050000000000000001,
+    "name": "Release",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.80000000000000004,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Volume",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Normalize decay",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Gate (damp on release)",
+    "scale": 0
+   }
+  ],
+  "state": {
+   "params": [
+    4.6770000457763672,
+    0.41499999165534973,
+    0.60000002384185791,
+    0.15680000185966492,
+    0.4699999988079071,
+    1.3117250204086304,
+    0.34000000357627869,
+    0,
+    0
+   ],
+   "type": "gl.pluck"
+  }
+ },
+ {
+  "params": [
+   {
+    "choices": [],
+    "def": 0.29999999999999999,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Position",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.10000000000000001,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Spread",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.080000000000000002,
+    "kind": 0,
+    "max": 0.5,
+    "min": 0.01,
+    "name": "Grain size",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 25,
+    "kind": 0,
+    "max": 120,
+    "min": 2,
+    "name": "Density",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.10000000000000001,
+    "kind": 0,
+    "max": 12,
+    "min": 0,
+    "name": "Pitch random",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.59999999999999998,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Stereo",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.050000000000000003,
+    "kind": 0,
+    "max": 4,
+    "min": 0.001,
+    "name": "Attack",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.59999999999999998,
+    "kind": 0,
+    "max": 8,
+    "min": 0.01,
+    "name": "Release",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Freeze position",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.69999999999999996,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Volume",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 2,
+    "min": -2,
+    "name": "Speed",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.5,
+    "kind": 0,
+    "max": 0.5,
+    "min": 0.02,
+    "name": "Grain shape",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Loop",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Pitch",
+     "Position",
+     "Steps"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 2,
+    "min": 0,
+    "name": "Keys",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 60,
+    "kind": 0,
+    "max": 127,
+    "min": 0,
+    "name": "Base note",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Tempo sync",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 12,
+    "min": 0,
+    "name": "Wobble",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 4,
+    "kind": 0,
+    "max": 20,
+    "min": 0.10000000000000001,
+    "name": "Wobble rate",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Time jitter",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.25,
+    "kind": 0,
+    "max": 2,
+    "min": 0,
+    "name": "Step hold",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 24,
+    "min": -24,
+    "name": "Pitch",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Classic",
+     "Balanced"
+    ],
+    "def": 1,
+    "kind": 2,
+    "max": 1,
+    "min": 0,
+    "name": "Level",
+    "scale": 0
+   }
+  ],
+  "state": {
+   "params": [
+    0.23000000417232513,
+    0.41499999165534973,
+    0.30399999022483826,
+    35.630001068115234,
+    5.6399998664855957,
+    0.65499997138977051,
+    1.3606599569320679,
+    4.2047500610351562,
+    0,
+    0.39500001072883606,
+    0.31999999284744263,
+    0.14720000326633453,
+    0,
+    2,
+    40.639999389648438,
+    1,
+    8.2799997329711914,
+    7.5625,
+    0.56000000238418579,
+    0.49000000953674316,
+    -3.3599998950958252,
+    0
+   ],
+   "type": "gl.granular"
+  }
+ },
+ {
+  "params": [
+   {
+    "choices": [
+     "Off",
+     "Repeat 1/4",
+     "Repeat 1/8",
+     "Repeat 1/16",
+     "Repeat 1/32",
+     "Half speed",
+     "Tape stop",
+     "Reverse"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 7,
+    "min": 0,
+    "name": "Time effect",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Gate",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Gate step 1",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Gate step 2",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Gate step 3",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Gate step 4",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Gate step 5",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Gate step 6",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Gate step 7",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Gate step 8",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Gate step 9",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Gate step 10",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Gate step 11",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Gate step 12",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Gate step 13",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Gate step 14",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Gate step 15",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Gate step 16",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 3,
+    "kind": 0,
+    "max": 50,
+    "min": 0.5,
+    "name": "Smoothing",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Mix",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Off",
+     "Slot 1",
+     "Slot 2",
+     "Slot 3",
+     "Slot 4",
+     "Slot 5",
+     "Slot 6",
+     "Slot 7",
+     "Slot 8",
+     "Slot 9",
+     "Slot 10",
+     "Slot 11",
+     "Slot 12",
+     "Slot 13",
+     "Slot 14",
+     "Slot 15",
+     "Slot 16",
+     "Slot 17",
+     "Slot 18",
+     "Slot 19",
+     "Slot 20",
+     "Slot 21",
+     "Slot 22",
+     "Slot 23",
+     "Slot 24",
+     "Slot 25",
+     "Slot 26",
+     "Slot 27",
+     "Slot 28",
+     "Slot 29",
+     "Slot 30",
+     "Slot 31",
+     "Slot 32",
+     "Slot 33",
+     "Slot 34",
+     "Slot 35",
+     "Slot 36"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 36,
+    "min": 0,
+    "name": "Time slot",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Off",
+     "Slot 1",
+     "Slot 2",
+     "Slot 3",
+     "Slot 4",
+     "Slot 5",
+     "Slot 6",
+     "Slot 7",
+     "Slot 8",
+     "Slot 9",
+     "Slot 10",
+     "Slot 11",
+     "Slot 12",
+     "Slot 13",
+     "Slot 14",
+     "Slot 15",
+     "Slot 16",
+     "Slot 17",
+     "Slot 18",
+     "Slot 19",
+     "Slot 20",
+     "Slot 21",
+     "Slot 22",
+     "Slot 23",
+     "Slot 24",
+     "Slot 25",
+     "Slot 26",
+     "Slot 27",
+     "Slot 28",
+     "Slot 29",
+     "Slot 30",
+     "Slot 31",
+     "Slot 32",
+     "Slot 33",
+     "Slot 34",
+     "Slot 35",
+     "Slot 36"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 36,
+    "min": 0,
+    "name": "Volume slot",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Time mix",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Volume mix",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.002,
+    "kind": 0,
+    "max": 0.5,
+    "min": 0.0001,
+    "name": "Volume attack",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0.0036600000000000001,
+    "kind": 0,
+    "max": 1,
+    "min": 0.0001,
+    "name": "Volume release",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": -1,
+    "name": "Tension",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Hold",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Off",
+     "1/4 beat",
+     "1/2 beat",
+     "1 beat",
+     "2 beats",
+     "4 beats"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 5,
+    "min": 0,
+    "name": "Trigger sync",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Off",
+     "Low",
+     "High"
+    ],
+    "def": 1,
+    "kind": 2,
+    "max": 2,
+    "min": 0,
+    "name": "Declick",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Run when stopped",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 8,
+    "min": -8,
+    "name": "Scratch",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Remove DC offset",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Attack compensation",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "HQ resampling",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Trigger slots from notes",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Legacy",
+     "Reference"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 1,
+    "min": 0,
+    "name": "Engine",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 10000,
+    "min": 0,
+    "name": "Attack (ref.)",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1000,
+    "kind": 0,
+    "max": 10000,
+    "min": 0,
+    "name": "Release (ref.)",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": -1,
+    "name": "Scratch (ref.)",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "1",
+     "2"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 1,
+    "min": 0,
+    "name": "Latency law",
+    "scale": 0
+   }
+  ],
+  "state": {
+   "params": [
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    28.219999313354492,
+    0.24500000476837158,
+    21,
+    22,
+    0.30000001192092896,
+    0.48500001430511475,
+    0.33503299951553345,
+    0.3550645112991333,
+    0.079999998211860657,
+    1,
+    4,
+    0,
+    1,
+    -0.56000000238418579,
+    1,
+    1,
+    0,
+    0,
+    1,
+    5750,
+    2600,
+    -0.10999999940395355,
+    1
+   ],
+   "type": "gl.timegate"
+  }
+ },
+ {
+  "params": [
+   {
+    "choices": [],
+    "def": 120,
+    "kind": 0,
+    "max": 400,
+    "min": 40,
+    "name": "Crossover",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 3,
+    "kind": 0,
+    "max": 12,
+    "min": -12,
+    "name": "Low gain",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.29999999999999999,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Harmonics",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 12,
+    "min": -12,
+    "name": "High gain",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 25,
+    "kind": 0,
+    "max": 80,
+    "min": 10,
+    "name": "Low cut",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Mix",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 24,
+    "min": 0,
+    "name": "Pre-shaping boost",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Harmonic slope",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Invert harmonics",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Diffuser",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.5,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Diffuser coef",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Low band",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "High band",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Multiband",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Bass boost",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 60,
+    "kind": 0,
+    "max": 250,
+    "min": 20,
+    "name": "Boost freq",
+    "scale": 1
+   },
+   {
+    "choices": [
+     "Legacy",
+     "Reference"
+    ],
+    "def": 1,
+    "kind": 2,
+    "max": 1,
+    "min": 0,
+    "name": "Engine",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Enabled",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Look-ahead",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 12,
+    "min": -120,
+    "name": "Low band gain",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": -6.5,
+    "kind": 0,
+    "max": 0,
+    "min": -60,
+    "name": "Harmonics slope",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 9,
+    "kind": 0,
+    "max": 18,
+    "min": 0,
+    "name": "Pre-shaping boost",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 0,
+    "min": -120,
+    "name": "High band gain",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 99.5,
+    "kind": 0,
+    "max": 120,
+    "min": 20,
+    "name": "Crossover",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 20,
+    "kind": 0,
+    "max": 120,
+    "min": 20,
+    "name": "Low cut",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 0.98999999999999999,
+    "min": -0.98999999999999999,
+    "name": "Diffuser coefficient",
+    "scale": 0
+   }
+  ],
+  "state": {
+   "params": [
+    122.80000305175781,
+    -2.0399999618530273,
+    0.60000002384185791,
+    -5.1599998474121094,
+    42.900001525878906,
+    0.65499997138977051,
+    8.1599998474121094,
+    0.52499997615814209,
+    1,
+    0.39500001072883606,
+    0.57999998331069946,
+    0,
+    0,
+    1,
+    0.31999999284744263,
+    136.14999389648438,
+    0,
+    0,
+    0,
+    -87.660003662109375,
+    -34.200000762939453,
+    11.069999694824219,
+    -84,
+    68.5,
+    87,
+    -0.28709998726844788
+   ],
+   "type": "gl.lowlift"
+  }
+ },
+ {
+  "params": [
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 18,
+    "min": -18,
+    "name": "63 Hz",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 18,
+    "min": -18,
+    "name": "160 Hz",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 18,
+    "min": -18,
+    "name": "400 Hz",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 18,
+    "min": -18,
+    "name": "1 kHz",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 18,
+    "min": -18,
+    "name": "2.5 kHz",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 18,
+    "min": -18,
+    "name": "6.3 kHz",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 18,
+    "min": -18,
+    "name": "16 kHz",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 18,
+    "min": -18,
+    "name": "Output",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Wide",
+     "Classic"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 1,
+    "min": 0,
+    "name": "Band layout",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1.27,
+    "kind": 0,
+    "max": 3,
+    "min": 0.29999999999999999,
+    "name": "Bandwidth",
+    "scale": 1
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 1,
+    "min": -1,
+    "name": "Mix",
+    "scale": 0
+   }
+  ],
+  "state": {
+   "params": [
+    -9.7200002670288086,
+    -3.059999942779541,
+    3.5999999046325684,
+    -7.7399997711181641,
+    -1.0800000429153442,
+    5.5799999237060547,
+    -5.7600002288818359,
+    0.89999997615814209,
+    1,
+    1.3665000200271606,
+    0.15999999642372131
+   ],
+   "type": "gl.geq"
+  }
+ },
+ {
+  "params": [
+   {
+    "choices": [],
+    "def": 50,
+    "kind": 0,
+    "max": 1000,
+    "min": -1000,
+    "name": "Shift",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 0.94999999999999996,
+    "min": -0.94999999999999996,
+    "name": "Feedback",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.25,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Stereo",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.5,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Mix",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Shifter",
+     "Shifter HQ",
+     "Ring mod"
+    ],
+    "def": 1,
+    "kind": 2,
+    "max": 2,
+    "min": 0,
+    "name": "Type",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Fine",
+     "Wide",
+     "Tempo"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 2,
+    "min": 0,
+    "name": "Range",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 20000,
+    "min": -20000,
+    "name": "Shift (wide)",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 16,
+    "min": -16,
+    "name": "Shift (tempo)",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Stereo width",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 360,
+    "min": 0,
+    "name": "Start phase",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Shape L",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Shape R",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Legacy",
+     "Reference"
+    ],
+    "def": 1,
+    "kind": 2,
+    "max": 1,
+    "min": 0,
+    "name": "Engine",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Frequency",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Dry / wet",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "L/R phase",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.5,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Feedback",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.5,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Start phase",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "1",
+     "2"
+    ],
+    "def": 1,
+    "kind": 2,
+    "max": 1,
+    "min": 0,
+    "name": "Shift law",
+    "scale": 0
+   }
+  ],
+  "state": {
+   "params": [
+    -540,
+    -0.16150000691413879,
+    0.60000002384185791,
+    0.28499999642372131,
+    2,
+    2,
+    -6400,
+    0.80000001192092896,
+    0.70999997854232788,
+    142.19999694824219,
+    0.57999998331069946,
+    0.26499998569488525,
+    0,
+    0.63499999046325684,
+    0.31999999284744263,
+    0.50499999523162842,
+    0.68999999761581421,
+    0.375,
+    0
+   ],
+   "type": "gl.freqshift"
+  }
+ },
+ {
+  "params": [
+   {
+    "choices": [
+     "Spectrum",
+     "Oscilloscope",
+     "Both",
+     "Sonogram",
+     "Meter",
+     "Stereo"
+    ],
+    "def": 2,
+    "kind": 2,
+    "max": 5,
+    "min": 0,
+    "name": "View",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 24,
+    "min": -24,
+    "name": "Display gain",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Stereo",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Peak hold",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 96,
+    "kind": 0,
+    "max": 144,
+    "min": 48,
+    "name": "dB range",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 0,
+    "max": 6,
+    "min": 0,
+    "name": "Tilt",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Fast",
+     "Medium",
+     "Slow"
+    ],
+    "def": 1,
+    "kind": 2,
+    "max": 2,
+    "min": 0,
+    "name": "Smoothing",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Freeze",
+    "scale": 0
+   }
+  ],
+  "state": {
+   "params": [
+    3,
+    -4.0799999237060547,
+    1,
+    0,
+    93.120002746582031,
+    3.9300000667572021,
+    2,
+    1
+   ],
+   "type": "gl.analyzer"
+  }
+ },
+ {
+  "params": [
+   {
+    "choices": [],
+    "def": 440,
+    "kind": 0,
+    "max": 470,
+    "min": 410,
+    "name": "Reference A4",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0.5,
+    "kind": 0,
+    "max": 1,
+    "min": 0,
+    "name": "Reactivity",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 0,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Bass mode",
+    "scale": 0
+   },
+   {
+    "choices": [
+     "Needle",
+     "Strip",
+     "Ring"
+    ],
+    "def": 0,
+    "kind": 2,
+    "max": 2,
+    "min": 0,
+    "name": "Display",
+    "scale": 0
+   },
+   {
+    "choices": [],
+    "def": 1,
+    "kind": 1,
+    "max": 1,
+    "min": 0,
+    "name": "Average reading",
+    "scale": 0
+   }
+  ],
+  "state": {
+   "params": [
+    423.79998779296875,
+    0.41499999165534973,
+    1,
+    2,
+    0
+   ],
+   "type": "gl.tuner"
+  }
+ }
+]
+

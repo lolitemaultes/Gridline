@@ -13,7 +13,7 @@ file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 set(ENV{SDL_AUDIODRIVER} "dummy")
 set(ENV{GRIDLINE_NO_PLUGIN_SCAN} "1")
-unset(ENV{GRIDLINE_PLUGIN_WINDOW_SIZE})  # the real plugin window size (75 %)
+unset(ENV{GRIDLINE_PLUGIN_WINDOW_SIZE})  # the real plugin window size (100 %)
 file(READ "${DEMO}" demo)
 file(WRITE "${OUT}/fixture.gridline.json" "${demo}")
 
@@ -82,7 +82,9 @@ string(REGEX REPLACE "\\..*" "" ky0 "${ky0}")
 string(REGEX REPLACE "\\..*" "" ky1 "${ky1}")
 math(EXPR rowY "(${ky0} + ${ky1}) / 2")
 
-run(mini studio gl.minisieve 40 "32 hdrmix\n32 edzoom fxeditor\n34 quit discard\n")
+# (c080: the default size is 100 %, where this editor fills its window; at a saved 75 % it is
+# narrower than the window's own rows, the case checked here)
+run(mini studio gl.minisieve 40 "1 setting ui.pluginWindowSize 0.75\n32 hdrmix\n32 edzoom fxeditor\n34 quit discard\n")
 mixflush("Studio, a small effect (the pair on its own row)")
 # 2. centred editor
 if(NOT out MATCHES "edregion fxeditor: type gl.minisieve width ([0-9]+) left (-?[0-9]+) right (-?[0-9]+)")
@@ -98,8 +100,8 @@ run(smooth logic gl.minisieve 40 "32 hdrmix\n34 quit discard\n")
 mixflush("Smooth, a small effect (the mix knob on its own row)")
 
 # (0.7.8: the Sampler's settings are the Audio clip window's now; Finger Bass is an instrument whose
-# editor is narrower than its channel window's rows too.)
-run(chan studio gl.fingerbass 40 "32 edzoom channelsettings\n34 quit discard\n")
+# editor is narrower than its channel window's rows too, at a saved 75 %.)
+run(chan studio gl.fingerbass 40 "1 setting ui.pluginWindowSize 0.75\n32 edzoom channelsettings\n34 quit discard\n")
 if(NOT out MATCHES "edregion channelsettings: type gl.fingerbass width ([0-9]+) left (-?[0-9]+) right (-?[0-9]+)")
   fail("Finger Bass: no edregion line")
 endif()

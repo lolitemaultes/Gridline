@@ -156,7 +156,8 @@ void addMaster(std::vector<PluginInfo>& v) {
   tight.push_back({W(0, maxref::TAtt), timeWord(25)}), tight.push_back({W(0, maxref::TSep), -1000.f});
   tight.push_back({MsRef0 + MrTarget, 0.f});
   p.presets = {{"Gentle glue", glue}, {"Loud master", loud}, {"De-esser", deEss}, {"Upward lift", lift}, {"Tight low end", tight}, {"Soft multiband glue", soft}};
-  p.editorWidth = 860;
+  p.editorWidth = 980;  // Dusk Grid editor, 980 x 664
+  p.ownTitleBand = true;
   v.push_back(p);
 }
 
@@ -197,7 +198,8 @@ void addLoudness(std::vector<PluginInfo>& v) {
       {"Round clip", {{EmMode, 3.f}, {EmHardness, 4.f}, {EmInput, 3.f}, {EmOs5, 1.f}}},
       {"Wide bus", {{EmStereoMode, 1.f}, {EmLink, 0.7f}, {EmInput, 2.f}, {EmTruePeak, 1.f}}},
   };
-  p.editorWidth = 760;
+  p.editorWidth = 900;  // Dusk Grid editor, 900 x 540
+  p.ownTitleBand = true;
   v.push_back(p);
 }
 
@@ -230,6 +232,7 @@ void addEnhance(std::vector<PluginInfo>& v) {
                {"Air", {{EnMode, 2.f}, {EnAmount, 0.6f}}},
                {"Dense", {{EnMode, 3.f}, {EnAmount, 0.8f}}}};
   p.editorWidth = 560;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   v.push_back(p);
 }
 
@@ -323,6 +326,9 @@ void addRack(std::vector<PluginInfo>& v) {
     static const float pdef[50] = {0.5f, 0.5f, 0, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f,
                                    0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f,
                                    0.5f, 0.5f, 0.5f, 1, 1, 1, 1, 1, 0.5f, 1, 0, 0, 0, 0};
+    // The reference's 50 stored values. 12, 38 and 44 are padding between its sections and 17, 22, 27, 32, 37
+    // are the boxes' fifth knobs, which no pedal type has: the reference reads none of them (J-35 study), so
+    // they are reserved, kept only for the FL round trip and hidden in the editor (ParamAudit: "never read").
     for (int k = 0; k < 50; ++k) {
       double hi = k == 11 ? 20 : (k >= 45 ? 11 : 1);
       p.params[PbValue0 + k] = lin("Board value " + std::to_string(k), "", k >= 45 ? -1 : 0, hi, pdef[k]);
@@ -330,7 +336,8 @@ void addRack(std::vector<PluginInfo>& v) {
   }
   p.presets = {{"Crunch stack", crunch}, {"Clean shimmer", clean}, {"Fuzz wall", fuzz},
                {"Ambient lead", ambient}, {"Funk wah", funk},     {"Surf tremolo", surf}};
-  p.editorWidth = 1000;
+  p.editorWidth = 1048;  // Dusk Grid editor, 1048 x 620
+  p.ownTitleBand = true;
   v.push_back(p);
 }
 
@@ -354,7 +361,8 @@ void addDistortions(std::vector<PluginInfo>& v) {
                  {"Fat and dark", {{OdPostFilter, 0.6f}, {OdColor, 0.75f}, {OdPreAmp, 0.5f}, {OdPostGainK, 0.6f}}},
                  {"Screamer", {{OdBoost, 1.f}, {OdPreAmp, 0.4f}, {OdPostFilter, 0.4f}, {OdPreBand, 0.35f}, {OdPostGainK, 0.5f}}},
                  {"Legacy tube", {{OdModel, 0.f}, {OdPreAmp, 0.45f}, {OdPostGain, -9.f}}}};
-    p.editorWidth = 560;
+    p.editorWidth = 600;
+    p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
     // K-2: new instances start at the reference plugin's defaults.
     setReferenceDefaults(p, {{OdPreAmp, 0}, {OdPostGain, 0}, {OdPostGainK, 1}});
     v.push_back(p);
@@ -378,7 +386,8 @@ void addDistortions(std::vector<PluginInfo>& v) {
                  {"Gentle squash", {{FdPreK, 1.4f}, {FdDrive, 3.f}, {FdMixK, 0.85f}, {FdPostK, 0.8f}}},
                  {"Light clip", {{FdClassic, 0.f}, {FdThreshold, 0.6f}, {FdPreAmp, 4.f}}},
                  {"Parallel grit", {{FdClassic, 0.f}, {FdMix, 0.4f}, {FdPreAmp, 15.f}, {FdThreshold, 0.2f}, {FdPost, 4.f}}}};
-    p.editorWidth = 520;
+    p.editorWidth = 560;
+    p.ownTitleBand = true;
     v.push_back(p);
   }
   {
@@ -414,7 +423,8 @@ void addDistortions(std::vector<PluginInfo>& v) {
                  {"Squeak", {{SqStepsRef, 6.f}, {SqFilterOn, 1.f}, {SqResonance, 0.7f}, {SqCutoffPos, 0.36f}, {SqMix, 0.5f}}},
                  {"Ring radio", {{SqModel, 0.f}, {SqRingAmount, 0.7f}, {SqRingFreq, 900.f}, {SqFilterOn, 1.f}, {SqFilterType, 2.f}, {SqCutoff, 1500.f}}},
                  {"Low rate", {{SqModel, 0.f}, {SqRateDiv, 8.f}, {SqFilterOn, 1.f}, {SqCutoff, 3000.f}}}};
-    p.editorWidth = 560;
+    p.editorWidth = 652;
+    p.ownTitleBand = true;
     // K-2: new instances start at the reference plugin's defaults.
     setReferenceDefaults(p, {{SqMix, 0.5}, {SqResonance, 0.5}, {SqFilterPos, 0}});
     v.push_back(p);
@@ -459,7 +469,8 @@ void addEffector(std::vector<PluginInfo>& v) {
                {"Stutter quarter", {{EfRawKind, kd(9)}, {EfRawRate, 0.125f}}},
                {"Vowel talk", {{EfRawKind, kd(10)}, {EfRawX, 0.3f}, {EfRawModX, 0.85f}, {EfRawRate, 0.5f}}},
                {"Dub echo", {{EfRawKind, kd(5)}, {EfRawX, 0.75f}, {EfRawY, 0.35f}, {EfRawMix, 0.5f}, {EfRawRate, 0.375f}}}};
-  p.editorWidth = 560;
+  p.editorWidth = 860;  // Dusk Grid editor, 860 x 512
+  p.ownTitleBand = true;
   v.push_back(p);
 }
 
@@ -533,6 +544,7 @@ void addTransplit(std::vector<PluginInfo>& v) {
                {"Echo tails", {{TsAttack, 0.f}, {TsSusFx, static_cast<float>(TsFxEcho)}, {TsSusFxMix, 0.35f}, {TsSusFxA, 0.45f},
                                {TsSusFxB, 0.62f}, {TsSusSync, 1.f}}}};
   p.editorWidth = 740;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark)
   v.push_back(p);
 }
 
@@ -579,7 +591,8 @@ void addHitLoop(std::vector<PluginInfo>& v) {
                                    {HlTempoLength, 1.f}, {HlRatio, 0.f}}},
                {"Drifting echoes", {{HlLevelA, 8000.f}, {HlLevelB, 8000.f}, {HlReverse, 5000.f}, {HlOctave, 10000.f}, {HlMinLength, 2000.f},
                                     {HlRatio, 2.f}, {HlMode, 2.f}, {HlFixed, 1.f}}}};
-  p.editorWidth = 640;
+  p.editorWidth = 830;
+  p.ownTitleBand = true;
   v.push_back(std::move(p));
 }
 }  // namespace

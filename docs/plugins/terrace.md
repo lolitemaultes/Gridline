@@ -18,7 +18,7 @@ The panel at the top shows the sound's spectrum with the bands over it.
 - **Drag a split** (the white lines with their frequency) to move it. The splits keep at least a
   third of an octave between them.
 - **Click a band** to select it (its row gets a brighter frame; **+ Add route** routes onto it).
-- **Bands** (top right, 3 or 4) sets how many bands there are. With 3 bands the third split is not
+- **Bands** (on the plugin header row, at the right, 3 or 4) sets how many bands there are. With 3 bands the third split is not
   used.
 - **Slope** (bottom row: 12, 24 or 48 dB) sets how steeply the bands part.
 
@@ -158,13 +158,14 @@ curve); only the steps, their chance and their repeats differ.
 ## Global
 
 - **Smooth** (0.5 to 50 ms) smooths every lane: short for hard chops, long for soft swells.
-- **Output** (-24 to +12 dB) and **Mix** (top right; click it for a list of values).
-- The preset box at the top steps through the factory presets with the arrows; click the name for
+- **Output** (-24 to +12 dB) and **Mix** (on the plugin header row at the right, beside Smooth and
+  **Undo**; click Mix for a list of values).
+- The preset box on the plugin header row steps through the factory presets with the arrows; click the name for
   the full list and to save your own.
 
 ## Factory presets
 
-Click the preset name at the top for the list, in these groups. Every preset is level matched:
+Click the preset name on the header row for the list, in these groups. Every preset is level matched:
 over drums, a bass line, a pad and the three mixed it plays within about 1 dB of the sound without
 it (the ducking ones cut only when a sidechain is linked). Loading a preset keeps the note source
 channel of the project.

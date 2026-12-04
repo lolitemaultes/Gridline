@@ -15,6 +15,12 @@ namespace {
 
 // A card: the block frame, its light (or none), the name and what it does; returns the body top.
 float playCard(Ctx& c, float x, float y, float w, float h, ImU32 fam, int enable, const char* name, const char* sub) {
+  // Light: a family colour near the text's own darkness (Voices, Wheels) would ring the card in black;
+  // those cards take the calm neutral line instead (Dark keeps its colours)
+  if (!c.P.dark) {
+    const float lum = 0.2126f * ((fam >> IM_COL32_R_SHIFT) & 0xFF) + 0.7152f * ((fam >> IM_COL32_G_SHIFT) & 0xFF) + 0.0722f * ((fam >> IM_COL32_B_SHIFT) & 0xFF);
+    if (lum < 110.f) fam = c.P.textFaint;
+  }
   blockFrame(c, x, y, w, h, fam, false, false, enable >= 0 && val(c, enable) < 0.5);
   float tx = x + M(16);
   const float hy = y + M(24);

@@ -243,6 +243,11 @@ void buildDecay(const Look& l, Decay& d) {
 
 int roomDragParam(bool fullModel) { return fullModel ? pp::RvbFRoom : pp::RvbSize; }
 
+GraphParams graphParams(bool fullModel) {
+  if (fullModel) return {pp::RvbFRoom, pp::RvbFDecay, pp::RvbFDamp};
+  return {pp::RvbSize, pp::RvbDecayTime, pp::RvbDampHz};
+}
+
 double roomDragStep(double norm, float upPx, float spanPx, bool fine) {
   const double speed = (fine ? 0.125 : 1.0) / (2.0 * std::max(40.0f, spanPx));
   return std::clamp(norm + static_cast<double>(upPx) * speed, 0.0, 1.0);

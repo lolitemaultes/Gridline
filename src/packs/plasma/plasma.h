@@ -369,6 +369,7 @@ struct LfoData {
   int loop = -1;       // envelope-mode loopback point (-1 = none)
   Curve path;          // path mode: x/y points (x = time-ordered position, y)
   std::vector<float> pathX;  // path mode: X output per path point (y in pts is the Y output)
+  bool pathOpen = false;     // path mode: open polyline (false = closed loop returning to point 0)
   std::string name;    // shape name shown in the menu
 };
 struct BusLink {       // LFO point modulation: a bus moves a point of an LFO
@@ -384,6 +385,14 @@ struct OscData {
   std::string sample;  // sample / granular / spectral source file
   std::string sfz;     // multisample (.sfz) file
   std::vector<float> slices;  // slice markers 0..1
+  bool sliceKey = false;      // keyboard slicing: MIDI key (relative to sliceRoot or O_KeyMin) selects slice at unity pitch
+  int sliceRoot = -1;         // explicit slice root MIDI key (-1 = use O_KeyMin)
+  int scanRange = 0;          // sample/granular/spectral scan speed range exponent (0=1x, 1=2x, 2=4x)
+  bool manualPos = false;     // spectral / sample manual position mode (scan reads O_Position directly)
+  bool hasSpecFlex = false;   // spectral oscillator carries an imported drawable filter curve in remap[0]
+  bool velTrackOv = false;    // multisample: O_MVelTrack overrides the SFZ map's amp_veltrack
+  bool scanBpmRate = false;   // spectral/sample: tempo-locked BPM scan rate (linear rate, not free sqrt curve)
+  int pitchSource = 3;        // Ratio/Harmonics base pitch source: 0=OscA, 1=OscB, 2=OscC, 3=Note (default), 4=Sub
   std::array<Curve, 4> remap;  // remap warp curves 1-4
 };
 struct FxNode {        // one effect slot placed in a rack
@@ -392,9 +401,24 @@ struct FxNode {        // one effect slot placed in a rack
   int parent = -1;     // splitter slot that hosts it (-1 = rack level)
   int band = 0;        // splitter band (0..2)
 };
+struct PzSlot {        // one pole-zero filter snapshot (up to 8 series 2-pole sections)
+  std::array<uint8_t, 8> types{2, 2, 2, 2, 2, 2, 2, 2};  // 0 HP, 1 LP, 2 bypass, 3/4 AP, 5/6 pole-zero
+  std::array<float, 8> fp{0.0625f, 0.1875f, 0.3125f, 0.4375f, 0.5625f, 0.6875f, 0.8125f, 0.9375f};
+  std::array<float, 8> fz{0.0625f, 0.1875f, 0.3125f, 0.4375f, 0.5625f, 0.6875f, 0.8125f, 0.9375f};
+  std::array<float, 8> qp{0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+  std::array<float, 8> qz{0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+  float gain = 0.5f;   // 0.5 = 0 dB, 1.0 = +12 dB (4 * gain^2)
+};
+struct PzBank {
+  bool has = false;
+  std::array<PzSlot, 4> slots{};
+};
 struct FxExtra {       // per-slot data that is not a parameter
   std::string ir;      // convolve: impulse response file
   Curve shapeA, shapeB;  // distortion X-Shaper curves
+  PzBank pz;           // pole-zero filter snapshots for FxFilter (PZ_SVF)
+  bool hasHyperPh = false;
+  std::array<std::array<float, 7>, 2> hyperPh{};  // Hyper chorus per-voice initial LFO phases
 };
 struct ArpSlot {
   int shape = 1;                 // ArpShape
@@ -418,6 +442,8 @@ struct ArpSlot {
   std::vector<Step> steps;
   float patternBeats = 4;
   int patMode = 0, stepMode = 0, wrap = 0, wrapPitch = 12, rangeWrap = 0;
+  int phantomNote = 60;          // MIDI note substituted for out-of-range rows in Phantom wrap mode
+  int stepAction = 0;            // 0 = Note (row picks one held key), 1 = Chord (each hit plays all held keys)
   float patTime = 1;
   std::string name;
 };
@@ -427,6 +453,9 @@ struct ClipNote {
   // `chance`; with probability octCh it moves by trunc(16 oct - 8) octaves, with probability
   // semiCh by trunc(24 semi - 12) semitones; velRand spreads the velocity by +-velRand
   float chance = 1, octCh = 0, oct = 0.5f, semiCh = 0, semi = 0.5f, velRand = 0, relVel = 0.5f;
+  // per-note expression automation (beat offset from note start, normalized value 0..1):
+  // exprGain: linear gain = 4 * v (0.25 = unity); exprPitch: pitch bend = 96 * (v - 0.5) semitones
+  std::vector<std::pair<float, float>> exprGain{}, exprPitch{};
   bool plain() const { return chance >= 1 && octCh <= 0 && semiCh <= 0 && velRand == 0 && relVel == 0.5f; }
 };
 struct ClipLane { int target = -1; std::vector<std::pair<float, float>> pts; };  // automation (parameter index; beat, value)
@@ -466,8 +495,137 @@ struct Media {
   std::string sfz;         // multisample map: its sample= values are media references
 };
 
+// K-427: Vital-specific DSP voicing extensions (serialized only when active == true,
+// keeping Plasma's kParamCount and existing presets 100% unchanged).
+struct VitalOscExt {
+  int distType = 0;         // 0 None, 1 Sync, 2 Formant, 3 Quantize, 4 Bend, 5 Squeeze, 6 PW, 7..10 FM, 11..14 RM
+  float distAmount = 0.5f;  // 0..1
+  float distPhase = 0.5f;   // 0..1
+  float distSpread = 0.f;   // -0.5..0.5
+  int specType = 0;         // 0 None, 1 Vocode, 2 FormantScale, 3 HarmStretch, 4 InharmStretch, 5 Smear, 6 RandAmp, 7 LP, 8 HP, 9 PhaseDisperse, 10 Shepard, 11 TimeSkew
+  float specAmount = 0.5f;  // 0..1
+  float specSpread = 0.f;   // -0.5..0.5
+  float detunePower = 1.5f; // -5..5
+  int stackStyle = 0;       // 0..10 (Vital unison stack intervals)
+  bool dualFullSend = false;// destination == 2: send 100% to both Filter 1 & Filter 2
+  bool randPhaseVital = false;
+};
+struct VitalFiltExt {
+  bool active = false;
+  int model = 0;            // 0 Analog, 1 Dirty, 2 Ladder, 3 Digital, 4 Diode, 5 Formant, 6 Comb, 7 Phaser
+  int style = 0;            // model-specific style 0..5
+  float blend = 0.f;        // 0..2
+  float blendTranspose = 42.f; // 0..84 st
+  float keytrack = 0.f;     // -1..+1 centered at MIDI 60
+  float driveDb = 0.f;      // 0..20 dB
+  float formantX = 0.5f;    // 0..1
+  float formantY = 0.5f;    // 0..1
+  float formantTranspose = 0.f; // -12..12 st
+  float formantRes = 0.85f; // 0.3..1
+  float formantSpread = 0.f;// -1..1
+};
+struct VitalEnvExt {
+  float delay = 0.f;        // seconds 0..4
+  float atkPower = 0.f;     // -20..20
+  float decPower = 0.f;
+  float relPower = 0.f;
+  float attack = 0.0015f, hold = 0.f, decay = 1.f, sustain = 1.f, release = 0.015f;
+};
+struct VitalLfoExt {
+  bool smoothCurve = false;
+  float stereo = 0.f;       // -0.5..+0.5
+  float smoothTime = 0.f;   // seconds 0..20
+  int syncMode = 0;         // 0 Sec, 1 Tempo, 2 Dot, 3 Trip, 4 Keytrack
+  float keytrackSemi = 0.f;
+  std::vector<float> powers;
+};
+struct VitalRandExt {
+  int style = 0;            // 0 Perlin, 1 S&H, 2 Sin Interp, 3 Lorenz
+  float freqHz = 1.f;
+  float tempoBeats = 1.f;
+  int sync = 0;             // 0 Sec, 1 Tempo, 2 Dot, 3 Trip, 4 Keytrack
+  int syncType = 0;         // 0 Trigger, 1 Sync
+  bool stereo = false;
+  float keytrackSemi = 0.f;
+};
+struct VitalModExt {
+  float power = 0.f;        // -10..10
+  bool stereo = false;      // L += +mod, R += -mod
+  int vitalSrc = 0;         // 0 normal M_Source; 1..4 random_1..4; 5..6 env_5..6; 7 stereo; 8 note_in_octave
+  int vitalDest = 0;        // 0 normal M_Dest; 1..3 osc specAmt; 4..6 osc distAmt; 7..8 f1..2 blend; 9..10 f1..2 formantX; 11..12 f1..2 formantY; 13..14 f1..2 blendTranspose
+  float vitalSpan = 1.f;
+};
+struct VitalCompExt {
+  bool active = false;
+  int enabledBands = 0;     // 0 Multiband, 1 Low, 2 High, 3 Single
+  float upperThresh[3] = {-24.f, -24.f, -24.f};
+  float lowerThresh[3] = {-36.f, -36.f, -36.f};
+  float upperRatio[3] = {0.8f, 0.8f, 0.8f};
+  float lowerRatio[3] = {0.8f, 0.8f, 0.8f};
+  float gainDb[3] = {0.f, 0.f, 0.f};
+  float attack = 0.5f;
+  float release = 0.5f;
+  float mix = 1.f;
+};
+struct VitalEqExt {
+  bool active = false;
+  float lowHz = 120.f, lowGainDb = 0.f, lowReso = 0.3f;
+  int lowMode = 0;          // 0 Shelf, 1 Notch/HP
+  float bandHz = 1000.f, bandGainDb = 0.f, bandReso = 0.5f;
+  int bandMode = 0;         // 0 Bell, 1 Notch
+  float highHz = 4000.f, highGainDb = 0.f, highReso = 0.3f;
+  int highMode = 0;         // 0 Shelf, 1 LP
+};
+struct VitalDistExt {
+  bool active = false;
+  int type = 0;             // 0 SoftClip, 1 HardClip, 2 LinFold, 3 SinFold, 4 BitCrush, 5 DownSample
+  float driveDb = 0.f;      // -30..30 dB
+  float mix = 1.f;
+  int filtOrder = 0;        // 0 None, 1 Pre, 2 Post
+  float filtCutoffHz = 2000.f, filtReso = 0.5f, filtBlend = 0.f;
+};
+struct VitalDelayExt {
+  bool active = false;
+  int style = 0;            // 0 Mono, 1 Stereo, 2 PingPong, 3 MidPingPong
+  float feedback = 0.5f;    // -1..1
+  float cutoffHz = 2000.f, spread = 1.f;
+};
+struct VitalChorusExt {
+  bool active = false;
+  int voices = 4;           // 4, 8, 12, 16
+  float feedback = 0.4f;    // -0.95..0.95
+  float cutoffHz = 2000.f, spread = 1.f;
+};
+struct VitalFlangerExt {
+  bool active = false;
+  float centerHz = 261.63f;
+  float feedback = 0.5f;    // -1..1
+};
+struct VitalState {
+  bool active = false;
+  float velocityTrack = 0.f;
+  bool sampleBounce = false;
+  bool sampleDualFull = false;
+  std::array<VitalOscExt, kOscs> osc{};
+  std::array<VitalFiltExt, kFilters> filt{};
+  VitalFiltExt filtFx{};
+  std::array<VitalEnvExt, 6> env{};
+  std::array<VitalLfoExt, 8> lfo{};
+  std::array<VitalRandExt, 4> rand{};
+  std::array<VitalModExt, kModSlots> mod{};
+  VitalCompExt comp{};
+  VitalEqExt eq{};
+  VitalDistExt dist{};
+  VitalDelayExt delay{};
+  VitalChorusExt chorus{};
+  VitalFlangerExt flanger{};
+};
+
 struct Model {
   std::array<OscData, kOscs> osc;
+  int subKeyMin = 0, subKeyMax = 127;    // sub-oscillator keyboard zone (inclusive MIDI keys)
+  int subVelMin = 0, subVelMax = 127;    // sub-oscillator velocity zone (inclusive MIDI velocities)
+  std::array<PzBank, kFilters> pz;       // pole-zero filter snapshots per voice filter
   std::string noiseFile;                 // user noise sample (N_Type = file)
   std::array<LfoData, kLfos> lfo;
   Curve velo, note;                      // scalar graphs (empty = linear)
@@ -478,12 +636,16 @@ struct Model {
   std::array<std::array<int, 16>, 3> fxProxy{};  // host automation slots per rack (-1 = none): slot*64 + param
   std::array<ArpSlot, kArpSlots> arp;
   int arpActive = 0, arpLaunchQuant = 6;
+  int arpKeyMin = 0, arpKeyMax = 127;    // arpeggiator input keyboard zone (inclusive MIDI keys)
   std::array<ClipSlot, kClipSlots> clip;
   int clipActive = 0;
   bool clipPoly = false;
   // clips (bit per slot) that play along with the song position while the transport runs,
   // the keys playing the sound as usual (imported sounds with launched clips; 0 = none)
   uint32_t clipRun = 0;
+  // keyboard-spanned clip slot (-1 = use clipActive when clipRun == 0, else none); allows a
+  // keyboard-spanned clip to run alongside song-launched clips in clipRun
+  int clipSpan = -1;
   std::array<VoiceStep, 8> voiceSeq{};
   std::array<std::string, kMacros> macroName;
   std::string tuning;                    // .tun text (empty = 12-TET)
@@ -498,6 +660,7 @@ struct Model {
   bool lockFx = false;
   std::vector<Media> media;              // embedded audio (see Media)
   std::map<int, std::array<float, 2>> patchPos;  // Patch view: where the user put boxes (graph units, by box id)
+  VitalState vital;                      // K-427: Vital voicing & DSP extensions (active == false for non-Vital patches)
 };
 
 // Stores audio in m.media (deduplicated by content); returns its "media:<id>" reference.
@@ -674,15 +837,29 @@ std::vector<std::string> extraSerumFolders();
 
 // ---- opening presets: one path for every format
 // Plasma's own presets (.plasmapreset / Gridline preset JSON), Serum 2
-// presets (.SerumPreset) and Serum 1 presets (.fxp), detected by content
-// (the extension only breaks ties). `rep.format` names what was read;
-// Serum presets also keep their report in the Model (openFormat / openNotes).
+// presets (.SerumPreset), Serum 1 presets (.fxp), and Vital presets (.vital /
+// .vitalbank), detected by content (the extension only breaks ties). `rep.format`
+// names what was read; imported presets keep their report in the Model.
 bool openPresetBytes(const std::vector<uint8_t>& bytes, const std::string& fileName, PluginState& out, ImportReport& rep,
                      const std::vector<std::string>& searchRoots = {}, const std::string& presetDir = {});
 bool openPresetFile(const std::string& path, PluginState& out, ImportReport& rep, const std::vector<std::string>& searchRoots = {});
+// K-427: Vital (.vital) & Vital bank (.vitalbank) import and default folder discovery.
+bool importVitalPreset(const std::string& path, PluginState& out, ImportReport& rep);
+bool importVitalBytes(const std::vector<uint8_t>& bytes, const std::string& fileName, PluginState& out, ImportReport& rep);
+bool importVitalBankEntry(const std::string& bankPath, const std::string& entryName, PluginState& out, ImportReport& rep);
+bool openPresetBankEntry(const std::string& bankPath, const std::string& entryName, PluginState& out, ImportReport& rep);
+std::vector<std::string> listVitalBankPresets(const std::string& bankPath);
+std::vector<std::string> vitalRootCandidates();
+std::vector<std::string> defaultVitalRoots();
+void setExtraVitalBanks(const std::vector<std::string>& bankFiles);
+std::vector<std::string> extraVitalBanks();
+std::shared_ptr<const Table> loadVitalTableFile(const std::string& path, std::string* err = nullptr);
+bool loadVitalLfoFile(const std::string& path, LfoData& out, std::vector<float>* powers = nullptr, bool* smooth = nullptr);
+double vitalPowerScale(double t, double power);
+void decodeVitalFxOrder(double code, int order[9]);
 // True when the file name has an extension the open path reads.
 bool isOpenableName(const std::string& fileName);
-const std::vector<std::string>& openableExtensions();  // ".plasmapreset", ".serumpreset", ".fxp", ".json"
+const std::vector<std::string>& openableExtensions();  // ".json", ".serumpreset", ".fxp", ".vital", ".vitalbank"
 
 // ---- Serum stand-ins (core/PluginStandIn.h)
 // The state of a hosted Serum / Serum 2 instance (VST3 component state, AU
@@ -698,11 +875,15 @@ std::string serumParamName(const std::string& type, int index);
 // Parameter index of a plugin parameter id (VST3 / AU id; VST2: the index) or -1.
 int serumParamIndexOfId(const std::string& type, uint32_t id);
 
-// ---- Serum preset library (preset browser; plasma_library_dsp.cpp)
+// ---- Preset library (Serum + Vital; preset browser; plasma_library_dsp.cpp)
+enum class PresetFormat : uint8_t { Serum1 = 0, Serum2 = 1, Vital = 2, VitalBankEntry = 3 };
 struct LibraryPreset {
   std::string name, bank;  // bank: folder below the root's preset folder ("" = top)
-  std::string root, file;  // content root (defaultSerumRoots) and preset file
-  bool serum2 = false;     // .SerumPreset (else Serum 1 .fxp)
+  std::string root, file;  // content root and preset file (or .vitalbank path for VitalBankEntry)
+  bool serum2 = false;     // .SerumPreset (else Serum 1 .fxp; kept for compatibility)
+  PresetFormat format = PresetFormat::Serum1;
+  std::string archiveEntry;  // ZIP entry path inside `file` when format == VitalBankEntry
+  std::string style, author; // optional metadata tags (e.g. Vital preset_style / author)
 };
 struct LibrarySnapshot {
   std::vector<std::string> roots;
@@ -743,6 +924,55 @@ struct BrowserRow {
 std::vector<int> browserFilter(const std::vector<BrowserRow>& rows, const std::string& query, int sortColumn, bool descending);
 // Natural, case-insensitive order ("Lead 2" < "lead 10"): <0, 0, >0.
 int naturalCompare(const std::string& a, const std::string& b);
+
+// ---- K-397: Plasma user preset folder (plasma_library_dsp.cpp)
+// Fixed, per-OS user preset directory (derived from Gridline's configDir, so it automatically
+// respects OS defaults, GRIDLINE_CONFIG_HOME, portable mode, and K-265 Data Folder):
+//   macOS:   ~/Library/Application Support/Gridline/presets/gl.plasma
+//   Linux:   ~/.config/gridline/presets/gl.plasma  ($XDG_CONFIG_HOME/gridline/presets/gl.plasma)
+//   Windows: %APPDATA%\Gridline\presets\gl.plasma
+std::string userPresetDir(const std::string& configDir);
+std::string ensureUserPresetDir(const std::string& configDir);
+// Ensures the user preset folder exists and opens it in the OS file manager (no-op in quiet mode).
+void showUserPresetFolder(const std::string& configDir);
+
+struct UserPreset {
+  std::string name, bank;  // bank: relative subfolder under userPresetDir ("" = top-level)
+  std::string file, ext;   // absolute file path and lowercase extension
+  bool native = true;      // true for .json/.plasmapreset, false for .serumpreset/.fxp
+};
+struct UserPresetSnapshot {
+  std::string dir;
+  std::vector<UserPreset> presets;
+  uint64_t stamp = 0;       // lightweight recursive dir/mtime/size fingerprint for auto-rescan
+  uint64_t generation = 0;  // increments whenever the snapshot updates
+  bool scanning = false;
+};
+uint64_t userPresetsStamp(const std::string& dir);
+std::vector<UserPreset> scanUserPresets(const std::string& dir, const std::atomic<bool>* cancel = nullptr);
+// Polls the user preset directory off the audio thread and rescans in the background whenever
+// files or folders change (or immediately when `force` is true).
+void userPresetsRefresh(const std::string& configDir, bool force = false);
+// Synchronous refresh (used after explicit import/save and in deterministic unit tests).
+void userPresetsScanNow(const std::string& configDir);
+std::shared_ptr<const UserPresetSnapshot> userPresetsSnapshot();
+// Subfolder bank tree for user presets ("user:<bank>" keys; empty when no subfolders exist).
+std::vector<LibraryFolder> userFolderTree(const UserPresetSnapshot& snap);
+// Indices into snap.presets matching "user" (all) or "user:<bank>" (that bank and its sub-banks).
+std::vector<int> userPresetsIn(const UserPresetSnapshot& snap, const std::string& key);
+
+struct UserImportResult {
+  int imported = 0;
+  int skipped = 0;
+  std::string firstFile;
+  std::string firstBank;
+  std::vector<std::string> errors;
+};
+// Validates and copies dropped/picked preset files (.json, .plasmapreset, .serumpreset, .fxp)
+// and folders (preserving subfolder banks) into Plasma's user preset folder, then rescans.
+UserImportResult importIntoUserPresets(const std::string& configDir, const std::vector<std::string>& paths,
+                                       const std::string& targetBank = "");
+
 // Decoders used by the import (exposed for tests).
 bool zstdDecompress(const uint8_t* src, size_t n, std::vector<uint8_t>& out, std::string* err = nullptr);
 bool cborDecode(const uint8_t* src, size_t n, Json& out, std::string* err = nullptr);

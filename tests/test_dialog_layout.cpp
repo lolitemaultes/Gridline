@@ -11,9 +11,20 @@
 #include "../third_party/imgui/imgui.h"
 #include "../third_party/imgui/imgui_internal.h"
 #include "app/DialogLayout.h"
+#include "app/LayoutStyleUi.h"
 #include "app/Theme.h"
 
 using namespace gl;
+
+// DialogLayout asks the layout style whether dialogs drop as sheets (Clips); this test has no app, so
+// the layout is Studio's and no style is applied (the real ones live in LayoutStyleUi.cpp, with the app).
+namespace gl::layoutui {
+const layout::Style& style() {
+  static const layout::Style s;
+  return s;
+}
+bool styled() { return false; }
+}  // namespace gl::layoutui
 
 namespace {
 

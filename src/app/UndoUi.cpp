@@ -147,7 +147,7 @@ bool step(App& a, int dir) {
   const bool moved = dir < 0 ? a.doc.undo() : a.doc.redo();
   if (!moved && !collabui::session(a)) {
     const UndoStack& h = a.doc.history();
-    if (dir < 0 ? !h.canUndo() : !h.canRedo()) a.setHint(i18n::tr(dir < 0 ? "Nothing to undo" : "Nothing to redo"));
+    if (dir < 0 ? !h.canUndo() : !h.canRedo()) a.setHint(dir < 0 ? i18n::tr("Nothing to undo") : i18n::tr("Nothing to redo"));
   }
   return moved;
 }

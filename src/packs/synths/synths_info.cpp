@@ -316,7 +316,8 @@ PluginInfo wavetableInfo() {
                         {A + WoWarpAmt, 0.3f}, {WtSubLevel, 0.5f}, {F1 + WfCutoff, 2500}, {F2 + WfOn, 1}, {F2 + WfType, FltPeak},
                         {F2 + WfCutoff, 900}, {F2 + WfReso, 0.5f}, {wtLfo(0, WlSync), 1}, {wtLfo(0, WlDiv), Div1_4}},
                        mx(0, WsLfo1, WdAPos, 0.9f), mx(1, WsLfo1, WdF2Cutoff, 0.3f)}));
-  p.editorWidth = 1120;
+  p.editorWidth = 1060;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   return p;
 }
 

@@ -103,12 +103,17 @@ struct Presence {
   // K-254: what this computer is rendering to audio (1 channel rows, 2 a pattern, 3 a clip; 0 =
   // nothing) and its id: collaborators see it as busy ("Rendering...") until the render lands.
   uint32_t busyKind = 0, busyId = 0;
+  // K-84 phase 6: the Scribe note editor this user has open (the clip or channel, shared id; 0 = none)
+  // and the notes selected in it (comma-separated note ids, at most 32).
+  uint32_t scribeObj = 0;
+  std::string scribeSel;
   bool operator==(const Presence& o) const {
     return window == o.window && x == o.x && y == o.y && kind == o.kind && a == o.a && b == o.b && cx == o.cx && cy == o.cy &&
            plugin == o.plugin && pluginSlot == o.pluginSlot && playing == o.playing && songTick == o.songTick &&
            targetKind == o.targetKind && targetId == o.targetId && targetSub == o.targetSub && editPattern == o.editPattern &&
            editChannel == o.editChannel && editTick == o.editTick && selChannel0 == o.selChannel0 && selChannel1 == o.selChannel1 &&
-           selTick0 == o.selTick0 && selTick1 == o.selTick1 && busyKind == o.busyKind && busyId == o.busyId;
+           selTick0 == o.selTick0 && selTick1 == o.selTick1 && busyKind == o.busyKind && busyId == o.busyId &&
+           scribeObj == o.scribeObj && scribeSel == o.scribeSel;
   }
 };
 
@@ -533,6 +538,9 @@ class Session {
   void songPluginsToReplica(Json& song, FullStates* fullStates);
   bool pluginToReplica(Json& plug, const Json* shared);
   void pluginToLocal(Json& plug) const;
+  // K-91: the song's ARA archives ("ara": [{"archive"}]) travel as plugin states do (big ones as .glstate).
+  void araToReplica(Json& song);
+  void araToLocal(Json& song) const;
   std::string stateToReplica(const std::string& data, bool* tooBig);
   std::string stateToLocal(const std::string& shared) const;
   bool replicaPath(const Path& elemPath, const std::vector<std::string>& rel, Path& out) const;
@@ -644,6 +652,10 @@ class Session {
   std::vector<Flash> flashes_;
   // local diff state
   uint64_t lastRev_ = ~0ull, lastPush_ = 0, lastSerial_ = 0;
+  // c080-clips-rdel: edits sent while an undo group is still open (a right-drag delete sweep over
+  // several frames) belong to the step the group makes when it ends: kept here and filed on it then.
+  std::vector<Op> unfiledOps_;
+  std::vector<Json> unfiledBefore_;
   double now_ = 0, lastFlush_ = -1, lastPresence_ = -1, lastLogSync_ = 0, lastVvSend_ = 0;
   double projectDirtyAt_ = -1;
   bool gesture_ = false, wasGesture_ = false;

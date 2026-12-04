@@ -1160,7 +1160,7 @@ void detailsPanel(App& a, const Model& md, host::PluginPrefs& prefs, bool& chang
       text(dl, a.fontRegular, theme::kFontLabel, ImVec2(x + 7, p.y + 3), lit ? theme::lit(P.hot) : P.textDim, t);
       x += tw + 4;
     };
-    tag(i18n::tr(g->instrument ? "Instrument" : "Effect"), false);
+    tag(g->instrument ? i18n::tr("Instrument") : i18n::tr("Effect"), false);
     if (!host::isGenericCategory(cat)) tag(i18n::tr(cat.c_str()), false);
     if (g->ownSuite) tag(i18n::tr("Gridline Suite"), true);
     ImGui::Dummy(ImVec2(w, 22));

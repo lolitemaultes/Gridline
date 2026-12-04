@@ -136,7 +136,7 @@ void testErrorPolicyThrottlingAndFormatting() {
     const xp::Evaluation r = st.handleError(ev);
     if (r.decision != xp::ErrorDecision::SuppressThrottled) allThrottled = false;
     if (r.returnCode != 0) allNonFatal = false;
-    char line[64] = {};
+    char line[384] = {};  // same size as the real handler, so a wrong decision could not truncate
     if (xp::formatErrorMessage(ev, "BadMatch", r, line, sizeof line) != 0) allThrottled = false;
   }
   expect(allThrottled, "burst errors between limit and summary interval are throttled silently");

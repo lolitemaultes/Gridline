@@ -3,11 +3,20 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
+#include "../host/CrossFormat.h"
 #include "../host/HostedPlugins.h"
+#include "../host/PluginGroups.h"
+#include "../host/PluginIdentity.h"
+#include "../host/PluginPrefs.h"
+#include "../host/PresetFormats.h"
+#include "../host/StateConvert.h"
 #include "../packs/mini/mini_khs.h"
 #include "../packs/plasma/plasma.h"
 #include "../packs/tideline/tideline.h"
@@ -346,14 +355,15 @@ void restoreSlot(Json& project, Slot& s, const Original& o, std::vector<std::str
 }
 
 // Missing original -> stand-in, automation items moved (recorded in the Original).
-void convertSlot(Json& project, Slot& s, std::vector<std::string>* report) {
+void convertSlot(Json& project, Slot& s, const std::string& idName, const std::string& idVendor, std::vector<std::string>* report,
+                 const std::string& customNotice = "") {
   PluginState orig = stateOfJson(*s.plugin);
-  const Family f = familyOf(orig.type);
+  const Family f = familyOf(orig.type, idName, idVendor);
   PluginState st;
-  if (!makeStandIn(orig, "", "", st)) return;
+  if (!makeStandIn(orig, idName, idVendor, st)) return;
   Original o;
   fromText(st.original, o);
-  o.name = pluginNameOf(orig.type);
+  o.name = pluginNameOf(orig.type, idName, idVendor);
   std::vector<Ref> rs = refs(project);
   for (auto& r : rs) {
     int k;
@@ -383,9 +393,94 @@ void convertSlot(Json& project, Slot& s, std::vector<std::string>* report) {
   st.original = toText(o);
   *s.plugin = pluginStateToJson(st);
   if (report) {
-    if (f == Family::Kilohearts) report->push_back(khsLine(o.name, st.type, s.name));
+    if (!customNotice.empty()) report->push_back(customNotice);
+    else if (f == Family::Kilohearts) report->push_back(khsLine(o.name, st.type, s.name));
     else report->push_back(std::string(familyName(f)) + (s.name.empty() ? "" : " (" + s.name + ")") + " is not installed: opens as " + standInName(f));
   }
+}
+
+std::string formatLabelOf(const std::string& type) {
+  const size_t c = type.find(':');
+  const std::string f = c == std::string::npos ? std::string() : type.substr(0, c);
+  if (f == "vst3") return "VST3";
+  if (f == "vst2") return "VST2";
+  if (f == "au") return "AU";
+  if (f == "clap") return "CLAP";
+  if (f == "lv2") return "LV2";
+  return "plugin";
+}
+
+std::shared_ptr<const host::HostedClass> findInstalledForFamily(Family f) {
+  if (f == Family::None) return nullptr;
+  const std::vector<std::string> order = host::formatOrder(host::pluginPrefs().preferredFormat);
+  auto rankOf = [&](const std::string& fmt) {
+    auto it = std::find(order.begin(), order.end(), fmt);
+    return it == order.end() ? static_cast<int>(order.size()) : static_cast<int>(it - order.begin());
+  };
+  std::shared_ptr<const host::HostedClass> best;
+  int bestRank = 1 << 20;
+  for (const auto& c : host::hostedClasses()) {
+    if (!c || hidden(c->type, c->name)) continue;
+    if (isSerum(f) && !c->instrument) continue;
+    if (familyOf(c->type, c->name, c->vendor) != f) continue;
+    const int rk = rankOf(c->format);
+    if (!best || rk < bestRank) {
+      best = c;
+      bestRank = rk;
+    }
+  }
+  return best;
+}
+
+// K-399: upgrades/moves a hosted Serum slot to an installed counterpart (cross-format or S1 -> S2).
+bool upgradeSlotToInstalled(Json& project, Slot& s, const SerumResolution& r, std::vector<std::string>* report) {
+  auto cls = host::hostedClass(r.type);
+  if (!cls) return false;
+  PluginState saved = stateOfJson(*s.plugin);
+  // The saved plugin is kept as this slot's original (as a stand-in keeps it): its reference, its own
+  // state and its automation items, so a computer that has it installed opens it again.
+  Original orig;
+  orig.type = saved.type;
+  if (const Json* ij = s.plugin->find("ident"); ij && ij->is(Json::Type::Object)) orig.name = ij->text("name"), orig.vendor = ij->text("vendor");
+  if (orig.name.empty()) orig.name = pluginNameOf(saved.type, orig.name, orig.vendor);
+  orig.params = saved.params;
+  orig.data = saved.data;
+  orig.ins = saved.ins;
+  const host::ident::Identity id = host::xformat::savedIdentity(saved, s.name);
+  host::xformat::Conversion cv;
+  if (!host::xformat::convert(saved, id, *cls, host::ident::Confidence::High, cv)) return false;
+  if (r.upgradedToSerum2) {
+    cv.note.via = "upgrade";
+    cv.note.how = "Serum -> Serum 2" + (cv.note.how.empty() ? std::string() : " (" + cv.note.how + ")");
+  }
+  Json nj = pluginStateToJson(cv.state);
+  Json* ij = nullptr;
+  if (auto it = nj.object.find("ident"); it != nj.object.end() && it->second.is(Json::Type::Object)) ij = &it->second;
+  if (!ij) {
+    nj.object["ident"] = host::ident::toJson(host::ident::identityOf(*cls));
+    ij = &nj.object["ident"];
+  }
+  ij->object["load"] = host::xformat::toJson(cv.note);
+  // Remap automation / links to the new parameter indices where matched by name (each recorded, so a
+  // restore puts it back exactly).
+  if (!cv.indexMap.empty()) {
+    for (auto& ref : refs(project)) {
+      int k = -1;
+      if (!targets(*ref.item, s, k)) continue;
+      Original::Item item;
+      item.list = ref.list;
+      item.was = jsonCompact(*ref.item);
+      const int to = k >= 0 && static_cast<size_t>(k) < cv.indexMap.size() ? cv.indexMap[static_cast<size_t>(k)] : -1;
+      if (to >= 0) ref.item->object["index"] = Json::makeNumber(s.base + static_cast<uint32_t>(to));
+      else ref.item->object["owner"] = Json::makeNumber(static_cast<double>(kNoId));
+      item.now = jsonCompact(*ref.item);
+      orig.items.push_back(std::move(item));
+    }
+  }
+  if (Json oj; jsonParse(toText(orig), oj)) nj.object["original"] = std::move(oj);
+  *s.plugin = std::move(nj);
+  if (report) report->push_back(r.notice.empty() ? host::xformat::describe(cv.note) : r.notice);
+  return true;
 }
 
 }  // namespace
@@ -397,17 +492,33 @@ Family familyOf(const std::string& type, const std::string& name, const std::str
       {"au:aumu/Xf2X/XFER", Family::Serum2},
       {"vst2:58667358", Family::Serum1},
       {"au:aumu/XfsX/XFER", Family::Serum1},
+      {"vst3:56535458667358736572756D00000000", Family::Serum1},
       {"vst3:ABCDEF019182FAEB43614E52434E4B32", Family::Kickstart2},
       {"vst2:434E4B32", Family::Kickstart2},
       {"au:aumf/CNK2/CaNR", Family::Kickstart2},
   };
   for (const auto& [id, f] : ids)
     if (type == id) return f;
+  if (type.compare(0, 5, "clap:") == 0) {
+    const std::string u = fold(type.substr(5));
+    if (u.find("xfer") != std::string::npos) {
+      if (u.find("serum2") != std::string::npos) return Family::Serum2;
+      if (u.find("serum") != std::string::npos) return Family::Serum1;
+    }
+  }
   if (khs::find(type)) return Family::Kilohearts;
-  if (name.empty() || !isHostedType(type)) return Family::None;
-  if (khs::find("", name, vendor)) return Family::Kilohearts;
+  if (!isHostedType(type)) return Family::None;
+  std::string useName = name, useVendor = vendor;
+  if (useName.empty()) {
+    if (auto cls = host::hostedClass(type)) {
+      useName = cls->name;
+      if (useVendor.empty()) useVendor = cls->vendor;
+    }
+  }
+  if (useName.empty()) return Family::None;
+  if (khs::find("", useName, useVendor)) return Family::Kilohearts;
   // By name + vendor (FL projects name the plugin; other builds have other ids).
-  const std::string n = fold(name), v = fold(vendor);
+  const std::string n = fold(useName), v = fold(useVendor);
   const bool xfer = v.empty() || v.find("xfer") != std::string::npos;
   const bool kick = v.empty() || v.find("sonicacademy") != std::string::npos || v.find("nickyromero") != std::string::npos ||
                     v.find("kickstart") != std::string::npos;
@@ -481,6 +592,83 @@ bool hidden(const std::string& type, const std::string& name) {
 }
 
 bool installed(const std::string& type) { return host::hostedClass(type) != nullptr && !hidden(type); }
+
+SerumResolution resolveSerumReference(Family want, const std::string& savedType, const std::string& savedName, const std::string& savedVendor) {
+  SerumResolution r;
+  if (want == Family::None) want = familyOf(savedType, savedName, savedVendor);
+  if (!isSerum(want)) return r;
+  if (!savedType.empty() && installed(savedType)) {
+    r.type = savedType;
+    r.exact = true;
+    return r;
+  }
+  if (auto same = findInstalledForFamily(want)) {
+    r.type = same->type;
+    r.crossFormat = true;
+    r.notice = std::string(familyName(want)) + ": loaded installed " + same->name + " (" + formatLabelOf(same->type) + ")" +
+               (savedType.empty() ? std::string() : " (saved format " + formatLabelOf(savedType) + " is not installed)");
+    return r;
+  }
+  if (want == Family::Serum1) {
+    if (auto s2 = findInstalledForFamily(Family::Serum2)) {
+      r.type = s2->type;
+      r.upgradedToSerum2 = true;
+      r.notice = std::string("Serum is not installed: loaded installed ") + s2->name + " (" + formatLabelOf(s2->type) + ")";
+      return r;
+    }
+  }
+  r.type = packs::plasma::kType;
+  r.usedPlasma = true;
+  if (want == Family::Serum2 && findInstalledForFamily(Family::Serum1)) {
+    r.notice = "Serum 2 is not installed (Serum 1 cannot load Serum 2 state): opens as Plasma; the original plugin reference and saved state are kept";
+  } else {
+    r.notice = std::string(familyName(want)) + " is not installed: opens as Plasma; the original plugin reference and saved state are kept";
+  }
+  return r;
+}
+
+bool resolveSerumPreset(const std::string& path, PluginState& outState, std::string* notice) {
+  if (notice) notice->clear();
+  std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+  if (!in) return false;
+  std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  if (bytes.size() < 4) return false;
+  Family fam = Family::None;
+  const bool isXferJson = bytes.size() >= 9 && bytes.compare(0, 8, "XferJson") == 0;
+  const bool isFxp = bytes.compare(0, 4, "CcnK") == 0;
+  if (isXferJson) fam = Family::Serum2;
+  else if (isFxp) fam = Family::Serum1;
+  else return false;
+
+  const SerumResolution r = resolveSerumReference(fam, "");
+  if (!r.usedPlasma && !r.type.empty()) {
+    if (auto cls = host::hostedClass(r.type)) {
+      if (isFxp) {
+        std::string err;
+        if (host::presets::importForPlugin(path, r.type, outState, nullptr, &err)) {
+          if (notice) *notice = r.notice.empty() ? ("Loaded preset in installed " + cls->name + " (" + formatLabelOf(r.type) + ")") : r.notice;
+          return true;
+        }
+      } else if (isXferJson) {
+        outState = defaultPluginState(r.type);
+        host::xstate::Core core;
+        core.ok = true;
+        core.bytes = bytes;
+        core.source = "Serum 2 preset";
+        std::string how;
+        outState.data = host::xstate::rewrap(core, r.type, cls->name, &how, static_cast<int>(cls->params.size()));
+        if (!outState.data.empty()) {
+          if (notice) *notice = r.notice.empty() ? ("Loaded preset in installed " + cls->name + " (" + formatLabelOf(r.type) + ")") : r.notice;
+          return true;
+        }
+      }
+    }
+  }
+  packs::plasma::ImportReport rep;
+  if (!packs::plasma::openPresetFile(path, outState, rep)) return false;
+  if (notice) *notice = r.notice;
+  return true;
+}
 
 // ------------------------------------------------------------------ the original record
 std::string toText(const Original& o) {
@@ -652,6 +840,11 @@ std::string describe(const PluginState& s) {
   const Family f = familyOf(o.type, o.name, o.vendor);
   if (f == Family::Kilohearts) return khsLine(o.name.empty() ? pluginNameOf(o.type) : o.name, s.type, "");
   // the note above Plasma names no other product (the saved reference keeps the plugin's own name)
+  if (isHostedType(s.type)) {
+    const auto cls = host::hostedClass(s.type);
+    return pluginNameOf(o.type, o.name, o.vendor) + " (" + formatLabelOf(o.type) + ") is not installed: opens in the installed " +
+           (cls ? cls->name : pluginNameOf(s.type)) + " (" + formatLabelOf(s.type) + ")";
+  }
   const std::string n = isSerum(f) ? "The original instrument" : f != Family::None ? familyName(f) : o.name;
   const std::string si = f != Family::None ? standInName(f) : s.type;
   return n + " is not installed: opens as " + si;
@@ -673,6 +866,10 @@ std::vector<std::string> summary(const Song& song) {
       out.push_back(khsLine(o.name.empty() ? pluginNameOf(o.type) : o.name, p.type, where));
       return;
     }
+    if (isHostedType(p.type)) {
+      out.push_back(describe(p) + (where.empty() ? "" : " (" + where + ")"));
+      return;
+    }
     out.push_back(std::string(f != Family::None ? familyName(f) : o.name.c_str()) + (where.empty() ? "" : " (" + where + ")") + " is not installed: opens as " +
                   (f != Family::None ? standInName(f) : p.type.c_str()));
   };
@@ -689,14 +886,42 @@ void resolveProjectJson(Json& project, std::vector<std::string>* report) {
   for (auto& s : ss) {
     if (!s.plugin->is(Json::Type::Object)) continue;
     const std::string type = s.plugin->text("type");
+    std::string idName, idVendor;
+    if (const Json* ij = s.plugin->find("ident"); ij && ij->is(Json::Type::Object)) {
+      idName = ij->text("name");
+      idVendor = ij->text("vendor");
+    }
     if (const Json* oj = s.plugin->find("original"); oj && oj->is(Json::Type::Object)) {
       Original o;
-      if (fromText(jsonCompact(*oj), o) && installed(o.type)) restoreSlot(project, s, o, report);
+      if (!fromText(jsonCompact(*oj), o)) continue;
+      const Family ofam = familyOf(o.type, o.name, o.vendor);
+      if (isSerum(ofam)) {
+        const SerumResolution r = resolveSerumReference(ofam, o.type, o.name, o.vendor);
+        if (r.exact) {
+          restoreSlot(project, s, o, report);
+        } else if (!r.usedPlasma && !r.type.empty()) {
+          restoreSlot(project, s, o, nullptr);
+          upgradeSlotToInstalled(project, s, r, report);
+        } else if (type != packs::plasma::kType && !installed(type)) {
+          // saved in another installed plugin that is missing here too: the stand-in, from the original
+          restoreSlot(project, s, o, nullptr);
+          convertSlot(project, s, o.name, o.vendor, report, r.notice);
+        }
+        continue;
+      }
+      if (installed(o.type)) restoreSlot(project, s, o, report);
       continue;
     }
-    const Family f = familyOf(type);
+    const Family f = familyOf(type, idName, idVendor);
     if (f == Family::None || installed(type)) continue;
-    convertSlot(project, s, report);
+    if (isSerum(f)) {
+      const SerumResolution r = resolveSerumReference(f, type, idName, idVendor);
+      if (r.exact) continue;
+      if (!r.usedPlasma && !r.type.empty() && upgradeSlotToInstalled(project, s, r, report)) continue;
+      convertSlot(project, s, idName, idVendor, report, r.notice);
+      continue;
+    }
+    convertSlot(project, s, idName, idVendor, report);
   }
 }
 

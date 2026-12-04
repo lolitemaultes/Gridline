@@ -74,23 +74,19 @@ function(check tag size)
   audit(${tag}_empty "${${tag}_empty_out}" 1)
   lastline("${${tag}_empty_out}" l)
   centre("${l}" dropzone zx zy)
-  centre("${l}" tab_amp ax ay)
-  centre("${l}" tab_region rx ry)
+  centre("${l}" tab_sound ax ay)  # (back to the Sound page: tab 0)
+  centre("${l}" tab_amp rx ry)  # the Amp page: tab 1
   centre("${l}" tab_detect tx ty)
   centre("${l}" tab_mod mx my)  # K-217
   centre("${l}" tab_env ex ey)
   centre("${l}" tab_lfo lx ly)
-  # K-217: the layer switch's B cell (form 108..126, 109..125), placed from the load button (39..139, 222..248).
-  if(NOT l MATCHES " loadbig=([0-9]+),([0-9]+),([0-9]+),([0-9]+)")
-    message(FATAL_ERROR "FAIL ${tag}: no load button: ${l}")
-  endif()
-  math(EXPR bx "${CMAKE_MATCH_1} + 78 * (${CMAKE_MATCH_3} - ${CMAKE_MATCH_1}) / 100")
-  math(EXPR by "${CMAKE_MATCH_2} - 105 * (${CMAKE_MATCH_3} - ${CMAKE_MATCH_1}) / 100")
+  # K-217: the layer switch's B cell.
+  centre("${l}" layerb bx by)
   if(NOT l MATCHES " slmode=([0-9]+),([0-9]+),([0-9]+),([0-9]+)")
     message(FATAL_ERROR "FAIL ${tag}: no slicing mode selector: ${l}")
   endif()
-  # The fifth of six cells is 32 even slices.
-  math(EXPR sx "${CMAKE_MATCH_1} + (${CMAKE_MATCH_3} - ${CMAKE_MATCH_1}) * 9 / 12")
+  # The fifth of seven cells (hits, 4, 8, 16, 32, grid, hand) is 32 even slices.
+  math(EXPR sx "${CMAKE_MATCH_1} + (${CMAKE_MATCH_3} - ${CMAKE_MATCH_1}) * 9 / 14")
   math(EXPR sy "(${CMAKE_MATCH_2} + ${CMAKE_MATCH_4}) / 2")
   string(REGEX MATCH " display=([0-9]+),([0-9]+),([0-9]+),([0-9]+)" _ "${l}")
   math(EXPR dx "${CMAKE_MATCH_1} + (${CMAKE_MATCH_3} - ${CMAKE_MATCH_1}) * 92 / 108")

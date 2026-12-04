@@ -459,11 +459,29 @@ void formantMeasured(int type, double pos, double var, double res, double* out) 
   double s = sc[0];
   for (int n = 0; n < 6; ++n)
     if (res >= R[n]) s = sc[n] + (sc[n + 1] - sc[n]) * std::min(1.0, (res - R[n]) / (R[n + 1] - R[n]));
-  for (int q = 0; q < 15; ++q) {
-    const double a = t[i][j][q], b = t[i + 1][j][q], c = t[i][j + 1][q], d = t[i + 1][j + 1][q];
-    out[q] = (a * (1 - u) + b * u) * (1 - w) + (c * (1 - u) + d * u) * w;
+  const double wt[4] = {(1 - u) * (1 - w), u * (1 - w), (1 - u) * w, u * w};
+  const float* cr[4] = {t[i][j], t[i + 1][j], t[i][j + 1], t[i + 1][j + 1]};
+  for (int q = 0; q < 5; ++q) {
+    // K-398: inactive grid corners hold placeholder wide-BW entries (|gain| < 0.05 or bw >= 500 Hz);
+    // weight centre-Hz and BW interpolation by active corners only so fading bands don't smear BW into kHz.
+    double gn = 0.0, hzNum = 0.0, bwNum = 0.0, actSum = 0.0;
+    double hzLin = 0.0, bwLin = 0.0;
+    for (int c = 0; c < 4; ++c) {
+      const double chz = cr[c][3 * q], cbw = cr[c][3 * q + 1], cgn = cr[c][3 * q + 2];
+      gn += wt[c] * cgn;
+      hzLin += wt[c] * chz;
+      bwLin += wt[c] * cbw;
+      if (std::fabs(cgn) >= 0.05 && cbw < 500.0) {
+        const double aw = wt[c] * std::fabs(cgn);
+        hzNum += aw * chz;
+        bwNum += aw * cbw;
+        actSum += aw;
+      }
+    }
+    out[3 * q] = actSum > 1e-9 ? hzNum / actSum : hzLin;
+    out[3 * q + 1] = (actSum > 1e-9 ? bwNum / actSum : bwLin) * s;
+    out[3 * q + 2] = gn;
   }
-  for (int q = 0; q < 5; ++q) out[3 * q + 1] *= s;
 }
 
 }  // namespace gl::packs::plasma

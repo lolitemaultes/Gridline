@@ -11,7 +11,7 @@
 #   The bar's alignment, at window widths 1024 to 2560 (at the scale given): the right group ends at the
 #   bar's right edge, the left group starts at its left edge, the parts of each side are evenly spaced
 #   (Studio: 8 px between panels, 16 beside the menus; Clips: its designed 4 px inside a cluster or the
-#   12 px group gap, always 12 beside a moved part), and no part overlaps another; before the move, with
+#   14 px group gap, always 14 beside a moved part), and no part overlaps another; before the move, with
 #   the part on the other side, and after it came back.
 #   Smooth and the Tracker: their bars have no free sides (the list offers no other side; nothing moves).
 #   python3 k078_barsides_app.py <gridline-app> <song> <out dir> [scale] [WxH]
@@ -252,10 +252,11 @@ def check_align(a, layout, what):
                 grp = sides[s]
                 for (a0, a1, ai), (b0, b1, bi) in zip(grp, grp[1:]):
                     g = b0 - a1
-                    if ((ai in moved) != (bi in moved)) and abs(g - 12) > 0.6:
-                        bad.append("%d: %s beside the moved %s: %.1f px (want 12)" % (w, ai, bi, g))
-                    elif min(abs(g - 4), abs(g - 12)) > 0.6:
-                        bad.append("%d: %s to %s: %.1f px (want 4 or 12)" % (w, ai, bi, g))
+                    # K-452: 14 between groups (their Studio panels, 4 px outside the controls, stand 6 px apart)
+                    if ((ai in moved) != (bi in moved)) and abs(g - 14) > 0.6:
+                        bad.append("%d: %s beside the moved %s: %.1f px (want 14)" % (w, ai, bi, g))
+                    elif min(abs(g - 4), abs(g - 14)) > 0.6:
+                        bad.append("%d: %s to %s: %.1f px (want 4 or 14)" % (w, ai, bi, g))
         spans = sorted((x0, x1, i) for s in sides for x0, x1, i in sides[s])
         if spans and spans[-1][1] > R + 0.6:
             bad.append("%d: %s ends at %.1f, past the right edge %.1f" % (w, spans[-1][2], spans[-1][1], R))

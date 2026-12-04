@@ -2,6 +2,7 @@
 #include "../packs/synths/trioref.h"
 #include "../host/HostedPlugins.h"
 #include "Generators.h"
+#include "DrumModels.h"
 #include "ChannelIns.h"
 #include <atomic>
 #include <cmath>
@@ -1826,61 +1827,40 @@ struct DrumVoiceBase {
 
 // ---------------------------------------------------------------------------
 struct KickVoice : DrumVoiceBase {
-  double phase2 = 0;
-  Svf clickF;
-  OnePole tone;
+  drummodel::KickState m;  // the shared drum maths (DrumModels.h); m.t mirrors t
 };
 class KickGen final : public DrumGen<KickVoice> {
  protected:
   void configure(const PluginState& s, const ChannelAux&, const ProcessContext& ctx) override {
     using namespace pp;
     sr_ = ctx.sampleRate;
-    p0_ = param(s, KickPitch), p1_ = param(s, KickEndPitch), sweep_ = param(s, KickSweep);
-    decay_ = param(s, KickDecay), click_ = param(s, KickClick), drive_ = param(s, KickDrive), vol_ = param(s, KickVolume);
+    k_.p0 = param(s, KickPitch), k_.p1 = param(s, KickEndPitch), k_.sweep = param(s, KickSweep);
+    k_.decay = param(s, KickDecay), k_.click = param(s, KickClick), k_.drive = param(s, KickDrive), vol_ = param(s, KickVolume);
     keyTrack_ = param(s, KickKeyTrack, 1) >= 0.5f;
-    sub_ = param(s, KickSub), clickTone_ = param(s, KickClickTone, 4000), clickLen_ = param(s, KickClickLen, 0.004f);
-    attack_ = param(s, KickAttack), tone_ = param(s, KickTone, 20000), variation_ = param(s, KickVariation);
-    noiseLvl_ = param(s, KickNoise), noiseDec_ = param(s, KickNoiseDecay, 0.08f);
-    linear_ = param(s, KickSweepCurve) >= 0.5f;
+    k_.sub = param(s, KickSub), k_.clickTone = param(s, KickClickTone, 4000), k_.clickLen = param(s, KickClickLen, 0.004f);
+    k_.attack = param(s, KickAttack), k_.tone = param(s, KickTone, 20000), variation_ = param(s, KickVariation);
+    k_.noiseLvl = param(s, KickNoise), k_.noiseDec = param(s, KickNoiseDecay, 0.08f);
+    k_.linear = param(s, KickSweepCurve) >= 0.5f;
   }
   void render(float* L, float* R, int n) override {
     this->velVoices();  // GitHub #87
     const double dt = 1.0 / sr_;
     for (auto& v : voices_) {
       if (!v.on) continue;
-      if (v.t == 0) {
-        v.clickF.set(sr_, clickTone_, 0.1);
-        v.tone.setFreq(sr_, tone_);
-      }
-      double p0 = p0_ * (1 + 0.1 * variation_ * v.rnd1), sweep = sweep_ * (1 + 0.3 * variation_ * v.rnd2);
+      if (v.t == 0) drummodel::kickStart(v.m, k_, sr_);
+      double p0 = k_.p0 * (1 + 0.1 * variation_ * v.rnd1), sweep = k_.sweep * (1 + 0.3 * variation_ * v.rnd2);
       for (int i = 0; i < n; ++i) {
         glideStep(v);
         const double tune = keyTrack_ ? v.tune : 1.0;
-        double env = linear_ ? std::max(0.0, 1.0 - v.t / (sweep * 3.0)) : std::exp(-v.t / sweep);
-        double f = (p1_ + (p0 - p1_) * env) * tune;
-        v.phase += f * dt;
-        v.phase2 += p1_ * tune * 0.5 * dt;
-        double amp = std::exp(-v.t / (decay_ * 0.35));
-        if (attack_ > 0 && v.t < attack_) amp *= v.t / attack_;
-        double s = std::sin(kTwoPi * v.phase) * amp;
-        if (sub_ > 0) s += sub_ * std::sin(kTwoPi * v.phase2) * amp;
-        double nz = v.noise.next();
-        if (v.t < clickLen_) {
-          double band = 0;
-          v.clickF.process(nz, &band);
-          s += click_ * (nz * 0.5 + band) * (1.0 - v.t / clickLen_);
-        }
-        if (noiseLvl_ > 0) s += noiseLvl_ * nz * 0.5 * std::exp(-v.t / noiseDec_);
-        double d = 1.0 + drive_ * 8.0;
-        s = std::tanh(s * d) / std::tanh(d);
-        if (tone_ < 19900) s = v.tone.process(s);
-        out(L, R, i, s * v.vel * vol_ * v.cutTick());
+        v.m.t = v.t;
+        const drummodel::KickParts p = drummodel::kickStep(v.m, k_, dt, p0, sweep, tune, v.noise.next());
+        out(L, R, i, p.out * v.vel * vol_ * v.cutTick());
         v.t += dt;
         if (v.cutDone()) {
           v.on = false;
           break;
         }
-        if (amp < 1e-4 && v.t > attack_) {
+        if (p.amp < 1e-4 && v.t > k_.attack) {
           v.on = false;
           break;
         }
@@ -1888,15 +1868,14 @@ class KickGen final : public DrumGen<KickVoice> {
     }
   }
   bool pitched() const override { return keyTrack_; }
-  double p0_ = 220, p1_ = 48, sweep_ = 0.06, decay_ = 0.45, click_ = 0.3, drive_ = 0.2, vol_ = 0.9;
-  double sub_ = 0, clickTone_ = 4000, clickLen_ = 0.004, attack_ = 0, tone_ = 20000, variation_ = 0, noiseLvl_ = 0, noiseDec_ = 0.08;
-  bool keyTrack_ = true, linear_ = false;
+  drummodel::KickParams k_;
+  double vol_ = 0.9, variation_ = 0;
+  bool keyTrack_ = true;
 };
 
 // ---------------------------------------------------------------------------
 struct SnareVoice : DrumVoiceBase {
-  double phase2 = 0;
-  Svf hp;
+  drummodel::SnareState m;  // the shared drum maths (DrumModels.h); m.t mirrors t
   Biquad tilt;
 };
 class SnareGen final : public DrumGen<SnareVoice> {
@@ -1904,10 +1883,10 @@ class SnareGen final : public DrumGen<SnareVoice> {
   void configure(const PluginState& s, const ChannelAux&, const ProcessContext& ctx) override {
     using namespace pp;
     sr_ = ctx.sampleRate;
-    tone_ = param(s, SnTone), snappy_ = param(s, SnSnappy), body_ = param(s, SnDecay);
-    ndec_ = param(s, SnNoiseDecay), tuneHz_ = param(s, SnTune), vol_ = param(s, SnVolume);
-    sweep_ = param(s, SnSweep), sweepT_ = param(s, SnSweepTime, 0.02f), band_ = param(s, SnNoiseBand, 1800), width_ = param(s, SnNoiseWidth, 1);
-    ring_ = param(s, SnRing), harm_ = param(s, SnHarmonics), click_ = param(s, SnClick), tilt_ = param(s, SnTilt), velTone_ = param(s, SnVelTone);
+    k_.tone = param(s, SnTone), k_.snappy = param(s, SnSnappy), k_.body = param(s, SnDecay);
+    k_.ndec = param(s, SnNoiseDecay), k_.tuneHz = param(s, SnTune), vol_ = param(s, SnVolume);
+    k_.sweep = param(s, SnSweep), k_.sweepT = param(s, SnSweepTime, 0.02f), k_.band = param(s, SnNoiseBand, 1800), k_.width = param(s, SnNoiseWidth, 1);
+    ring_ = param(s, SnRing), k_.harm = param(s, SnHarmonics), click_ = param(s, SnClick), tilt_ = param(s, SnTilt), velTone_ = param(s, SnVelTone);
     setPan(param(s, SnPan));
   }
   void render(float* L, float* R, int n) override {
@@ -1916,25 +1895,16 @@ class SnareGen final : public DrumGen<SnareVoice> {
     for (auto& v : voices_) {
       if (!v.on) continue;
       if (v.t == 0) {
-        double vt = std::pow(2.0, velTone_ * (v.vel - 0.75) * 2.0);
-        v.hp.set(sr_, band_ * vt, (1.0 - width_) * 0.85 + 0.1 * width_);
-        v.tilt.set(Biquad::HighShelf, sr_, 1000, 0.6, tilt_ + velTone_ * (v.vel - 0.75) * 6.0);
+        drummodel::snareStart(v.m, k_, sr_, drummodel::snareVelToneFactor(velTone_, v.vel));
+        v.tilt.set(Biquad::HighShelf, sr_, 1000, 0.6, drummodel::snareTiltDb(tilt_, velTone_, v.vel));
       }
       for (int i = 0; i < n; ++i) {
         glideStep(v);
-        double f = tuneHz_ * v.tune * (sweep_ > 0 ? std::pow(2.0, sweep_ / 12.0 * std::exp(-v.t / sweepT_)) : 1.0);
-        v.phase += f * dt;
-        v.phase2 += f * 1.47 * dt;
-        double ab = std::exp(-v.t / (body_ * 0.4));
-        double an = std::exp(-v.t / (ndec_ * 0.4));
-        double bodyS = (std::sin(kTwoPi * v.phase) * (1 - tone_ * 0.5) + std::sin(kTwoPi * v.phase2) * tone_ * 0.6) * ab;
-        if (harm_ > 0) bodyS = bodyS * (1 - harm_) + harm_ * (std::fabs(bodyS) * 2 - ab * 0.6);
-        if (harm_ < 0) bodyS = bodyS * (1 + harm_) - harm_ * std::tanh(bodyS * 4);
-        double nz = v.noise.next(), band = 0, high = 0;
-        v.hp.process(nz, &band, &high);
-        double wire = width_ >= 0.999 ? high : high * width_ + band * (1 - width_) * 1.5;
-        double s = bodyS * (1.0 - snappy_ * 0.5) + wire * an * snappy_ * 1.2;
-        if (ring_ > 0) s += ring_ * bodyS * nz * 1.5;
+        v.m.t = v.t;
+        const double nz = v.noise.next();
+        const drummodel::SnareParts p = drummodel::snareStep(v.m, k_, dt, v.tune, nz);
+        double s = p.body + p.wire;
+        if (ring_ > 0) s += ring_ * p.bodyRaw * nz * 1.5;
         if (click_ > 0 && v.t < 0.0015) s += click_ * (1.0 - v.t / 0.0015);
         if (std::fabs(tilt_) > 0.01 || velTone_ != 0) s = v.tilt.process(s);
         out(L, R, i, s * v.vel * vol_ * v.cutTick());
@@ -1943,7 +1913,7 @@ class SnareGen final : public DrumGen<SnareVoice> {
           v.on = false;
           break;
         }
-        if (ab < 1e-4 && an < 1e-4) {
+        if (p.ab < 1e-4 && p.an < 1e-4) {
           v.on = false;
           break;
         }
@@ -1951,8 +1921,8 @@ class SnareGen final : public DrumGen<SnareVoice> {
     }
   }
   bool pitched() const override { return true; }
-  double tone_ = 0.5, snappy_ = 0.6, body_ = 0.12, ndec_ = 0.2, tuneHz_ = 190, vol_ = 0.8;
-  double sweep_ = 0, sweepT_ = 0.02, band_ = 1800, width_ = 1, ring_ = 0, harm_ = 0, click_ = 0, tilt_ = 0, velTone_ = 0;
+  drummodel::SnareParams k_;
+  double vol_ = 0.8, ring_ = 0, click_ = 0, tilt_ = 0, velTone_ = 0;
 };
 
 // ---------------------------------------------------------------------------

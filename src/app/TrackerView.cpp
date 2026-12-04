@@ -24,6 +24,7 @@
 #include "../core/MidiRecord.h"
 #include "../core/Params.h"
 #include "../core/TrackerGrid.h"
+#include "../core/XmCompat.h"
 #include "App.h"
 #include "CollabUi.h"
 #include "Keys.h"
@@ -38,9 +39,12 @@
 #include "Theme.h"
 #include "TrackerEditors.h"
 #include "TrackerLook.h"
+#include "HarmonyUi.h"
+#include "../core/Harmony.h"
 #include "TrackerPages.h"
 #include "WindowRaise.h"
 #include "Widgets.h"
+#include "XmExportUi.h"
 
 namespace gl::trackerview {
 
@@ -127,6 +131,8 @@ State& st() {
 // The sub-columns shown (View > Columns; the note and instrument always are).
 bool gShow[static_cast<int>(Field::Count)] = {true, true, true, true, true};
 bool fieldShown(Field f) { return gShow[static_cast<int>(f)]; }
+Tick gChordMenuAt = 0;  // K-102: the tick the chord column's menu was opened at
+ObjectId gChordDragId = kNoId;  // K-102: the chord pressed in the chord column (a GL_CHORD drag once it moves)
 bool gDots = true;    // empty fields as dots (Settings: off, blank)
 bool gFlats = false;  // note names with flats
 bool gMulti = false;  // multichannel edit: each typed note moves the cursor to the next track
@@ -758,7 +764,7 @@ int macroKey(App& a, const View& v, int slot, bool store) {
   }
   const bool vol = c.field == Field::Volume;
   Macro& m = vol ? macros(a).vol[slot] : macros(a).fx[slot];
-  const std::string kind = i18n::tr(vol ? "Volume macro" : "Effect macro");
+  const std::string kind = (vol ? i18n::tr("Volume macro") : i18n::tr("Effect macro"));
   if (store) {
     if (vol && note) {
       m = {true, std::min(note->velocity, 255), 0};
@@ -766,7 +772,7 @@ int macroKey(App& a, const View& v, int slot, bool store) {
       const trk::Effect e = trk::effectsOf(*note).front();
       m = {true, e.value, e.letter};
     } else {
-      say(i18n::tr(vol ? "No note here: a volume macro stores a note's volume" : "No effect here: an effect macro stores a note's effect"));
+      say(vol ? i18n::tr("No note here: a volume macro stores a note's volume") : i18n::tr("No effect here: an effect macro stores a note's effect"));
       return 0;
     }
     saveMacros(a);
@@ -1133,10 +1139,22 @@ bool handleKey(App& a, const View& v, const KeyEv& k) {
   // module's own (trk::setModuleVolume / setModuleEffect say which edits are stored exactly).
   int modK = -1;
   const int modNote = c.field == Field::Volume || c.field == Field::Effect ? trk::moduleNoteAt(notesRef(*v.p, t.channel), t, v.g, row, c.column, &modK) : -1;
+  const bool strictXm = a.doc.song().strictXm;
+  const int xmLane = modNote >= 0 && notesRef(*v.p, t.channel)[static_cast<size_t>(modNote)].tracker.size() >= 4
+                         ? static_cast<int>(notesRef(*v.p, t.channel)[static_cast<size_t>(modNote)].tracker[2])
+                         : std::max(0, a.doc.song().channelIndex(t.channel));
   switch (k.sc) {
     case SDL_SCANCODE_DELETE:
       if (!canEdit) return say(i18n::tr(noEdit)), false;
       if (s.sel.on) return clearBlock(v, a), true;
+      if (strictXm && (c.field == Field::Volume || c.field == Field::Effect)) {
+        const trk::Result r = applyEdit(a, v, ti, "clear", [&](Rows& x, const trk::Track& tr, const trk::Grid& g) {
+          return c.field == Field::Volume ? xm::setXmVolume(x.notes, tr, g, row, c.column, xmLane, -1)
+                                          : xm::setXmEffect(x.notes, tr, g, row, c.column, xmLane, -1, 0);
+        });
+        if (r.refused.empty()) stepOn();
+        return true;
+      }
       if (modNote >= 0) {
         const trk::Result r = applyEdit(a, v, ti, "clear", [&](Rows& x, const trk::Track& tr, const trk::Grid& g) {
           return c.field == Field::Volume ? trk::setModuleVolume(x.notes, tr, g, row, c.column, -1) : trk::setModuleEffect(x.notes, tr, g, row, c.column, -1, 0);
@@ -1171,6 +1189,13 @@ bool handleKey(App& a, const View& v, const KeyEv& k) {
     const int pitch = midi ? k.midi : notePitch(a, k.sc);
     const int vel = midi ? std::clamp(k.kc, 1, 127) : a.typing.velocity;
     if (pitch >= 0) {
+      if (strictXm) {
+        std::string xmWhy;
+        if (!xm::canUseNotePitch(a.doc.song(), pitch, &xmWhy)) {
+          say(xmWhy);
+          return false;
+        }
+      }
       // A held key repeats only in edit mode (the note goes on down the rows by the edit step), as
       // the classic editor's key repeat; playing or recording, a held key is one note.
       if (k.repeat && (!s.edit || rec || gMulti)) return false;
@@ -1244,6 +1269,53 @@ bool handleKey(App& a, const View& v, const KeyEv& k) {
   // staying on the same digit (the classic editor: a column of values is typed straight down;
   // Right moves on to the next digit, an edit step of 0 keeps the row).
   auto advance = [&] { stepOn(); };
+  // K-433: in Strict .xm mode, volume and effect columns accept the full FastTracker II effect set
+  // (0..F, G/H/K/L/P/R/T/X) and FT2 volume column directly on any sounding note.
+  if (strictXm && (c.field == Field::Volume || c.field == Field::Effect)) {
+    tracker::Cell curCell{};
+    if (modNote >= 0) {
+      const std::vector<tracker::Cell> mcs = trk::moduleRows(notesRef(*v.p, t.channel)[static_cast<size_t>(modNote)], modK + 1);
+      if (modK >= 0 && modK < static_cast<int>(mcs.size())) curCell = mcs[static_cast<size_t>(modK)];
+    } else if (cell.kind == Cell::On) {
+      const Note& on = notesRef(*v.p, t.channel)[static_cast<size_t>(cell.note)];
+      curCell.vol = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(on.velocity * 64.0 / 127.0)), 0, 64) + 0x10);
+    }
+    if (c.field == Field::Volume) {
+      const int nib = hexDigit(k.kc);
+      if (nib < 0) return false;
+      const int now = curCell.vol >= 0x10 && curCell.vol <= 0x50 ? curCell.vol - 0x10 : 0;
+      const int want = std::min(setNibble(now, c.digit, nib), 0x40);
+      const trk::Result r = applyEdit(a, v, ti, "xm volume", [&](Rows& x, const trk::Track& tr, const trk::Grid& g) {
+        return xm::setXmVolume(x.notes, tr, g, row, c.column, xmLane, 0x10 + want);
+      });
+      if (r.refused.empty()) {
+        say(std::string(i18n::tr("XM volume")) + " " + trk::hex2(want) + " " + i18n::tr("of 40"));
+        advance();
+      }
+      return true;
+    }
+    int efx = curCell.efx, param = curCell.param;
+    if (c.digit == 0) {
+      uint8_t parsed = 0;
+      if (!xm::parseXmEffectLetter(k.kc, parsed)) return false;
+      efx = parsed;
+      if (efx != curCell.efx || (curCell.efx == 0 && curCell.param == 0)) {
+        param = efx == 0x0C ? 0x40 : efx == 0x08 ? 0x80 : 0x00;
+      }
+    } else {
+      const int nib = hexDigit(k.kc);
+      if (nib < 0) return false;
+      param = setNibble(curCell.param, c.digit - 1, nib);
+    }
+    const trk::Result r = applyEdit(a, v, ti, "xm effect", [&](Rows& x, const trk::Track& tr, const trk::Grid& g) {
+      return xm::setXmEffect(x.notes, tr, g, row, c.column, xmLane, efx, param);
+    });
+    if (r.refused.empty()) {
+      say(xm::effectHelp(static_cast<uint8_t>(efx), static_cast<uint8_t>(param)));
+      if (c.digit >= 2) advance();
+    }
+    return true;
+  }
   if (modNote >= 0) {
     const std::vector<tracker::Cell> mcs = trk::moduleRows(notesRef(*v.p, t.channel)[static_cast<size_t>(modNote)], modK + 1);
     if (modK >= static_cast<int>(mcs.size())) return false;
@@ -1353,7 +1425,7 @@ bool handleKey(App& a, const View& v, const KeyEv& k) {
   const int nib = hexDigit(k.kc);
   if (nib < 0) return false;
   if (c.field == Field::Instrument) {
-    if (cell.kind != Cell::On) return say(i18n::tr(cell.kind == Cell::Step ? "A rack step belongs to its channel" : "No note here")), false;
+    if (cell.kind != Cell::On) return say(cell.kind == Cell::Step ? i18n::tr("A rack step belongs to its channel") : i18n::tr("No note here")), false;
     const int now = a.doc.song().channelIndex(t.channel) + 1;
     const int want = setNibble(now, c.digit, nib);
     advance();
@@ -1371,7 +1443,7 @@ bool handleKey(App& a, const View& v, const KeyEv& k) {
       // cp24 (usability): the value as it now is, and how to reach the other digit (a first session
       // typed "2 0" for 20 and got 24 on this row and "no note here" on the next).
       say(std::string(i18n::tr("Volume")) + " " + trk::hex2(std::min(want, 127)) + " " + i18n::tr("of 7F") + "   " +
-          i18n::tr(c.digit == 0 ? "Right: the low digit (each digit moves down by the edit step)" : "Left: the high digit"));
+          (c.digit == 0 ? i18n::tr("Right: the low digit (each digit moves down by the edit step)") : i18n::tr("Left: the high digit")));
       advance();
     }
     return true;
@@ -1385,7 +1457,7 @@ bool handleKey(App& a, const View& v, const KeyEv& k) {
     });
     if (r.refused.empty()) {
       say(std::string(i18n::tr("Pan")) + " " + trk::hex2(std::min(want, 128)) + " " + i18n::tr("(40 centre)") + "   " +
-          i18n::tr(c.digit == 0 ? "Right: the low digit (each digit moves down by the edit step)" : "Left: the high digit"));
+          (c.digit == 0 ? i18n::tr("Right: the low digit (each digit moves down by the edit step)") : i18n::tr("Left: the high digit")));
       advance();
     }
     return true;
@@ -1671,8 +1743,7 @@ void transposeScope(App& a, TransposeScope scope, int semis, bool current) {
     }
     a.doc.endGroup(false);
     if (current && !any) {
-      say(i18n::tr(scope == TransposeScope::Pattern ? "The current instrument has no track in this pattern"
-                                                    : "The current instrument's notes are not in this track or block"));
+      say(scope == TransposeScope::Pattern ? i18n::tr("The current instrument has no track in this pattern") : i18n::tr("The current instrument's notes are not in this track or block"));
       return;
     }
   }
@@ -1742,7 +1813,7 @@ void remapInstrument(App& a, TransposeScope scope, ObjectId from, ObjectId to) {
   }
   a.doc.endGroup(false);
   const Channel* nc = a.doc.song().channel(to);
-  say(moved ? std::to_string(moved) + " " + i18n::tr(moved == 1 ? "note moved to" : "notes moved to") + " " + (nc ? nc->name : std::string())
+  say(moved ? std::to_string(moved) + " " + (moved == 1 ? i18n::tr("note moved to") : i18n::tr("notes moved to")) + " " + (nc ? nc->name : std::string())
             : std::string(i18n::tr("The old instrument has no notes there")));
 }
 
@@ -1794,7 +1865,7 @@ void scaleBlock(App& a, bool expand) {
       applyEdit(a, v, t, label, [&](Rows& x, const trk::Track&, const trk::Grid& g) { return trk::scaleRows(x.notes, g, 0, rows - 1, expand); });
   if (!expand && bars % 2 == 0) trk::setPatternLengthInSong(a.doc, pid, bars / 2, spb);
   a.doc.endGroup(false);
-  say(i18n::tr(expand ? "The pattern is twice as long, its notes twice as far apart" : "The pattern's notes twice as close"));
+  say(expand ? i18n::tr("The pattern is twice as long, its notes twice as far apart") : i18n::tr("The pattern's notes twice as close"));
 }
 
 
@@ -1860,6 +1931,30 @@ void cursorToChannel(App& a, ObjectId channel) {
         st().cur.track = t, st().cur.column = 0, st().cur.field = Field::Note, st().cur.digit = 0;
         break;
       }
+  keysBackToPattern();
+}
+
+void cursorToRow(App& a, ObjectId pattern, ObjectId channel, int row) {
+  if (pattern != kNoId) a.selectPattern(pattern);
+  showPage(a, "Pattern editor");
+  View v;
+  if (menuView(a, &v)) {
+    if (channel != kNoId) {
+      for (int t = 0; t < static_cast<int>(v.tracks.size()); ++t) {
+        if (v.tracks[static_cast<size_t>(t)].channel == channel) {
+          st().cur.track = t;
+          st().cur.column = 0;
+          st().cur.field = Field::Note;
+          st().cur.digit = 0;
+          break;
+        }
+      }
+    }
+    if (row >= 0 && v.g.rows > 0) {
+      st().cur.row = std::clamp(row, 0, v.g.rows - 1);
+    }
+    st().sel.on = false;
+  }
   keysBackToPattern();
 }
 
@@ -2040,6 +2135,13 @@ void stepPattern(App& a, int d) {
     say(i18n::tr("This is the last pattern, and it is empty: write in it first"));
     return;
   }
+  {
+    std::string xmWhy;
+    if (!xm::canAddPattern(song, &xmWhy)) {
+      a.notify(xmWhy, true);
+      return;
+    }
+  }
   // HUNT2-1119: as long as the current pattern (cp21 gave it 64 rows whatever the song's were).
   const NewPatternSize ns = newPatternSize(a);
   const ObjectId id = a.doc.addPattern(ops::nextPatternName(song), ns.bars, ns.steps);
@@ -2219,7 +2321,7 @@ void patternEditor(App& a) {
     ImDrawList* edl = ImGui::GetWindowDrawList();
     const float fs = ImGui::GetFontSize();
     const float bw = std::round(fs * 9), bh = std::round(fs + 10);
-    const char* title = i18n::tr(!v.p ? "No pattern" : "No channels");
+    const char* title = (!v.p ? i18n::tr("No pattern") : i18n::tr("No channels"));
     const char* line = i18n::tr(!v.p ? (audioOnly ? "Audio and automation clips only (the Song page shows them). A new pattern starts rows of notes"
                                                   : "Make a pattern to write notes in rows")
                                      : "Add a track (the header's Add track) to write notes in rows");
@@ -2318,8 +2420,58 @@ void patternEditor(App& a) {
   // The pattern's glyph size grows with the room: the largest size (whole pixels, up to a bit over
   // twice the interface's) at which the tracks share the width and the view still holds a good run
   // of rows. Tracks that do not fit at the interface's size scroll sideways.
+  // K-102: the song's chords (the chord lane) in a column of their own right of the tracks, at the
+  // place in the song the pattern shown plays (the entry under the song position, else its first):
+  // Tracker only, in the Tracker's look (mono glyphs, the value ink, dots for the rows a chord holds).
+  struct ChordCol {
+    bool on = false;
+    Tick start = 0;  // the pattern's row 0 in the song
+    int chars = 6;   // c080-hype-bugs: glyphs the column is wide (its head and the pattern's chords fit, up to kMaxChars)
+    std::string head;  // the key at the edit row ("Db major"), else "CHORD"
+  } chordCol;
+  {
+    const Song& song = a.doc.song();
+    if (!song.harmony.chords.empty()) {
+      const trackerorder::List ol = trackerorder::of(a, song);
+      const Tick pos = songPosition(a);
+      int at = -1;
+      for (size_t i = 0; i < ol->size() && at < 0; ++i)
+        if ((*ol)[i].pattern == a.curPattern && pos >= (*ol)[i].start && pos < (*ol)[i].end) at = static_cast<int>(i);
+      for (size_t i = 0; i < ol->size() && at < 0; ++i)
+        if ((*ol)[i].pattern == a.curPattern) at = static_cast<int>(i);
+      if (at >= 0) {
+        chordCol.on = true;
+        // the entry is a slice of the pattern's clip: row 0 is where the clip starts
+        Tick st0 = (*ol)[static_cast<size_t>(at)].start;
+        for (ObjectId cid : (*ol)[static_cast<size_t>(at)].clips)
+          if (const Clip* c = song.clip(cid); c && c->pattern == a.curPattern) {
+            st0 = c->start - c->offset;
+            break;
+          }
+        // (a looping clip: the pass the entry lies in)
+        const Tick passLen = v.g.length(), es = (*ol)[static_cast<size_t>(at)].start;
+        if (passLen > 0 && es > st0) st0 += (es - st0) / passLen * passLen;
+        chordCol.start = st0;
+      } else {
+        chordCol.on = true;  // a pattern not in the song yet: the song's start (as the piano roll and the score read it)
+        chordCol.start = 0;
+      }
+      // c080-hype-bugs: the column is as wide as its head and the chords this pattern shows (6 glyphs at
+      // least, 12 at most: longer ones are cut with an ellipsis, the whole text in a tooltip). It was a fixed
+      // 6 glyphs, so "Db major" and longer chord names ran past its right edge.
+      constexpr int kMaxChars = 12;
+      const std::string kt = harmonyui::keyText(song, chordCol.start + v.g.tickOf(std::max(0, s.cur.row)));
+      chordCol.head = kt.empty() ? std::string(i18n::tr("CHORD")) : kt;
+      auto glyphs = [](const std::string& t) { return ImTextCountCharsFromUtf8(t.c_str(), nullptr); };
+      int chars = std::max(6, glyphs(chordCol.head));
+      const Tick end = chordCol.start + std::max<Tick>(1, v.g.length());
+      for (const harmony::Span& c : harmony::resolvedChords(song.harmony))
+        if (c.chord && c.start >= chordCol.start && c.start < end) chars = std::max(chars, glyphs(c.chord->symbol()));
+      chordCol.chars = std::min(chars, kMaxChars);
+    }
+  }
   struct Metrics {
-    float pf, cw, colW, pad, numW, rowH;
+    float pf, cw, colW, pad, numW, rowH, chordW;
   };
   auto metricsAt = [&](float pf) {
     Metrics m{};
@@ -2329,6 +2481,7 @@ void patternEditor(App& a) {
     m.colW = std::round(m.cw * static_cast<float>(noteChars()) + 6 * k);
     m.pad = std::round(4 * k);
     m.numW = std::round(m.cw * 3 + 10 * k);
+    m.chordW = chordCol.on ? std::round(m.cw * static_cast<float>(chordCol.chars) + 10 * k) : 0.0f;  // K-102: the song's chords, right of the tracks
     m.rowH = std::round(pf * (gTall ? 1.5f : 1.12f) + 2);
     return m;
   };
@@ -2347,7 +2500,7 @@ void patternEditor(App& a) {
       zoomColumns(z);
       handW = z == 0 ? gTrackWidth : 0;
       const Metrics m = metricsAt(zoomGlyph(z, fs));
-      if (tracksW(m, v.tracks.size()) + m.numW * 2 <= areaW) break;
+      if (tracksW(m, v.tracks.size()) + m.numW * 2 + m.chordW <= areaW) break;
     }
     gZoomEff = z;
     zoomColumns(z);
@@ -2359,7 +2512,7 @@ void patternEditor(App& a) {
   size_t shown = v.tracks.size();
   {
     const Metrics m0 = metricsAt(fz);
-    while (shown > 1 && tracksW(m0, shown) + m0.numW * 2 > areaW) --shown;
+    while (shown > 1 && tracksW(m0, shown) + m0.numW * 2 + m0.chordW > areaW) --shown;
   }
   // Settings' "Visible tracks": at most that many share the width (wider tracks, the rest scroll).
   if (gVisible > 0 && gZoomEff == 0) shown = std::min(shown, static_cast<size_t>(gVisible));
@@ -2373,7 +2526,7 @@ void patternEditor(App& a) {
   float pf = fz;
   for (float t = pfMax; t > fs && handW == 0 && gZoomEff == 0; t -= 1) {  // (widened by hand or zoomed: the glyphs stay, so the edge follows the pointer)
     const Metrics m = metricsAt(t);
-    if (tracksW(m, shown) + m.numW * 2 <= areaW) {
+    if (tracksW(m, shown) + m.numW * 2 + m.chordW <= areaW) {
       pf = t;
       break;
     }
@@ -2383,7 +2536,7 @@ void patternEditor(App& a) {
   s.rowH = rowH;
   // What width is left goes to the shown tracks evenly (their cells centred), so the channels fill
   // the view edge to edge.
-  const float viewW = std::max(40.0f, areaW - numW * 2);
+  const float viewW = std::max(40.0f, areaW - numW * 2 - M.chordW);
   const float extra = handW > 0 ? 0.0f : std::max(0.0f, std::floor((viewW - tracksW(M, shown)) / static_cast<float>(std::max<size_t>(1, shown))));
   // (cp21: kept between frames, so drawing allocates nothing once they have grown to the tracks)
   static std::vector<float> trackX, trackW, inset;  // each track's left edge (from the area's left, before scroll), width, cell inset
@@ -2427,7 +2580,7 @@ void patternEditor(App& a) {
     scrollX = nTracks > 0 ? trackX[static_cast<size_t>(first)] : 0.0f;
   };
   scrollTo(first);
-  const float gx0 = a0.x + numW, gx1 = a1.x - numW;  // the tracks' area
+  const float gx0 = a0.x + numW, gx1 = a1.x - numW - M.chordW;  // the tracks' area
   // The whole tracks in view (the cursor's is kept one of them).
   int lastShown = std::clamp(first, 0, std::max(0, nTracks - 1));
   while (lastShown + 1 < nTracks && trackX[static_cast<size_t>(lastShown + 1)] + trackW[static_cast<size_t>(lastShown + 1)] - scrollX <= viewW + 1) ++lastShown;
@@ -2582,7 +2735,11 @@ void patternEditor(App& a) {
     else if (row % v.g.rowsPerBeat == 0) band(y, y + rowH, a0.x, a1.x, theme::withAlpha(P.gridBeat, 0.7f));
   }
   // The cursor row (fixed in the middle) and the play row.
-  band(centreY, centreY + rowH, a0.x, a1.x, theme::withAlpha(s.edit ? P.arm : P.accent, 0.22f));
+  band(centreY, centreY + rowH, a0.x, a1.x, theme::withAlpha(s.edit ? P.arm : P.accent, P.dark ? 0.22f : 0.30f));
+  if (!P.dark) {  // Smooth audit (L5): on light rows the tint alone was faint; a hairline above and below holds the row
+    band(centreY, centreY + 1, a0.x, a1.x, theme::withAlpha(s.edit ? P.arm : P.accent, 0.75f));
+    band(centreY + rowH - 1, centreY + rowH, a0.x, a1.x, theme::withAlpha(s.edit ? P.arm : P.accent, 0.75f));
+  }
   if (s.playRow >= 0 && s.playRow != s.cur.row) {
     const int i = s.playRow - firstRow;
     if (i >= 0 && i < visRows) band(body0 + static_cast<float>(i) * rowH, body0 + static_cast<float>(i + 1) * rowH, a0.x, a1.x, theme::withAlpha(P.playhead, 0.25f));
@@ -2607,6 +2764,97 @@ void patternEditor(App& a) {
     const pixelgrid::Span l = pixelgrid::line(gx0 - 1, dpp), r = pixelgrid::line(gx1, dpp);
     dl->AddRectFilled(ImVec2(l.x0, a0.y), ImVec2(l.x1, a1.y), P.line);
     dl->AddRectFilled(ImVec2(r.x0, a0.y), ImVec2(r.x1, a1.y), P.line);
+  }
+  // ---- K-102: the chord column (the song's chords at this pattern's place) ----
+  if (chordCol.on) {
+    const Song& song = a.doc.song();
+    const float cx0 = gx1 + 1, cx1 = a1.x - numW;
+    const pixelgrid::Span rl = pixelgrid::line(cx1, dpp);
+    dl->AddRectFilled(ImVec2(rl.x0, a0.y), ImVec2(rl.x1, a1.y), P.line);
+    const ImU32 faint = theme::withAlpha(P.textFaint, 0.55f);
+    dl->PushClipRect(ImVec2(cx0, a0.y), ImVec2(cx1, a1.y), true);
+    const float textW = std::max(1.0f, cx1 - cx0 - 8);  // (4 px inside each edge)
+    int cutTexts = 0;  // (dev) texts cut with an ellipsis
+    {  // the head: the column's name and the key at the edit row (cut with an ellipsis past 12 glyphs)
+      const float hs = std::min(pf, fs);
+      theme::textEllipsis(dl, mono, hs, ImVec2(cx0 + 4, std::round(a0.y + (headH - hs) * 0.5f)), textW, P.textDim, chordCol.head.c_str());
+      const ImVec2 mp = ImGui::GetIO().MousePos;
+      const bool headCut = mono->CalcTextSizeA(hs, FLT_MAX, 0, chordCol.head.c_str()).x > textW;
+      cutTexts += headCut ? 1 : 0;
+      if (headCut && ImGui::IsWindowHovered() && mp.x >= cx0 && mp.x < cx1 && mp.y >= a0.y && mp.y < a0.y + headH)
+        ImGui::SetTooltip("%s", chordCol.head.c_str());
+    }
+    const auto chords = harmony::resolvedChords(song.harmony);
+    const Tick rt = std::max<Tick>(1, v.g.rowTicks);
+    int shownChords = 0;
+    for (int i = 0; i < visRows; ++i) {
+      const int row = firstRow + i;
+      if (row < 0 || row >= v.g.rows) continue;
+      const Tick t0 = chordCol.start + v.g.tickOf(row), t1 = t0 + rt;
+      const float y = body0 + static_cast<float>(i) * rowH + std::round((rowH - pf) * 0.5f);
+      const HarmonyChord* starts = nullptr;
+      bool holds = false;
+      for (const harmony::Span& c : chords) {
+        if (c.start >= t0 && c.start < t1) starts = c.chord;
+        else if (c.start < t0 && c.end > t0) holds = true;
+      }
+      const float cxText = std::round(cx0 + 4);
+      if (starts) ++shownChords;
+      if (starts) {
+        const bool cur = row == s.cur.row;
+        const std::string sym = starts->symbol();
+        theme::textEllipsis(dl, mono, pf, ImVec2(cxText, y), textW, cur ? valueInk() : fieldColour(Field::Note), sym.c_str());
+        cutTexts += mono->CalcTextSizeA(pf, FLT_MAX, 0, sym.c_str()).x > textW ? 1 : 0;
+      } else if (gDots) {
+        dl->AddText(mono, pf, ImVec2(cxText, y), holds ? theme::withAlpha(P.textDim, 0.6f) : faint, holds ? "\xC2\xA6" : "\xC2\xB7\xC2\xB7\xC2\xB7");
+      }
+    }
+    dl->PopClipRect();
+    harmonyui::devTrackerColumn(cx0, cx1, body0, rowH, firstRow, shownChords, cutTexts, chordCol.head);
+    // the pointer: a double-click types chords at the row, a right-click opens the lane's menu there
+    const ImVec2 mp = ImGui::GetIO().MousePos;
+    if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && mp.x >= cx0 && mp.x < cx1 && mp.y >= body0 && mp.y < body1) {
+      const int row = firstRow + static_cast<int>(std::floor((mp.y - body0) / rowH));
+      if (row >= 0 && row < v.g.rows) {
+        const Tick at = chordCol.start + v.g.tickOf(row);
+        ui::Hint(i18n::N_("The song's chords at this pattern's place in the song (the chord lane) \xC2\xB7 double-click: type chords here \xC2\xB7 right-click: the chord menu"));
+        if (const HarmonyChord* on = harmony::chordAt(song.harmony, at); on && on->start >= at && on->start < at + std::max<Tick>(1, v.g.rowTicks)) {
+          const std::string sym = on->symbol();  // c080-hype-bugs: a name cut to the column, whole in a tooltip
+          if (mono->CalcTextSizeA(pf, FLT_MAX, 0, sym.c_str()).x > textW) ImGui::SetTooltip("%s", sym.c_str());
+        }
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+          const HarmonyChord* on = nullptr;
+          for (const HarmonyChord& c : song.harmony.chords)
+            if (at >= c.start && at < c.start + c.length) on = &c;
+          if (on) harmonyui::openTyping(a, on->start, on->length, on->symbol());
+          else harmonyui::openTyping(a, at);
+        }
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+          gChordMenuAt = at;
+          ImGui::OpenPopup("##trkchordmenu");
+        }
+        // a press on a chord's row: dragged away, the chord travels as a reference (GL_CHORD: Notes pages)
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+          if (const HarmonyChord* on = harmony::chordAt(song.harmony, at)) gChordDragId = on->id;
+      }
+    }
+    if (gChordDragId != kNoId) {
+      if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        gChordDragId = kNoId;
+      } else if (ImGui::IsMouseDragging(ImGuiMouseButton_Left, 6.0f)) {
+        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceExtern)) {
+          const ObjectId id = gChordDragId;
+          ImGui::SetDragDropPayload("GL_CHORD", &id, sizeof id);
+          for (const HarmonyChord& c : song.harmony.chords)
+            if (c.id == id) ImGui::TextUnformatted(c.symbol().c_str());
+          ImGui::EndDragDropSource();
+        }
+      }
+    }
+    if (ImGui::BeginPopup("##trkchordmenu")) {
+      harmonyui::contextMenu(a, gChordMenuAt);
+      ImGui::EndPopup();
+    }
   }
 
   // ---- tracks ----
@@ -3068,7 +3316,21 @@ void patternEditor(App& a) {
     } else if (ce.kind == Cell::Step) {
       right = i18n::tr("A rack step: Delete clears it, the volume sets its velocity; the rest is edited in Steps");
     } else if (s.cur.field == Field::Effect) {
-      right = trk::effectHelp(0, 0);
+      if (song.strictXm) {
+        int mk = -1;
+        const int mn = trk::moduleNoteAt(notesRef(*v.src[static_cast<size_t>(s.cur.track)], t.channel), t, v.g,
+                                         s.cur.row + v.rowOff[static_cast<size_t>(s.cur.track)], s.cur.column, &mk);
+        if (mn >= 0) {
+          const std::vector<tracker::Cell> mcs =
+              trk::moduleRows(notesRef(*v.src[static_cast<size_t>(s.cur.track)], t.channel)[static_cast<size_t>(mn)], mk + 1);
+          if (mk >= 0 && mk < static_cast<int>(mcs.size()) && (mcs[static_cast<size_t>(mk)].efx != 0 || mcs[static_cast<size_t>(mk)].param != 0)) {
+            right = xm::effectHelp(mcs[static_cast<size_t>(mk)].efx, mcs[static_cast<size_t>(mk)].param);
+          }
+        }
+        if (right.empty()) right = i18n::tr(".xm effects: 0-F, G/H/K/L/P/R/T/X (Delete clears)");
+      } else {
+        right = trk::effectHelp(0, 0);
+      }
     }
     // cp25: audio and automation clips playing with this pattern's entry: the pattern cannot show them,
     // so the bar names them (read-only; the Song page's lanes show and edit them). Worked out again
@@ -3118,7 +3380,7 @@ void patternEditor(App& a) {
       dl->AddRectFilled(ImVec2(a0.x, a0.y + headH), a1, theme::withAlpha(P.surface950, 0.45f));
       right = i18n::tr("No pattern plays here (an audio part, on the Song page): this is the pattern picked");
     } else if (s.stacked > 0 && (ImGui::GetTime() - s.statusT >= 4.0 || s.status.empty()))
-      right = std::to_string(s.stacked) + " " + i18n::tr(s.stacked == 1 ? "more pattern plays here (the Song page shows it)" : "more patterns play here (the Song page shows them)");
+      right = std::to_string(s.stacked) + " " + (s.stacked == 1 ? i18n::tr("more pattern plays here (the Song page shows it)") : i18n::tr("more patterns play here (the Song page shows them)"));
     const float ty = std::round(b0.y + (barH - 2 - fs) * 0.5f);
     // R10-06: a message just said (a refusal, what an edit did) takes the whole bar, the info giving
     // way, so it reads from its start; one still too long has its full text in a hint.
@@ -3368,6 +3630,33 @@ void devCommand(App& a, const std::vector<std::string>& args, int frame) {
     trackerpages::devSongZoom(a, sa, frame);
   } else if (cmd == "editors") {  // cp18: the lower band's screens (TrackerEditors.h)
     trackereditors::devCommand(a, args, frame);
+  } else if (cmd == "strictxm") {  // K-433: "tracker strictxm on|off [channels]" / "tracker strictxm channels N"
+    const std::string w = args.size() > 1 ? args[1] : "show";
+    if (w == "on") {
+      xm::setStrictXm(a.doc, true, args.size() > 2 ? arg(2, 0) : 0);
+    } else if (w == "off") {
+      xm::setStrictXm(a.doc, false);
+    } else if (w == "channels" && args.size() > 2) {
+      xm::setStrictXmChannels(a.doc, arg(2, xm::kDefaultChannels));
+    }
+    const xm::ValidationReport& rep = xmexportui::cachedReport(a);
+    std::printf("tracker strictxm frame %d: %s ch %d/%d err %d warn %d\n", frame, a.doc.song().strictXm ? "on" : "off", rep.usedChannels,
+                rep.channelLimit, rep.errors, rep.warnings);
+    std::fflush(stdout);
+  } else if (cmd == "xmcheck") {  // K-433: open or close the Compatibility Check window
+    if (args.size() > 1 && args[1] == "close") xmexportui::closeCompatCheck();
+    else xmexportui::openCompatCheck(a);
+    std::printf("tracker xmcheck frame %d: open %d\n", frame, xmexportui::compatCheckOpen() ? 1 : 0);
+    std::fflush(stdout);
+  } else if (cmd == "xmexport") {  // K-433: open or close the FastTracker II (.xm) export dialog
+    if (args.size() > 1 && args[1] == "close") {
+      xmexportui::closeExportDialog();
+    } else {
+      if (args.size() > 2) xmexportui::devSetExportPath(args[2]);
+      xmexportui::openExportDialog(a);
+    }
+    std::printf("tracker xmexport frame %d: open %d\n", frame, xmexportui::exportDialogOpen() ? 1 : 0);
+    std::fflush(stdout);
   } else if (cmd == "zoom") {  // cp17: "tracker zoom in|out|fit|plain|show": the pattern's sideways zoom
     const std::string w = args.size() > 1 ? args[1] : "show";
     if (w == "in") zoomPattern(a, 1);

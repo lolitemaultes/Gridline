@@ -189,7 +189,7 @@ int main() {
            "studio: Ctrl+K and Ctrl+Shift+P");
     expect(keys::format(studio.bindings("rack.graphEditor").front()) == "Ctrl+K", "studio: the channel rack keeps Ctrl+K for its graph editor");
     bool shadowOnlyRack = true;
-    for (const keys::Command* c : studio.shadows("view.commandPalette", ctrlK)) shadowOnlyRack &= std::string(c->id) == "rack.graphEditor";
+    for (const keys::Command* c : studio.shadows("view.commandPalette", ctrlK)) shadowOnlyRack &= std::string(c->id) == "rack.graphEditor" || std::string(c->id) == "notes.link";  // c080: the Notes page's link key (only while it has the keyboard)
     expect(shadowOnlyRack, "studio: only the channel rack's own Ctrl+K takes the key from the palette");
     expect(studio.shadows("view.commandPalette", ctrlShiftP).empty(), "Ctrl+Shift+P opens the palette in every window");
     keys::Keymap live;

@@ -10,14 +10,14 @@
                   the release banner in the same family: the version, a
                   headline and a subline.
   release-<version>/
-                  release screenshots (--shots): playlist, channel rack,
-                  stretch modes and a sheet of effect editors.
+                  release screenshots (--shots).
   workspace.png, piano-roll.png, chord-editor.png, audio-editor.png,
   automation.png, plugin-picker.png, plasma.png, plasma-patch.png,
   plasma-effects.png, collaboration.png, collaborative-view.png, platter.png,
-  welcome.png, plugin-manager.png, seltmann.png
+  welcome.png, plugin-manager.png, seltmann.png, layouts/*.png, instruments/*.png
                   crops of screenshots taken with gridline-app (see --shots and
-                  tools/readme_shots.sh).
+                  tools/readme_shots.sh); plugin windows are cropped by their own
+                  rectangle (the "windows" dump kept beside each capture).
   editors.png     a contact sheet of built-in plugin editors (--shots).
 
 Requires Pillow. Fonts come from assets/fonts (Inter, JetBrains Mono).
@@ -388,6 +388,7 @@ def contact_sheet(root, shots, names, out, cols=3, cell_w=600, label_h=34, margi
     for file, caption, box in names:
         p = os.path.join(shots, file)
         if os.path.exists(p):
+            box = box or window_rect(shots, file[:-4])  # None: the editor's window
             im = Image.open(p).convert("RGB")
             imgs.append((im.crop(box) if box else im, caption))
     if not imgs:
@@ -419,6 +420,59 @@ def contact_sheet(root, shots, names, out, cols=3, cell_w=600, label_h=34, margi
     save_png(sheet, out)
 
 
+def window_rect(shots, capture, part=None):
+    """The rectangle (in capture pixels) of a window the dev input "windows" listed in
+    <capture>.win.txt: the first whose name holds `part`, else the largest named window
+    (names starting with ## are the app's own bars and the dock host)."""
+    import re
+    p = os.path.join(shots, capture + ".win.txt")
+    if not os.path.exists(p):
+        return None
+    main_w, wins = None, []
+    for line in open(p, encoding="utf-8", errors="replace"):
+        m = re.match(r"windows frame \d+: main (\d+)x(\d+)", line)
+        if m:
+            main_w, wins = int(m.group(1)), []  # the last dump wins
+            continue
+        m = re.match(r'\s+window "(.*)" pos (-?[\d.]+),(-?[\d.]+) size ([\d.]+)x([\d.]+)', line)
+        if m:
+            wins.append((m.group(1), *(float(m.group(i)) for i in range(2, 6))))
+    img = os.path.join(shots, capture + ".png")
+    if not main_w or not os.path.exists(img):
+        return None
+    k = Image.open(img).width / main_w
+    named = [w for w in wins if not w[0].startswith("##")]
+    pick = [w for w in named if part and part.lower() in w[0].lower()]
+    if not pick:
+        if part:
+            return None
+        pick = sorted(named, key=lambda w: -w[3] * w[4])
+    if not pick:
+        return None
+    _, x, y, w, h = pick[0]
+    return (round(x * k), round(y * k), round((x + w) * k), round((y + h) * k))
+
+
+def save_window(shots, capture, dest, part=None, max_width=1600, trim=None, limit=600_000):
+    """Crop a capture to a window's rectangle (window_rect) and save it at most max_width wide.
+    `trim` = (left, top, right, bottom) fractions of the window to keep, for part of a window;
+    `limit` as save_png's."""
+    p = os.path.join(shots, capture + ".png")
+    box = window_rect(shots, capture, part)
+    if box is None:
+        if os.path.exists(p):
+            print("no window rectangle for", capture)
+        return
+    im = Image.open(p).convert("RGB").crop(box)
+    if trim:
+        w, h = im.size
+        im = im.crop((round(w * trim[0]), round(h * trim[1]), round(w * trim[2]), round(h * trim[3])))
+    if im.width > max_width:
+        im = im.resize((max_width, round(im.height * max_width / im.width)), Image.LANCZOS)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    save_png(im, dest, limit)
+
+
 def main():
     args = sys.argv[1:]
     shots = None
@@ -442,7 +496,10 @@ def main():
                 im = im.crop(box)
             if im.width > 1600:
                 im = im.resize((1600, round(im.height * 1600 / im.width)), Image.LANCZOS)
+            os.makedirs(os.path.dirname(os.path.join(out, dst)), exist_ok=True)
             save_png(im, os.path.join(out, dst))
+        for cap, part, dst, mw, *lim in WINDOW_SHOTS:
+            save_window(shots, cap, os.path.join(out, dst), part, mw, limit=lim[0] if lim else 600_000)
         # Release screenshots (docs/images/release-<version>/).
         rel = os.path.join(out, "release-" + RELEASE)
         os.makedirs(rel, exist_ok=True)
@@ -457,67 +514,87 @@ def main():
             if im.width > 1600:
                 im = im.resize((1600, round(im.height * 1600 / im.width)), Image.LANCZOS)
             save_png(im, os.path.join(rel, dst))
+        for cap, part, dst, mw in RELEASE_WINDOWS:
+            save_window(shots, cap, os.path.join(rel, dst), part, mw)
     banner(root, os.path.join(out, "banner.png"))
     release_banner(root, os.path.join(out, "release-" + RELEASE + ".png"), *RELEASE_BANNER, **RELEASE_BANNER_OPTS)
 
 
 # Screenshot crops (tools/readme_shots.sh takes the captures).
-# Plugin editors: instruments from 3200x2200 captures (the plugin part of the
-# channel window, channel strip hidden), effects from 2880x1800 captures (the window below its title).
+# Plugin editors: instruments from 3200x2200 captures, effects from 2880x1800 captures, each its whole
+# window (header included), cropped by the window's rectangle.
 EDITORS = [
-    ("ed_matrixfm.png", "Lattice", (715, 596, 2483, 1536)),
-    ("ed_wavetable.png", "Isoline", (762, 580, 2440, 1547)),
-    ("ed_harmor.png", "Halftone", (775, 550, 2422, 1580)),
-    ("ed_eq.png", "Parametric EQ", (748, 458, 2130, 1208)),
-    ("ed_hall.png", "Cloister", (778, 470, 2099, 1196)),
-    ("ed_amprack.png", "Pedal Rack", (675, 498, 2205, 1164)),
+    ("ed_matrixfm.png", "Lattice", None),
+    ("ed_wavetable.png", "Isoline", None),
+    ("ed_harmor.png", "Halftone", None),
+    ("ed_eq.png", "Parametric EQ", None),
+    ("ed_hall.png", "Cloister", None),
+    ("ed_amprack.png", "Pedal Rack", None),
 ]
 # Views from 3200x2000 captures (1600x1000 window at UI scale 2), saved 1600 px wide.
 VIEWS = [
     ("main.png", "workspace.png", None),
     ("pr.png", "piano-roll.png", (490, 104, 2440, 1940)),
-    ("edison.png", "audio-editor.png", (760, 280, 2440, 1516)),
-    ("chords.png", "chord-editor.png", (590, 523, 2609, 1520)),
-    ("autoedit.png", "automation.png", (488, 384, 2730, 1664)),
     ("picker.png", "plugin-picker.png", None),
     ("collab.png", "collaboration.png", (0, 0, 3200, 1346)),
 ]
-# Plasma's editor from its channel window (3200x2200 captures), saved 1600 px wide: the Synth
-# tab, the Patch view and the Effects tab.
-PLASMA_BOX = (640, 464, 2556, 1664)
+# The welcome screen (a 2560x1600 capture) and its Collaborative view.
 VIEWS += [
-    ("plasma.png", "plasma.png", PLASMA_BOX),
-    ("patch.png", "plasma-patch.png", PLASMA_BOX),
-    ("plasmafx.png", "plasma-effects.png", PLASMA_BOX),
-]
-# Platter (the plugin window), the welcome screen (a 2560x1600 capture) and its
-# Collaborative view, the plugin manager window and Seltmann's editor.
-VIEWS += [
-    ("platter.png", "platter.png", (654, 188, 2546, 1610)),
     ("welcome.png", "welcome.png", (0, 0, 2560, 1300)),
     ("collabview.png", "collaborative-view.png", (0, 0, 3200, 1216)),
-    ("plugins.png", "plugin-manager.png", (485, 349, 2715, 1688)),
-    ("seltmann.png", "seltmann.png", (745, 309, 2455, 1490)),
 ]
 
+# Windows cropped by their own rectangle (window_rect, from the "windows" dump readme_shots.sh keeps
+# beside each capture): (capture, part of the window's name or None for the largest, destination under
+# docs/images, widest saved width[, save_png's size limit]).
+WINDOW_SHOTS = [
+    ("chords", "Chord", "chord-editor.png", 1600),
+    ("autoedit", None, "automation.png", 1600),
+    ("plasma", None, "plasma.png", 1600),
+    ("patch", None, "plasma-patch.png", 1600),
+    ("plasmafx", None, "plasma-effects.png", 1600),
+    ("platter", None, "platter.png", 1600),
+    ("seltmann", None, "seltmann.png", 1600),
+    ("edison", None, "audio-editor.png", 1600),
+    ("plugins", None, "plugin-manager.png", 1600),
+]
+# The instruments page: every instrument's window with its header (inst_<file name> captures).
+INSTRUMENTS = [
+    "plasma", "seltmann", "platter", "tideline", "chater", "edison", "terrace", "synth", "analog", "twinva",
+    "sawswarm", "dcosynth", "warmsynth", "pocketsynth", "hexsynth", "acid", "stepbass", "wavetable", "gms",
+    "matrixfm", "fm", "fmduo", "additive", "harmor", "spectramorph", "alloy", "imagesynth", "pixeltone",
+    "string", "twinstring", "plucker", "pluck", "fingerbass", "keys", "samplekeys", "sampler", "multisampler",
+    "patchplayer", "waveprogram", "slicer", "granular", "grainscan", "scratch", "splinescratch", "tracker",
+    "pads", "drumkit", "membranepad", "membranekit", "kicksculpt", "sweepkick", "kick", "snare", "hat", "clap",
+    "patcher", "midiout", "envctl", "keyctl", "cvctl", "cvin", "flex",
+]
+# (sixty-two pictures on one page: 256 colours each, a page that loads fast)
+WINDOW_SHOTS += [("inst_" + t, None, "instruments/" + t + ".png", 1200, 0) for t in INSTRUMENTS]
+# The four layouts, full window (3200x2000 captures, saved 1600 px wide).
+VIEWS += [("layout_" + l + ".png", "layouts/" + l + ".png", None) for l in ("studio", "clips", "smooth", "tracker")]
+
 # The release banner and screenshots of this version.
-RELEASE = "0.7.8"
+RELEASE = "0.7.9"
 # The banner: version as set, headline, subline; a prerelease adds its tag and label.
-RELEASE_BANNER = ("0.7.8", "Set every knob in motion",
-                  "The LFO board with Chaos and Random, one Audio clip window, a new Seltmann and Terrace")
+RELEASE_BANNER = ("0.7.9", "Tune it, chord it, play it live",
+                  "Autox, the chord lane, Pads, Platter as a turntable and one header on every plugin")
 RELEASE_BANNER_OPTS = {}
 # Plugin editors on one sheet (none in this release).
 RELEASE_EDITORS = []
-# Release screenshots from 1600x1000 captures at UI scale 2 (3200x2000; Terrace 1440x900, 2880x1800) of the demo
-# song (the Audio clip window and the Tracker: with a sampler channel playing two bars of its break, rendered from
-# the song), cropped to the window that shows the feature.
+# Release screenshots from 1600x1000 captures at UI scale 2 (3200x2000; Note Script 1440x900) of the demo song,
+# cropped to the part that shows the feature.
 RELEASE_VIEWS = [
-    ("r_acw.png", "audio-clip-window.png", (261, 241, 2939, 1758)),  # the Audio clip window on its Main page
-    ("r_lfo.png", "lfo-board.png", (242, 141, 2958, 970)),  # the LFO board popped out: Chaos, Random and an LFO, playing
-    ("r_seltmann.png", "seltmann.png", (746, 445, 2453, 1353)),  # Seltmann's new editor, Full, a chopped break
-    ("r_terrace.png", "terrace.png", (347, 98, 2533, 1705)),  # Terrace with the Four floors preset, playing
-    ("r_tsample.png", "tracker-sample-editor.png", None),  # the Tracker playing, a Sampler in its Sample editor
-    ("r_loupe.png", "loupe-deverb.png", (759, 233, 2438, 1564)),  # Loupe's Deverb dialog over its demo audio
+    ("r_chords.png", "chord-lane.png", (780, 120, 3044, 1180)),  # the playlist's top: ruler, chord lane, a chord's inspector
+    ("r_pads.png", "pads.png", (0, 100, 3200, 2000)),  # the Pads tab in Studio, browser and mixer closed
+]
+# Release screenshots cropped by their window: (capture, window name part or None, file, widest width).
+RELEASE_WINDOWS = [
+    ("r_header", None, "plugin-header.png", 1600),  # Parametric EQ under the one-row header
+    ("r_autox", None, "autox.png", 1600),  # Autox's Needle view
+    ("platter", None, "platter.png", 1600),  # Platter, a track on each deck
+    ("r_notescript", "nfxpop", "note-script.png", 1600),  # Note Script's editor, popped out
+    ("r_export", "render", "export-audio.png", 1600),  # Export audio
+    ("r_braid", "Device chain", "braid.png", 1600),  # Braid in the Device chain
 ]
 
 if __name__ == "__main__":

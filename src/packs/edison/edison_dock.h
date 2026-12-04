@@ -114,7 +114,8 @@ inline Layout layoutFor(float availW, float availH) {
 // K-421: scalable Loupe window (freely resizable with crisp vector UI scale 75% .. 200%).
 inline constexpr float kMinUiScale = 0.75f, kMaxUiScale = 2.0f;
 inline constexpr float kScaleSteps[] = {0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
-inline constexpr float kDefaultWaveH = 440.0f;
+// c080: the stage-and-inspector form's design height (its inspector column fits it whole).
+inline constexpr float kDesignH = 622.0f;
 
 inline float clampUiScale(float s) {
   return std::isfinite(s) && s > 0.0f ? std::clamp(s, kMinUiScale, kMaxUiScale) : 1.0f;
@@ -124,8 +125,7 @@ inline float clampUiScale(float s) {
 inline void defaultContentSize(float uiScale, float& outW, float& outH) {
   const float sc = clampUiScale(uiScale);
   outW = std::round(kDesignW * sc);
-  const float head = px(kPad, sc) * 4.0f + px(kBtn, sc) * 2.0f + px(kField, sc);
-  outH = std::round(head + px(kDefaultWaveH, sc) + px(kPad, sc));
+  outH = std::round(kDesignH * sc);
 }
 
 inline Layout scaledLayout(float availW, float availH, float uiScale) {

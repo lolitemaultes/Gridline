@@ -478,6 +478,60 @@ enum ScratchParam {
   ScCount
 };
 
+// The scratcher's auto-scratch law, shared by the engine and the editor's pattern graph: the hand position
+// (0..1) and the fader gate at cycle phase ph for a pattern (1 baby .. 5 tear; 0 = none).
+inline double scratchPatternPos(int pattern, double ph, double& gate) {
+  constexpr double kPi = 3.14159265358979323846;
+  ph -= std::floor(ph);
+  gate = 1.0;
+  switch (pattern) {
+    case 1:  // baby: smooth back and forth
+      return 0.5 - 0.5 * std::cos(2 * kPi * ph);
+    case 2:  // forward: fast push, fader closed on the way back
+      if (ph < 0.25) return 1.0 - 0.5 * (1 - std::cos(kPi * ph / 0.25));
+      gate = 0.0;
+      return 0.5 * (1 - std::cos(kPi * (ph - 0.25) / 0.75));
+    case 3: {  // chirp: fader closes around each turnaround
+      double h = 0.5 - 0.5 * std::cos(2 * kPi * ph);
+      double d = std::min(std::fabs(ph - 0.5), std::min(ph, 1 - ph));
+      gate = d < 0.08 ? 0.0 : 1.0;
+      return h;
+    }
+    case 4: {  // transform: slow stroke chopped by the fader
+      double h = 0.5 - 0.5 * std::cos(2 * kPi * ph);
+      gate = std::fmod(ph * 8.0, 1.0) < 0.5 ? 1.0 : 0.0;
+      return h;
+    }
+    case 5: {  // tear: back stroke in two parts
+      if (ph < 0.3) return 0.5 - 0.5 * std::cos(kPi * ph / 0.3);
+      if (ph < 0.5) return 1.0 - 0.45 * (1 - std::cos(kPi * (ph - 0.3) / 0.2)) * 0.5;
+      if (ph < 0.6) return 0.55;
+      return 0.55 * (0.5 + 0.5 * std::cos(kPi * (ph - 0.6) / 0.4));
+    }
+    default: return 0.0;
+  }
+}
+// Beats per pattern cycle for each Rate choice (1/2, 1/4, 1/8, 1/16).
+inline double scratchCycleBeats(int rate) {
+  static const double kBeats[4] = {2.0, 1.0, 0.5, 0.25};
+  return kBeats[std::clamp(rate, 0, 3)];
+}
+// The crossfader law: deck and live gains at the gated fader position f (0 = live, 1 = deck) for a curve
+// (0 smooth, 1 sharp, 2 cut).
+inline void scratchFaderGains(int curve, double f, double& gd, double& gl) {
+  constexpr double kPi = 3.14159265358979323846;
+  if (curve == 0) {
+    gd = std::sin(f * kPi * 0.5);
+    gl = std::cos(f * kPi * 0.5);
+  } else if (curve == 1) {
+    gd = std::min(1.0, f * 6.0);
+    gl = std::min(1.0, (1.0 - f) * 6.0);
+  } else {
+    gd = f > 0.04 ? 1.0 : 0.0;
+    gl = f < 0.96 ? 1.0 : 0.0;
+  }
+}
+
 // ----------------------------------------------------------- Band splitter
 enum SplitParam {
   SpBands,      // choice: 2..4

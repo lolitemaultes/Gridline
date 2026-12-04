@@ -154,7 +154,20 @@ const std::vector<std::string> kShapes = {"Sine", "Triangle", "Saw", "Square", "
 GL_NOINLINE void addInfo1(std::vector<PluginInfo>& v) {
   using namespace pp;
   PluginInfo p{"gl.synth", "Tercet", "Synth", PluginKind::Generator, {}, true, {}};
-  p.presets = {};
+  p.presets = {{"Default", {}},
+               {"Warm Bass", {{SynOsc1Shape, 2.f}, {SynOsc1Level, 0.85f}, {SynOsc2Shape, 0.f}, {SynOsc2Level, 0.7f}, {SynOsc2Coarse, -12.f},
+                              {SynCutoff, 900.f}, {SynResonance, 0.35f}, {SynFilterEnv, 0.5f}, {SynFilterDecay, 0.25f}, {SynVoices, 1.f}, {SynGlide, 0.04f}}},
+               {"Bright Saw Lead", {{SynOsc1Shape, 2.f}, {SynOsc1Level, 0.8f}, {SynOsc2Shape, 2.f}, {SynOsc2Level, 0.65f}, {SynOsc2Coarse, 0.f},
+                                    {SynOsc2Fine, 10.f}, {SynOsc3Shape, 2.f}, {SynOsc3Level, 0.55f}, {SynOsc3Coarse, 0.f}, {SynOsc3Fine, -10.f},
+                                    {SynCutoff, 9500.f}, {SynResonance, 0.25f}, {SynRelease, 0.2f}}},
+               {"Soft Pad", {{SynOsc1Shape, 1.f}, {SynOsc1Level, 0.7f}, {SynOsc2Shape, 2.f}, {SynOsc2Level, 0.45f}, {SynOsc2Coarse, 0.f},
+                             {SynOsc2Fine, 8.f}, {SynOsc3Shape, 0.f}, {SynOsc3Level, 0.4f}, {SynOsc3Coarse, 12.f}, {SynAttack, 0.45f},
+                             {SynSustain, 0.85f}, {SynRelease, 1.4f}, {SynCutoff, 2400.f}, {SynFilterEnv, 0.15f}}},
+               {"Detuned Pluck", {{SynOsc1Shape, 2.f}, {SynOsc1Level, 0.8f}, {SynOsc2Shape, 3.f}, {SynOsc2Level, 0.5f}, {SynOsc2Coarse, 0.f},
+                                  {SynOsc2Fine, 12.f}, {SynDecay, 0.22f}, {SynSustain, 0.f}, {SynRelease, 0.18f}, {SynCutoff, 1100.f},
+                                  {SynFilterEnv, 0.75f}, {SynFilterDecay, 0.16f}}},
+               {"Sub Sine", {{SynOsc1Shape, 0.f}, {SynOsc1Level, 1.f}, {SynOsc1Coarse, -12.f}, {SynOsc2Level, 0.f}, {SynOsc3Level, 0.f},
+                             {SynCutoff, 16000.f}, {SynResonance, 0.f}, {SynVoices, 1.f}}}};
   p.params.resize(SynCount);
   p.params[SynOsc1Shape] = ch("Osc 1 shape", kShapes, 2);
   p.params[SynOsc1Level] = lin("Osc 1 level", "%", 0, 1, 0.8);
@@ -206,7 +219,7 @@ GL_NOINLINE void addInfo1(std::vector<PluginInfo>& v) {
   p.params[SynModel] = ch("Oscillator model", {"Classic", "Reference"}, 0);
   p.legacyModelParam = SynModel;
   p.usesSample = true;  // custom-wave oscillators read the channel sample
-  p.editorWidth = 600;
+  p.editorWidth = 760;
   v.push_back(p);
 }
 
@@ -283,7 +296,7 @@ GL_NOINLINE void addInfo2(std::vector<PluginInfo>& v) {
                {"Looped pad", {{SmpOneShot, 0.f}, {SmpLoop, 1.f}, {SmpLoopStart, 0.2f}, {SmpLoopEnd, 0.8f}, {SmpLoopXfade, 0.2f}, {SmpAttack, 0.3f}, {SmpRelease, 1.2f}}},
                {"Filtered pluck", {{SmpFilterType, 1.f}, {SmpCutoff, 800.f}, {SmpFiltEnv, 0.6f}, {SmpFiltDecay, 0.25f}, {SmpReso, 0.3f}}},
                {"Mono glide", {{SmpOneShot, 0.f}, {SmpVoices, 1.f}, {SmpGlide, 0.08f}}}};
-  p.editorWidth = 680;
+  p.editorWidth = 1060;
   v.push_back(p);
 }
 
@@ -311,7 +324,7 @@ GL_NOINLINE void addInfo3(std::vector<PluginInfo>& v) {
   p.presets = {{"Default", {}}, {"Deep 808", {{KickDecay, 1.2f}, {KickEndPitch, 42.f}, {KickSweep, 0.09f}, {KickClick, 0.1f}, {KickSub, 0.3f}}},
                {"Punchy", {{KickPitch, 340.f}, {KickSweep, 0.03f}, {KickDecay, 0.3f}, {KickClick, 0.6f}, {KickDrive, 0.4f}}},
                {"Lo-fi", {{KickDrive, 0.8f}, {KickTone, 2500.f}, {KickNoise, 0.2f}}}};
-  p.editorWidth = 600;  // channel settings window width
+  p.editorWidth = 800;  // K-401 Batch 6: Unified Core Drum Suite Dusk Grid width
   v.push_back(p);
 }
 
@@ -338,7 +351,7 @@ GL_NOINLINE void addInfo4(std::vector<PluginInfo>& v) {
   p.presets = {{"Default", {}}, {"Tight", {{SnDecay, 0.07f}, {SnNoiseDecay, 0.1f}, {SnSweep, 5.f}, {SnClick, 0.3f}}},
                {"Fat", {{SnTune, 150.f}, {SnDecay, 0.25f}, {SnNoiseDecay, 0.35f}, {SnHarmonics, 0.4f}}},
                {"Rim", {{SnSnappy, 0.1f}, {SnTune, 380.f}, {SnDecay, 0.03f}, {SnRing, 0.6f}}}};
-  p.editorWidth = 600;  // channel settings window width
+  p.editorWidth = 800;  // K-401 Batch 6: Unified Core Drum Suite Dusk Grid width
   v.push_back(p);
 }
 
@@ -359,7 +372,7 @@ GL_NOINLINE void addInfo5(std::vector<PluginInfo>& v) {
   p.params[HatPan] = lin("Pan", "pan", -1, 1, 0);
   p.presets = {{"Closed", {}}, {"Open", {{HatOpen, 1.f}}}, {"Metallic", {{HatMetal, 0.7f}, {HatBase, 330.f}}},
                {"Soft shaker", {{HatMetal, 0.f}, {HatAttack, 0.008f}, {HatTone, 6000.f}}}};
-  p.editorWidth = 600;  // channel settings window width
+  p.editorWidth = 800;  // K-401 Batch 6 Option A unified Core Drum Synth width
   v.push_back(p);
 }
 
@@ -380,7 +393,7 @@ GL_NOINLINE void addInfo6(std::vector<PluginInfo>& v) {
   p.params[ClapPan] = lin("Pan", "pan", -1, 1, 0);
   p.presets = {{"Default", {}}, {"Wide", {{ClapStereo, 0.7f}, {ClapHits, 4.f}}}, {"Room", {{ClapDecay, 0.6f}, {ClapHumanize, 0.4f}}},
                {"Snap", {{ClapHits, 1.f}, {ClapDecay, 0.12f}, {ClapTone, 2200.f}}}};
-  p.editorWidth = 600;  // channel settings window width
+  p.editorWidth = 800;  // K-401 Batch 6 Option A unified Core Drum Synth width
   v.push_back(p);
 }
 
@@ -397,7 +410,7 @@ GL_NOINLINE void addInfo7(std::vector<PluginInfo>& v) {
   p.params[PlkVolume] = lin("Volume", "%", 0, 1, 0.8);
   p.params[PlkNormalize] = tog("Normalize decay", 1);
   p.params[PlkGate] = tog("Gate (damp on release)", 1);
-  p.editorWidth = 600;  // channel settings window width
+  p.editorWidth = 840;  // K-401 Batch 8 Option A Dusk Grid width
   p.presets = {{"Nylon", {{PlkDamping, 0.55f}, {PlkBrightness, 0.45f}, {PlkDecay, 3.0f}}},
                {"Steel", {{PlkDamping, 0.2f}, {PlkBrightness, 0.9f}, {PlkDecay, 5.0f}}},
                {"Harp", {{PlkDamping, 0.3f}, {PlkBrightness, 0.6f}, {PlkDecay, 8.0f}, {PlkPosition, 0.3f}}},
@@ -446,7 +459,11 @@ GL_NOINLINE void addInfo8(std::vector<PluginInfo>& v) {
       p.params[padL(k, l, LayEnd)] = lin((ln + " end").c_str(), "%", 0, 1, 1);
     }
   }
-  p.editorWidth = 790;
+  p.presets = {{"Standard Kit", {}},
+               {"Tight Choke", {{PadsVelocity, 0.9f}, {padP(3, PadCut), 1.f}, {padP(4, PadCut), 1.f}, {padE(3, PadCutBy), 1.f}, {padE(4, PadCutBy), 1.f}}},
+               {"Velocity Dynamic", {{PadsVelocity, 1.f}, {PadsVolume, 0.85f}}},
+               {"Pitched Down", {{padP(0, PadTune), -3.f}, {padP(1, PadTune), -2.f}, {padP(2, PadTune), -2.f}, {padP(3, PadTune), -4.f}}}};
+  p.editorWidth = 1040;
   v.push_back(p);
 }
 
@@ -487,7 +504,7 @@ GL_NOINLINE void addInfo9(std::vector<PluginInfo>& v) {
     p.params[fmExt(o, FmKeyScale)] = lin((n + " key scaling").c_str(), "%", -1, 1, 0);
     p.params[fmExt(o, FmInit)] = lin((n + " initial level").c_str(), "%", 0, 1, 0);
   }
-  p.editorWidth = 760;
+  p.editorWidth = 940;
   auto op = [](int o, int f, float x) { return std::make_pair(fmParam(o, f), x); };
   p.presets = {{"E. piano", {}},
                {"Bell", {op(1, FmRatio, 3.5f), op(1, FmLevel, 0.6f), op(0, FmDecay, 4.f), op(0, FmSustain, 0.f), {FmAlgorithm, 4.f}}},
@@ -536,7 +553,7 @@ GL_NOINLINE void addInfo10(std::vector<PluginInfo>& v) {
   }
   p.midiOutput = true;  // K-438: the sequence goes out on the channel's MIDI output port
   p.sequencerParams = {AcSeqOn};
-  p.editorWidth = 700;
+  p.editorWidth = 920;
   p.presets = {{"Classic", {}}, {"Squelch", {{AcCutoff, 300.f}, {AcReso, 0.9f}, {AcEnvMod, 0.85f}, {AcDecay, 0.4f}}},
                {"Square sub", {{AcWave, 1.f}, {AcCutoff, 900.f}, {AcReso, 0.3f}, {AcEnvMod, 0.2f}}},
                {"Dirty", {{AcDrive, 0.8f}, {AcReso, 0.8f}}}};
@@ -567,7 +584,7 @@ GL_NOINLINE void addInfo11(std::vector<PluginInfo>& v) {
   p.params[KyModel] = ch("Model", {"Tine", "Reed", "Bright tine", "Soft", "Grand piano", "Upright piano"}, 0);
   p.params[KyVelCurve] = ch("Velocity curve", {"Linear", "Soft", "Hard"}, 0);
   p.params[KyKeyPan] = lin("Key-tracked pan", "%", 0, 1, 0);
-  p.editorWidth = 600;
+  p.editorWidth = 880;
   p.presets = {{"Classic tine", {}}, {"Soft", {{KyHardness, 0.2f}, {KyMuffle, 4000.f}, {KyTremDepth, 0.f}}},
                {"Bright bark", {{KyHardness, 0.85f}, {KyDrive, 0.5f}, {KyTreble, 4.f}}},
                {"Wide tremolo", {{KyTremDepth, 0.6f}, {KyTremRate, 5.5f}, {KyStereo, 1.f}}}};
@@ -701,7 +718,7 @@ GL_NOINLINE void addInfo12(std::vector<PluginInfo>& v) {
                {"On the beat, 8ths", {{SlMode, static_cast<float>(SlModeGrid)}, {SlGridDiv, 3.f}, {SlMono, 1.f}}},
                {"Lo-fi", {{SlFilterType, 1.f}, {SlCutoff, 3000.f}, {SlPitch, -2.f}}}};
   p.legacyDefaults.push_back({SlFitKeepPitch, 0.f});  // K-351: states saved before Keep pitch keep the pitch following the tempo
-  p.editorWidth = 714;
+  p.editorWidth = 820;
   v.push_back(p);
 }
 
@@ -732,7 +749,7 @@ GL_NOINLINE void addInfo13(std::vector<PluginInfo>& v) {
   p.params[GrPitch] = lin("Pitch", "st", -24, 24, 0);
   p.params[GrLevel] = ch("Level", {"Classic", "Balanced"}, 1);
   p.legacyModelParam = GrLevel;  // K-341: songs saved before keep their level
-  p.editorWidth = 600;  // channel settings window width
+  p.editorWidth = 920;  // K-401 Batch 8 Option A Dusk Grid width
   p.presets = {{"Cloud", {}}, {"Glitch", {{GrSize, 0.02f}, {GrDensity, 60.f}, {GrSpread, 0.5f}}},
                {"Pad", {{GrSize, 0.25f}, {GrDensity, 12.f}, {GrAttack, 1.2f}, {GrRelease, 3.f}}},
                {"Scan", {{GrFreeze, 0.f}, {GrSpread, 0.02f}}}};
@@ -761,7 +778,12 @@ GL_NOINLINE void addInfo14(std::vector<PluginInfo>& v) {
     p.params[moKnob(k, MoKnobMax)] = lin((n + " max").c_str(), "", 0, 16383, 127);
     p.params[moKnob(k, MoKnobChannel)] = lin((n + " channel").c_str(), "", 0, 16, 0);
   }
+  p.presets = {{"Channel 1", {}},
+               {"MPE Controller", {{MoMpe, 1.f}, {MoBendRange, 48.f}}},
+               {"Soft Keys", {{MoVelCurve, 1.f}, {MoVelocity, 0.9f}}},
+               {"Fixed Velocity", {{MoVelCurve, 3.f}}}};
   p.editorWidth = 600;  // channel settings window width
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   v.push_back(p);
 }
 
@@ -808,6 +830,7 @@ GL_NOINLINE void addInfo15(std::vector<PluginInfo>& v) {
   for (int b = 0; b < kEqBands; ++b)  // K-37: the classic band model reaches down to 10 Hz (from FL imports)
     p.params[EqClassicLow + b] = lg((std::string("Band ") + bandNames[b] + " below 20 Hz").c_str(), "Hz", 10, 20, 20);
   p.editorWidth = 900;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark)
   auto band = [](int b, int f, float v) { return std::make_pair(eqParam(b, f), v); };
   auto fl = [](int b, int f, float v) { return std::make_pair(eqFl(b, f), v); };
   p.presets = {{"Flat", {}},
@@ -839,7 +862,7 @@ GL_NOINLINE void addInfo16(std::vector<PluginInfo>& v) {
   p.params[FltModel] = ch("Model", {"Modern", "Classic"}, 0);
   p.params[FltCutK] = lin("Cutoff", "%", 0, 1, 1);
   p.params[FltResK] = lin("Resonance", "%", 0, 1, 0.2);
-  p.editorWidth = 680;
+  p.editorWidth = 800;
   p.presets = {{"Open", {}}, {"Dark", {{FltCutoff, 1200.f}}}, {"Telephone band", {{FltMode, 1.f}, {FltCutoff, 1500.f}, {FltReso, 0.4f}}},
                {"Steep sweep", {{FltSlope, 1.f}, {FltCutoff, 900.f}, {FltReso, 0.5f}}}, {"Air shelf", {{FltMode, 6.f}, {FltCutoff, 9000.f}, {FltGain, 4.f}}}};
   p.presets.push_back({"Classic sweep", {{FltModel, 1.f}, {FltCutK, 0.45f}, {FltResK, 0.7f}, {FltHPLevel, 0.f}, {FltDcBlock, 1.f}}});
@@ -865,7 +888,7 @@ GL_NOINLINE void addInfo17(std::vector<PluginInfo>& v) {
   p.params[CmpFastRelease] = tog("Fast release", 0);
   p.params[CmpLimiter] = tog("Output limiter", 1);
   p.params[CmpSidechain] = ch("Detector input", {"Own signal", "Sidechain"}, 0);
-  p.editorWidth = 720;
+  p.editorWidth = 700;
   p.presets = {{"Gentle glue", {{CmpThreshold, -14.f}, {CmpRatio, 2.f}, {CmpAttack, 0.01f}, {CmpRelease, 0.2f}, {CmpMakeup, 2.f}}},
                {"Punchy drums", {{CmpThreshold, -20.f}, {CmpRatio, 4.f}, {CmpAttack, 0.02f}, {CmpRelease, 0.08f}, {CmpMakeup, 4.f}}},
                {"Vocal leveler", {{CmpThreshold, -22.f}, {CmpRatio, 3.f}, {CmpAttack, 0.003f}, {CmpRelease, 0.15f}, {CmpMakeup, 5.f}}},
@@ -914,7 +937,8 @@ GL_NOINLINE void addInfo18(std::vector<PluginInfo>& v) {
   p.params[LimReleaseW] = wide("Release", 0.0855);
   p.params[LimCompReleaseW] = wide("Comp release", 0.248);
   p.params[LimGateReleaseW] = wide("Noise release", 0.05);
-  p.editorWidth = 780;
+  p.editorWidth = 820;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark)
   p.presets = {{"Safety", {}}, {"Loud master", {{LimGain, 6.f}, {LimCeiling, -0.3f}, {LimRelease, 0.06f}}},
                {"Brickwall -1 dB", {{LimCeiling, -1.f}}},
                {"Bus glue", {{LimCompThresh, -18.f}, {LimCompRatio, 2.5f}, {LimCompAttack, 0.01f}, {LimCompRelease, 0.2f}, {LimGain, 3.f}}},
@@ -937,7 +961,7 @@ GL_NOINLINE void addInfo19(std::vector<PluginInfo>& v) {
   p.params[GtKeyHpf] = lg("Key high-pass", "Hz", 20, 2000, 20);
   p.params[GtKeyLpf] = lg("Key low-pass", "Hz", 200, 20000, 20000);
   p.params[GtFlip] = tog("Duck (inverse)", 0);
-  p.editorWidth = 720;
+  p.editorWidth = 800;
   p.presets = {{"Noise gate", {}}, {"Tight drums", {{GtThreshold, -30.f}, {GtHold, 0.005f}, {GtRelease, 0.04f}}},
                {"Gentle", {{GtThreshold, -45.f}, {GtRange, -12.f}, {GtRelease, 0.25f}}}};
   v.push_back(p);
@@ -1009,7 +1033,7 @@ GL_NOINLINE void addInfo20(std::vector<PluginInfo>& v) {
   p.params[DlyWet].def = 1.0;
   p.params[DlyTimeSmooth].def = 500;
   p.params[DlyDistType].def = 2;
-  p.editorWidth = 900;
+  p.editorWidth = 960;  // c080: the Echo stage editor (PluginEditorsDelayRef.cpp)
   p.presets = {{"Quarter note", {}},
                {"Dotted eighth", {{DlyTicks, 144.f}, {DlyFeedback, 0.5f}, {DlyWet, 0.6f}}},
                {"Slapback", {{DlySync, 0.f}, {DlyTimeMs, 110.f}, {DlyFeedback, 0.1f}, {DlyType3, 0.f}, {DlyWet, 0.5f}}},
@@ -1066,7 +1090,8 @@ GL_NOINLINE void addInfo21(std::vector<PluginInfo>& v) {
   p.params[RvbFModDepth] = lin("Mod depth (full)", "k2048", 0, 2048, 0);
   p.params[RvbFRev] = ch("Full model version", {"1", "2"}, 1);
   p.legacyDefaults.push_back({RvbFRev, 0.f});  // K-2: older states keep the version 1 sound
-  p.editorWidth = 880;
+  p.editorWidth = 928;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   p.presets = {{"Room", {}}, {"Small room", {{RvbSize, 0.3f}, {RvbDecayTime, 0.7f}, {RvbEarly, 0.5f}}},
                {"Hall", {{RvbSize, 0.85f}, {RvbDecayTime, 4.5f}, {RvbPreDelay, 25.f}, {RvbWet, 0.3f}, {RvbModDepth, 0.3f}}},
                {"Plate", {{RvbSize, 0.55f}, {RvbDecayTime, 3.f}, {RvbDamp, 0.15f}, {RvbEarly, 0.05f}, {RvbHighCut, 14000.f}, {RvbDiffusion, 1.f}}},
@@ -1100,7 +1125,7 @@ GL_NOINLINE void addInfo22(std::vector<PluginInfo>& v) {
   }
   p.params[ChoDepthMs] = lin("Sweep depth", "ms", 0, 5, 2.25);
   p.params[ChoClassic] = tog("Reference engine", 1);
-  p.editorWidth = 700;
+  p.editorWidth = 780;
   p.presets = {{"Classic", {}},
                {"Subtle widen", {{ChoDepthMs, 0.8f}, {ChoStereo, 0.7f}, {ChoDelay, 9.f}}},
                {"Deep", {{ChoRate, 0.2f}, {ChoRate2, 0.35f}, {ChoRate3, 0.6f}, {ChoDepthMs, 4.6f}, {ChoDelay, 18.f}}},
@@ -1135,7 +1160,7 @@ GL_NOINLINE void addInfo23(std::vector<PluginInfo>& v) {
   p.params[FlgWetN] = lin("Wet", "%", 0, 1, 0.6);
   p.params[FlgCrossN] = lin("Cross", "%", 0, 1, 0.5);
   p.legacyModelParam = FlgModel;
-  p.editorWidth = 700;
+  p.editorWidth = 800;
   p.presets = {{"Jet", {{FlgPhase, 118.f}, {FlgInvertWet, 1.f}}},
                {"Metallic", {{FlgFeedN, 0.85f}, {FlgDelayN, 0.1f}, {FlgDepthN, 0.25f}, {FlgPhase, 118.f}}},
                {"Slow sweep", {{FlgRateN, 0.15f}, {FlgDepthN, 0.6f}, {FlgFeedN, 0.6f}, {FlgPhase, 90.f}}},
@@ -1174,7 +1199,7 @@ GL_NOINLINE void addInfo24(std::vector<PluginInfo>& v) {
   p.params[PhsDryN] = lin("Dry", "%", 0, 1, 0.5);
   p.params[PhsGainN] = lin("Output gain", "%", 0, 1, 0.8);
   p.legacyModelParam = PhsModel;
-  p.editorWidth = 700;
+  p.editorWidth = 800;
   p.presets = {{"Classic", {}},
                {"Slow sweep", {{PhsSweepN, 0.2f}, {PhsStagesN, 5.f}}},
                {"Resonant", {{PhsFeedbackN, 0.8f}, {PhsStagesN, 12.f}, {PhsDryN, 0.3f}}},
@@ -1200,7 +1225,7 @@ GL_NOINLINE void addInfo25(std::vector<PluginInfo>& v) {
   p.params[DstThreshold] = lin("Threshold", "dB", -30, 0, 0);
   p.params[DstExtreme] = tog("x100 drive", 0);
   p.params[DstSoftOut] = tog("Soft clip output", 0);
-  p.editorWidth = 720;
+  p.editorWidth = 700;
   p.presets = {{"Warm", {{DstDrive, 6.f}, {DstMode, 3.f}, {DstOutput, -3.f}}}, {"Crunch", {}},
                {"Fuzz", {{DstMode, 1.f}, {DstDrive, 30.f}, {DstTone, 4000.f}, {DstOutput, -12.f}}},
                {"Wavefold", {{DstMode, 2.f}, {DstDrive, 18.f}}}};
@@ -1234,7 +1259,7 @@ GL_NOINLINE void addInfo26(std::vector<PluginInfo>& v) {
   p.params[BcAntiAlias] = lin("Anti-alias", "%", 0, 1, 0);
   p.params[BcSmooth] = lin("Smoothing", "%", 0, 1, 0);
   p.params[BcDither] = lin("Dither", "%", 0, 1, 0);
-  p.editorWidth = 720;
+  p.editorWidth = 800;
   // J-104: "8-bit" and "Lo-fi" keep their sound at 44.1 kHz (/4 = 11 025 Hz, /2 = 22 050 Hz).
   p.presets = {{"8-bit", {{BcRate, 11025.f}}},
                {"Lo-fi", {{BcBits, 12.f}, {BcRate, 22050.f}}},
@@ -1259,7 +1284,7 @@ GL_NOINLINE void addInfo27(std::vector<PluginInfo>& v) {
   p.params[ClpMix] = lin("Mix", "%", 0, 1, 1);
   p.presets = {{"Gentle", {}}, {"Loud master", {{ClpInput, 4.f}, {ClpThreshold, -3.f}, {ClpCeilingMode, 1.f}, {ClpOversample, 2.f}}},
                {"Drum smash", {{ClpInput, 9.f}, {ClpThreshold, -9.f}, {ClpPostGain, 3.f}, {ClpOversample, 1.f}, {ClpCeilingMode, 0.f}}}};
-  p.editorWidth = 540;  // K-147: the form at its largest size (270 x 2), no strip at the right
+  p.editorWidth = 800;  // K-401 Batch 7 Option A: Dusk Grid Transfer Curve & Peak-Clipping Waveform Lab
   v.push_back(p);
 }
 
@@ -1285,7 +1310,7 @@ GL_NOINLINE void addInfo28(std::vector<PluginInfo>& v) {
   p.params[StVolK] = lin("Volume", "%", 0, 1.25, 1);
   p.params[StPhaseK] = lin("Phase offset", "%", -1, 1, 0);
   p.params[StClassic] = tog("Reference engine", 1);
-  p.editorWidth = 700;
+  p.editorWidth = 840;  // K-401 Batch 7 Option A: Dusk Grid Goniometer, Correlation & M/S Matrix Lab
   p.presets = {{"Neutral", {}}, {"Wide", {{StSep, -0.8f}}}, {"Narrow", {{StSep, 0.9f}}}, {"Haas widen", {{StPhaseK, 0.3f}}},
                {"Swap sides", {{StClassic, 0.f}, {StLL, 0.f}, {StRR, 0.f}, {StRL, 1.f}, {StLR, 1.f}}},
                {"Tight low end", {{StClassic, 0.f}, {StWidth, 1.3f}, {StMonoBelow, 150.f}}}};
@@ -1307,7 +1332,7 @@ GL_NOINLINE void addInfo29(std::vector<PluginInfo>& v) {
   p.params[TrDrive] = lin("Drive", "%", 0, 1, 0);
   p.params[TrMix] = lin("Mix", "%", 0, 1, 1);
   p.params[TrEnabled] = tog("Effect", 1);
-  p.editorWidth = 720;
+  p.editorWidth = 800;
   p.presets = {{"Neutral", {}}, {"More snap", {{TrAttack, 0.6f}}}, {"Tighten", {{TrSustain, -0.6f}}}, {"Soften", {{TrAttack, -0.6f}, {TrSustain, 0.3f}}},
                {"Punchy highs", {{TrAttack, 0.8f}, {TrAttackSpeed, 0.f}, {TrSplit, 400.f}, {TrBalance, 0.5f}}}};
   v.push_back(p);
@@ -1343,7 +1368,7 @@ GL_NOINLINE void addInfo30(std::vector<PluginInfo>& v) {
   p.params[MbMidHighEdge] = lg("Mid band high edge", "Hz", 20, 20000, 9236.7);
   p.params[MbEdgeMode] = ch("Mid band edges", {"Linked", "Independent"}, 0);
   p.params[MbFilterType] = ch("Band filters", {"Butterworth 24 dB", "Linear phase", "Linkwitz-Riley"}, 0);
-  p.editorWidth = 1040;
+  p.editorWidth = 980;
   p.presets = {{"Master glue", {}}, {"Loudness", {{MbLowThresh, -24.f}, {MbMidThresh, -22.f}, {MbHighThresh, -20.f}, {MbLowGain, 4.f}, {MbMidGain, 4.f}, {MbHighGain, 5.f}}},
                {"De-ess highs", {{MbHighXover, 5000.f}, {MbHighThresh, -30.f}, {MbHighRatio, 8.f}, {MbLowThresh, 0.f}, {MbMidThresh, 0.f}}},
                {"Flat crossover", {{MbFilterType, 2.f}, {MbLowXover, 200.f}, {MbHighXover, 3000.f}}}};
@@ -1362,7 +1387,12 @@ GL_NOINLINE void addInfo31(std::vector<PluginInfo>& v) {
   p.params[AnzSlope] = lin("Tilt", "dB", 0, 6, 0);
   p.params[AnzSmoothing] = ch("Smoothing", {"Fast", "Medium", "Slow"}, 1);
   p.params[AnzHold] = tog("Freeze", 0);
-  p.editorWidth = 760;
+  p.presets = {{"Spectrum & Wave", {}},
+               {"Spectrum Only", {{AnzMode, 0.f}, {AnzSlope, 3.f}, {AnzPeaks, 1.f}}},
+               {"Oscilloscope", {{AnzMode, 1.f}, {AnzSmoothing, 0.f}}},
+               {"Sonogram", {{AnzMode, 3.f}, {AnzRange, 108.f}}},
+               {"Stereo Field", {{AnzMode, 5.f}, {AnzStereo, 1.f}}}};
+  p.editorWidth = 800;
   v.push_back(p);
 }
 
@@ -1376,7 +1406,7 @@ GL_NOINLINE void addInfo32(std::vector<PluginInfo>& v) {
   p.params[GeqLayout] = ch("Band layout", {"Wide", "Classic"}, 0);
   p.params[GeqBandwidth] = lg("Bandwidth", "oct", 0.3, 3, 1.27);
   p.params[GeqMix] = lin("Mix", "%", -1, 1, 1);
-  p.editorWidth = 640;
+  p.editorWidth = 800;
   p.presets = {{"Flat", {}}, {"Smile", {{0, 4.f}, {1, 2.f}, {3, -1.5f}, {5, 2.f}, {6, 4.f}}}, {"Warm", {{0, 2.f}, {1, 2.f}, {5, -2.f}, {6, -3.f}}},
                {"Radio", {{0, -18.f}, {1, -8.f}, {3, 5.f}, {4, 3.f}, {6, -18.f}}}};
   v.push_back(p);
@@ -1402,7 +1432,7 @@ GL_NOINLINE void addInfo33(std::vector<PluginInfo>& v) {
   p.params[WsClassic] = tog("Reference gain staging", 1);
   p.params[WsHq] = tog("HQ (no truncation)", 0);
   p.params[WsSmooth] = tog("Smooth modulation", 0);
-  p.editorWidth = 513;  // K-147: the form at its largest size (270 x 1.9), no strip at the right
+  p.editorWidth = 820;  // K-401 Batch 5 Option A: Dusk Grid Transfer Graph Lab
   auto curve = [](auto f) {
     std::vector<std::pair<int, float>> v;
     for (int k = 0; k < kShapePoints; ++k) v.push_back({k, static_cast<float>(f(-1.0 + 2.0 * k / (kShapePoints - 1)))});
@@ -1434,7 +1464,7 @@ GL_NOINLINE void addInfo34(std::vector<PluginInfo>& v) {
   p.params[ApClassic] = tog("Reference engine", 1);
   p.params[ApLfoLaw] = ch("LFO law", {"1", "2"}, 1);
   p.legacyDefaults.push_back({ApLfoLaw, 0.f});  // K-2 round 3: older states keep the first speed curve
-  p.editorWidth = 700;
+  p.editorWidth = 800;
   p.presets = {{"Static", {}},
                {"Slow pan", {{ApTarget, 1.f}, {ApAmount, 0.6f}, {ApSpeedK, 0.565f}}},
                {"Fast tremolo", {{ApTarget, 2.f}, {ApAmount, 1.f}, {ApSpeedK, 0.778f}}},
@@ -1497,6 +1527,7 @@ GL_NOINLINE void addInfo35(std::vector<PluginInfo>& v) {
     p.params[ShNoteBase] = lin("Pattern notes from", "note", 0, 120, 48);
   }
   p.editorWidth = 860;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   std::vector<std::pair<int, float>> pump, gate8;
   for (int k = 0; k < kShaperPoints; ++k) {
     float ph = static_cast<float>(k % 4) / 4.0f;
@@ -1548,7 +1579,7 @@ GL_NOINLINE void addInfo36(std::vector<PluginInfo>& v) {
   p.params[TgRRelease] = lin("Release (ref.)", "", 0, 10000, 1000);
   p.params[TgRScratch] = lin("Scratch (ref.)", "", -1, 1, 0);
   p.params[TgLatencyLaw] = ch("Latency law", {"1", "2"}, 0);
-  p.editorWidth = 1000;
+  p.editorWidth = 1020;  // K-401 Batch 8 Option A: Dusk Grid Dual-Lane Timeline & Quick-Gate Console
   std::vector<std::pair<int, float>> trance;
   for (int k = 0; k < kGateSteps; ++k) trance.push_back({TgGate + k, (k % 4 == 1 || k % 4 == 3) ? 0.f : 1.f});
   trance.push_back({TgGateOn, 1.f});
@@ -1595,7 +1626,7 @@ GL_NOINLINE void addInfo37(std::vector<PluginInfo>& v) {
   p.params[MxAmount] = lin("Amount", "%", 0, 1, 1);
   p.params[MxSolo] = ch("Solo band", {"None", "Low", "Mid", "High"}, 0);
   p.params[MxStage] = ch("Edit stage", {"Low", "Mid", "High", "Master"}, 3);
-  p.editorWidth = 860;
+  p.editorWidth = 980;
   p.presets = {{"Master", {}}, {"Loud", {{MxDrive, 9.f}, {MxLowGain, 1.5f}, {MxHighGain, 1.5f}}},
                {"Gentle", {{MxDrive, 2.f}, {MxRelease, 0.3f}}}, {"Bass heavy", {{MxLowGain, 4.f}, {MxDrive, 6.f}}}};
   v.push_back(p);
@@ -1625,7 +1656,7 @@ GL_NOINLINE void addInfo38(std::vector<PluginInfo>& v) {
   p.params[FsStartRef] = lin("Start phase", "%", 0, 1, 0.5);
   p.params[FsLaw] = ch("Shift law", {"1", "2"}, 0);
   p.legacyModelParam = FsModel;
-  p.editorWidth = 760;
+  p.editorWidth = 800;
   p.presets = {{"Subtle", {}},
                {"Barber pole", {{FsFreqPos, 0.5728f}, {FsFeedbackRef, 0.9f}, {FsMixRef, 1.f}}},
                {"Metal", {{FsRange, 1.f}, {FsFreqPos, 0.7454f}, {FsMixRef, 1.f}}},
@@ -1666,7 +1697,7 @@ GL_NOINLINE void addInfo39(std::vector<PluginInfo>& v) {
   p.params[LlLowCutHz] = lg("Low cut", "Hz", 20, 120, 20);
   p.params[LlDiffCoef] = lin("Diffuser coefficient", "", -0.99, 0.99, 0);
   p.legacyModelParam = LlModel;
-  p.editorWidth = 760;
+  p.editorWidth = 880;  // K-401 Batch 8 Option A: Dusk Grid Low-Band Spectrum & Chebyshev Exciter Lab
   p.presets = {{"Lift", {{LlMultiband, 0.f}}},
                {"Sub harmonics", {{LlSlopeDb, -3.f}, {LlPreDb, 14.f}, {LlXoverHz, 80.f}, {LlMultiband, 1.f}}},
                {"Tight", {{LlLowCutHz, 40.f}, {LlSlopeDb, -18.f}, {LlPreDb, 12.f}, {LlMultiband, 0.f}}},
@@ -1685,7 +1716,11 @@ GL_NOINLINE void addInfo40(std::vector<PluginInfo>& v) {
   p.params[TnBassMode] = tog("Bass mode", 0);
   p.params[TnDisplay] = ch("Display", {"Needle", "Strip", "Ring"}, 0);
   p.params[TnAverage] = tog("Average reading", 1);
-  p.editorWidth = 520;
+  p.presets = {{"Concert A440", {}},
+               {"Orchestral A442", {{TnReference, 442.f}}},
+               {"Baroque A415", {{TnReference, 415.f}}},
+               {"Bass Fast", {{TnBassMode, 1.f}, {TnReactivity, 0.8f}, {TnDisplay, 1.f}}}};
+  p.editorWidth = 800;
   v.push_back(p);
 }
 
@@ -1706,7 +1741,8 @@ GL_NOINLINE void addInfo41(std::vector<PluginInfo>& v) {
   p.params[UtlMono] = tog("Mono", 0);
   p.presets = {{"Neutral", {}}, {"Mono check", {{UtlMono, 1.f}}}, {"Flip left", {{UtlInvert, 1.f}, {UtlInvertMode, 1.f}}},
                {"Clean DC", {{UtlDcRemove, 1.f}}}};
-  p.editorWidth = 590;  // K-147: the form at its largest size (227 x 2.6), no strip at the right
+  p.editorWidth = 592;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   v.push_back(p);
 }
 
@@ -1726,7 +1762,8 @@ GL_NOINLINE void addInfo42(std::vector<PluginInfo>& v) {  // K-101
   p.params[HwLatency] = lin("Round trip", "", 0, 96000, 0);
   p.params[HwOffset] = lin("Round trip offset", "", -2000, 2000, 0);
   p.presets = {{"Outboard insert", {}}, {"Parallel (half dry)", {{HwMix, 0.5f}}}, {"Instrument return", {{HwSend, 0.f}}}};
-  p.editorWidth = 558;
+  p.editorWidth = 564;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   v.push_back(p);
 }
 

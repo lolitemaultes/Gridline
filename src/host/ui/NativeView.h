@@ -38,6 +38,9 @@ void* createDockedContainer(const Window& w, const layout::Rect& full);
 void setDockedFrame(const Window& w, void* container, const layout::Rect& full, const layout::Rect& visible,
                     const std::vector<layout::Rect>& holes);
 void destroyDockedContainer(const Window& w, void* container);
+// In-process offscreen compositing for --screenshot: renders visible docked child views into a
+// top-down RGB framebuffer using pure AppKit view caching (zero screen-recording APIs). No-op elsewhere.
+void compositeDockedViews(const Window& w, unsigned char* topDownRgb, int fbW, int fbH, int winW, int winH);
 // The window system can cut holes in a docked interface (macOS, Windows); elsewhere an interface
 // with anything of Gridline's in front of it hides while that is there (layout::dockedShow).
 bool dockedHolesCut();

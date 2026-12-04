@@ -44,6 +44,7 @@
 #include "HostedUi.h"
 #include "TrackIcons.h"
 #include "../core/MixerLayout.h"
+#include "../core/XmCompat.h"
 #include "LayoutParts.h"
 #include "LayoutPresets.h"
 #include "LayoutShellUi.h"
@@ -65,6 +66,7 @@
 #include "SmoothScrollUi.h"
 #include "Viewports.h"
 #include "HostedBodies.h"
+#include "NoteRefs.h"
 
 namespace gl {
 
@@ -221,6 +223,11 @@ bool stripToggle(const char* id, const char* label, bool on, ImU32 onCol, ImVec2
 // effects; every row has a star (hover shows it, favourites keep it lit).
 void effectList(App& a, ObjectId track, int slot, const std::string& current) {
   auto pick = [&a, track, slot](const std::string& type) {
+    std::string xmWhy;
+    if (!type.empty() && !xm::canAddMixerEffect(a.doc.song(), &xmWhy)) {
+      a.notify(xmWhy, true);
+      return;
+    }
     if (a.doc.setSlotPlugin(track, slot, type)) pui::pluginReplaced(PluginTarget{track, slot});  // J-213
     a.fxEditor = {track, slot};
   };
@@ -1747,6 +1754,14 @@ static void updateStripDrag(App& a, bool column) {
     d.cancelled = true;
     a.setHint(i18n::tr("Move cancelled"));
   }
+  if (d.active && !d.cancelled && noteref::overPage(io.MousePos)) {  // c080: onto a notes page: a reference, no move
+    if (down) {
+      noteref::hoverCarry(noteref::mixerRef(a, d.pressed));
+    } else {
+      noteref::carry(noteref::mixerRef(a, d.pressed));
+      d.cancelled = true;
+    }
+  }
   if (down && d.active && !d.cancelled && !gStripRects.empty()) {
     const auto& P = pal();
     const ImVec2 m = io.MousePos;
@@ -2458,10 +2473,11 @@ void drawEffectEditorBody(App& a, ObjectId mixerTrack, int slot, const BodyFrame
     a.focusPluginOwner = target.owner;  // controller template knobs follow the focused plugin
     a.focusPluginSlot = target.slot;
   }
-  menuButton("fxmenu", "Effect menu: presets, state, slot", [&a, target]() { pluginWindowMenu(a, target.owner, target.slot); });
-  if (info) {
-    ImGui::SameLine(0, 8);
-    drawPluginHeader(a, target);
+  {  // B2: menu | name | presets | compare ... the plugin's switches | On, mix
+    PluginHeaderOptions ho;
+    ho.menuHint = "Effect menu: presets, state, slot";
+    ho.menu = [&a, target]() { pluginWindowMenu(a, target.owner, target.slot); };
+    drawPluginHeader(a, target, ho);
   }
   // K-245: the track's macro knobs under the editor, in the effect windows (not in a layout's device chain)
   const bool macros = f.host == nullptr || f.host[0] == 0;
@@ -2472,8 +2488,14 @@ void drawEffectEditorBody(App& a, ObjectId mixerTrack, int slot, const BodyFrame
   }
   if (f.zoom && !missingHosted) edzoomui::begin(a, f.zoomKey);  // K-210b: only the editor zooms, its header row keeps the interface size
   drawPluginBody(a, target, std::floor(f.width));
-  if (f.zoom && !missingHosted) edzoomui::end(a, f.zoomKey);
-  if (macros) macroui::drawEffectStrip(a, t->id, std::floor(f.width));
+  float shownW = std::floor(f.width);
+  if (f.zoom && !missingHosted) {
+    edzoomui::end(a, f.zoomKey);
+    // cleanup-079: the macro strip under the editor is as wide as the editor shows (its zoomed region): at the
+    // design width it ran past a reduced editor's window, which then scrolled sideways
+    shownW = std::max(1.0f, std::floor(f.width * edzoomui::zoomOf(f.zoomKey) + 0.01f));
+  }
+  if (macros) macroui::drawEffectStrip(a, t->id, shownW);
 }
 
 void drawEffectEditor(App& a) {

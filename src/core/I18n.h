@@ -21,11 +21,28 @@ namespace gl::i18n {
 
 struct Language {
   std::string code, name;
+  int translated = 0;  // K-88: translated string count in this catalogue
+  int total = 0;       // K-88: reference template string count (from gridline.pot)
+  double coveragePercent() const {
+    if (code == "en" || code == "pseudo") return 100.0;
+    if (total <= 0) return translated > 0 ? 100.0 : 0.0;
+    const double pct = 100.0 * static_cast<double>(translated) / static_cast<double>(total);
+    return pct > 100.0 ? 100.0 : pct;
+  }
 };
 
 std::vector<Language> available(const std::string& dir);
+// K-88: a catalogue is offered in Settings once it covers this much of the interface (English,
+// Pseudo always). Coverage counts the catalogue's texts that are in assets/i18n/gridline.pot.
+inline constexpr double kOfferedCoverage = 90.0;
+bool offered(const Language& l);
+// The language to start in: GRIDLINE_LANG when set (any catalogue, for tests and translators),
+// else the saved one if it is offered, else English.
+std::string startupLanguage(const std::string& saved, const std::string& dir);
 bool setLanguage(const std::string& code, const std::string& dir, std::string* err = nullptr);
 const std::string& language();
+// K-88: number of translated entries in the active catalogue (0 for "en" / "pseudo").
+size_t activeCatalogueSize();
 // Translated text. The pointer stays valid for the whole run (earlier
 // languages' texts are kept), so a language change mid-frame is safe.
 const char* tr(const char* english);

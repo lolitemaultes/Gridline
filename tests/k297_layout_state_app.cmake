@@ -68,9 +68,10 @@ configure_file("${DEMO}" "${song}" COPYONLY)
 
 # ---- 1. A -> B -> A -> B ----
 # Smooth: the lower pane shown with the mixer in it, the library shown. Clips: the channel rack and
-# the piano roll in the clip band, the piano roll in front (the channel rack opened first would be); the mixer band open.
+# the piano roll in the clip band, the piano roll in front (the channel rack opened first would be); the browser
+# drawer open (c080-clips-c: the mixer band now takes the detail band's place, so it is not opened with the clip band).
 set(s "5 toasts clear\n10 layout show logic.lower\n14 layout open Mixer\n18 layout show logic.library\n44 layout dump\n")
-string(APPEND s "56 layout dump\n60 layout open Channel rack\n62 layout open Piano roll\n66 focus \"Piano roll\"\n68 layout open Mixer\n72 layout dump\n96 layout dump\n")
+string(APPEND s "56 layout dump\n60 layout open Channel rack\n62 layout open Piano roll\n66 focus \"Piano roll\"\n68 layout show live.browser\n72 layout dump\n96 layout dump\n")
 string(APPEND s "126 layout dump\n156 layout dump\n")
 run(switch sw logic "${song}" "${s}" --frames 170 --switch-layout live@50 --switch-layout logic@100 --switch-layout live@130)
 regions(smoothBefore 44)
@@ -84,12 +85,15 @@ foreach(want "logic.lower 1 Mixer")
     fail("the Smooth set-up was not made (${want}): ${smoothBefore}")
   endif()
 endforeach()
-foreach(want "live.clip 1 Piano roll" "live.mixer 1 Mixer")
+foreach(want "live.clip 1 Piano roll" "live.mixer 0 -")
   list(FIND clipsLeft "${want}" at)
   if(at LESS 0)
     fail("the Clips set-up was not made (${want}): ${clipsLeft}")
   endif()
 endforeach()
+if(NOT clipsLeft MATCHES "live\\.browser 1 ")
+  fail("the Clips set-up was not made (the browser drawer open): ${clipsLeft}")
+endif()
 if(NOT smoothBack STREQUAL smoothBefore)
   fail("back in Smooth its regions and tabs in front changed:\n  left  ${smoothBefore}\n  found ${smoothBack}")
 endif()

@@ -23,8 +23,14 @@
 #include "../core/SongTools.h"
 #include "App.h"
 #include "LayoutParts.h"
+#include "../core/Harmony.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "NoteEdit.h"
+#include "NoteRefs.h"
+#include "CollabUi.h"
+#include "UndoUi.h"
+#include "../packs/utility/utility_widgets.h"
 
 namespace gl::smoothpanels {
 
@@ -455,9 +461,9 @@ void drawEventTab(App& a) {
   theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(f0.x + 8.0f, ty), fw * 0.55f, P.textDim, leftLabel.c_str());
   char cnt[64];
   if (!a.piano.selected.empty())
-    std::snprintf(cnt, sizeof cnt, "%zu %s (%zu)", rows.size(), i18n::tr(rows.size() == 1 ? "event" : "events"), a.piano.selected.size());
+    std::snprintf(cnt, sizeof cnt, "%zu %s (%zu)", rows.size(), rows.size() == 1 ? i18n::tr("event") : i18n::tr("events"), a.piano.selected.size());
   else
-    std::snprintf(cnt, sizeof cnt, "%zu %s", rows.size(), i18n::tr(rows.size() == 1 ? "event" : "events"));
+    std::snprintf(cnt, sizeof cnt, "%zu %s", rows.size(), rows.size() == 1 ? i18n::tr("event") : i18n::tr("events"));
   const float cw = a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, cnt).x;
   dl->AddText(a.fontRegular, fs, ImVec2(std::round(f0.x + fw - 8.0f - cw), ty), P.textDim, cnt);
   ImGui::Dummy(ImVec2(fw, footH));
@@ -502,7 +508,7 @@ void drawEventListImpl(App& a) {
   char t[32] = {};
   if (gEventList.tab == 1) {
     for (const Marker& m : s.markers)
-      if (!m.isMeter()) rows.push_back({m.pos, m.name, i18n::tr(m.isKey() ? "Key" : "Marker")});
+      if (!m.isMeter()) rows.push_back({m.pos, m.name, (m.isKey() ? i18n::tr("Key") : i18n::tr("Marker"))});
     cols[2] = i18n::tr("Kind");
   } else if (gEventList.tab == 2) {
     std::snprintf(t, sizeof t, "%.2f", s.tempo);
@@ -586,9 +592,9 @@ void drawEventListImpl(App& a) {
   const float fw = ImGui::GetContentRegionAvail().x;
   dl->AddLine(ImVec2(f0.x, f0.y + 0.5f), ImVec2(f0.x + fw, f0.y + 0.5f), P.dark ? P.ink : P.line);
   const size_t n = rows.size();
-  const std::string cnt = gEventList.tab == 1 ? std::to_string(n) + " " + i18n::tr(n == 1 ? "marker" : "markers")
+  const std::string cnt = gEventList.tab == 1 ? std::to_string(n) + " " + (n == 1 ? i18n::tr("marker") : i18n::tr("markers"))
                           : gEventList.tab == 2 ? std::string(t) + " BPM"
-                                                : std::to_string(n) + " " + i18n::tr(n == 1 ? "signature" : "signatures");
+                                                : std::to_string(n) + " " + (n == 1 ? i18n::tr("signature") : i18n::tr("signatures"));
   const float fs = theme::kFontLabel;
   const float ty = theme::textTop(a.fontRegular, fs, f0.y + 1.0f, footH - 1.0f);
   dl->AddText(a.fontRegular, fs, ImVec2(f0.x + 8.0f, ty), P.textDim, tabs[gEventList.tab]);
@@ -609,18 +615,20 @@ struct NotesState {
   bool editing = false;
   bool focus = false;
   bool blur = false;
+  // c080: the rich page editor per tab (0 project, 1 track), what it last saw and an edit not written yet
+  noteedit::State ed[2];
+  std::string seen[2];
+  ObjectId seenCh = kNoId;
+  bool dirty[2] = {false, false};
+  double dirtyT[2] = {0, 0};
+  // collab merge (as the Notes pages): the text before this panel's current burst, its last write,
+  // and the undo position seen (an undo / redo is taken as it is, never merged)
+  std::string base[2];
+  double lastWrite[2] = {-100.0, -100.0};
+  uint64_t moveSerial = 0;
 };
 
 NotesState gNotes;
-
-int growStringCallback(ImGuiInputTextCallbackData* d) {
-  if (d->EventFlag == ImGuiInputTextFlags_CallbackResize) {
-    auto* s = static_cast<std::string*>(d->UserData);
-    s->resize(static_cast<size_t>(d->BufTextLen));
-    d->Buf = s->data();
-  }
-  return 0;
-}
 
 void drawNotesImpl(App& a) {
   const auto& P = pal();
@@ -667,7 +675,7 @@ void drawNotesImpl(App& a) {
                                       : (s.info.title.empty() ? std::string(i18n::tr("Project notes")) : s.info.title);
     const size_t chars = (gNotes.editing ? (isTrack ? gNotes.trackBuf.size() : gNotes.projBuf.size()) : activeSource.size());
     char countBuf[48];
-    std::snprintf(countBuf, sizeof countBuf, "%zu %s", chars, i18n::tr(chars == 1 ? "char" : "chars"));
+    std::snprintf(countBuf, sizeof countBuf, "%zu %s", chars, chars == 1 ? i18n::tr("char") : i18n::tr("chars"));
     const float cw = a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, countBuf).x;
     theme::textEllipsis(dl, a.fontBold, fs, ImVec2(tx, ty), std::max(20.0f, hw - (tx - h0.x) - cw - 14.0f), P.text, title.c_str());
     dl->AddText(a.fontRegular, fs, ImVec2(std::round(h0.x + hw - 8.0f - cw), ty), P.textDim, countBuf);
@@ -684,49 +692,113 @@ void drawNotesImpl(App& a) {
     return;
   }
 
-  std::string& buf = isTrack ? gNotes.trackBuf : gNotes.projBuf;
+  // c080: the same rich page editor as the Notes plugin (formatting, checklists, links, references).
+  const int ti = isTrack ? 1 : 0;
+  noteedit::State& ed = gNotes.ed[ti];
   const ObjectId chId = ch ? ch->id : kNoId;
-  if (!gNotes.editing || (isTrack && gNotes.trackBufCh != chId)) {
-    buf = activeSource;
-    if (isTrack) gNotes.trackBufCh = chId;
-  }
-
-  if (gNotes.focus) {
-    ImGui::SetKeyboardFocusHere();
-    gNotes.focus = false;
-  }
-  if (gNotes.blur && gNotes.editing) {
-    ImGui::ClearActiveID();
-    gNotes.blur = false;
-  }
-  if (gNotes.editing && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::ClearActiveID();
-
-  ImGui::PushStyleColor(ImGuiCol_FrameBg, theme::vec(P.field));
-  ImGui::PushStyleColor(ImGuiCol_Border, theme::vec(P.line));
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, 6));
-  const char* inputId = isTrack ? "##track_notes" : "##notes";
-  ImGui::InputTextMultiline(inputId, buf.data(), buf.capacity() + 1, ImGui::GetContentRegionAvail(),
-                            ImGuiInputTextFlags_CallbackResize, growStringCallback, &buf);
-  ImGui::PopStyleVar(3);
-  ImGui::PopStyleColor(2);
-
-  gNotes.editing = ImGui::IsItemActive();
-  if (ImGui::IsItemDeactivatedAfterEdit()) {
+  std::string& buf = isTrack ? gNotes.trackBuf : gNotes.projBuf;
+  auto commit = [&]() {
+    if (!gNotes.dirty[ti]) return;
+    gNotes.dirty[ti] = false;
     if (isTrack && ch) {
-      if (ch->notes != buf) {
-        const std::string next = buf;
-        a.doc.editChannel(ch->id, "edit track notes", [&next](Channel& c) { c.notes = next; });
+      if (ch->notes != ed.src) {
+        const std::string next = ed.src;
+        a.doc.editChannel(ch->id, "edit track notes", [&next](Channel& c) { c.notes = next; }, ed.burst);
       }
+    } else if (!isTrack && s.info.comments != ed.src) {  // the project's comments (Project info shows the same text)
+      SongInfo info = s.info;
+      info.comments = ed.src;
+      a.doc.setInfo(info);
+    }
+    gNotes.seen[ti] = ed.src;
+  };
+  if (isTrack && gNotes.seenCh != chId) {  // another track: write the last one's edit first
+    gNotes.dirty[1] = false;
+    gNotes.seenCh = chId;
+    gNotes.seen[1] = activeSource;
+    gNotes.base[1] = activeSource;
+    noteedit::setSource(ed, activeSource);
+    ed.caret = ed.anchor = {};
+    ed.scroll = 0;
+  } else if (gNotes.seen[ti] != activeSource) {  // undo, a collaborator, Project info
+    const bool undoMove = a.doc.moveSerial() != gNotes.moveSerial;
+    if (!undoMove && collabui::active(a) && ed.src != gNotes.base[ti] && ImGui::GetTime() - gNotes.lastWrite[ti] < 15.0) {
+      // a collaborator's edit replaced (or crossed) ours made since `base`: both kept, line by line
+      const std::string merged = notetext::merge3(gNotes.base[ti], ed.src, activeSource);
+      gNotes.base[ti] = activeSource;
+      gNotes.seen[ti] = activeSource;
+      if (merged != ed.src) {
+        const notetext::Pos keep = ed.caret;
+        noteedit::setSource(ed, merged);
+        ed.caret = ed.anchor = notetext::clampPos(ed.doc, keep);
+      }
+      if (merged != activeSource) gNotes.dirty[ti] = true, gNotes.dirtyT[ti] = 0;  // written below
     } else {
-      if (s.info.comments != buf) {  // the project's comments (Project info shows the same text)
-        SongInfo info = s.info;
-        info.comments = buf;
-        a.doc.setInfo(info);
-      }
+      gNotes.dirty[ti] = false;
+      gNotes.seen[ti] = activeSource;
+      gNotes.base[ti] = activeSource;
+      noteedit::setSource(ed, activeSource);
     }
   }
+  gNotes.moveSerial = a.doc.moveSerial();
+  if (gNotes.focus) {
+    noteedit::focus(ed);
+    gNotes.focus = false;
+  }
+  if (gNotes.blur) {
+    ed.focused = false;
+    gNotes.blur = false;
+  }
+  noteedit::Style sty;
+  sty.k = 1.0f;
+  sty.regular = a.fontRegular;
+  sty.bold = a.fontBold;
+  sty.mono = a.fontMono;
+  sty.italic = a.fontItalic;
+  sty.body = 13.0f;
+  sty.padX = 10.0f;
+  sty.padY = 8.0f;
+  sty.placeholder = isTrack ? i18n::tr("Notes for this track. # heading, - list, [ ] task") : i18n::tr("Project notes. # heading, - list, [ ] task");
+  noteedit::Host host;
+  noteref::hook(a, host);
+  host.hint = [&a](const std::string& h) { a.setHint(h); };
+  host.undo = [&a](bool redo) { redo ? undoui::redo(a) : undoui::undo(a); };
+  host.timeNow = [&a]() { return packs::utility::timeRef(a, static_cast<Tick>(std::max(0.0, a.engine.position()))); };
+  ed.keepFocus = false;
+  const float W = ImGui::GetContentRegionAvail().x;
+  if (W >= 470.0f) {  // the toolbar when the panel is wide enough; narrower: "/", the selection bar and the right-click menu
+    const ImVec2 t0 = ImGui::GetCursorScreenPos();
+    noteedit::toolbar(ed, t0, ImVec2(t0.x + W, t0.y + 26.0f), sty, host);
+    ImGui::SetCursorScreenPos(ImVec2(t0.x, t0.y + 26.0f + 6.0f));
+  }
+  {
+    const ImVec2 q0 = ImGui::GetCursorScreenPos();
+    const ImVec2 av = ImGui::GetContentRegionAvail();
+    const ImVec2 sz(av.x, std::max(80.0f, av.y - ImGui::GetTextLineHeightWithSpacing() - 4.0f));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(q0, ImVec2(q0.x + sz.x, q0.y + sz.y), P.field, 4.0f);
+    dl->AddRect(q0, ImVec2(q0.x + sz.x, q0.y + sz.y), ed.focused ? theme::withAlpha(P.hot, 0.55f) : P.line, 4.0f, 0, 1.0f);
+    if (noteedit::page(isTrack ? "##track_notes" : "##notes", ed, ImVec2(q0.x + 1, q0.y + 1), ImVec2(sz.x - 2, sz.y - 2), sty, host)) {
+      if (ImGui::GetTime() - gNotes.lastWrite[ti] > 2.0) gNotes.base[ti] = gNotes.seen[ti];  // a new burst
+      gNotes.lastWrite[ti] = ImGui::GetTime();
+      gNotes.dirty[ti] = true;
+      gNotes.dirtyT[ti] = ImGui::GetTime();
+    }
+    noteedit::overlays(ed, sty, host);
+    if (ed.changed) {
+      if (ImGui::GetTime() - gNotes.lastWrite[ti] > 2.0) gNotes.base[ti] = gNotes.seen[ti];  // a new burst
+      gNotes.lastWrite[ti] = ImGui::GetTime();
+      gNotes.dirty[ti] = true;
+      gNotes.dirtyT[ti] = ImGui::GetTime();
+      ed.changed = false;
+    }
+    ImGui::SetCursorScreenPos(ImVec2(q0.x, q0.y + sz.y + 2.0f));
+    ImGui::Dummy(ImVec2(0, 0));  // (claims the page's space in the panel)
+  }
+  buf = ed.src;
+  gNotes.editing = ed.focused;
+  // Track notes merge per typing burst; project notes are written when a burst ends (a pause, or the page loses the keyboard).
+  if (gNotes.dirty[ti] && (isTrack || !ed.focused || ImGui::GetTime() - gNotes.dirtyT[ti] > 1.2)) commit();
   ui::Hint(isTrack ? "Notes for this track (saved with the project, shared with collaborators)"
                    : "Project notes (saved with the project, shared with collaborators)");
 }
@@ -915,7 +987,7 @@ void drawScoreImpl(App& a) {
   int keyScale = a.piano.scale;
   if (tgt.pat) {
     const ops::KeyAt ka = ops::patternKey(s, tgt.patId);
-    if (ka.marker >= 0) {
+    if (ka.found()) {
       keyRoot = ka.root;
       keyScale = ka.scale;
     }
@@ -1118,6 +1190,27 @@ void drawScoreImpl(App& a) {
     };
     if (clef != ClefMode::Bass) drawStaffLines(yTrebleTop, p0.x + headerW, staffEndX);
     if (clef != ClefMode::Treble) drawStaffLines(yBassTop, p0.x + headerW, staffEndX);
+
+    // K-102: the song's chords over the staff, as a lead sheet writes them (the chord lane's, at this
+    // pattern's place in the song; a symbol is cut where the next one starts).
+    if (!s.harmony.chords.empty()) {
+      const Tick songAt = ops::patternSongPosition(s, tgt.patId);
+      ImFont* cf = a.fontBold ? a.fontBold : a.fontRegular;
+      const float cfs = theme::kFontLabel + 1.0f;
+      const float cy = std::round(p0.y + rulerH + 3.0f);
+      const auto spans = harmony::resolvedChords(s.harmony);
+      for (size_t i = 0; i < spans.size(); ++i) {
+        const Tick t0 = spans[i].start - songAt, t1 = spans[i].end - songAt;
+        if (t1 <= 0 || (patLen > 0 && t0 >= patLen)) continue;
+        const float x0 = std::round(musicX0 + static_cast<float>(std::max<Tick>(0, t0)) * pxPerTick) + 4.0f;
+        const float x1 = std::round(musicX0 + static_cast<float>(t1) * pxPerTick) - 2.0f;
+        if (x1 < p0.x + headerW || x0 > p1.x || x1 - x0 < 8) continue;
+        const std::string sym = spans[i].chord->symbol();
+        ImGui::PushClipRect(ImVec2(std::max(x0, p0.x + headerW), cy), ImVec2(x1, cy + cfs + 2), true);
+        dl->AddText(cf, cfs, ImVec2(x0, cy), P.text, sym.c_str());
+        ImGui::PopClipRect();
+      }
+    }
 
     // Precompute screen coordinates & stem endpoints for every score note (also used for beaming & hit-testing).
     struct DrawnNote {

@@ -384,6 +384,12 @@ std::string describe(const LoadNote& n) {
     if (n.suggest.empty()) return name + " (" + formatLabelOf(n.from) + ") " + reason;
     return name + " (" + formatLabelOf(n.from) + ") " + reason + "; a possible match needs your confirmation in its plugin window";
   }
+  if (n.via == "upgrade" || n.how.find("Serum -> Serum 2") != std::string::npos) {
+    std::string s = std::string("Serum (") + formatLabelOf(n.from) + ") is not installed: opened installed " + name + " (" + formatLabelOf(n.to) + ")";
+    if (n.how.find("state") != std::string::npos || n.how.find("chunk") != std::string::npos || n.how.find("->") != std::string::npos)
+      s += "; its settings were carried over";
+    return s;
+  }
   std::string s = name + ": opened the " + formatLabelOf(n.to) + " version (the project used the " + formatLabelOf(n.from) + " version)";
   if (n.via == "state") s += "; its settings were carried over";
   else if (n.via == "parameters") s += "; " + std::to_string(n.matched) + " of " + std::to_string(n.total) + " parameters were carried over by name";

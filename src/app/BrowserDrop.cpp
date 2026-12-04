@@ -24,14 +24,20 @@
 #include "../core/MidiImport.h"
 #include "../core/MenuParity.h"
 #include "../core/PluginParams.h"
+#include "../core/PluginStandIn.h"
 #include "../core/Presets.h"
 #include "../core/Platform.h"
+#include "../host/HostedPlugins.h"
+#include "../host/PresetFormats.h"
+#include "../packs/plasma/plasma.h"
 #include "../core/SoundAnalysis.h"
 #include "../core/SoundLibraries.h"
 #include "../core/flp/Flp.h"
 #include "../core/flp/FlpPresets.h"
 #include "../engine/LoopFile.h"
 #include "../engine/LoopImport.h"
+#include "../engine/ClipToSampler.h"
+#include "CacheUi.h"
 #include "../engine/pitch/Kernel.h"
 #include "../packs/Packs.h"
 #include "../packs/PacksUi.h"
@@ -305,26 +311,84 @@ struct Decoded {
   ChainPreset chain;
   Json layer;  // K-169: a layer preset
   std::string name;
+  std::string notice;  // K-399: user notice (e.g. loaded installed Serum 2 / Plasma stand-in)
   bool ok = false;
   std::string error;
 };
 
-// Library preset (.json): its plugin type; FL preset (.fst): decoded.
+// Library preset (.json): its plugin type; FL preset (.fst): decoded; hosted preset formats decoded.
 const Decoded& decodeItem(const std::string& path) {
   static std::map<std::string, Decoded> cache;
+  static uint64_t cachedGen = ~uint64_t(0);
+  const uint64_t curGen = host::hostedClassesGeneration();
+  if (curGen != cachedGen) {
+    cache.clear();
+    cachedGen = curGen;
+  }
   auto it = cache.find(path);
   if (it != cache.end()) return it->second;
   if (cache.size() > 96) cache.clear();
   Decoded d;
   d.item.kind = browse::kindOf(path);
   d.name = fs::path(path).stem().string();
-  if (d.item.kind == Kind::Preset && isForeignPresetFile(path)) {  // Serum presets: Plasma opens them
-    d.item.pluginType = foreignPresetType(path);
-    if (const PluginInfo* info = findPlugin(d.item.pluginType)) {
-      d.item.pluginKind = info->kind;
-      d.ok = loadPreset(path, d.item.pluginType, d.state);
+  if (d.item.kind == Kind::Preset && isForeignPresetFile(path)) {
+    std::string ext = fs::u8path(path).extension().string();
+    for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (ext == ".plasmapreset") {
+      d.item.pluginType = packs::plasma::kType;
+      if (const PluginInfo* info = findPlugin(d.item.pluginType)) {
+        d.item.pluginKind = info->kind;
+        d.ok = loadPreset(path, d.item.pluginType, d.state);
+      }
+      if (!d.ok) d.item.kind = Kind::Other, d.error = "Cannot read this Plasma preset";
+    } else if (ext == ".vital" || ext == ".vitalbank") {  // K-427: Vital presets and banks open in Plasma
+      d.item.pluginType = packs::plasma::kType;
+      if (const PluginInfo* info = findPlugin(d.item.pluginType)) {
+        d.item.pluginKind = info->kind;
+        d.ok = loadPreset(path, d.item.pluginType, d.state);
+      }
+      if (!d.ok) d.item.kind = Kind::Other, d.error = "Not a preset Plasma can open";
+    } else if (standin::resolveSerumPreset(path, d.state, &d.notice)) {
+      // K-399: Serum / Serum 2 preset prefers installed Serum / Serum 2, falling back to Plasma only when absent.
+      d.item.pluginType = d.state.type;
+      if (const PluginInfo* info = findPlugin(d.item.pluginType)) {
+        d.item.pluginKind = info->kind;
+        d.ok = true;
+      }
+    } else if (ext == ".fxp") {
+      // K-396: non-Serum .fxp preset for an installed hosted plugin.
+      host::presets::Decoded dec;
+      if (host::presets::decodeFile(path, dec) && !dec.pluginType.empty() && findPlugin(dec.pluginType)) {
+        std::string pname;
+        if (host::presets::importForPlugin(path, dec.pluginType, d.state, &pname)) {
+          d.item.pluginType = d.state.type;
+          d.item.pluginKind = findPlugin(d.state.type)->kind;
+          if (!pname.empty()) d.name = pname;
+          d.ok = true;
+        }
+      }
+      if (!d.ok) d.item.kind = Kind::Other, d.error = "No installed plugin matches this preset";
+    } else {
+      d.item.kind = Kind::Other, d.error = "Not a preset Gridline can open";
     }
-    if (!d.ok) d.item.kind = Kind::Other, d.error = "Not a Serum preset Plasma can open";
+  } else if (d.item.kind == Kind::Preset && host::presets::isPluginPresetExtension(path)) {
+    // K-396: .fxb, .vstpreset, .aupreset, .clap-preset / .clappreset
+    host::presets::Decoded dec;
+    if (host::presets::decodeFile(path, dec)) {
+      std::string matchType = dec.pluginType;
+      if (!matchType.empty() && findPlugin(matchType)) {
+        std::string pname;
+        if (host::presets::importForPlugin(path, matchType, d.state, &pname)) {
+          d.item.pluginType = d.state.type;
+          d.item.pluginKind = findPlugin(d.state.type)->kind;
+          if (!pname.empty()) d.name = pname;
+          d.ok = true;
+        }
+      }
+      if (!d.ok) d.item.kind = Kind::Other, d.error = dec.error.empty() ? "Drop onto the matching hosted plugin window" : dec.error;
+    } else {
+      d.item.kind = Kind::Other, d.error = dec.error.empty() ? "Cannot read plugin preset" : dec.error;
+    }
   } else if (d.item.kind == Kind::Preset) {
     std::ifstream in(path, std::ios::binary);
     std::stringstream ss;
@@ -658,25 +722,68 @@ std::vector<xdrop::Item> payloadItems(const ImGuiPayload* pl) {
 // J-110: the file of an audio clip source dragged from the playlist picker.
 // Empty (with `why`) when it is not audio or its file is not complete on disk
 // yet (a take still being written: the recorder writes it when it stops).
-std::vector<xdrop::Item> clipSourceItems(App& a, const ImGuiPayload* pl, std::string& why) {
-  if (!pl || !pl->Data || pl->DataSize != static_cast<int>(sizeof(ClipSrcPayload))) return {};
-  ClipSrcPayload ps{};
-  std::memcpy(&ps, pl->Data, sizeof ps);
-  if (ps.kind != static_cast<int>(ClipKind::Audio)) return {};
-  const Channel* ch = a.doc.song().channel(ps.id);
-  if (!ch || ch->plugin.data.empty()) return {};
+// The file of an audio clip source channel, complete on disk (not a take still being written).
+bool sourceFileItem(App& a, ObjectId channel, xdrop::Item& it, std::string& why) {
+  const Channel* ch = a.doc.song().channel(channel);
+  if (!ch || ch->plugin.data.empty()) return false;
   std::string path = ch->plugin.data;
   if (const size_t nl = path.find('\n'); nl != std::string::npos) path.resize(nl);
   std::error_code ec;
   const bool written = fs::is_regular_file(path, ec) && fs::file_size(path, ec) > 44 && !ec;
   if (!written || (a.audioRecSession && a.audioRecFinishing)) {
     why = i18n::tr("This recording is still being written: drop it again in a moment");
-    return {};
+    return false;
   }
-  xdrop::Item it;
+  it = xdrop::Item{};
   it.path = path;
   it.name = fs::path(path).filename().string();
+  return true;
+}
+
+std::vector<xdrop::Item> clipSourceItems(App& a, const ImGuiPayload* pl, std::string& why) {
+  if (!pl || !pl->Data || pl->DataSize != static_cast<int>(sizeof(ClipSrcPayload))) return {};
+  ClipSrcPayload ps{};
+  std::memcpy(&ps, pl->Data, sizeof ps);
+  if (ps.kind != static_cast<int>(ClipKind::Audio)) return {};
+  xdrop::Item it;
+  if (!sourceFileItem(a, ps.id, it, why)) return {};
   return {it};
+}
+
+// The clip source a "GL_CLIPSRC" payload carries (kNoId: none, or not audio).
+ObjectId clipSourceOf(const ImGuiPayload* pl) {
+  if (!pl || !pl->Data || pl->DataSize != static_cast<int>(sizeof(ClipSrcPayload))) return kNoId;
+  ClipSrcPayload ps{};
+  std::memcpy(&ps, pl->Data, sizeof ps);
+  return ps.kind == static_cast<int>(ClipKind::Audio) ? ps.id : kNoId;
+}
+
+// What a carried drop item is: an arrangement clip (its sound) or a whole clip source (the
+// playlist picker's audio source: its channel's sampler as it is).
+struct CarryItem {
+  ObjectId clip = kNoId;
+  ObjectId source = kNoId;
+};
+
+// A drop of carried items (`carry` beside `items`), as performItems.
+bool performItemsCarry(App& a, const std::vector<xdrop::Item>& items, const std::vector<CarryItem>& carry, DropTarget target, const DropPlace& place,
+                       const xdrop::Mods& mods);
+
+// The carried arrangement clips as drop items (their files), with what each one is.
+std::vector<xdrop::Item> carriedItems(App& a, std::vector<CarryItem>& carry, std::string& why) {
+  std::vector<xdrop::Item> out;
+  carry.clear();
+  for (ObjectId id : carriedClips()) {
+    const Clip* c = a.doc.song().clip(id);
+    if (!c || c->kind != ClipKind::Audio) continue;
+    const ObjectId src = c->source;
+    xdrop::Item it;
+    if (!sourceFileItem(a, src, it, why)) continue;
+    it.name = cliptosampler::channelName(a.doc.song(), *c) + fs::path(it.path).extension().string();  // (the hint names the clip)
+    out.push_back(it);
+    carry.push_back(CarryItem{id, src});
+  }
+  return out;
 }
 
 void drawTargetHighlight(const ImRect& r) {
@@ -726,6 +833,68 @@ void slotPlan(App& a, const std::vector<xdrop::Item>& items, const DropPlace& pl
 }
 
 }  // namespace
+
+namespace {
+struct CarryState {
+  std::vector<ObjectId> clips;
+  int gone = 0;
+} gCarry;
+struct RackArea {
+  ImVec2 a, b;
+  const void* win = nullptr;
+  int frame = -10;
+} gRackArea;
+}  // namespace
+
+void carryClips(App& a, const std::vector<ObjectId>& clips) {
+  const Song& s = a.doc.song();
+  std::vector<ObjectId> v;
+  std::set<ObjectId> seen;
+  for (ObjectId id : clips)
+    if (const Clip* c = s.clip(id); c && c->kind == ClipKind::Audio && seen.insert(id).second) v.push_back(id);
+  std::sort(v.begin(), v.end(), [&s](ObjectId x, ObjectId y) {  // in song order: track, then time
+    const Clip *cx = s.clip(x), *cy = s.clip(y);
+    return cx->track != cy->track ? cx->track < cy->track : cx->start < cy->start;
+  });
+  gCarry.clips = std::move(v);
+  gCarry.gone = 0;
+}
+
+const std::vector<ObjectId>& carriedClips() { return gCarry.clips; }
+
+void carryFrame(App& a) {
+  if (gCarry.clips.empty()) return;
+  if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+    if (++gCarry.gone > 2) gCarry.clips.clear();  // (the rack takes it on the release frame)
+    return;
+  }
+  if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceExtern)) {
+    const int n = static_cast<int>(gCarry.clips.size());
+    ImGui::SetDragDropPayload(kAudioClipPayload, &n, sizeof n);
+    std::string label;
+    if (n == 1) {
+      if (const Clip* c = a.doc.song().clip(gCarry.clips.front())) label = cliptosampler::channelName(a.doc.song(), *c);
+    } else {
+      char buf[64];
+      std::snprintf(buf, sizeof buf, i18n::tr("%d audio clips"), n);
+      label = buf;
+    }
+    ui::DragPreview(ui::Icon::Wave, label.c_str());
+    ImGui::EndDragDropSource();
+  }
+}
+
+void noteRackArea(ImVec2 min, ImVec2 max, const void* rootWindow) {
+  gRackArea.a = min, gRackArea.b = max, gRackArea.win = rootWindow;
+  gRackArea.frame = ImGui::GetFrameCount();
+}
+
+bool overRackArea(ImVec2 m) {
+  if (gRackArea.frame < ImGui::GetFrameCount() - 1) return false;
+  if (m.x < gRackArea.a.x || m.x >= gRackArea.b.x || m.y < gRackArea.a.y || m.y >= gRackArea.b.y) return false;
+  const ImGuiWindow* h = GImGui->HoveredWindow;  // (a rack behind another window is not under the pointer)
+  return !h || h->RootWindow == gRackArea.win || h == gRackArea.win;
+}
 
 xdrop::Mods currentMods() {
   const ImGuiIO& io = ImGui::GetIO();
@@ -805,15 +974,47 @@ bool acceptFileDrop(App& a, DropTarget target, const DropPlace& place, DropFeedb
   if (!cur) return false;
   // J-110: the playlist picker's audio clip sources (recordings, renders, loops)
   // load into a plugin window or onto a channel row like browser audio files.
-  const bool clipSrc = cur->IsDataType("GL_CLIPSRC") && (target == DropTarget::PluginWindow || (target == DropTarget::Rack && place.channel != kNoId));
+  // A whole clip source becomes a channel anywhere on the rack too (a copy of its sampler).
+  // (Only the rack's own places: the playlist picker, a Rack target too, does not take its own rows back.)
+  const bool rackPlace = target == DropTarget::Rack && (place.channel != kNoId || place.insertAt >= 0 || place.append);
+  const bool clipSrc = cur->IsDataType("GL_CLIPSRC") && (target == DropTarget::PluginWindow || rackPlace);
+  // Arrangement audio clips carried onto the rack (carryClips).
+  const bool carried = cur->IsDataType(kAudioClipPayload) && rackPlace;
   const char* type = cur->IsDataType("GL_FILE")    ? "GL_FILE"
                      : cur->IsDataType("GL_ITEM")  ? "GL_ITEM"
                      : cur->IsDataType("GL_FILES") ? "GL_FILES"
                      : clipSrc                     ? "GL_CLIPSRC"
+                     : carried                     ? kAudioClipPayload
                                                    : nullptr;
   if (!type) return false;
   std::vector<xdrop::Item> items;
-  if (clipSrc) {
+  std::vector<CarryItem> carry;  // (clip sources and carried clips: what each item is)
+  DropPlace at = place;
+  if (carried || (clipSrc && target == DropTarget::Rack)) {
+    std::string why;
+    if (carried) {
+      items = carriedItems(a, carry, why);
+    } else {
+      items = clipSourceItems(a, cur, why);
+      if (!items.empty()) carry.push_back(CarryItem{kNoId, clipSourceOf(cur)});
+    }
+    if (items.empty()) {
+      if (!why.empty()) {
+        ImGui::SetTooltip("%s", why.c_str());
+        a.setHint(why);
+        ImGui::SetMouseCursor(ImGuiMouseCursor_NotAllowed);
+      }
+      return false;
+    }
+    // On its own source channel's row: a new channel below it (replacing that channel's sample would
+    // change every clip it plays).
+    for (const CarryItem& ci : carry)
+      if (at.channel != kNoId && ci.source == at.channel) {
+        at.insertAt = a.doc.song().channelIndex(at.channel) + 1;
+        at.channel = kNoId;
+        break;
+      }
+  } else if (clipSrc) {
     std::string why;
     items = clipSourceItems(a, cur, why);
     if (items.empty()) {
@@ -828,8 +1029,98 @@ bool acceptFileDrop(App& a, DropTarget target, const DropPlace& place, DropFeedb
     items = payloadItems(cur);
   }
   if (items.empty()) return false;
+  // K-397: dropping preset files (.plasmapreset/.json/.serumpreset/.fxp) or preset folders onto
+  // an open Plasma window imports them into Plasma's user preset folder and loads the first one.
+  if (target == DropTarget::PluginWindow) {
+    const PluginInfo* ti = targetInfo(a, target, place);
+    if (ti && ti->type == packs::plasma::kType) {
+      bool hasPlasmaDrop = false;
+      bool allPlasmaFriendly = true;
+      for (const xdrop::Item& it : items) {
+        if (it.pending || it.path.empty()) {
+          allPlasmaFriendly = false;
+          continue;
+        }
+        if (it.dir) {
+          hasPlasmaDrop = true;
+          continue;
+        }
+        if (packs::plasma::isOpenableName(it.path)) {
+          hasPlasmaDrop = true;
+          continue;
+        }
+        allPlasmaFriendly = false;
+      }
+      if (hasPlasmaDrop && allPlasmaFriendly) {
+        const ImRect rect = GImGui->DragDropTargetRect;
+        const ImGuiPayload* pl = ImGui::AcceptDragDropPayload(type, ImGuiDragDropFlags_AcceptNoDrawDefaultRect | ImGuiDragDropFlags_AcceptBeforeDelivery);
+        if (!pl) return false;
+        const char* tip = i18n::tr("Drop to import preset(s) into Plasma's preset folder and load");
+        if (!pl->Delivery) {
+          if (pl->Preview && (!fb || fb->highlight)) drawTargetHighlight(rect);
+          if (fb) fb->hovering = true;
+          ImGui::SetTooltip("%s", tip);
+          a.setHint(tip);
+          ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+          return false;
+        }
+        xdragui::markConsumed();
+        std::vector<std::string> paths;
+        for (const xdrop::Item& it : items)
+          if (!it.path.empty()) paths.push_back(it.path);
+        const auto res = packs::plasma::importIntoUserPresets(a.configDir(), paths);
+        if (res.imported <= 0 || res.firstFile.empty()) {
+          a.notify(res.errors.empty() ? std::string(i18n::tr("No Plasma-compatible presets found in drop")) : res.errors.front(), true);
+          return false;
+        }
+        PluginState ns;
+        packs::plasma::ImportReport rep;
+        if (packs::plasma::openPresetFile(res.firstFile, ns, rep)) {
+          PluginTarget pt{place.owner, place.pluginSlot};
+          setPluginState(a, pt, ns, "Import preset");
+          const std::string pname = rep.presetName.empty() ? fs::u8path(res.firstFile).stem().u8string() : rep.presetName;
+          pui::presetLoaded(pt, packs::plasma::kType, pname);
+        }
+        char msg[160];
+        if (res.imported == 1) std::snprintf(msg, sizeof msg, "%s", i18n::tr("Imported 1 preset into Plasma's preset folder"));
+        else std::snprintf(msg, sizeof msg, i18n::tr("Imported %d presets into Plasma's preset folder"), res.imported);
+        a.notify(msg);
+        return true;
+      }
+    }
+    // K-396: dropping any hosted preset format (.fxp/.fxb/.vstpreset/.aupreset/.clap-preset) onto
+    // an open hosted plugin window imports it with cross-format state conversion when needed.
+    if (ti && isHostedType(ti->type) && items.size() == 1 && !items[0].dir && !items[0].pending && !items[0].path.empty() &&
+        host::presets::isPluginPresetExtension(items[0].path)) {
+      const ImRect rect = GImGui->DragDropTargetRect;
+      const ImGuiPayload* pl = ImGui::AcceptDragDropPayload(type, ImGuiDragDropFlags_AcceptNoDrawDefaultRect | ImGuiDragDropFlags_AcceptBeforeDelivery);
+      if (!pl) return false;
+      const std::string tip = std::string(i18n::tr("Drop to load preset into ")) + ti->name;
+      if (!pl->Delivery) {
+        if (pl->Preview && (!fb || fb->highlight)) drawTargetHighlight(rect);
+        if (fb) fb->hovering = true;
+        ImGui::SetTooltip("%s", tip.c_str());
+        a.setHint(tip);
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        return false;
+      }
+      xdragui::markConsumed();
+      PluginState ns;
+      std::string pname, err;
+      if (!host::presets::importForPlugin(items[0].path, ti->type, ns, &pname, &err)) {
+        a.notify(err.empty() ? std::string(i18n::tr("Could not load preset into ")) + ti->name : err, true);
+        return false;
+      }
+      PluginTarget pt{place.owner, place.pluginSlot};
+      setPluginState(a, pt, ns, "load preset");
+      const std::string labelName = pname.empty() ? fs::u8path(items[0].path).stem().u8string() : pname;
+      pui::presetLoaded(pt, ti->type, labelName);
+      a.notify(std::string(i18n::tr("Loaded preset ")) + labelName);
+      return true;
+    }
+  }
   const xdrop::Mods mods = currentMods();
-  const xdrop::Plan p = planFor(a, items, target, place, mods);
+  const xdrop::Plan p = planFor(a, items, target, at, mods);
   std::string label = p.label;  // R07-11: the Tracks layout says "region"
   if (logicplug::active(a))
     for (const char* w : {"clips", "clip"})
@@ -858,7 +1149,12 @@ bool acceptFileDrop(App& a, DropTarget target, const DropPlace& place, DropFeedb
     return false;
   }
   xdragui::markConsumed();
-  return performItems(a, items, target, place, mods);
+  if (!carry.empty()) {
+    const bool done = performItemsCarry(a, items, carry, target, at, mods);
+    if (carried) gCarry.clips.clear();
+    return done;
+  }
+  return performItems(a, items, target, at, mods);
 }
 
 void pluginWindowDropTarget(App& a, const PluginTarget& t) {
@@ -950,6 +1246,18 @@ void notifyFollows(App& a, double bpm) {
   a.notify(msg);
 }
 
+// Where a new sampler channel of a rack drop goes: the place's insertion point, right below a row
+// (an instrument kept as it is), after the last channel (the free space), else after the selected one.
+int rackInsertAt(const App& a, DropTarget target, const DropPlace& place) {
+  if (target != DropTarget::Rack) return -1;
+  if (place.insertAt >= 0) return place.insertAt;
+  if (place.channel != kNoId) {
+    const int row = a.doc.song().channelIndex(place.channel);
+    if (row >= 0) return row + 1;
+  }
+  return place.append ? static_cast<int>(a.doc.song().channels.size()) : -1;
+}
+
 // One step of a drop. `made`: the clip an AudioClip / MidiPatternClip step added.
 bool runAction(App& a, const std::string& path, DropAction act, DropTarget target, const DropPlace& place, bool direct, ObjectId* made) {
   const Decoded& d = decodeItem(path);
@@ -962,11 +1270,11 @@ bool runAction(App& a, const std::string& path, DropAction act, DropTarget targe
       loopfile::Info li;
       const bool facts = loopFacts(path, li);
       if (facts && slicedLoop(li)) {  // K-161: a sliced loop: slicer channel + its pattern
-        if (!addSlicedLoop(a, path, li, -1, 0, target == DropTarget::Rack ? place.insertAt : -1, nullptr)) return false;
+        if (!addSlicedLoop(a, path, li, -1, 0, rackInsertAt(a, target, place), nullptr)) return false;
         a.showNewInstrument(a.selChannel);
         return true;
       }
-      const ObjectId id = addChannelAt(a, "gl.sampler", path, target == DropTarget::Rack ? place.insertAt : -1);
+      const ObjectId id = addChannelAt(a, "gl.sampler", path, rackInsertAt(a, target, place));
       if (id != kNoId && facts && li.loop && li.bpm > 0) {  // K-161: a loop that states its tempo follows the song's
         a.doc.editChannel(id, "follow the song tempo", [&](Channel& c) { loopimport::followTempo(c.plugin, li.bpm); });
         notifyFollows(a, li.bpm);
@@ -995,6 +1303,7 @@ bool runAction(App& a, const std::string& path, DropAction act, DropTarget targe
     case DropAction::ReplaceFromPreset: {  // J-97: the row's instrument from a preset (FL "Replace")
       if (d.item.pluginType.empty() || !replaceChannel(a, place.channel, d.item.pluginType, &d.state, "", d.name, "replace instrument")) return false;
       pui::presetLoaded(PluginTarget{place.channel, -1}, d.item.pluginType, d.name);  // J-213: the plugin view shows that preset
+      if (!d.notice.empty()) a.notify(d.notice);
       a.showNewInstrument(place.channel);  // K-125
       return true;
     }
@@ -1152,6 +1461,7 @@ bool runAction(App& a, const std::string& path, DropAction act, DropTarget targe
           c.name = d.name;
         });
         pui::presetLoaded(PluginTarget{id, -1}, ns.type, d.name);
+        if (!d.notice.empty()) a.notify(d.notice);
       }
       a.doc.endGroup();
       a.showNewInstrument(id);
@@ -1369,9 +1679,46 @@ bool performDrop(App& a, const std::string& path, DropTarget target, const DropP
   return done;
 }
 
-bool performItems(App& a, const std::vector<xdrop::Item>& items, DropTarget target, const DropPlace& place, const xdrop::Mods& mods) {
+namespace {
+
+// One step of a carried drop: an arrangement clip or a whole clip source onto the rack.
+bool runCarry(App& a, const CarryItem& ci, DropAction act, const DropPlace& place) {
+  const Song& s = a.doc.song();
+  const Clip* c = ci.clip != kNoId ? s.clip(ci.clip) : nullptr;
+  const Channel* src = s.channel(c ? c->source : ci.source);
+  if (!src) return false;
+  cliptosampler::Window w;
+  const bool window = c && cliptosampler::clipWindowOf(s, *c, w);
+  if (c && !window) {
+    a.notify(i18n::tr("This clip plays no audio: nothing to put in a sampler"), true);
+    return false;
+  }
+  const PluginState st = c ? cliptosampler::samplerFor(*c, *src, w) : cliptosampler::samplerForSource(*src);
+  const std::string name = c ? cliptosampler::channelName(s, *c) : src->name;
+  if (act == DropAction::NewSamplerChannel) {
+    const ObjectId id = addChannelAt(a, "gl.sampler", st.data, rackInsertAt(a, DropTarget::Rack, place));
+    if (id == kNoId) return false;
+    a.doc.editChannel(id, "sampler from audio clip", [&](Channel& ch) {
+      ch.plugin = st;
+      ch.name = name;
+    });
+    a.showNewInstrument(id);
+    return true;
+  }
+  if (act == DropAction::ReplaceSample && place.channel != kNoId) {
+    if (!loadChannelSample(a, place.channel, st.data, "replace sample")) return false;
+    if (window)  // the clip's part of the file; the channel keeps its own sound settings
+      a.doc.editChannel(place.channel, "replace sample", [&](Channel& ch) { cliptosampler::applyWindow(ch.plugin, w); });
+    a.selectChannel(place.channel);
+    return true;
+  }
+  return false;
+}
+
+bool performItemsImpl(App& a, const std::vector<xdrop::Item>& items, const std::vector<CarryItem>* carry, DropTarget target, const DropPlace& place,
+                      const xdrop::Mods& mods) {
   for (const xdrop::Item& it : items)
-    if (it.pending) {  // promised / downloading files: the drop happens once they are here
+    if (it.pending && !carry) {  // promised / downloading files: the drop happens once they are here
       xdragui::defer(a, items, target, place, mods);
       return true;
     }
@@ -1417,21 +1764,29 @@ bool performItems(App& a, const std::vector<xdrop::Item>& items, DropTarget targ
   std::set<ObjectId> clips;
   Tick prevEnd = -1;
   int inserted = 0;  // J-97: new channels of a rack drop keep the drop order
+  std::set<ObjectId> before;  // the channels before the drop (the new ones join the rack's display group)
+  if (target == DropTarget::Rack)
+    for (const Channel& c : a.doc.song().channels) before.insert(c.id);
   for (const xdrop::Step& s : p.steps) {
     DropPlace pl = place;
     pl.track = s.track;
     pl.tick = s.tick;
     if (target == DropTarget::Rack && (s.action == DropAction::NewSamplerChannel || s.action == DropAction::NewChannelFromPreset)) {
-      // Between rows: at the gap; extra files dropped on a row (or Shift): right below it.
+      // Between rows: at the gap; extra files dropped on a row (or Shift): right below it; the free
+      // space below the rows: after the last channel.
       const int row = place.channel != kNoId ? a.doc.song().channelIndex(place.channel) : -1;
       if (place.insertAt >= 0) pl.insertAt = place.insertAt + inserted++;
       else if (row >= 0) pl.insertAt = row + 1 + inserted++;
+      else if (place.append) pl.insertAt = static_cast<int>(a.doc.song().channels.size());
     }
     // One after another: each clip starts where the one before really ends.
     if (!slots && mods.shift && prevEnd >= 0 && (s.action == DropAction::AudioClip || s.action == DropAction::MidiPatternClip)) pl.tick = prevEnd;
     ObjectId made = kNoId;
     gPlainLoopClip = mods.ctrl;  // K-161
-    any = runAction(a, items[s.item].path, s.action, target, pl, midi > 1, &made) || any;
+    if (carry && s.item < carry->size())
+      any = runCarry(a, (*carry)[s.item], s.action, pl) || any;
+    else
+      any = runAction(a, items[s.item].path, s.action, target, pl, midi > 1, &made) || any;
     gPlainLoopClip = false;
     if (made != kNoId) {
       clips.insert(made);
@@ -1451,10 +1806,28 @@ bool performItems(App& a, const std::vector<xdrop::Item>& items, DropTarget targ
         if (const Clip* c = sg.clip(id); c && c->kind == ClipKind::Audio && c->track >= 0 && c->track < static_cast<int>(sg.tracks.size()))
           if (Channel* ch = sg.channel(c->source)) ch->color = sg.tracks[static_cast<size_t>(c->track)].color;
     });
+  if (target == DropTarget::Rack && place.group >= 0)  // the rack shows one display group: the new channels join it
+    a.doc.editSong("group channels", [&](Song& sg) {
+      if (place.group >= static_cast<int>(sg.channelGroups.size())) return;
+      for (Channel& c : sg.channels)
+        if (!before.count(c.id)) c.group = place.group;
+    });
   a.doc.endGroup();
+  if (any) cacheui::projectUsesMore(a);  // a sample in the unpacked cache stays while the project uses it
   if (!clips.empty()) a.playlist.selected = clips;
   if (any && items.size() > 1) a.notify(p.label.rfind(i18n::tr("Drop to "), 0) == 0 ? p.label.substr(std::strlen(i18n::tr("Drop to "))) : p.label);
   return any;
+}
+
+bool performItemsCarry(App& a, const std::vector<xdrop::Item>& items, const std::vector<CarryItem>& carry, DropTarget target, const DropPlace& place,
+                       const xdrop::Mods& mods) {
+  return performItemsImpl(a, items, &carry, target, place, mods);
+}
+
+}  // namespace
+
+bool performItems(App& a, const std::vector<xdrop::Item>& items, DropTarget target, const DropPlace& place, const xdrop::Mods& mods) {
+  return performItemsImpl(a, items, nullptr, target, place, mods);
 }
 
 // ------------------------------------------------ plugins (GL_PLUGIN, J-97)

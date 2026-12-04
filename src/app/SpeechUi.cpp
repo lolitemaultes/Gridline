@@ -22,6 +22,7 @@
 #include "../core/PluginInfo.h"
 #include "../core/Speech.h"
 #include "../core/WavWriter.h"
+#include "../core/XmCompat.h"
 #include "../engine/Sample.h"
 #include "App.h"
 #include "BrowserUi.h"
@@ -98,6 +99,7 @@ void loadVoice(App& a) {
   }
   std::string st;
   if (std::getline(ss, st, ';')) style = speech::styleFromId(st);
+  voice = speech::sanitized(voice);  // a hand-edited or damaged setting is held to what the voice can say
 }
 void saveVoice(App& a) { a.settings.set("speech.voice", voiceText(voice)); }
 
@@ -149,13 +151,28 @@ void preview(App& a) {
 
 void addChannel(App& a) {
   stopPreview(a);
+  // A song that cannot take the channel (Strict .xm limits) says why, before any file is written.
+  std::string why;
+  if (!xm::canAddChannel(a.doc.song(), &why) || !xm::canUseInstrument(a.doc.song(), "gl.sampler", &why)) {
+    a.notify(why, true);
+    return;
+  }
   const std::string f = writeFile(a, renderNow());
   if (f.empty()) {
     a.notify(i18n::tr("Could not write the speech file"), true);
     return;
   }
+  // The channel and its name are one undo step.
+  a.doc.beginGroup("add speech channel");
   const ObjectId id = a.addInstrument("gl.sampler", f);
-  a.doc.editChannel(id, "name speech channel", [n = channelNameNow()](Channel& c) { c.name = n; });
+  if (id != kNoId) a.doc.editChannel(id, "name speech channel", [n = channelNameNow()](Channel& c) { c.name = n; });
+  a.doc.endGroup();
+  if (id == kNoId) {  // not added after all: no file left behind
+    std::error_code ec;
+    fs::remove(fs::path(f), ec);
+    a.notify(i18n::tr("Could not add the speech channel"), true);
+    return;
+  }
   a.showNewInstrument(id);
   ImGui::CloseCurrentPopup();
 }
@@ -266,12 +283,12 @@ void waveform(App& a, float width, float height) {
 void open(App&) { wantOpen = true; }
 
 namespace {
-bool devPending = false, devPreview = false;
+bool devPending = false, devPreview = false, devAdd = false;
 std::string devStyle, devText;
 }  // namespace
-void devSet(const std::string& st, const std::string& t, bool pv) {
+void devSet(const std::string& st, const std::string& t, bool pv, bool add) {
   wantOpen = true;
-  devPending = true, devStyle = st, devText = t, devPreview = pv;
+  devPending = true, devStyle = st, devText = t, devPreview = pv, devAdd = add;
 }
 
 void draw(App& a) {
@@ -455,7 +472,9 @@ void draw(App& a) {
   ImGui::SameLine(0, theme::kS2);
   const bool add = ui::PrimaryButton(i18n::tr("Add channel"), bw2, "Adds a sampler channel playing the speech (Ctrl+Enter)", any);
 
-  if (any && (add || modEnter)) {
+  const bool devAddNow = devAdd;
+  devAdd = false;
+  if (any && (add || modEnter || devAddNow)) {
     saveVoice(a);
     addChannel(a);
   } else if (any && enter) {

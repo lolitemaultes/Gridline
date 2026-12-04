@@ -106,6 +106,25 @@ class ModelFx {
     size_ = std::clamp(room, 0.0f, 1.0f);
     resize();
   }
+  // K-464 (Alloy): reverb input high / low pass, predelay, all-pass diffusion and comb damping.
+  // The buffer comes from the instrument's constructor (UI thread); engines that never call this
+  // keep the original reverb exactly. With shaping off the original path runs.
+  void enableReverbShaping(double maxPredelaySec) { pre_.assign(static_cast<size_t>(maxPredelaySec * 192000.0) + 4, 0.0f); }
+  // lowHz / highHz <= 0: that filter off; predelaySec 0..max; apGain 0..0.5; dampPole 0..1.
+  // Call after setDirect (it needs the sample rate).
+  void setReverbShaping(bool on, double lowHz, double highHz, double predelaySec, float apGain, float dampPole) {
+    shape_ = on;
+    if (!on) return;
+    lcOn_ = lowHz > 0, hcOn_ = highHz > 0 && highHz < sr_ * 0.49;
+    if (lcOn_) lc_.set(dsp::Biquad::HighPass, sr_, lowHz, 0.7071067811865476, 0.0);
+    if (hcOn_) hc_.set(dsp::Biquad::LowPass, sr_, highHz, 0.7071067811865476, 0.0);
+    const size_t pn = pre_.size();
+    preLen_ = pn > 1 ? std::min(pn - 1, static_cast<size_t>(std::max(0.0, predelaySec) * sr_ + 0.5)) : 0;
+    preSec_ = static_cast<double>(preLen_) / sr_;
+    apG_ = std::clamp(apGain, 0.0f, 0.9f);
+    dampB_ = std::clamp(dampPole, 0.0f, 0.99f);
+    dampA_ = 1.0f - dampB_;
+  }
   void resize() {
     const float size = std::clamp(size_ + revSize_, 0.0f, 1.0f);
     double scale = sr_ / 44100.0 * (0.6 + size);
@@ -142,7 +161,7 @@ class ModelFx {
   }
   bool enabled() const { return chorus_ > 0 || delay_ > 0 || reverb_ > 0; }
   // True while a tail may still be sounding after the input went silent.
-  bool ringing() const { return enabled() && quiet_ < static_cast<int64_t>(sr_ * (0.3 + (delay_ > 0 ? delayTime_ * 8 : 0) + (reverb_ > 0 ? 3 : 0))); }
+  bool ringing() const { return enabled() && quiet_ < static_cast<int64_t>(sr_ * (0.3 + (delay_ > 0 ? delayTime_ * 8 : 0) + (reverb_ > 0 ? 3 + (shape_ ? preSec_ : 0.0) : 0))); }
   void reset() {
     for (int c = 0; c < 2; ++c) {
       std::fill(chor_[c].begin(), chor_[c].end(), 0.0f);
@@ -150,6 +169,8 @@ class ModelFx {
       for (auto& cb : comb_[c]) std::fill(cb.buf.begin(), cb.buf.end(), 0.0f), cb.z = 0;
       for (auto& a : ap_[c]) std::fill(a.buf.begin(), a.buf.end(), 0.0f);
     }
+    std::fill(pre_.begin(), pre_.end(), 0.0f);
+    lc_.clear(), hc_.clear();
     quiet_ = 1 << 30;
   }
   void process(float* L, float* R, int n) {
@@ -197,7 +218,34 @@ class ModelFx {
         out[0] += d0 * delay_;
         out[1] += d1 * delay_;
       }
-      if (reverb_ > 0) {
+      if (reverb_ > 0 && shape_) {
+        float in = (y[0] + y[1]) * 0.015f;
+        if (lcOn_) in = static_cast<float>(lc_.process(in));
+        if (hcOn_) in = static_cast<float>(hc_.process(in));
+        if (preLen_ > 0) {
+          const size_t pn = pre_.size();
+          pre_[pw_] = in;
+          in = pre_[(pw_ + pn - preLen_) % pn];
+          pw_ = (pw_ + 1) % pn;
+        }
+        for (int c = 0; c < 2; ++c) {
+          float acc = 0;
+          for (auto& cb : comb_[c]) {
+            float v = cb.buf[cb.pos];
+            cb.z = v * dampA_ + cb.z * dampB_;
+            cb.buf[cb.pos] = in + cb.z * roomFb_;
+            if (++cb.pos >= cb.len) cb.pos = 0;
+            acc += v;
+          }
+          for (auto& a : ap_[c]) {
+            float b = a.buf[a.pos];
+            a.buf[a.pos] = acc + b * apG_;
+            acc = b - acc;
+            if (++a.pos >= a.len) a.pos = 0;
+          }
+          out[c] += acc * reverb_;
+        }
+      } else if (reverb_ > 0) {  // the original reverb (every other engine; Alloy's classic / neutral settings)
         float in = (y[0] + y[1]) * 0.015f;
         for (int c = 0; c < 2; ++c) {
           float acc = 0;
@@ -246,6 +294,13 @@ class ModelFx {
   Comb comb_[2][4];
   Ap ap_[2][2];
   int64_t quiet_ = 1 << 30;
+  // K-464 reverb shaping (Alloy only).
+  bool shape_ = false, lcOn_ = false, hcOn_ = false;
+  dsp::Biquad lc_, hc_;
+  std::vector<float> pre_;
+  size_t preLen_ = 0, pw_ = 0;
+  double preSec_ = 0;
+  float apG_ = 0.5f, dampA_ = 0.7f, dampB_ = 0.3f;
 };
 
 }  // namespace gl::packs::models

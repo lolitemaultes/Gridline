@@ -437,6 +437,14 @@ std::string modelToData(const Model& m) {
     if (!o.sample.empty()) j.object["sample"] = str(o.sample);
     if (!o.sfz.empty()) j.object["sfz"] = str(o.sfz);
     if (!o.slices.empty()) j.object["slices"] = floats(o.slices);
+    if (o.sliceKey) j.object["sliceKey"] = boolean(true);
+    if (o.sliceRoot >= 0) j.object["sliceRoot"] = num(o.sliceRoot);
+    if (o.scanRange > 0) j.object["scanRange"] = num(o.scanRange);
+    if (o.manualPos) j.object["manualPos"] = boolean(true);
+    if (o.hasSpecFlex) j.object["specFlex"] = boolean(true);
+    if (o.velTrackOv) j.object["velTrackOv"] = boolean(true);
+    if (o.scanBpmRate) j.object["scanBpmRate"] = boolean(true);
+    if (o.pitchSource != 3) j.object["pitchSource"] = num(o.pitchSource);
     Json rm = Json::makeArray();
     bool any = false;
     for (const auto& c : o.remap) {
@@ -447,6 +455,44 @@ std::string modelToData(const Model& m) {
     oscs.array.push_back(j);
   }
   r.object["osc"] = oscs;
+  if (m.subKeyMin != 0) r.object["subKeyMin"] = num(m.subKeyMin);
+  if (m.subKeyMax != 127) r.object["subKeyMax"] = num(m.subKeyMax);
+  if (m.subVelMin != 0) r.object["subVelMin"] = num(m.subVelMin);
+  if (m.subVelMax != 127) r.object["subVelMax"] = num(m.subVelMax);
+  auto pzBankJson = [&](const PzBank& b) {
+    Json bj = Json::makeObject();
+    bj.object["has"] = boolean(b.has);
+    if (b.has) {
+      Json sls = Json::makeArray();
+      for (const auto& s : b.slots) {
+        Json sj = Json::makeObject();
+        Json ty = Json::makeArray(), fp = Json::makeArray(), fz = Json::makeArray(), qp = Json::makeArray(), qz = Json::makeArray();
+        for (int k = 0; k < 8; ++k) {
+          ty.array.push_back(num(s.types[static_cast<size_t>(k)]));
+          fp.array.push_back(num(s.fp[static_cast<size_t>(k)]));
+          fz.array.push_back(num(s.fz[static_cast<size_t>(k)]));
+          qp.array.push_back(num(s.qp[static_cast<size_t>(k)]));
+          qz.array.push_back(num(s.qz[static_cast<size_t>(k)]));
+        }
+        sj.object["t"] = ty;
+        sj.object["fp"] = fp;
+        sj.object["fz"] = fz;
+        sj.object["qp"] = qp;
+        sj.object["qz"] = qz;
+        sj.object["g"] = num(s.gain);
+        sls.array.push_back(sj);
+      }
+      bj.object["slots"] = sls;
+    }
+    return bj;
+  };
+  bool anyPz = false;
+  for (const auto& b : m.pz) anyPz = anyPz || b.has;
+  if (anyPz) {
+    Json pza = Json::makeArray();
+    for (const auto& b : m.pz) pza.array.push_back(pzBankJson(b));
+    r.object["pz"] = pza;
+  }
   if (!m.noiseFile.empty()) r.object["noiseFile"] = str(m.noiseFile);
   Json lfos = Json::makeArray();
   for (const auto& l : m.lfo) {
@@ -455,6 +501,7 @@ std::string modelToData(const Model& m) {
     if (l.loop >= 0) j.object["loop"] = num(l.loop);
     if (!l.path.empty()) j.object["path"] = curveJson(l.path);
     if (!l.pathX.empty()) j.object["pathX"] = floats(l.pathX);
+    if (l.pathOpen) j.object["pathOpen"] = boolean(true);
     if (!l.name.empty()) j.object["name"] = str(l.name);
     lfos.array.push_back(j);
   }
@@ -495,11 +542,18 @@ std::string modelToData(const Model& m) {
   Json fe = Json::makeObject();
   for (int s = 0; s < kFxSlots; ++s) {
     const FxExtra& e = m.fxExtra[static_cast<size_t>(s)];
-    if (e.ir.empty() && e.shapeA.empty() && e.shapeB.empty()) continue;
+    if (e.ir.empty() && e.shapeA.empty() && e.shapeB.empty() && !e.pz.has && !e.hasHyperPh) continue;
     Json j = Json::makeObject();
     if (!e.ir.empty()) j.object["ir"] = str(e.ir);
     if (!e.shapeA.empty()) j.object["shapeA"] = curveJson(e.shapeA);
     if (!e.shapeB.empty()) j.object["shapeB"] = curveJson(e.shapeB);
+    if (e.pz.has) j.object["pz"] = pzBankJson(e.pz);
+    if (e.hasHyperPh) {
+      Json hp = Json::makeArray();
+      for (int ch = 0; ch < 2; ++ch)
+        for (int v = 0; v < 7; ++v) hp.array.push_back(num(e.hyperPh[static_cast<size_t>(ch)][static_cast<size_t>(v)]));
+      j.object["hyperPh"] = std::move(hp);
+    }
     fe.object[std::to_string(s)] = j;
   }
   if (!fe.object.empty()) r.object["fxExtra"] = fe;
@@ -558,6 +612,8 @@ std::string modelToData(const Model& m) {
     j.object["wrap"] = num(a.wrap);
     j.object["wrapPitch"] = num(a.wrapPitch);
     j.object["rangeWrap"] = num(a.rangeWrap);
+    if (a.phantomNote != 60) j.object["phantomNote"] = num(a.phantomNote);
+    if (a.stepAction != 0) j.object["stepAction"] = num(a.stepAction);
     j.object["patTime"] = num(a.patTime);
     j.object["name"] = str(a.name);
     arps.array.push_back(j);
@@ -565,6 +621,8 @@ std::string modelToData(const Model& m) {
   r.object["arp"] = arps;
   r.object["arpActive"] = num(m.arpActive);
   r.object["arpQuant"] = num(m.arpLaunchQuant);
+  if (m.arpKeyMin != 0) r.object["arpKeyMin"] = num(m.arpKeyMin);
+  if (m.arpKeyMax != 127) r.object["arpKeyMax"] = num(m.arpKeyMax);
   Json clips = Json::makeArray();
   for (const auto& c : m.clip) {
     Json j = Json::makeObject();
@@ -577,6 +635,21 @@ std::string modelToData(const Model& m) {
       notes.array.push_back(e);
     }
     j.object["notes"] = notes;
+    Json ne = Json::makeObject();
+    for (size_t ni = 0; ni < c.notes.size(); ++ni) {
+      const auto& n = c.notes[ni];
+      if (n.exprGain.empty() && n.exprPitch.empty()) continue;
+      Json e = Json::makeObject();
+      auto writePairs = [](const std::vector<std::pair<float, float>>& v) {
+        Json a = Json::makeArray();
+        for (const auto& p : v) a.array.push_back(num(p.first)), a.array.push_back(num(p.second));
+        return a;
+      };
+      if (!n.exprGain.empty()) e.object["g"] = writePairs(n.exprGain);
+      if (!n.exprPitch.empty()) e.object["p"] = writePairs(n.exprPitch);
+      ne.object[std::to_string(ni)] = std::move(e);
+    }
+    if (!ne.object.empty()) j.object["noteExpr"] = std::move(ne);
     if (!c.lanes.empty()) {
       Json lanes = Json::makeArray();
       for (const auto& l : c.lanes) {
@@ -614,6 +687,7 @@ std::string modelToData(const Model& m) {
   r.object["clipActive"] = num(m.clipActive);
   r.object["clipPoly"] = boolean(m.clipPoly);
   if (m.clipRun) r.object["clipRun"] = num(static_cast<double>(m.clipRun));
+  if (m.clipSpan >= 0) r.object["clipSpan"] = num(m.clipSpan);
   Json vs = Json::makeArray();
   for (const auto& s : m.voiceSeq) {
     Json e = Json::makeArray();
@@ -687,6 +761,120 @@ std::string modelToData(const Model& m) {
     }
     r.object["media"] = std::move(md);
   }
+  if (m.vital.active) {
+    const VitalState& v = m.vital;
+    Json vj = Json::makeObject();
+    vj.object["active"] = boolean(true);
+    if (v.velocityTrack != 0.f) vj.object["velTrack"] = num(v.velocityTrack);
+    if (v.sampleBounce) vj.object["smpBounce"] = boolean(true);
+    if (v.sampleDualFull) vj.object["smpDual"] = boolean(true);
+    Json vo = Json::makeArray();
+    for (const auto& o : v.osc) {
+      Json j = Json::makeObject();
+      j.object["dt"] = num(o.distType), j.object["da"] = num(o.distAmount), j.object["dp"] = num(o.distPhase), j.object["ds"] = num(o.distSpread);
+      j.object["st"] = num(o.specType), j.object["sa"] = num(o.specAmount), j.object["ss"] = num(o.specSpread);
+      j.object["detP"] = num(o.detunePower), j.object["stk"] = num(o.stackStyle);
+      if (o.dualFullSend) j.object["dual"] = boolean(true);
+      if (o.randPhaseVital) j.object["rpv"] = boolean(true);
+      vo.array.push_back(std::move(j));
+    }
+    vj.object["osc"] = std::move(vo);
+    auto filtJson = [](const VitalFiltExt& f) {
+      Json j = Json::makeObject();
+      j.object["on"] = boolean(f.active);
+      j.object["m"] = num(f.model), j.object["s"] = num(f.style);
+      j.object["bl"] = num(f.blend), j.object["bt"] = num(f.blendTranspose);
+      j.object["kt"] = num(f.keytrack), j.object["dr"] = num(f.driveDb);
+      j.object["fx"] = num(f.formantX), j.object["fy"] = num(f.formantY);
+      j.object["ft"] = num(f.formantTranspose), j.object["fr"] = num(f.formantRes), j.object["fs"] = num(f.formantSpread);
+      return j;
+    };
+    Json vf = Json::makeArray();
+    for (const auto& f : v.filt) vf.array.push_back(filtJson(f));
+    vj.object["filt"] = std::move(vf);
+    if (v.filtFx.active) vj.object["filtFx"] = filtJson(v.filtFx);
+    Json ve = Json::makeArray();
+    for (const auto& e : v.env) {
+      Json j = Json::makeObject();
+      j.object["dl"] = num(e.delay), j.object["ap"] = num(e.atkPower), j.object["dp"] = num(e.decPower), j.object["rp"] = num(e.relPower);
+      j.object["a"] = num(e.attack), j.object["h"] = num(e.hold), j.object["d"] = num(e.decay), j.object["s"] = num(e.sustain), j.object["r"] = num(e.release);
+      ve.array.push_back(std::move(j));
+    }
+    vj.object["env"] = std::move(ve);
+    Json vl = Json::makeArray();
+    for (const auto& l : v.lfo) {
+      Json j = Json::makeObject();
+      if (l.smoothCurve) j.object["sc"] = boolean(true);
+      if (l.stereo != 0.f) j.object["st"] = num(l.stereo);
+      if (l.smoothTime != 0.f) j.object["smt"] = num(l.smoothTime);
+      if (l.syncMode != 0) j.object["sm"] = num(l.syncMode);
+      if (l.keytrackSemi != 0.f) j.object["ks"] = num(l.keytrackSemi);
+      if (!l.powers.empty()) j.object["pw"] = floats(l.powers);
+      vl.array.push_back(std::move(j));
+    }
+    vj.object["lfo"] = std::move(vl);
+    Json vr = Json::makeArray();
+    for (const auto& rr : v.rand) {
+      Json j = Json::makeObject();
+      j.object["st"] = num(rr.style), j.object["f"] = num(rr.freqHz), j.object["tb"] = num(rr.tempoBeats);
+      j.object["sy"] = num(rr.sync), j.object["syt"] = num(rr.syncType);
+      if (rr.stereo) j.object["ste"] = boolean(true);
+      if (rr.keytrackSemi != 0.f) j.object["ks"] = num(rr.keytrackSemi);
+      vr.array.push_back(std::move(j));
+    }
+    vj.object["rand"] = std::move(vr);
+    Json vm = Json::makeObject();
+    for (int s = 0; s < kModSlots; ++s) {
+      const auto& md = v.mod[static_cast<size_t>(s)];
+      if (md.power == 0.f && !md.stereo && md.vitalSrc == 0 && md.vitalDest == 0) continue;
+      Json j = Json::makeObject();
+      if (md.power != 0.f) j.object["p"] = num(md.power);
+      if (md.stereo) j.object["st"] = boolean(true);
+      if (md.vitalSrc != 0) j.object["vs"] = num(md.vitalSrc);
+      if (md.vitalDest != 0) j.object["vd"] = num(md.vitalDest), j.object["sp"] = num(md.vitalSpan);
+      vm.object[std::to_string(s)] = std::move(j);
+    }
+    if (!vm.object.empty()) vj.object["mod"] = std::move(vm);
+    if (v.comp.active) {
+      Json j = Json::makeObject();
+      j.object["eb"] = num(v.comp.enabledBands), j.object["a"] = num(v.comp.attack), j.object["r"] = num(v.comp.release), j.object["m"] = num(v.comp.mix);
+      j.object["ut"] = floats({v.comp.upperThresh[0], v.comp.upperThresh[1], v.comp.upperThresh[2]});
+      j.object["lt"] = floats({v.comp.lowerThresh[0], v.comp.lowerThresh[1], v.comp.lowerThresh[2]});
+      j.object["ur"] = floats({v.comp.upperRatio[0], v.comp.upperRatio[1], v.comp.upperRatio[2]});
+      j.object["lr"] = floats({v.comp.lowerRatio[0], v.comp.lowerRatio[1], v.comp.lowerRatio[2]});
+      j.object["g"] = floats({v.comp.gainDb[0], v.comp.gainDb[1], v.comp.gainDb[2]});
+      vj.object["comp"] = std::move(j);
+    }
+    if (v.eq.active) {
+      Json j = Json::makeObject();
+      j.object["lf"] = num(v.eq.lowHz), j.object["lg"] = num(v.eq.lowGainDb), j.object["lr"] = num(v.eq.lowReso), j.object["lm"] = num(v.eq.lowMode);
+      j.object["bf"] = num(v.eq.bandHz), j.object["bg"] = num(v.eq.bandGainDb), j.object["br"] = num(v.eq.bandReso), j.object["bm"] = num(v.eq.bandMode);
+      j.object["hf"] = num(v.eq.highHz), j.object["hg"] = num(v.eq.highGainDb), j.object["hr"] = num(v.eq.highReso), j.object["hm"] = num(v.eq.highMode);
+      vj.object["eq"] = std::move(j);
+    }
+    if (v.dist.active) {
+      Json j = Json::makeObject();
+      j.object["t"] = num(v.dist.type), j.object["dr"] = num(v.dist.driveDb), j.object["m"] = num(v.dist.mix);
+      j.object["fo"] = num(v.dist.filtOrder), j.object["fc"] = num(v.dist.filtCutoffHz), j.object["fr"] = num(v.dist.filtReso), j.object["fb"] = num(v.dist.filtBlend);
+      vj.object["dist"] = std::move(j);
+    }
+    if (v.delay.active) {
+      Json j = Json::makeObject();
+      j.object["s"] = num(v.delay.style), j.object["fb"] = num(v.delay.feedback), j.object["fc"] = num(v.delay.cutoffHz), j.object["sp"] = num(v.delay.spread);
+      vj.object["delay"] = std::move(j);
+    }
+    if (v.chorus.active) {
+      Json j = Json::makeObject();
+      j.object["v"] = num(v.chorus.voices), j.object["fb"] = num(v.chorus.feedback), j.object["fc"] = num(v.chorus.cutoffHz), j.object["sp"] = num(v.chorus.spread);
+      vj.object["chorus"] = std::move(j);
+    }
+    if (v.flanger.active) {
+      Json j = Json::makeObject();
+      j.object["c"] = num(v.flanger.centerHz), j.object["fb"] = num(v.flanger.feedback);
+      vj.object["flanger"] = std::move(j);
+    }
+    r.object["vital"] = std::move(vj);
+  }
   return jsonStringify(r, 0);
 }
 
@@ -707,8 +895,50 @@ bool modelFromData(const std::string& data, Model& m) {
       o.sfz = j.text("sfz");
       o.slices = floatsFrom(j.find("slices"), 256, 0, 1);
       std::sort(o.slices.begin(), o.slices.end());
+      o.sliceKey = getBool(j, "sliceKey", false);
+      o.sliceRoot = getInt(j, "sliceRoot", -1, -1, 127);
+      o.scanRange = getInt(j, "scanRange", 0, 0, 2);
+      o.manualPos = getBool(j, "manualPos", false);
+      o.hasSpecFlex = getBool(j, "specFlex", false);
+      o.velTrackOv = getBool(j, "velTrackOv", false);
+      o.scanBpmRate = getBool(j, "scanBpmRate", false);
+      o.pitchSource = getInt(j, "pitchSource", 3, 0, 4);
       if (const Json* rm = j.find("remap"); rm && rm->is(Json::Type::Array))
         for (size_t k = 0; k < std::min<size_t>(rm->array.size(), 4); ++k) o.remap[k] = curveFrom(&rm->array[k]);
+    }
+  }
+  m.subKeyMin = getInt(r, "subKeyMin", 0, 0, 127);
+  m.subKeyMax = getInt(r, "subKeyMax", 127, 0, 127);
+  m.subVelMin = getInt(r, "subVelMin", 0, 0, 127);
+  m.subVelMax = getInt(r, "subVelMax", 127, 0, 127);
+  if (const Json* pza = r.find("pz"); pza && pza->is(Json::Type::Array)) {
+    for (size_t f = 0; f < std::min<size_t>(pza->array.size(), kFilters); ++f) {
+      const Json& bj = pza->array[f];
+      if (!bj.is(Json::Type::Object) || !getBool(bj, "has", false)) continue;
+      PzBank& bank = m.pz[f];
+      bank.has = true;
+      if (const Json* sls = bj.find("slots"); sls && sls->is(Json::Type::Array)) {
+        for (size_t s = 0; s < std::min<size_t>(sls->array.size(), 4); ++s) {
+          const Json& sj = sls->array[s];
+          if (!sj.is(Json::Type::Object)) continue;
+          PzSlot& sl = bank.slots[s];
+          sl.gain = getF(sj, "g", 0.5f, 0.f, 1.f);
+          auto readArr = [&](const char* key, std::array<float, 8>& dst) {
+            if (const Json* a = sj.find(key); a && a->is(Json::Type::Array))
+              for (size_t k = 0; k < std::min<size_t>(a->array.size(), 8); ++k)
+                if (a->array[k].is(Json::Type::Number) && std::isfinite(a->array[k].number))
+                  dst[k] = static_cast<float>(std::clamp(a->array[k].number, 0.0, 1.0));
+          };
+          readArr("fp", sl.fp);
+          readArr("fz", sl.fz);
+          readArr("qp", sl.qp);
+          readArr("qz", sl.qz);
+          if (const Json* a = sj.find("t"); a && a->is(Json::Type::Array))
+            for (size_t k = 0; k < std::min<size_t>(a->array.size(), 8); ++k)
+              if (a->array[k].is(Json::Type::Number) && std::isfinite(a->array[k].number))
+                sl.types[k] = static_cast<uint8_t>(std::clamp(jsonInt<int>(a->array[k].number), 0, 15));
+        }
+      }
     }
   }
   m.noiseFile = r.text("noiseFile");
@@ -722,6 +952,7 @@ bool modelFromData(const std::string& data, Model& m) {
       if (l.loop >= static_cast<int>(l.pts.size())) l.loop = -1;
       l.path = curveFrom(j.find("path"));
       l.pathX = floatsFrom(j.find("pathX"), 512, 0, 1);
+      l.pathOpen = getBool(j, "pathOpen", false);
       l.name = j.text("name");
     }
   }
@@ -766,6 +997,40 @@ bool modelFromData(const std::string& data, Model& m) {
       e.ir = j->text("ir");
       e.shapeA = curveFrom(j->find("shapeA"));
       e.shapeB = curveFrom(j->find("shapeB"));
+      if (const Json* bj = j->find("pz"); bj && bj->is(Json::Type::Object) && getBool(*bj, "has", false)) {
+        e.pz.has = true;
+        if (const Json* sls = bj->find("slots"); sls && sls->is(Json::Type::Array)) {
+          for (size_t si = 0; si < std::min<size_t>(sls->array.size(), 4); ++si) {
+            const Json& sj = sls->array[si];
+            if (!sj.is(Json::Type::Object)) continue;
+            PzSlot& sl = e.pz.slots[si];
+            sl.gain = getF(sj, "g", 0.5f, 0.f, 1.f);
+            auto readArr = [&](const char* key, std::array<float, 8>& dst) {
+              if (const Json* a = sj.find(key); a && a->is(Json::Type::Array))
+                for (size_t k = 0; k < std::min<size_t>(a->array.size(), 8); ++k)
+                  if (a->array[k].is(Json::Type::Number) && std::isfinite(a->array[k].number))
+                    dst[k] = static_cast<float>(std::clamp(a->array[k].number, 0.0, 1.0));
+            };
+            readArr("fp", sl.fp);
+            readArr("fz", sl.fz);
+            readArr("qp", sl.qp);
+            readArr("qz", sl.qz);
+            if (const Json* a = sj.find("t"); a && a->is(Json::Type::Array))
+              for (size_t k = 0; k < std::min<size_t>(a->array.size(), 8); ++k)
+                if (a->array[k].is(Json::Type::Number) && std::isfinite(a->array[k].number))
+                  sl.types[k] = static_cast<uint8_t>(std::clamp(jsonInt<int>(a->array[k].number), 0, 15));
+          }
+        }
+      }
+      if (const Json* hp = j->find("hyperPh"); hp && hp->is(Json::Type::Array) && hp->array.size() >= 14) {
+        e.hasHyperPh = true;
+        for (int ch = 0; ch < 2; ++ch)
+          for (int v = 0; v < 7; ++v) {
+            const Json& x = hp->array[static_cast<size_t>(ch * 7 + v)];
+            if (x.is(Json::Type::Number) && std::isfinite(x.number))
+              e.hyperPh[static_cast<size_t>(ch)][static_cast<size_t>(v)] = static_cast<float>(std::clamp(x.number, 0.0, 1.0));
+          }
+      }
     }
   if (const Json* px = r.find("fxProxy"); px && px->is(Json::Type::Array))
     for (size_t rk = 0; rk < std::min<size_t>(px->array.size(), 3); ++rk) {
@@ -828,11 +1093,15 @@ bool modelFromData(const std::string& data, Model& m) {
       a.wrap = getInt(j, "wrap", 0, 0, 3);
       a.wrapPitch = getInt(j, "wrapPitch", 12, -48, 48);
       a.rangeWrap = getInt(j, "rangeWrap", 0, 0, 3);
+      a.phantomNote = getInt(j, "phantomNote", 60, 0, 127);
+      a.stepAction = getInt(j, "stepAction", 0, 0, 1);
       a.patTime = getF(j, "patTime", 1, 0.0625f, 16);
       a.name = j.text("name", a.name);
     }
   m.arpActive = getInt(r, "arpActive", 0, 0, kArpSlots - 1);
   m.arpLaunchQuant = getInt(r, "arpQuant", 6, 0, 15);
+  m.arpKeyMin = getInt(r, "arpKeyMin", 0, 0, 127);
+  m.arpKeyMax = getInt(r, "arpKeyMax", 127, 0, 127);
   if (const Json* clips = r.find("clip"); clips && clips->is(Json::Type::Array))
     for (size_t i = 0; i < std::min<size_t>(clips->array.size(), kClipSlots); ++i) {
       const Json& j = clips->array[i];
@@ -859,6 +1128,24 @@ bool modelFromData(const std::string& data, Model& m) {
           }
           c.notes.push_back(n);
         }
+      if (const Json* ne = j.find("noteExpr"); ne && ne->is(Json::Type::Object)) {
+        auto readPairs = [](const Json* a, std::vector<std::pair<float, float>>& dst) {
+          if (!a || !a->is(Json::Type::Array)) return;
+          for (size_t k = 0; k + 1 < a->array.size() && dst.size() < 64; k += 2)
+            if (a->array[k].is(Json::Type::Number) && a->array[k + 1].is(Json::Type::Number) &&
+                std::isfinite(a->array[k].number) && std::isfinite(a->array[k + 1].number))
+              dst.push_back({static_cast<float>(std::clamp(a->array[k].number, 0.0, 1024.0)),
+                             static_cast<float>(std::clamp(a->array[k + 1].number, 0.0, 1.0))});
+        };
+        for (const auto& [ks, val] : ne->object) {
+          if (!val.is(Json::Type::Object)) continue;
+          char* endp = nullptr;
+          const long idx = std::strtol(ks.c_str(), &endp, 10);
+          if (!endp || *endp != '\0' || idx < 0 || static_cast<size_t>(idx) >= c.notes.size()) continue;
+          readPairs(val.find("g"), c.notes[static_cast<size_t>(idx)].exprGain);
+          readPairs(val.find("p"), c.notes[static_cast<size_t>(idx)].exprPitch);
+        }
+      }
       c.lanes.clear();
       if (const Json* ls = j.find("lanes"); ls && ls->is(Json::Type::Array))
         for (const auto& e : ls->array) {
@@ -893,6 +1180,7 @@ bool modelFromData(const std::string& data, Model& m) {
   m.clipActive = getInt(r, "clipActive", 0, 0, kClipSlots - 1);
   m.clipPoly = getBool(r, "clipPoly", false);
   m.clipRun = static_cast<uint32_t>(getInt(r, "clipRun", 0, 0, (1 << kClipSlots) - 1));
+  m.clipSpan = getInt(r, "clipSpan", -1, -1, kClipSlots - 1);
   if (const Json* vs = r.find("voiceSeq"); vs && vs->is(Json::Type::Array))
     for (size_t i = 0; i < std::min<size_t>(vs->array.size(), 8); ++i) {
       const Json& e = vs->array[i];
@@ -951,6 +1239,159 @@ bool modelFromData(const std::string& data, Model& m) {
       e.pcm = j.text("pcm");
       m.media.push_back(std::move(e));
     }
+  if (const Json* vj = r.find("vital"); vj && vj->is(Json::Type::Object) && getBool(*vj, "active", false)) {
+    VitalState& v = m.vital;
+    v.active = true;
+    v.velocityTrack = getF(*vj, "velTrack", 0.f, 0.f, 1.f);
+    v.sampleBounce = getBool(*vj, "smpBounce", false);
+    v.sampleDualFull = getBool(*vj, "smpDual", false);
+    if (const Json* vo = vj->find("osc"); vo && vo->is(Json::Type::Array))
+      for (size_t i = 0; i < std::min<size_t>(vo->array.size(), kOscs); ++i) {
+        const Json& j = vo->array[i];
+        if (!j.is(Json::Type::Object)) continue;
+        VitalOscExt& o = v.osc[i];
+        o.distType = getInt(j, "dt", 0, 0, 14);
+        o.distAmount = getF(j, "da", 0.5f, 0.f, 1.f);
+        o.distPhase = getF(j, "dp", 0.5f, 0.f, 1.f);
+        o.distSpread = getF(j, "ds", 0.f, -0.5f, 0.5f);
+        o.specType = getInt(j, "st", 0, 0, 11);
+        o.specAmount = getF(j, "sa", 0.5f, 0.f, 1.f);
+        o.specSpread = getF(j, "ss", 0.f, -0.5f, 0.5f);
+        o.detunePower = getF(j, "detP", 1.5f, -5.f, 5.f);
+        o.stackStyle = getInt(j, "stk", 0, 0, 10);
+        o.dualFullSend = getBool(j, "dual", false);
+        o.randPhaseVital = getBool(j, "rpv", false);
+      }
+    auto readFilt = [&](const Json& j, VitalFiltExt& f) {
+      f.active = getBool(j, "on", false);
+      f.model = getInt(j, "m", 0, 0, 7);
+      f.style = getInt(j, "s", 0, 0, 5);
+      f.blend = getF(j, "bl", 0.f, 0.f, 2.f);
+      f.blendTranspose = getF(j, "bt", 42.f, 0.f, 84.f);
+      f.keytrack = getF(j, "kt", 0.f, -1.f, 1.f);
+      f.driveDb = getF(j, "dr", 0.f, 0.f, 20.f);
+      f.formantX = getF(j, "fx", 0.5f, 0.f, 1.f);
+      f.formantY = getF(j, "fy", 0.5f, 0.f, 1.f);
+      f.formantTranspose = getF(j, "ft", 0.f, -12.f, 12.f);
+      f.formantRes = getF(j, "fr", 0.85f, 0.3f, 1.f);
+      f.formantSpread = getF(j, "fs", 0.f, -1.f, 1.f);
+    };
+    if (const Json* vf = vj->find("filt"); vf && vf->is(Json::Type::Array))
+      for (size_t i = 0; i < std::min<size_t>(vf->array.size(), kFilters); ++i)
+        if (vf->array[i].is(Json::Type::Object)) readFilt(vf->array[i], v.filt[i]);
+    if (const Json* ff = vj->find("filtFx"); ff && ff->is(Json::Type::Object)) readFilt(*ff, v.filtFx);
+    if (const Json* ve = vj->find("env"); ve && ve->is(Json::Type::Array))
+      for (size_t i = 0; i < std::min<size_t>(ve->array.size(), 6); ++i) {
+        const Json& j = ve->array[i];
+        if (!j.is(Json::Type::Object)) continue;
+        VitalEnvExt& e = v.env[i];
+        e.delay = getF(j, "dl", 0.f, 0.f, 4.f);
+        e.atkPower = getF(j, "ap", 0.f, -20.f, 20.f);
+        e.decPower = getF(j, "dp", 0.f, -20.f, 20.f);
+        e.relPower = getF(j, "rp", 0.f, -20.f, 20.f);
+        e.attack = getF(j, "a", 0.0015f, 0.f, 32.f);
+        e.hold = getF(j, "h", 0.f, 0.f, 4.f);
+        e.decay = getF(j, "d", 1.f, 0.f, 32.f);
+        e.sustain = getF(j, "s", 1.f, 0.f, 1.f);
+        e.release = getF(j, "r", 0.015f, 0.f, 32.f);
+      }
+    if (const Json* vl = vj->find("lfo"); vl && vl->is(Json::Type::Array))
+      for (size_t i = 0; i < std::min<size_t>(vl->array.size(), 8); ++i) {
+        const Json& j = vl->array[i];
+        if (!j.is(Json::Type::Object)) continue;
+        VitalLfoExt& l = v.lfo[i];
+        l.smoothCurve = getBool(j, "sc", false);
+        l.stereo = getF(j, "st", 0.f, -0.5f, 0.5f);
+        l.smoothTime = getF(j, "smt", 0.f, 0.f, 20.f);
+        l.syncMode = getInt(j, "sm", 0, 0, 4);
+        l.keytrackSemi = getF(j, "ks", 0.f, -60.f, 60.f);
+        l.powers = floatsFrom(j.find("pw"), 512, -20.f, 20.f);
+      }
+    if (const Json* vr = vj->find("rand"); vr && vr->is(Json::Type::Array))
+      for (size_t i = 0; i < std::min<size_t>(vr->array.size(), 4); ++i) {
+        const Json& j = vr->array[i];
+        if (!j.is(Json::Type::Object)) continue;
+        VitalRandExt& rr = v.rand[i];
+        rr.style = getInt(j, "st", 0, 0, 3);
+        rr.freqHz = getF(j, "f", 1.f, 0.001f, 512.f);
+        rr.tempoBeats = getF(j, "tb", 1.f, 0.015625f, 128.f);
+        rr.sync = getInt(j, "sy", 0, 0, 4);
+        rr.syncType = getInt(j, "syt", 0, 0, 1);
+        rr.stereo = getBool(j, "ste", false);
+        rr.keytrackSemi = getF(j, "ks", 0.f, -60.f, 60.f);
+      }
+    if (const Json* vm = vj->find("mod"); vm && vm->is(Json::Type::Object))
+      for (int s = 0; s < kModSlots; ++s) {
+        const Json* j = vm->find(std::to_string(s));
+        if (!j || !j->is(Json::Type::Object)) continue;
+        VitalModExt& md = v.mod[static_cast<size_t>(s)];
+        md.power = getF(*j, "p", 0.f, -10.f, 10.f);
+        md.stereo = getBool(*j, "st", false);
+        md.vitalSrc = getInt(*j, "vs", 0, 0, 8);
+        md.vitalDest = getInt(*j, "vd", 0, 0, 16);
+        md.vitalSpan = getF(*j, "sp", 1.f, -256.f, 256.f);
+      }
+    if (const Json* jc = vj->find("comp"); jc && jc->is(Json::Type::Object)) {
+      v.comp.active = true;
+      v.comp.enabledBands = getInt(*jc, "eb", 0, 0, 3);
+      v.comp.attack = getF(*jc, "a", 0.5f, 0.f, 1.f);
+      v.comp.release = getF(*jc, "r", 0.5f, 0.f, 1.f);
+      v.comp.mix = getF(*jc, "m", 1.f, 0.f, 1.f);
+      auto r3 = [](const Json* a, float out[3], float lo, float hi) {
+        auto fv = floatsFrom(a, 3, lo, hi);
+        for (size_t k = 0; k < fv.size(); ++k) out[k] = fv[k];
+      };
+      r3(jc->find("ut"), v.comp.upperThresh, -80.f, 0.f);
+      r3(jc->find("lt"), v.comp.lowerThresh, -80.f, 0.f);
+      r3(jc->find("ur"), v.comp.upperRatio, 0.f, 1.f);
+      r3(jc->find("lr"), v.comp.lowerRatio, 0.f, 1.f);
+      r3(jc->find("g"), v.comp.gainDb, -30.f, 30.f);
+    }
+    if (const Json* je = vj->find("eq"); je && je->is(Json::Type::Object)) {
+      v.eq.active = true;
+      v.eq.lowHz = getF(*je, "lf", 120.f, 10.f, 22000.f);
+      v.eq.lowGainDb = getF(*je, "lg", 0.f, -24.f, 24.f);
+      v.eq.lowReso = getF(*je, "lr", 0.3f, 0.f, 1.f);
+      v.eq.lowMode = getInt(*je, "lm", 0, 0, 1);
+      v.eq.bandHz = getF(*je, "bf", 1000.f, 10.f, 22000.f);
+      v.eq.bandGainDb = getF(*je, "bg", 0.f, -24.f, 24.f);
+      v.eq.bandReso = getF(*je, "br", 0.5f, 0.f, 1.f);
+      v.eq.bandMode = getInt(*je, "bm", 0, 0, 1);
+      v.eq.highHz = getF(*je, "hf", 4000.f, 10.f, 22000.f);
+      v.eq.highGainDb = getF(*je, "hg", 0.f, -24.f, 24.f);
+      v.eq.highReso = getF(*je, "hr", 0.3f, 0.f, 1.f);
+      v.eq.highMode = getInt(*je, "hm", 0, 0, 1);
+    }
+    if (const Json* jd = vj->find("dist"); jd && jd->is(Json::Type::Object)) {
+      v.dist.active = true;
+      v.dist.type = getInt(*jd, "t", 0, 0, 5);
+      v.dist.driveDb = getF(*jd, "dr", 0.f, -30.f, 30.f);
+      v.dist.mix = getF(*jd, "m", 1.f, 0.f, 1.f);
+      v.dist.filtOrder = getInt(*jd, "fo", 0, 0, 2);
+      v.dist.filtCutoffHz = getF(*jd, "fc", 2000.f, 10.f, 22000.f);
+      v.dist.filtReso = getF(*jd, "fr", 0.5f, 0.f, 1.f);
+      v.dist.filtBlend = getF(*jd, "fb", 0.f, 0.f, 2.f);
+    }
+    if (const Json* jdl = vj->find("delay"); jdl && jdl->is(Json::Type::Object)) {
+      v.delay.active = true;
+      v.delay.style = getInt(*jdl, "s", 0, 0, 3);
+      v.delay.feedback = getF(*jdl, "fb", 0.5f, -1.f, 1.f);
+      v.delay.cutoffHz = getF(*jdl, "fc", 2000.f, 10.f, 22000.f);
+      v.delay.spread = getF(*jdl, "sp", 1.f, 0.f, 1.f);
+    }
+    if (const Json* jch = vj->find("chorus"); jch && jch->is(Json::Type::Object)) {
+      v.chorus.active = true;
+      v.chorus.voices = getInt(*jch, "v", 4, 4, 16);
+      v.chorus.feedback = getF(*jch, "fb", 0.4f, -0.95f, 0.95f);
+      v.chorus.cutoffHz = getF(*jch, "fc", 2000.f, 10.f, 22000.f);
+      v.chorus.spread = getF(*jch, "sp", 1.f, 0.f, 1.f);
+    }
+    if (const Json* jfl = vj->find("flanger"); jfl && jfl->is(Json::Type::Object)) {
+      v.flanger.active = true;
+      v.flanger.centerHz = getF(*jfl, "c", 261.63f, 8.f, 20000.f);
+      v.flanger.feedback = getF(*jfl, "fb", 0.5f, -1.f, 1.f);
+    }
+  }
   return true;
 }
 

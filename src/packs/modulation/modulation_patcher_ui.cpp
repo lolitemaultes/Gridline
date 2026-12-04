@@ -14,7 +14,9 @@
 #include <functional>
 #include <map>
 #include <set>
+#include "../../app/DuskGridUi.h"
 #include "../../app/HostedUi.h"
+#include "../samplers/sampler_dusk_ui.h"
 #include "../../app/PluginFavsUi.h"
 #include "../../app/Windows.h"
 #include "../../core/I18n.h"
@@ -27,6 +29,7 @@
 #include "modulation_skin.h"
 #include "modulation_widgets.h"
 #include "patchv2.h"
+#include "../synths/hdr_parts.h"
 
 namespace gl::packs::modulation {
 
@@ -34,9 +37,13 @@ using theme::pal;
 
 namespace {
 
-constexpr float kNodeW = 156, kHostW = 104, kHead = 26, kRow = 15, kPad = 7, kPortR = 4.2f;
+// The stage's modules (junction_stage.inc): 192 px wide with a 32 px header and 22 px port rows.
+constexpr float kNodeW = 192, kHostW = 124, kHead = 32, kRow = 22, kPad = 8, kPortR = 5.5f;
+// A module's place on the map is its stored place spread by these factors (the stored places, and so
+// every project, keep the units modules were laid out in when they were 156 px wide on 88 px rows;
+// the spread keeps the room between them now that modules and their type are larger).
+constexpr float kSpreadX = 1.23f, kSpreadY = 1.35f;
 constexpr float kMinZoom = 0.3f, kMaxZoom = 2.0f;
-constexpr float kCanvasH = 430;
 
 // Module colours the user can pick (0 keeps the role colour of its kind).
 constexpr uint32_t kSwatches[] = {0, 0xE5604F, 0xE8A23C, 0xD9CF4A, 0x62C76A, 0x45BDB0, 0x4E9CF0, 0x8F7BEF, 0xD86BC4};
@@ -75,6 +82,10 @@ struct Item {
 enum class Drag { None, Pan, Move, Box, Cable, Mini };
 enum class Pending { None, Graph, Node, Move };
 
+// The editor's two pages (B2: the plugin header's pages; its own bar's switch when drawn alone).
+const char* const kJPages[2] = {"Map", "Panel"};
+const char* const kJPageHints[2] = {"Map: the modules and their cables", "Panel: the macros and the parameters put on it"};
+
 struct View {
   std::string cached;  // the data the graph below was read from
   JGraph g;
@@ -87,6 +98,7 @@ struct View {
   bool showAudio = true, showNotes = true, showParams = true, activity = true, labels = true, latency = false, perf = false, minimap = true;
   int miniSize = 1, miniCorner = 2;
   int page = 0;
+  int hdrPage = -1;  // B2: the header's page (pui::editorPage) as last seen; -1 before the first sync
   // Gesture.
   Drag drag = Drag::None;
   ImVec2 dragStart{0, 0};
@@ -114,6 +126,8 @@ struct View {
   // Dev runs (--dev-input "junction ...").
   int devPatch = -1, devStress = 0;
   std::string devAdd;
+  std::vector<std::pair<uint32_t, int>> devExpose;  // (dev) parameters to put on the Panel
+  int devSnaps = 0;                                 // (dev) snapshots to store
   ObjectId devOwner = kNoId;
   int devSlot = -1;
   float devBodyMs = 0, devBodyWorstMs = 0;
@@ -122,6 +136,7 @@ struct View {
   ImVec2 origin{0, 0};
   MiniMapping miniNow;  // the minimap as last drawn (dump)
   ImVec2 miniNowA{0, 0}, miniNowB{0, 0};
+  ImVec2 devEditorA{0, 0}, devEditorB{0, 0};  // the editor as last drawn (dump)
 };
 
 View* gLastView = nullptr;
@@ -167,18 +182,18 @@ void rebuild(View& v, const PluginState& st) {
   const bool fx = st.type == "gl.patcherfx";
   v.items.clear();
   Item in = itemFor(jHostPorts(true, fx), kHostW);
-  in.id = kJInputs, in.x = v.g.inX, in.y = v.g.inY, in.host = true;
+  in.id = kJInputs, in.x = v.g.inX * kSpreadX, in.y = v.g.inY * kSpreadY, in.host = true;
   in.title = fx ? i18n::tr("Input") : i18n::tr("Notes");
   in.tint = theme::litRole(theme::role::kPlay);
   v.items.push_back(std::move(in));
   Item out = itemFor(jHostPorts(false, fx), kHostW);
-  out.id = kJOutputs, out.x = v.g.outX, out.y = v.g.outY, out.host = true;
+  out.id = kJOutputs, out.x = v.g.outX * kSpreadX, out.y = v.g.outY * kSpreadY, out.host = true;
   out.title = i18n::tr("Output");
   out.tint = theme::litRole(theme::role::kPlay);
   v.items.push_back(std::move(out));
   for (const JNode& n : v.g.nodes) {
     Item it = itemFor(jNodePorts(n), kNodeW);
-    it.id = n.id, it.x = n.x, it.y = n.y;
+    it.id = n.id, it.x = n.x * kSpreadX, it.y = n.y * kSpreadY;
     it.title = nodeTitle(n);
     const PluginInfo* info = findPlugin(n.plugin.type);
     it.sub = !n.name.empty() && info ? info->name : "";
@@ -371,7 +386,7 @@ void addPlugin(EditTarget& e, View& v, const std::string& type, ImVec2 at, bool 
   if (st.empty()) {
     st.type = type;
   }
-  const uint32_t id = jAddNode(v.g, st, at.x, at.y);
+  const uint32_t id = jAddNode(v.g, st, at.x / kSpreadX, at.y / kSpreadY);
   if (!id) {
     e.a->notify(i18n::tr("This Junction is full."), true);
     return;
@@ -416,22 +431,11 @@ void addMenuBody(EditTarget& e, View& v) {
 }
 
 // One LED filter of the toolbar.
-void filterToggle(const char* label, bool& on, ImU32 col, const char* hint) {
-  ImGui::PushID(label);
-  const float tw = ImGui::CalcTextSize(label).x;
-  const ImVec2 size(tw + 22, ImGui::GetFrameHeight());
-  ImVec2 p = ImGui::GetCursorScreenPos();
-  if (ImGui::InvisibleButton("##t", size)) on = !on;
-  const bool hov = ImGui::IsItemHovered();
-  if (hov && hint) ui::Hint(hint);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const ImVec2 c(p.x + 8, p.y + size.y * 0.5f);
-  if (on) dl->AddCircleFilled(c, 6.5f, theme::withAlpha(col, 0.25f), 16);
-  dl->AddCircleFilled(c, 3.6f, on ? col : theme::withAlpha(pal().textFaint, 0.6f), 16);
-  dl->AddText(ImVec2(p.x + 18, p.y + (size.y - ImGui::GetFontSize()) * 0.5f), on || hov ? pal().text : pal().textDim, label);
-  ImGui::PopID();
-}
-
+// The stage's module face and map backdrop (junction_stage.inc).
+namespace stage {
+bool drawNode(EditTarget& e, View& v, const Xf& X, ImDrawList* dl, const Item& it, const Item& it0, bool selected, bool hov, const Port* hoverPort);
+void mapBackdrop(ImDrawList* dl, ImVec2 p0, ImVec2 p1);
+}  // namespace stage
 // ------------------------------------------------------------------- the map
 void drawMap(EditTarget& e, View& v, const skin::Skin& K, float W, float H) {
   const auto& P = pal();
@@ -445,7 +449,7 @@ void drawMap(EditTarget& e, View& v, const skin::Skin& K, float W, float H) {
   ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
   ImDrawList* dl = ImGui::GetWindowDrawList();
   dl->PushClipRect(p0, p1, true);
-  dl->AddRectFilled(p0, p1, K.graphBg, 5);
+  stage::mapBackdrop(dl, p0, p1);
   // Smooth zoom about the pointer.
   if (hovered && io.MouseWheel != 0) {
     v.zoomTo = std::clamp(v.zoomTo * std::pow(1.12f, io.MouseWheel), kMinZoom, kMaxZoom);
@@ -463,7 +467,7 @@ void drawMap(EditTarget& e, View& v, const skin::Skin& K, float W, float H) {
   {
     const float step = (v.zoom < 0.55f ? 48.0f : 24.0f) * v.zoom;
     const float sx = std::fmod(v.panX, step), sy = std::fmod(v.panY, step);
-    const ImU32 dot = theme::withAlpha(K.graphGridStrong, 0.85f);
+    const ImU32 dot = theme::withAlpha(pal().text, pal().dark ? 0.16f : 0.20f);
     for (float y = sy; y < H; y += step)
       for (float x = sx; x < W; x += step) dl->AddRectFilled(ImVec2(p0.x + x, p0.y + y), ImVec2(p0.x + x + 1.2f, p0.y + y + 1.2f), dot);
   }
@@ -524,11 +528,18 @@ void drawMap(EditTarget& e, View& v, const skin::Skin& K, float W, float H) {
       float th = l.kind == JKind::Param ? 1.25f : 2.0f;
       if (l.kind == JKind::Param && !hot) col = theme::withAlpha(col, 0.55f);
       if (l.kind == JKind::Audio && l.gain <= 0.0f) col = theme::withAlpha(col, 0.3f);
+      th *= l.kind == JKind::Param ? 1.25f : 1.2f;
       th *= std::clamp(v.zoom, 0.6f, 1.4f);
       drawCable(dl, pa, pb, v.zoom, col, th, fb, hot);
       const bool roomy = fb || std::fabs(pb.x - pa.x) + std::fabs(pb.y - pa.y) > 92.0f * v.zoom;
       if (l.kind == JKind::Audio && v.labels && (l.gain != 1.0f || fb) && v.zoom > 0.55f && roomy) {
         const ImVec2 mid = bezierAt(pa, c1, c2, pb, 0.5f);
+        bool underModule = false;  // a tag hidden under a module would only peek out at its edge
+        for (const Item& o : v.items) {
+          const ImVec2 oa = X.pt(o.x, o.y), ob = X.pt(o.x + o.w, o.y + o.h);
+          if (mid.x > oa.x - 30 && mid.x < ob.x + 30 && mid.y > oa.y - 10 && mid.y < ob.y + 10) underModule = true;
+        }
+        if (underModule) continue;
         char buf[32];
         if (l.gain > 0.0f) std::snprintf(buf, sizeof buf, "%s%+.1f dB", fb ? "fb " : "", 20.0 * std::log10(static_cast<double>(l.gain)));
         else std::snprintf(buf, sizeof buf, "off");
@@ -551,88 +562,11 @@ void drawMap(EditTarget& e, View& v, const skin::Skin& K, float W, float H) {
       }
   }
   // ---- modules
-  const float textZoom = std::clamp(v.zoom, 0.5f, 1.6f);
   for (const Item& it0 : v.items) {
     const Item it = shifted(it0);
     const ImVec2 a = X.pt(it.x, it.y), b = X.pt(it.x + it.w, it.y + it.h);
     if (b.x < p0.x - 12 || a.x > p1.x + 12 || b.y < p0.y - 12 || a.y > p1.y + 12) continue;
-    const bool selected = v.sel.count(it.id) > 0;
-    const bool hov = hoverNode == it.id;
-    const JNode* jn = it.host ? nullptr : v.g.node(it.id);
-    const bool dim = jn && jn->mode != JMode::On;
-    const float rnd = 6.0f * std::min(1.0f, v.zoom + 0.2f);
-    // Soft shadow.
-    dl->AddRectFilled(ImVec2(a.x + 1, a.y + 3), ImVec2(b.x + 1, b.y + 4), theme::withAlpha(IM_COL32_BLACK, 0.28f), rnd);
-    skin::gradientRect(dl, a, b, skin::lighten(K.panel, selected ? 0.13f : hov ? 0.09f : 0.05f), skin::darken(K.panel, 0.08f), rnd);
-    const float hh = kHead * v.zoom;
-    dl->AddRectFilled(a, ImVec2(b.x, a.y + hh), theme::withAlpha(it.tint, dim ? 0.1f : 0.2f), rnd, ImDrawFlags_RoundCornersTop);
-    dl->AddRectFilled(ImVec2(a.x, a.y + hh - std::max(1.0f, 1.5f * v.zoom)), ImVec2(b.x, a.y + hh), theme::withAlpha(it.tint, dim ? 0.35f : 0.95f));
-    dl->AddRect(a, b, selected ? K.select : theme::withAlpha(hov ? K.text : K.textDim, hov ? 0.55f : 0.3f), rnd, 0, selected ? 1.6f : 1.0f);
-    if (v.zoom > 0.42f) {
-      ImGui::PushFont(e.a->fontBold, 12.0f * textZoom);
-      theme::textEllipsis(dl, e.a->fontBold, 12.0f * textZoom, ImVec2(a.x + 8 * v.zoom, a.y + (hh - 12.0f * textZoom) * 0.5f - 1), (it.w - 30) * v.zoom, dim ? K.textDim : K.text, it.title.c_str());
-      ImGui::PopFont();
-    }
-    // Activity lamp.
-    if (jn && v.activity) {
-      float level = 0;
-      if (auto f = v.levels.find(it.id); f != v.levels.end()) level = f->second;
-      const ImVec2 c(b.x - 11 * v.zoom, a.y + hh * 0.5f);
-      const float lv = std::clamp(std::sqrt(level), 0.0f, 1.0f);
-      dl->AddCircleFilled(c, 3.2f * v.zoom, theme::mix(theme::withAlpha(K.textDim, 0.4f), theme::litRole(theme::role::kPlay), lv), 12);
-    }
-    if (jn && jn->mode != JMode::On && v.zoom > 0.42f) {
-      const char* tag = jn->mode == JMode::Bypass ? "BYPASS" : "MUTE";
-      ImGui::PushFont(e.a->fontMono, 9.0f * textZoom);
-      const ImVec2 ts = ImGui::CalcTextSize(tag);
-      dl->AddText(ImVec2((a.x + b.x - ts.x) * 0.5f, b.y - ts.y - 3 * v.zoom), K.textDim, tag);
-      ImGui::PopFont();
-    }
-    // Ports.
-    for (const Port& q : it.ports) {
-      if (!visible(v, q.p.kind)) continue;
-      const ImVec2 c = portAt(X, it, q);
-      const ImU32 col = kindColor(q.p.kind);
-      bool connected = false;
-      for (const JLink& l : v.g.links) {
-        if (l.kind != q.p.kind) continue;
-        if (q.p.out ? (l.src == it.id && (q.p.index < 0 || l.sp == q.p.index)) : (l.dst == it.id && (q.p.index < 0 || l.dp == q.p.index))) connected = true;
-      }
-      bool hit = hoverPort == &it0.ports[static_cast<size_t>(&q - it.ports.data())];
-      const bool compatible = v.drag == Drag::Cable && q.p.kind == v.cablePort.kind && q.p.out != v.cablePort.out && it.id != v.cableNode;
-      const float r = (hit ? kPortR + 1.6f : compatible ? kPortR + 1.0f : kPortR) * std::clamp(v.zoom, 0.55f, 1.3f);
-      if (hit || compatible) dl->AddCircleFilled(c, r + 3.0f, theme::withAlpha(col, 0.25f), 16);
-      dl->AddCircleFilled(c, r, skin::darken(K.panel, 0.25f), 16);
-      if (connected || hit) dl->AddCircleFilled(c, r - 1.0f, col, 16);
-      else dl->AddCircle(c, r - 0.6f, col, 16, 1.4f);
-      if (v.labels && v.zoom > 0.72f) {
-        ImGui::PushFont(e.a->fontRegular, 10.0f * textZoom);
-        const float tw = ImGui::CalcTextSize(q.p.name.c_str()).x;
-        const float tx = q.p.out ? c.x - tw - 8 * v.zoom : c.x + 8 * v.zoom;
-        dl->AddText(ImVec2(tx, c.y - 10.0f * textZoom * 0.56f), theme::withAlpha(K.textDim, 0.95f), q.p.name.c_str());
-        ImGui::PopFont();
-      }
-    }
-    // Extra lines in the module.
-    if (jn && (v.latency || v.perf) && v.zoom > 0.5f) {
-      std::string line;
-      if (v.latency) {
-        const int lat = isHostedType(jn->plugin.type) ? 0 : gl::effectLatency(jn->plugin, e.a->builder.sampleRate());
-        if (lat > 0) line += std::to_string(lat) + " smp ";
-      }
-      if (v.perf) {
-        if (auto f = v.loads.find(it.id); f != v.loads.end()) {
-          char load[24];
-          std::snprintf(load, sizeof load, "%.1f%%", static_cast<double>(f->second) * 100.0);
-          line += load;
-        }
-      }
-      if (!line.empty()) {
-        ImGui::PushFont(e.a->fontMono, 9.0f * textZoom);
-        dl->AddText(ImVec2(a.x + 8 * v.zoom, b.y - 13 * textZoom), K.lcdText, line.c_str());
-        ImGui::PopFont();
-      }
-    }
+    stage::drawNode(e, v, X, dl, it, it0, v.sel.count(it.id) > 0, hoverNode == it.id, hoverPort);
   }
   // ---- box selection
   if (v.drag == Drag::Box) {
@@ -652,20 +586,21 @@ void drawMap(EditTarget& e, View& v, const skin::Skin& K, float W, float H) {
       mmap.ox += p0.x, mmap.oy += p0.y;
       mm0 = ImVec2(p0.x + v.miniA.x, p0.y + v.miniA.y), mm1 = ImVec2(p0.x + v.miniB.x, p0.y + v.miniB.y);
     } else {
-      const float size = v.miniSize == 0 ? 90.0f : v.miniSize == 1 ? 136.0f : 190.0f;
+      const float size = v.miniSize == 0 ? 90.0f : v.miniSize == 1 ? 150.0f : 190.0f;
       float x0, y0, x1, y1;
       bounds(v, x0, y0, x1, y1);
       x0 = std::min(x0, vw0), y0 = std::min(y0, vh0), x1 = std::max(x1, vw1), y1 = std::max(y1, vh1);
       float mw, mh;
       mmap = miniFit(size, x0, y0, x1, y1, mw, mh);
-      const float mx = v.miniCorner == 0 || v.miniCorner == 3 ? p0.x + 8 : p1.x - mw - 8;
-      const float my = v.miniCorner < 2 ? p0.y + 8 : p1.y - mh - 8;
+      const float mi = 12.0f;
+      const float mx = v.miniCorner == 0 || v.miniCorner == 3 ? p0.x + mi : p1.x - mw - mi;
+      const float my = v.miniCorner < 2 ? p0.y + mi : p1.y - mh - mi;
       mm0 = ImVec2(mx, my), mm1 = ImVec2(mx + mw, my + mh);
       mmap.ox += mx, mmap.oy += my;
     }
     const float mmz = mmap.z, mmx = mmap.ox, mmy = mmap.oy;
-    dl->AddRectFilled(mm0, mm1, theme::withAlpha(skin::darken(K.graphBg, 0.3f), 0.92f), 4);
-    dl->AddRect(mm0, mm1, theme::withAlpha(K.textDim, 0.35f), 4);
+    dl->AddRectFilled(mm0, mm1, theme::withAlpha(pal().surface800, 0.94f), 5);
+    dl->AddRect(mm0, mm1, pal().line, 5);
     dl->PushClipRect(mm0, mm1, true);
     for (const Item& it : v.items)
       dl->AddRectFilled(ImVec2(mmx + it.x * mmz, mmy + it.y * mmz), ImVec2(mmx + (it.x + it.w) * mmz, mmy + (it.y + it.h) * mmz),
@@ -744,9 +679,10 @@ void drawMap(EditTarget& e, View& v, const skin::Skin& K, float W, float H) {
       uint32_t last = 0;
       for (uint32_t id : v.sel) {
         last = id;
-        if (id == kJInputs) v.g.inX += moveBy.x, v.g.inY += moveBy.y;
-        else if (id == kJOutputs) v.g.outX += moveBy.x, v.g.outY += moveBy.y;
-        else if (JNode* n = v.g.node(id)) n->x += moveBy.x, n->y += moveBy.y;
+        const float dx = moveBy.x / kSpreadX, dy = moveBy.y / kSpreadY;  // back to the stored units
+        if (id == kJInputs) v.g.inX += dx, v.g.inY += dy;
+        else if (id == kJOutputs) v.g.outX += dx, v.g.outY += dy;
+        else if (JNode* n = v.g.node(id)) n->x += dx, n->y += dy;
       }
       // One module of an FL patch moved: its layout record is enough.
       edit(v, v.sel.size() == 1 && last >= kJFirstId ? Pending::Move : Pending::Graph, "move module", 0, last);
@@ -1003,7 +939,7 @@ void drawMap(EditTarget& e, View& v, const skin::Skin& K, float W, float H) {
             const Item* a = itemOf(v, old.src);
             const Item* b = itemOf(v, old.dst);
             const float x = a && b ? (a->x + b->x) * 0.5f : mc.x, y = a && b ? (a->y + b->y) * 0.5f + 40 : mc.y;
-            const uint32_t id = jAddNode(v.g, defaultPluginState(type), x, y);
+            const uint32_t id = jAddNode(v.g, defaultPluginState(type), x / kSpreadX, y / kSpreadY);
             if (!id) return;
             v.g.links.erase(v.g.links.begin() + v.menuLink);
             JLink in = old, out = old;
@@ -1037,308 +973,11 @@ void drawMap(EditTarget& e, View& v, const skin::Skin& K, float W, float H) {
 }
 
 // ------------------------------------------------------------- the inspector
-void nodeInspector(EditTarget& e, View& v, JNode& n, float W) {
-  const auto& P = pal();
-  const skin::Skin& K = sk::patcher();
-  const PluginInfo* info = findPlugin(n.plugin.type);
-  const std::string title = nodeTitle(n);
-  ImGui::PushFont(e.a->fontBold, 13.0f);
-  ImGui::TextColored(theme::vec(K.text), "%s", title.c_str());
-  ImGui::PopFont();
-  if (info && !n.name.empty()) {
-    ImGui::SameLine(0, 8);
-    ImGui::TextColored(theme::vec(K.textDim), "%s", info->name.c_str());
-  }
-  ImGui::SameLine(0, 14);
-  if (info && info->kind == PluginKind::Effect) {
-    float mix = n.mix * 100;
-    ImGui::SetNextItemWidth(120);
-    if (ImGui::SliderFloat("##mix", &mix, 0, 100, i18n::tr("Mix %.0f%%"))) {
-      n.mix = mix / 100;
-      edit(v, Pending::Graph, "module mix", e.key ^ 0x4D495800ull ^ n.id);
-    }
-    if (ImGui::IsItemDeactivated()) e.a->doc.endGesture();
-    ImGui::SameLine(0, 6);
-  }
-  if (ui::TextButton(i18n::tr("Bypass"), n.mode == JMode::Bypass, 60)) {
-    n.mode = n.mode == JMode::Bypass ? JMode::On : JMode::Bypass;
-    edit(v, Pending::Graph, "bypass module");
-  }
-  ImGui::SameLine(0, 3);
-  if (ui::TextButton(i18n::tr("Mute"), n.mode == JMode::Mute, 50)) {
-    n.mode = n.mode == JMode::Mute ? JMode::On : JMode::Mute;
-    edit(v, Pending::Graph, "mute module");
-  }
-  if (info && !info->presets.empty() && !isHostedType(n.plugin.type)) {
-    ImGui::SameLine(0, 10);
-    ImGui::SetNextItemWidth(150);
-    if (ImGui::BeginCombo("##preset", i18n::tr("Presets"))) {
-      for (size_t k = 0; k < info->presets.size(); ++k) {
-        ImGui::PushID(static_cast<int>(k));
-        if (ImGui::Selectable(info->presets[k].name.c_str())) {
-          const std::string data = n.plugin.data;
-          n.plugin = presetState(*info, k);
-          if (n.plugin.data.empty()) n.plugin.data = data;
-          edit(v, Pending::Node, "module preset", 0, n.id);
-        }
-        ImGui::PopID();
-      }
-      ImGui::EndCombo();
-    }
-  }
-  if (isHostedType(n.plugin.type)) {
-    ImGui::SameLine(0, 10);
-    if (ui::TextButton(i18n::tr("Open interface"), false, 110)) {
-      PluginTarget t{e.owner, e.slot};
-      t.node = n.id;
-      openHostedEditor(*e.a, t);
-    }
-  }
-  if (!info) {
-    ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr("Not available on this computer. Its state stays in the project."));
-    return;
-  }
-  // Parameters as knobs; right click one to put it on the Panel.
-  const float cell = 72;
-  float used = 0;
-  bool released = false;
-  const size_t count = std::min(info->params.size(), n.plugin.params.size());
-  for (size_t k = 0; k < count && k < 160; ++k) {
-    const ParamDesc& d = info->params[k];
-    if (d.name.empty()) continue;
-    if (used > 0 && used + cell > W - 8) used = 0;
-    else if (used > 0) ImGui::SameLine(0, 0);
-    ImGui::PushID(static_cast<int>(k));
-    ImGui::BeginGroup();
-    const float x = ImGui::GetCursorPosX();
-    double val = n.plugin.params[k];
-    ImGui::SetCursorPosX(x + (cell - 28) * 0.5f);
-    bool rel = false;
-    const int paramIndex = static_cast<int>(k);
-    bool driven = false;
-    for (const JLink& l : v.g.links) driven = driven || (l.kind == JKind::Param && l.dst == n.id && l.dp == paramIndex);
-    auto extra = [&] {
-      if (ImGui::MenuItem(i18n::tr("Put on the Panel"))) {
-        const int hp = jExpose(v.g, n.id, paramIndex, d.name);
-        if (hp >= 0) edit(v, Pending::Graph, "put parameter on the panel");
-        else e.a->notify(i18n::tr("The Panel is full."), true);
-      }
-      if (driven && ImGui::MenuItem(i18n::tr("Remove its cable"))) {
-        v.g.links.erase(std::remove_if(v.g.links.begin(), v.g.links.end(), [&](const JLink& l) { return l.kind == JKind::Param && l.dst == n.id && l.dp == paramIndex; }), v.g.links.end());
-        edit(v, Pending::Graph, "disconnect parameter");
-      }
-    };
-    if (ui::Knob("k", &val, d, 14, nullptr, d.min < 0 && d.max > 0, &rel, extra)) {
-      n.plugin.params[k] = static_cast<float>(d.clamp(val));
-      edit(v, Pending::Node, "edit module parameter", e.key ^ 0x50484E50ull ^ (static_cast<uint64_t>(n.id) << 12) ^ k, n.id);
-    }
-    released = released || rel;
-    v.devKnobs[static_cast<int>(k)] = ImVec2((ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f, (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
-    if (driven) {  // a cable drives it: a small mark
-      const ImVec2 r1 = ImGui::GetItemRectMax();
-      ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(r1.x - 1, ImGui::GetItemRectMin().y + 2), 2.6f, kindColor(JKind::Param), 10);
-    }
-    const std::string val2 = d.format(n.plugin.params[k]);
-    ImGui::PushFont(e.a->fontMono, 10.0f);
-    ImVec2 ts = ImGui::CalcTextSize(val2.c_str());
-    ImGui::SetCursorPosX(x + std::max(0.0f, (cell - ts.x) * 0.5f));
-    ImGui::TextColored(theme::vec(K.text), "%s", val2.c_str());
-    ImGui::PopFont();
-    ImGui::PushFont(nullptr, 11.0f);
-    {  // A long name ends in an ellipsis; hovering shows it whole.
-      const float nameW = ImGui::CalcTextSize(d.name.c_str()).x, room = cell - 4;
-      ImVec2 at = ImGui::GetCursorScreenPos();
-      at.x += std::max(2.0f, (cell - nameW) * 0.5f);
-      theme::textEllipsis(ImGui::GetWindowDrawList(), ImGui::GetFont(), 11.0f, at, room, K.textDim, d.name.c_str());
-      if (nameW > room && ImGui::IsMouseHoveringRect(at, ImVec2(at.x + room, at.y + ImGui::GetTextLineHeight()))) ImGui::SetTooltip("%s", d.name.c_str());
-      ImGui::SetCursorPosX(x);
-      ImGui::Dummy(ImVec2(cell, ImGui::GetTextLineHeight()));
-    }
-    ImGui::PopFont();
-    ImGui::EndGroup();
-    if (ImGui::IsItemHovered()) e.a->setHint(d.name + ": " + d.format(n.plugin.params[k]));
-    ImGui::PopID();
-    used += cell;
-  }
-  if (released) e.a->doc.endGesture();
-}
-
-// ----------------------------------------------------------------- the Panel
-void drawPanel(EditTarget& e, View& v, float W) {
-  const skin::Skin& K = sk::patcher();
-  const float cell = 92;
-  const int cols = std::max(1, static_cast<int>((W - 12) / cell));
-  std::vector<int> params;
-  for (int m = 0; m < kMacros; ++m) params.push_back(m);
-  for (const JControl& c : v.g.controls)
-    if (c.param >= PhMap0) params.push_back(c.param);
-  const ImVec2 origin = ImGui::GetCursorScreenPos();
-  int erased = -1;
-  for (size_t i = 0; i < params.size(); ++i) {
-    const int hp = params[i];
-    ImGui::PushID(hp);
-    ImGui::SetCursorScreenPos(ImVec2(origin.x + 6 + static_cast<float>(static_cast<int>(i) % cols) * cell, origin.y + 6 + static_cast<float>(static_cast<int>(i) / cols) * 96));
-    const ImVec2 at = ImGui::GetCursorScreenPos();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    skin::raisedFace(dl, at, ImVec2(at.x + cell - 8, at.y + 88), K.panelHi, 5);
-    int links = 0;
-    for (const JLink& l : v.g.links) links += l.kind == JKind::Param && l.src == kJInputs && l.sp == hp;
-    sk::wheel(e, hp, ImVec2(at.x + (cell - 8 - 40) * 0.5f, at.y + 6), 40, K);
-    ImGui::SetCursorScreenPos(ImVec2(at.x + 4, at.y + 50));
-    ImGui::SetNextItemWidth(cell - 16);
-    std::string name = jControlName(v.g, hp);
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%s", name.c_str());
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
-    ImGui::PushFont(nullptr, 11.0f);
-    if (ImGui::InputText("##nm", buf, sizeof buf, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll) || ImGui::IsItemDeactivatedAfterEdit()) {
-      if (name != buf) {
-        bool found = false;
-        for (JControl& c : v.g.controls)
-          if (c.param == hp) c.name = buf, found = true;
-        if (!found) v.g.controls.push_back({hp, buf});
-        edit(v, Pending::Graph, "rename control");
-      }
-    }
-    ImGui::PopFont();
-    ImGui::PopStyleColor();
-    ImGui::SetCursorScreenPos(ImVec2(at.x + 4, at.y + 70));
-    char more[24];
-    std::snprintf(more, sizeof more, links == 1 ? i18n::tr("1 cable") : i18n::tr("%d cables"), links);
-    if (ui::TextButton(more, false, cell - 16)) ImGui::OpenPopup("##drives");
-    if (ImGui::BeginPopup("##drives")) {
-      for (size_t k = 0; k < v.g.links.size(); ++k) {
-        JLink& l = v.g.links[k];
-        if (l.kind != JKind::Param || l.src != kJInputs || l.sp != hp) continue;
-        ImGui::PushID(static_cast<int>(k));
-        const JNode* n = v.g.node(l.dst);
-        const PluginInfo* info = n ? findPlugin(n->plugin.type) : nullptr;
-        std::string text = (n ? nodeTitle(*n) : std::string("?")) + " / " +
-                           (info && l.dp >= 0 && static_cast<size_t>(l.dp) < info->params.size() ? info->params[static_cast<size_t>(l.dp)].name : std::string("?"));
-        ImGui::TextUnformatted(text.c_str());
-        if (l.fl < 0) {
-          ImGui::SameLine(250);
-          float r[2] = {l.lo * 100, l.hi * 100};
-          ImGui::SetNextItemWidth(150);
-          if (ImGui::DragFloat2("##r", r, 0.5f, 0, 100, "%.0f%%")) {
-            l.lo = std::clamp(r[0] / 100, 0.0f, 1.0f), l.hi = std::clamp(r[1] / 100, 0.0f, 1.0f);
-            edit(v, Pending::Graph, "parameter range", e.key ^ 0x4A524E00ull ^ k);
-          }
-          if (ImGui::IsItemDeactivated()) e.a->doc.endGesture();
-        }
-        ImGui::SameLine(0, 6);
-        if (ui::IconButton("x", ui::Icon::Close, false, 20, i18n::tr("Remove this cable"))) {
-          v.g.links.erase(v.g.links.begin() + static_cast<long>(k));
-          edit(v, Pending::Graph, "disconnect parameter");
-          ImGui::PopID();
-          break;
-        }
-        ImGui::PopID();
-      }
-      ImGui::Separator();
-      if (ImGui::BeginMenu(i18n::tr("Drive a parameter"))) {
-        for (const JNode& n : v.g.nodes) {
-          ImGui::PushID(static_cast<int>(n.id));
-          if (ImGui::BeginMenu(nodeTitle(n).c_str())) {
-            paramMenu(n, [&](int dp) {
-              JLink l;
-              l.kind = JKind::Param;
-              l.src = kJInputs, l.sp = hp, l.dst = n.id, l.dp = dp;
-              jConnect(v.g, l, e.st->type == "gl.patcherfx");
-              edit(v, Pending::Graph, "connect parameter");
-            });
-            ImGui::EndMenu();
-          }
-          ImGui::PopID();
-        }
-        ImGui::EndMenu();
-      }
-      if (hp >= PhMap0 && ImGui::MenuItem(i18n::tr("Remove this control"))) erased = hp;
-      ImGui::EndPopup();
-    }
-    ImGui::PopID();
-  }
-  if (erased >= 0) {
-    jRemoveControl(v.g, erased);
-    edit(v, Pending::Graph, "remove control");
-  }
-  const int rows = (static_cast<int>(params.size()) + cols - 1) / cols;
-  ImGui::SetCursorScreenPos(ImVec2(origin.x + 6, origin.y + 8 + static_cast<float>(rows) * 96));
-  // Snapshots.
-  w::caption(i18n::tr("SNAPSHOTS"));
-  ImGui::SameLine(0, 10);
-  for (size_t k = 0; k < v.g.snaps.size(); ++k) {
-    ImGui::PushID(static_cast<int>(k));
-    const JSnapshot& s = v.g.snaps[k];
-    if (ui::TextButton(s.name.c_str())) {
-      PluginState st = *e.st;
-      for (const auto& [p, val] : s.values)
-        if (p >= 0 && static_cast<size_t>(p) < st.params.size()) st.params[static_cast<size_t>(p)] = val;
-      e.set(st, "recall snapshot", 0);
-    }
-    if (ImGui::BeginPopupContextItem("##snap")) {
-      if (ImGui::MenuItem(i18n::tr("Store the current values"))) {
-        JSnapshot& mut = v.g.snaps[k];
-        mut.values.clear();
-        for (int hp : params) mut.values.push_back({hp, e.p(hp)});
-        edit(v, Pending::Graph, "store snapshot");
-      }
-      if (ImGui::MenuItem(i18n::tr("Delete"))) {
-        v.g.snaps.erase(v.g.snaps.begin() + static_cast<long>(k));
-        edit(v, Pending::Graph, "delete snapshot");
-        ImGui::EndPopup();
-        ImGui::PopID();
-        break;
-      }
-      ImGui::EndPopup();
-    }
-    ImGui::SameLine(0, 4);
-    ImGui::PopID();
-  }
-  if (ui::TextButton(i18n::tr("+ Store"))) {
-    JSnapshot s;
-    s.name = std::string(i18n::tr("Snap ")) + std::to_string(v.g.snaps.size() + 1);
-    for (int hp : params) s.values.push_back({hp, e.p(hp)});
-    v.g.snaps.push_back(std::move(s));
-    edit(v, Pending::Graph, "store snapshot");
-  }
-  ImGui::Dummy(ImVec2(0, 6));
-  // The host's own knobs.
-  w::caption(i18n::tr("OUTPUT"));
-  if (e.st->type == "gl.patcherfx") {
-    w::knob(e, PhMix, "Mix");
-    ImGui::SameLine(0, 0);
-  }
-  w::knob(e, PhGain, "Output");
-  if (e.st->type == "gl.patcherfx") {
-    ImGui::SameLine(0, 12);
-    ImGui::BeginGroup();
-    ImGui::TextColored(theme::vec(K.textDim), "%s", i18n::tr("Out 2 to Out 5 go to these mixer tracks"));
-    const Song& song = e.a->doc.song();
-    for (int k = 0; k < 4; ++k) {
-      if (k) ImGui::SameLine(0, 6);
-      ImGui::PushID(k);
-      const int track = static_cast<int>(std::lround(e.p(PhSend0 + k)));
-      const std::string now = track >= 0 && static_cast<size_t>(track) < song.mixer.size() ? mixerTrackName(song, static_cast<size_t>(track)) : std::string(i18n::tr("Off"));
-      if (ui::TextButton(now.c_str(), track >= 0, 96)) ImGui::OpenPopup("##track");
-      if (ImGui::BeginPopup("##track")) {
-        if (ImGui::MenuItem(i18n::tr("Off"), nullptr, track < 0)) e.a->doc.setParam(e.pid(PhSend0 + k), -1.0, false);
-        for (size_t m = 0; m < song.mixer.size(); ++m) {
-          ImGui::PushID(static_cast<int>(m));
-          if (ImGui::MenuItem(mixerTrackName(song, m).c_str(), nullptr, static_cast<int>(m) == track)) e.a->doc.setParam(e.pid(PhSend0 + k), static_cast<double>(m), false);
-          ImGui::PopID();
-        }
-        ImGui::EndPopup();
-      }
-      ImGui::PopID();
-    }
-    ImGui::EndGroup();
-  }
-}
+#include "junction_stage.inc"
 
 bool patchHostBody(EditTarget& e) {
   if (!e.st) return false;
-  const skin::Skin& K = sk::patcher();
+  const skin::Skin K = gl::skin::themed(sk::patcher());
   View& v = viewOf(e.key);
   gLastView = &v;
   v.devOwner = e.owner, v.devSlot = e.slot;
@@ -1383,6 +1022,25 @@ bool patchHostBody(EditTarget& e) {
     std::fflush(stdout);
     v.devAdd.clear();
   }
+  if (!v.devExpose.empty() || v.devSnaps > 0) {  // (dev) Panel parameters and snapshots, as the Panel page makes them
+    for (const auto& [node, k] : v.devExpose) {
+      const JNode* n = v.g.node(node);
+      const PluginInfo* info = n ? findPlugin(n->plugin.type) : nullptr;
+      const int hp = info && k >= 0 && static_cast<size_t>(k) < info->params.size() ? jExpose(v.g, node, k, info->params[static_cast<size_t>(k)].name) : -1;
+      std::printf("junction exposed %u %d -> %d\n", node, k, hp);
+    }
+    for (; v.devSnaps > 0; --v.devSnaps) {
+      JSnapshot s;
+      s.name = std::string("Snap ") + std::to_string(v.g.snaps.size() + 1);
+      for (int m = 0; m < kMacros; ++m) s.values.push_back({m, e.p(m)});
+      v.g.snaps.push_back(std::move(s));
+    }
+    v.devExpose.clear();
+    edit(v, Pending::Graph, "put parameter on the panel");
+    applyPending(e, v);
+    rebuild(v, *e.st);
+    std::fflush(stdout);
+  }
   if (v.devPatch >= 0) {
     if (static_cast<size_t>(v.devPatch) < junctionPatches().size()) {
       v.g = junctionPatch(static_cast<size_t>(v.devPatch), e.st->type == "gl.patcherfx");
@@ -1422,119 +1080,7 @@ bool patchHostBody(EditTarget& e) {
       }
     }
   }
-  const float W = e.width;
-  // ---- Toolbar.
-  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 6);
-  ImGui::BeginGroup();
-  {
-    ImGui::Dummy(ImVec2(0, 2));
-    if (ui::TextButton(i18n::tr("Map"), v.page == 0, 56)) v.page = 0;
-    ImGui::SameLine(0, 2);
-    if (ui::TextButton(i18n::tr("Panel"), v.page == 1, 56)) v.page = 1;
-    ImGui::SameLine(0, 12);
-    if (v.page == 0) {
-      filterToggle(i18n::tr("Audio"), v.showAudio, kindColor(JKind::Audio), i18n::tr("Show audio cables"));
-      ImGui::SameLine(0, 4);
-      filterToggle(i18n::tr("Notes"), v.showNotes, kindColor(JKind::Notes), i18n::tr("Show note cables"));
-      ImGui::SameLine(0, 4);
-      filterToggle(i18n::tr("Params"), v.showParams, kindColor(JKind::Param), i18n::tr("Show parameter cables"));
-      ImGui::SameLine(0, 10);
-      if (ui::TextButton(i18n::tr("+ Add"), false, 56)) {
-        const float z = v.zoom;
-        v.addAt = ImVec2((W * 0.5f - v.panX) / z, (kCanvasH * 0.5f - v.panY) / z);
-        v.addConnects = false;
-        ImGui::OpenPopup("##jtopadd");
-      }
-      ImGui::SameLine(0, 3);
-    }
-    if (ui::TextButton(i18n::tr("Patches"), false, 64)) ImGui::OpenPopup("##jpatches");
-    if (v.page == 0) {
-      ImGui::SameLine(0, 3);
-      if (ui::TextButton(i18n::tr("View"), false, 48)) ImGui::OpenPopup("##jviewmenu");
-    }
-  }
-  ImGui::EndGroup();
-  if (ImGui::BeginPopup("##jtopadd")) {
-    addMenuBody(e, v);
-    ImGui::EndPopup();
-  }
-  if (ImGui::BeginPopup("##jpatches")) {
-    const bool fx = e.st->type == "gl.patcherfx";
-    const auto& list = junctionPatches();
-    for (size_t k = 0; k < list.size(); ++k)
-      if ((fx ? list[k].forFx : list[k].forInstrument) && ImGui::MenuItem(i18n::tr(list[k].name))) {
-        v.g = junctionPatch(k, fx);
-        v.sel.clear();
-        v.fitted = false;
-        edit(v, Pending::Graph, "load patch");
-      }
-    ImGui::EndPopup();
-  }
-  if (ImGui::BeginPopup("##jviewmenu")) {
-    ImGui::MenuItem(i18n::tr("Activity"), nullptr, &v.activity);
-    ImGui::MenuItem(i18n::tr("Labels"), nullptr, &v.labels);
-    ImGui::MenuItem(i18n::tr("Latency"), nullptr, &v.latency);
-    ImGui::MenuItem(i18n::tr("Performance"), nullptr, &v.perf);
-    ImGui::Separator();
-    ImGui::MenuItem(i18n::tr("Minimap"), "M", &v.minimap);
-    if (ImGui::BeginMenu(i18n::tr("Minimap size"))) {
-      if (ImGui::MenuItem(i18n::tr("Small"), nullptr, v.miniSize == 0)) v.miniSize = 0;
-      if (ImGui::MenuItem(i18n::tr("Medium"), nullptr, v.miniSize == 1)) v.miniSize = 1;
-      if (ImGui::MenuItem(i18n::tr("Large"), nullptr, v.miniSize == 2)) v.miniSize = 2;
-      ImGui::EndMenu();
-    }
-    if (ImGui::BeginMenu(i18n::tr("Minimap corner"))) {
-      const char* names[4] = {"Top left", "Top right", "Bottom right", "Bottom left"};
-      for (int k = 0; k < 4; ++k)
-        if (ImGui::MenuItem(i18n::tr(names[k]), nullptr, v.miniCorner == k)) v.miniCorner = k;
-      ImGui::EndMenu();
-    }
-    ImGui::Separator();
-    if (ImGui::MenuItem(i18n::tr("Arrange modules"))) {
-      jAutoArrange(v.g);
-      v.fitted = false;
-      edit(v, Pending::Graph, "arrange modules");
-    }
-    if (ImGui::MenuItem(i18n::tr("Show everything"), "F")) v.fitted = false;
-    ImGui::EndPopup();
-  }
-  ImGui::Dummy(ImVec2(0, 2));
-  const float CW = W - 12;
-  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 6);
-  ImGui::BeginGroup();
-  if (v.page == 1) {
-    drawPanel(e, v, CW);
-  } else {
-    if (!v.fitted) {
-      fitView(v, CW, kCanvasH);
-      v.fitted = true;
-    }
-    drawMap(e, v, K, CW, kCanvasH);
-    // Status line.
-    {
-      size_t audio = 0, notes = 0, params = 0;
-      for (const JLink& l : v.g.links) (l.kind == JKind::Audio ? audio : l.kind == JKind::Notes ? notes : params)++;
-      char buf[160];
-      std::snprintf(buf, sizeof buf, i18n::tr("%zu modules, %zu audio, %zu note, %zu parameter cables"), v.g.nodes.size(), audio, notes, params);
-      std::string line = buf;
-      if (v.latency && runtime) line += "   " + std::to_string(runtime->latency(v.g, e.a->builder.sampleRate())) + " smp";
-      ImGui::PushFont(e.a->fontMono, 10.5f);
-      ImGui::TextColored(theme::vec(K.textDim), "%s", line.c_str());
-      ImGui::PopFont();
-    }
-    // Inspector.
-    if (v.sel.size() == 1 && *v.sel.begin() >= kJFirstId) {
-      if (JNode* n = v.g.node(*v.sel.begin())) {
-        ImGui::Dummy(ImVec2(0, 2));
-        nodeInspector(e, v, *n, CW);
-      }
-    } else {
-      ImGui::PushFont(nullptr, 11.5f);
-      ImGui::TextColored(theme::vec(K.textDim), "%s", i18n::tr("Select a module to edit it."));
-      ImGui::PopFont();
-    }
-  }
-  ImGui::EndGroup();
+  stage::body(e, v, K, runtime);
   const bool rebuildNeeded = v.pending != Pending::None;
   applyPending(e, v);
   if (rebuildNeeded) rebuild(v, *e.st);
@@ -1559,11 +1105,15 @@ JRuntime* devRuntime(App& a, const View& v) {
 // K-7 dev checks (--dev-input "<frame> junction ..."):
 //   dump: the graph's counts, zoom, page, and every module's rectangle and ports on screen
 //   patch <i>: loads factory patch i into the open Junction · page 0|1 · select <id> · fit
+//   expose <id> <param>: puts a module's parameter on the Panel · snap: stores a snapshot
 //   scan clap <bundle>: registers a test plugin · add <type>: a module wired into the patch
 //   open <id>: its own interface (prints the result) · cc <d1> <d2>: a MIDI controller to the Junction's channel
 //   value <id> <param>: the module's stored value and the undo position · counts: how builds reached the graph
 //   stress <n>: a graph of n effects in series, to move a knob on · timing: the last body draw
+// (B2: the pack's "hb2" header check, hb2_dev_ui.cpp, is answered here too.)
+bool hb2DevCommand(App& a, const std::string& cmd, const std::vector<std::string>& args);
 bool junctionDevCommand(App& a, const std::string& cmd, const std::vector<std::string>& args) {
+  if (hb2DevCommand(a, cmd, args)) return true;
   if (cmd != "junction") return false;
   View* v = gLastView;
   const std::string op = args.empty() ? "" : args[0];
@@ -1573,6 +1123,10 @@ bool junctionDevCommand(App& a, const std::string& cmd, const std::vector<std::s
     v->devPatch = std::atoi(args[1].c_str());
   } else if (op == "page" && args.size() > 1) {
     v->page = std::atoi(args[1].c_str());
+  } else if (op == "expose" && args.size() > 2) {
+    v->devExpose.push_back({static_cast<uint32_t>(std::atoi(args[1].c_str())), std::atoi(args[2].c_str())});
+  } else if (op == "snap") {
+    ++v->devSnaps;
   } else if (op == "select" && args.size() > 1) {
     v->sel = {static_cast<uint32_t>(std::atoi(args[1].c_str()))};
   } else if (op == "fit") {
@@ -1613,6 +1167,8 @@ bool junctionDevCommand(App& a, const std::string& cmd, const std::vector<std::s
     const Xf X{v->origin, v->panX, v->panY, v->zoom};
     std::printf("junction modules %zu links %zu controls %zu snaps %zu selected %zu zoom %.3f page %d v3 %d\n", v->g.nodes.size(), v->g.links.size(), v->g.controls.size(),
                 v->g.snaps.size(), v->sel.size(), static_cast<double>(v->zoom), v->page, isJunction3(v->cached) ? 1 : 0);
+    std::printf("junction editor %.0f %.0f %.0f %.0f\n", static_cast<double>(v->devEditorA.x), static_cast<double>(v->devEditorA.y),
+                static_cast<double>(v->devEditorB.x - v->devEditorA.x), static_cast<double>(v->devEditorB.y - v->devEditorA.y));
     float vx0, vy0, vx1, vy1;
     miniViewRect(v->panX, v->panY, v->zoom, 0, 0, vx0, vy0, vx1, vy1);
     std::printf("junction minimap %.1f %.1f %.1f %.1f scale %.5f view %.1f %.1f\n", static_cast<double>(v->miniNowA.x), static_cast<double>(v->miniNowA.y),
@@ -1631,6 +1187,19 @@ bool junctionDevCommand(App& a, const std::string& cmd, const std::vector<std::s
   std::fflush(stdout);
   return true;
 }
+
+namespace {
+// B2: Map and Panel are the plugin header's pages (its strip); drawn alone (a device chain card) the editor keeps
+// them on its own bar.
+pui::HeaderParts junctionHeader(App&, const PluginTarget&) {
+  pui::HeaderParts p;
+  p.pages.assign(kJPages, kJPages + 2);
+  p.pageHints.assign(kJPageHints, kJPageHints + 2);
+  return p;
+}
+const pui::HeaderPartsReg kJunctionHeader("gl.patcher", junctionHeader);
+const pui::HeaderPartsReg kJunctionFxHeader("gl.patcherfx", junctionHeader);
+}  // namespace
 
 bool drawPatchHostEditor(EditTarget& e) {
   // Slate canvas under a darker top bar, amber selection.

@@ -403,6 +403,12 @@ ObjectId freeMixer(const Song& s) {
   return kNoId;
 }
 
+void resetTrack(PlaylistTrack& t) {
+  const ObjectId id = t.id;
+  t = PlaylistTrack{};
+  t.id = id;
+}
+
 int freeTrack(const Song& s, int from) {
   for (int i = std::max(0, from); i < kMaxPlaylistTracks; ++i) {
     if (i >= static_cast<int>(s.tracks.size())) return i;
@@ -2189,7 +2195,8 @@ bool duplicateScene(Song& s, int k, Tick len) {
     if (k >= static_cast<int>(s.live.scenes.size())) {
       return false;  // (an unnamed empty row with nothing after it: the copy is the same empty rows)
     }
-    const SceneInfo info = s.live.scenes[static_cast<size_t>(k)];
+    SceneInfo info = s.live.scenes[static_cast<size_t>(k)];
+    info.id = kNoId;  // c080: note references keep pointing at the original scene
     s.live.scenes.insert(s.live.scenes.begin() + (k + 1), info);
     trimScenes(s);
     return true;
@@ -2200,7 +2207,8 @@ bool duplicateScene(Song& s, int k, Tick len) {
       copies.push_back(c);
     }
   }
-  const SceneInfo info = k < static_cast<int>(s.live.scenes.size()) ? s.live.scenes[static_cast<size_t>(k)] : SceneInfo{};
+  SceneInfo info = k < static_cast<int>(s.live.scenes.size()) ? s.live.scenes[static_cast<size_t>(k)] : SceneInfo{};
+  info.id = kNoId;  // c080: note references keep pointing at the original scene
   insertScene(s, k, len);
   for (int t = 0; t < static_cast<int>(s.tracks.size()); ++t) {  // grid2-1118: the copy's stop buttons as the scene's
     if (!hasStopButton(s, t, k)) {

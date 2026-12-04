@@ -47,7 +47,7 @@ Every destination that changes the song is one undo step. The notice that follow
   trim (start at the first sound, end where it falls below -60 dB).
 - **Slices and format**: slice at each step hit, each note, each beat or each transient; the sample
   rate and bit depth of a file you save; normalize the peak to -1 dB.
-- **Mute the source after rendering**, and **Remember for the quick menu rows**, which makes these
+- **Mute the source after rendering** (it names what you render, for example the clip), and **Remember for the quick menu rows**, which makes these
   the options of the submenu's quick destinations.
 
 Rendered files are kept in the project's own Rendered folder and are named after their content, so
@@ -64,7 +64,7 @@ uses the automatic tag.
 
 ## The Export audio window
 
-**File > Export > Render to file...** (Clips **File > Export audio...**, Tracker **Project or
+**File > Export > Render to file (WAV, FLAC, MP3, Ogg)...** (Clips **File > Export audio...**, Tracker **Project or
 section...**) opens one window for every audio export. **Marker areas...**, **Mixer tracks
 (stems)...**, the playlist track rows and a pattern's **Render pattern to file...** open the same
 window with their choice already made.
@@ -73,6 +73,9 @@ window with their choice already made.
   selection** (Smooth **Cycle area**; or **Between markers**, from one marker to another),
   **Marker areas** (see below) and **Current pattern** (Clips **Current clip**, Smooth **Current
   region**). Each card says what it holds.
+- **Arrangement** (when the project has more than one): **Current** renders the arrangement you
+  are on, or pick another one by name; when rendering to files, **All arrangements** writes every
+  arrangement to its own file.
 - The left column shows what the card covers (from, to, length, or the list of areas), then the
   **Ending**:
   - **Cut exactly at the end**;
@@ -150,9 +153,9 @@ AAC (.m4a) and Opus (.opus) are made by an encoder program installed on the comp
 lame, oggenc or opusenc), each with its own bitrate; the window tells you when a format's encoder
 is missing. Opus files play back at 48 kHz.
 
-With **Save tempo information (WAV)** on, a WAV carries the song's tempo, its length in beats and
-its meter, so loop browsers and samplers play it in time. When the tail is set to **Wrap
-remainder** (the tail wraps around to the start, so the file loops seamlessly), the WAV is also
+With **Tempo** ticked under **In WAV files**, a WAV carries the song's tempo, its length in beats and
+its meter, so loop browsers and samplers play it in time. When the ending is **Fold the ring-out
+into the start** (the tail wraps around to the start, so the file loops seamlessly), the WAV is also
 marked as a loop and carries sampler loop points over the whole file, so a sampler that reads them
 loops it as soon as it loads.
 

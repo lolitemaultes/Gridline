@@ -6,7 +6,7 @@
 //                   "GLPROG <got> <total> NA NA" progress lines
 //   ffmpeg mode (argument -i): writes a 32-bit float WAV (2 s of 440 Hz, or -t seconds) to the
 //                   last argument, prints "Duration:" on stderr and -progress lines on stdout
-//   --version / -version: a version line.
+//   --version / -version: a version line (ffmpeg's from GL_FAKE_FFMPEG_VERSION when set).
 // GL_FAKE_SCENARIO picks a case: ok (default), playlist, error, drm, signin, slow, live, noaudio,
 // convertfail, stall, slowdl (only the download is slow), killed (ends by a signal before writing
 // anything), bot (a site's bot check), outdated (an extractor that no longer works), untitled (a
@@ -93,7 +93,9 @@ int main(int argc, char** argv) {
     return 0;
   }
   if (has(a, "-version")) {
-    std::printf("ffmpeg version fake-1 Copyright (c) the fake\n");
+    // GL_FAKE_FFMPEG_VERSION: the version it claims (the ffmpeg update tests), else "fake-1".
+    const std::string v = env("GL_FAKE_FFMPEG_VERSION").empty() ? "fake-1" : env("GL_FAKE_FFMPEG_VERSION");
+    std::printf("ffmpeg version %s Copyright (c) the fake\n", v.c_str());
     return 0;
   }
   if (has(a, "--ignore-config")) {  // yt-dlp

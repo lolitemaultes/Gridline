@@ -75,3 +75,37 @@ typed by hand), it is counted in every area it may play in and marked so.
 
 Without markers the receipt is one section for the whole song, as before. The areas are also in the
 saved spreadsheet (an **Areas** sheet) and in the results PDF.
+
+## Licence details from the song pages
+
+While **Calculate** runs, Gridline reads the public song page of each sample named like a Tracklib
+download (`<Artist>-<Title>-<Stem>--<bpm>bpm-<Key>-[Clearance Required].wav`), in the background:
+the measurement never waits for it. The page address is made from the artist and title in the file
+name, written as the store writes its addresses (lower case, accents taken off, other letters and
+punctuation left out, spaces as hyphens: "Stormdance Pt. 1" is `stormdance-pt-1`). When that page
+does not exist a few other spellings are tried, and the first page whose artist and title match the
+file is used. Files with other names are not looked up.
+
+From the page the receipt takes the **licence** category and the song's release year, genres, key,
+label and region, and shows them:
+
+- on the song's card in the results (**Licence: C**, from the song page, with **Open song page**),
+- beside the song's name on the files page,
+- in the spreadsheet (the last columns of the **Licenses** sheet) and in the PDF, with the page
+  address.
+
+The licence fills the song's **Category** only when you have not chosen one, and the card says it
+came from the song page; the share then follows from it. A category, share or fee you typed is
+never replaced. A song without a page, or with a page Gridline cannot read, gets a short note in
+its card and nothing else.
+
+How it asks: one page at a time, at least a second apart, with a short time limit and one more try
+after a failure. When the site asks to wait, Gridline waits a little or stops for this time. Only
+song pages are asked for, with the plain User-Agent `Gridline/<version>`: no cookies, no sign-in,
+nothing about you or the project. What a page said is kept in your cache folder
+(`tracklib-songs.json`) for 30 days (a song without a page for 7), so calculating again does not
+ask again. Without a connection nothing is looked up and the receipt is calculated as usual.
+
+In a shared project the details are saved with the receipt and reach everyone; only the person who
+calculates reads the pages. Turn it off under **Settings > General > Track Receipt > Look up
+Tracklib licence details online**. Setting `GRIDLINE_NO_NETWORK=1` in the environment also stops it.

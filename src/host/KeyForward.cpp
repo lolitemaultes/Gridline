@@ -1,5 +1,6 @@
 // Gridline — forwarded plugin keys (see KeyForward.h).
 #include "KeyForward.h"
+#include <atomic>
 
 namespace gl::host {
 
@@ -214,6 +215,7 @@ int hidUsageOfWinVk(int vk) {
   if (vk >= '1' && vk <= '9') return 30 + (vk - '1');
   if (vk == '0') return 39;
   if (vk >= 0x70 && vk <= 0x7B) return 58 + (vk - 0x70);  // VK_F1..VK_F12
+  if (vk >= 0x61 && vk <= 0x69) return 89 + (vk - 0x61);  // VK_NUMPAD1..VK_NUMPAD9
   switch (vk) {
     case 0x0D: return 40;  // VK_RETURN
     case 0x1B: return 41;  // VK_ESCAPE
@@ -241,6 +243,13 @@ int hidUsageOfWinVk(int vk) {
     case 0x25: return 80;  // VK_LEFT
     case 0x28: return 81;  // VK_DOWN
     case 0x26: return 82;  // VK_UP
+    case 0x6F: return 84;  // VK_DIVIDE
+    case 0x6A: return 85;  // VK_MULTIPLY
+    case 0x6D: return 86;  // VK_SUBTRACT
+    case 0x6B: return 87;  // VK_ADD
+    case 0x60: return 98;  // VK_NUMPAD0
+    case 0x6E: return 99;  // VK_DECIMAL
+    case 0xE2: return 100;  // VK_OEM_102 (the ISO key by the left Shift)
     default: return 0;
   }
 }
@@ -304,6 +313,38 @@ bool forwardsToHost(int usage, uint32_t mods) {
   if (usage == 44) return true;                   // Space: play / pause
   if (usage >= 58 && usage <= 69) return true;    // F1..F12: Gridline's windows
   return (mods & (kKeyCtrl | kKeyAlt)) != 0 && usage != 224 && usage != 226;  // chords (not a lone modifier)
+}
+
+bool forwardsToHost(int usage, uint32_t mods, bool typingKeys) {
+  if (forwardsToHost(usage, mods)) return true;
+  if (!typingKeys || (mods & (kKeyCtrl | kKeyAlt | kKeyCmd)) != 0) return false;
+  keys::Chord c;
+  c.key = keyOfHidUsage(usage);
+  return c.valid() && keys::playsOnTypingKeyboard(c);
+}
+
+namespace {
+std::atomic<bool> gTypingKeys{false};
+}
+void setTypingKeysOn(bool on) { gTypingKeys.store(on, std::memory_order_relaxed); }
+bool typingKeysOn() { return gTypingKeys.load(std::memory_order_relaxed); }
+
+bool KeyCopies::copy(int usage, uint32_t mods, bool down, bool textField, bool typingKeys) {
+  if (usage <= 0 || usage >= kUsages) return false;
+  if (!down) {
+    if (down_[usage]) {  // a copied key-down: its key-up follows, whatever changed since
+      down_[usage] = false;
+      return true;
+    }
+    return !textField && forwardsToHost(usage, mods, typingKeys);
+  }
+  if (textField || !forwardsToHost(usage, mods, typingKeys)) return false;
+  down_[usage] = true;
+  return true;
+}
+
+void KeyCopies::clear() {
+  for (bool& d : down_) d = false;
 }
 
 bool keepInPluginWindow(bool smooth, int usage) { return smooth && usage >= 79 && usage <= 82; }  // Right, Left, Down, Up

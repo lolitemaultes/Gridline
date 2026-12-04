@@ -25,9 +25,10 @@ file(WRITE "${OUT}/cfg/gridline/settings.json"
      "{\"format\": \"gridline-settings\", \"values\": {\"ui.layoutChosen\": true, \"ui.layoutDev\": true, \"ui.layout\": \"live\", \"keys.profile\": \"live\", \"ui.menuStyle\": \"live\"}}\n")
 configure_file("${DEMO}" "${OUT}/song.gridline.json" COPYONLY)
 
+# (2560 x 1440: Abacus's redesigned window, about 1060 x 790, would cover the band's window button at 1440 x 900)
 function(run tag script frames)
   file(WRITE "${OUT}/${tag}.txt" "${script}")
-  execute_process(COMMAND "${APP}" "${OUT}/song.gridline.json" --hidden --no-ui-sounds --no-update-check --fixed-dt 16 --size 1440x900
+  execute_process(COMMAND "${APP}" "${OUT}/song.gridline.json" --hidden --no-ui-sounds --no-update-check --fixed-dt 16 --size 2560x1440
                           --frames ${frames} --dev-input "${OUT}/${tag}.txt" --screenshot "${OUT}/${tag}.ppm"
                   RESULT_VARIABLE rc OUTPUT_VARIABLE o ERROR_VARIABLE err TIMEOUT 180)
   file(WRITE "${OUT}/${tag}.out" "${o}\n---- stderr ----\n${err}")

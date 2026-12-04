@@ -36,7 +36,8 @@ void draw(App& a);
 void panelsMenu(App& a, bool tracker = false);
 // The Info box is open in a layout that homes it in the status line (it has no window there).
 bool infoInBar(App& a);
-// Dev ("parts ..."): notes set <file> | dump <file> | focus | blur; chain instrument | fx <slot> | master.
+// Dev ("parts ..."): notes set <file> | dump <file> | focus | blur; chain instrument | fx <slot> | master;
+// card (Smooth's channel card prints what it shows on its next draw).
 void devCommand(App& a, const std::vector<std::string>& args);
 // D9 (R14-08): Smooth's pane headers share the arrange toolbar's band (the pane's top 36 px, its foot line
 // on the toolbar's): the first heading row's top and height, from the current window's top, and the y of

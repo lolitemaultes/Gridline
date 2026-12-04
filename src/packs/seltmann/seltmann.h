@@ -177,9 +177,10 @@ void setWarpCapsForTest(int64_t fileBytes, int64_t totalBytes);
 WarpStats warpStatsForTest();
 void resetWarpPeakForTest();  // (and worstLateSeconds)
 // Tests: a log of the renders the warp service makes (when each was there, in seconds on
-// std::chrono::steady_clock, and its tempo), kept while on; turning it on or off clears it.
+// std::chrono::steady_clock, its tempo and the beats it covers), kept while on; turning it on or
+// off clears it.
 struct WarpLogEntry {
-  double at = 0, tempo = 0;
+  double at = 0, tempo = 0, beatA = 0, beatB = 0;
 };
 void setWarpLogForTest(bool on);
 std::vector<WarpLogEntry> warpLogForTest();

@@ -44,6 +44,32 @@ While the dialog listens, the controller's knobs and faders move nothing else. A
 sends 14 bits (a CC from 0 to 31 followed by its partner 32 higher) links as one 14-bit control.
 An endless encoder links once you turn it a little both ways.
 
+### Curve and invert
+
+The dialog's **Curve** shows how the controller's travel maps onto the control, as a small picture
+with the controller's last position as a dot that moves while you turn it. Click it to pick a curve:
+
+- the ready-made ones (linear, fast or slow rise, a switch, a centre dead zone, ...) and a formula;
+- **Steps**, with your own count from 2 to 32, so the control takes only that many even values
+  (to match hardware with fixed settings);
+- **Exponential** and **S curve**, with a bend you set with a slider or by dragging the picture up
+  and down;
+- **Drawn**, a curve you draw with points, as on the LFO board (line, smooth or step between them).
+
+The same curve picture and choices are on every macro target and every target in the LFO board's
+inspector. Each target has its own curve, saved with the project, and a change is one undo step.
+Projects from earlier versions open and play as before.
+
+**Invert** turns the control the other way round. It works on every kind of control: faders and
+knobs, endless encoders (relative modes) and buttons that step a value up. Changing a link starts
+its pick up or scale takeover afresh.
+
+### Tempo, swing, master pitch and accents
+
+The tempo, the song's swing, the master pitch and the swing's accents can be linked like any
+other control. Linked to a controller plugin, a macro or the LFO board, they move while the song
+plays, and their readouts follow in every layout.
+
 A link is tied to the input port it came from (**Input port** in the dialog; choose **Any device**
 to take it from every input). A knob, fader or button that a control surface such as an FLkey's DAW
 port owns can be linked too: the dialog says so, and once linked that control moves what you linked
@@ -82,9 +108,18 @@ its own options under the input list.
 | Controller | Guide |
 | --- | --- |
 | Novation Launchpad Pro [MK3] | [docs/controllers/launchpad-pro-mk3.md](controllers/launchpad-pro-mk3.md) |
+
 ## Novation FLkey keyboards
 
 Every Novation FLkey (FLkey Mini, 37, 49, 61 and FLkey 2 Mini 25, 37, 49, 61) is found by its DAW port's name and works as a full controller: step pads for the selected channel, knobs and faders on plugins and the mixer, transport and edit buttons, and the screen showing what moves. See [Novation FLkey keyboards](controllers/novation-flkey.md).
+
+## DJ controllers and Platter
+
+A DJ controller such as the Pioneer DDJ-200 is mapped in Platter's own window (**Controller...**),
+not in the controller links above. For a jog wheel bound to a control change, Platter's mapping
+list shows how the wheel sends its turns: **Centred** (on 64), **Two's** (two's complement) or
+**Sign bit**. Click it to pick the next one when a wheel turns the wrong way or in jumps after
+learning. See [Scratching and nudging on Platter](plugins/platter-scratching.md#a-controllers-jog-wheel).
 
 ## Pedals
 

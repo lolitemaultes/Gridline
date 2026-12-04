@@ -31,6 +31,7 @@
 #include "HostedUi.h"
 #include "LogicPlugins.h"
 #include "FlpExportUi.h"
+#include "XmExportUi.h"
 #include "Theme.h"
 #include "UpdateUi.h"
 #include "UrlImportUi.h"
@@ -55,10 +56,12 @@
 #include "LogicNewTracks.h"
 #include "LogicPlugins.h"
 #include "MenuDef.h"
+#include "LiveGrid.h"
 #include "LiveLook.h"
 #include "SetupWizardUi.h"
 #include "GuidedTourUi.h"
 #include "../core/TrackModes.h"
+#include "HarmonyUi.h"
 
 namespace gl {
 
@@ -285,6 +288,9 @@ const md::Menu& fileDef() {
                       md::item(N_("Pattern as MIDI file..."), [](App& a) { exportui::exportMidiDialog(a, 1); }),
                       md::item(N_("Time selection as MIDI file..."), [](App& a) { exportui::exportMidiDialog(a, 2); })
                           .when([](App& a) { return a.playlist.selEnd > a.playlist.selStart; }),
+                      md::item(N_("Chord track as MIDI file..."), [](App& a) { exportui::exportMidiDialog(a, 3); })  // K-102
+                          .when([](App& a) { return a.doc.song().harmony.showsLane(); })
+                          .tip(N_("The song's chord lane as chords, its symbols and key changes as markers")),
                       md::heading(N_("Project")),
                       md::item(N_("Project data files..."), [](App& a) { exportui::exportDataFilesDialog(a); }),
                       md::item(N_("Project bones..."), [](App& a) { exportui::exportBonesDialog(a); }),
@@ -295,6 +301,7 @@ const md::Menu& fileDef() {
                       md::item(N_("FL Studio zipped loop package (.zip)..."), [](App& a) { exportui::exportFlpZipDialog(a); }),  // J-52
                       md::item(N_("FL Studio export report..."), [](App&) { flpexport::openReport(); })  // J-80
                           .when([](App&) { return flpexport::hasReport(); }),
+                      md::item(N_("Tracker module (.xm)..."), [](App& a) { xmexportui::openExportDialog(a); }),  // K-433
                   }),
       md::item(N_("Locate missing samples..."), [](App& a) { exportui::openMissingSamples(a); }),
       // The sharing items (none inside another host: no empty section).
@@ -602,6 +609,8 @@ const md::Menu& clipsFileDef() {
             .when(hasPattern)
             .tip(N_("The selected MIDI clip's notes as a MIDI file")),
         md::item(N_("Export the arrangement as MIDI..."), "file.exportMidi", [](App& a) { exportui::exportMidiDialog(a, 0); }),
+        md::item(N_("Export the chord track as MIDI..."), [](App& a) { exportui::exportMidiDialog(a, 3); })  // K-102
+            .when([](App& a) { return a.doc.song().harmony.showsLane(); }),
         md::separator(),
         rowOf(f, "New from template"),
         rowOf(f, "New from loop starter..."),
@@ -626,6 +635,7 @@ const md::Menu& clipsFileDef() {
                         md::provider([](App& a) { menuparity::exportItems(a); }),
                         md::heading(N_("MIDI")),
                         rowOf(exp, "Time selection as MIDI file..."),
+                        rowOf(exp, "Chord track as MIDI file..."),  // K-102
                         md::heading(N_("Project")),
                         rowOf(exp, "Project data files..."),
                         rowOf(exp, "Project bones..."),
@@ -639,6 +649,7 @@ const md::Menu& clipsFileDef() {
                         rowOf(exp, "FL Studio project (.flp)..."),
                         rowOf(exp, "FL Studio zipped loop package (.zip)..."),
                         rowOf(exp, "FL Studio export report..."),
+                        rowOf(exp, "Tracker module (.xm)..."),
                     }),
         md::separator().only(notEmbedded),
         md::provider([](App& a) { collabui::fileMenu(a); }).only(notEmbedded),
@@ -738,6 +749,18 @@ const md::Menu& viewDef() {
           .check([](App& a) { return a.settings.getBool("clips.returnTracks"); })
           .tip(N_("Show the return tracks beside Main in the clip grid, the mixer and the arrangement"))
           .only([](App& a) { return livelook::active(a); }),
+      // c080-clips-c: the clip grid's tile size (normal by default; compact for big sets, large for a stage).
+      md::submenu(N_("Clip tiles"),
+                  {md::item(N_("Compact"), [](App& a) { livelook::setTileSize(a, livegrid::kTilesCompact); })
+                       .check([](App& a) { return livelook::tileSizeSetting(a) == livegrid::kTilesCompact; })
+                       .tip(N_("One-line tiles: more scenes and tracks fit before the grid scrolls")),
+                   md::item(N_("Normal"), [](App& a) { livelook::setTileSize(a, livegrid::kTilesNormal); })
+                       .check([](App& a) { return livelook::tileSizeSetting(a) == livegrid::kTilesNormal; })
+                       .tip(N_("Two-line tiles: the clip's name, its length and its progress")),
+                   md::item(N_("Large"), [](App& a) { livelook::setTileSize(a, livegrid::kTilesLarge); })
+                       .check([](App& a) { return livelook::tileSizeSetting(a) == livegrid::kTilesLarge; })
+                       .tip(N_("Big tiles, easy to hit on a touch screen or read from a distance"))})
+          .only([](App& a) { return livelook::active(a); }),
       // Checkpoint 55 (gap 2), 56 (N55-10: here, as the reference's View menu): the In/Out section on the
       // strips and the Arrangement's headers; the info corner (Info View, Shift+?).
       md::item(N_("In/Out"), "view.io", [](App& a) { liveio::toggle(a); })
@@ -756,16 +779,25 @@ const md::Menu& viewDef() {
       md::toggle(N_("Master chain"), nullptr, [](App& a) { return &a.showMaster; }).only(studioWindows),  // RN-09
       md::toggle(N_("Pads"), nullptr, [](App& a) { return &a.showLivePads; }).only(studioNotTracks),
       md::toggle(N_("Undo history"), "edit.history", [](App& a) { return &a.showHistory; }),
+      md::toggle(N_("History timeline"), nullptr, [](App& a) { return &a.showHistoryTimeline; }),  // K-98
       md::toggle(N_("Performance"), nullptr, [](App& a) { return &a.showPerformance; }),
       md::toggle(N_("Groove editor"), nullptr, [](App& a) { return &a.showGroove; }).only(studioNotTracks),  // K-151
       md::toggle(N_("Stage"), "view.stage", [](App& a) { return &a.showStage; }).only(studioNotTracks),
-      md::submenu(N_("Panels"), {md::provider([](App& a) { layoutparts::panelsMenu(a); })}),  // the layout parts, in every layout
+      md::submenu(N_("Panels"), {md::provider([](App& a) { layoutparts::panelsMenu(a); }),  // the layout parts, in every layout
+                                 md::provider([](App& a) { harmonyui::viewItems(a); })}),  // K-102: the chord lane (View stays one screen tall)
       // R05-18: the Tracks layout's View has its own Zoom submenu (no repeat here).
-      md::heading(nullptr).text([](App& a) { return std::string(zoomPiano(a) ? i18n::tr("Zoom (piano roll)") : i18n::tr("Zoom (playlist)")); }).only(notTracks),
+      // clips-audit: Clips names its own editors (it has no piano roll or playlist window)
+      md::heading(nullptr).text([](App& a) {
+        if (livelook::active(a)) return std::string(zoomPiano(a) ? i18n::tr("Zoom (notes editor)") : i18n::tr("Zoom (arrangement)"));
+        return std::string(zoomPiano(a) ? i18n::tr("Zoom (piano roll)") : i18n::tr("Zoom (playlist)"));
+      }).only(notTracks),
       md::item(N_("Zoom in"), [](App& a) { zoomRequest(a) *= 1.5f; }).keyText([](App& a) { return keys::label(zoomPiano(a) ? "piano.zoomIn" : "playlist.zoomIn"); }).only(notTracks),
       md::item(N_("Zoom out"), [](App& a) { zoomRequest(a) /= 1.5f; }).keyText([](App& a) { return keys::label(zoomPiano(a) ? "piano.zoomOut" : "playlist.zoomOut"); }).only(notTracks),
       md::item(nullptr, [](App& a) { (zoomPiano(a) ? a.piano.fitRequest : a.playlist.fitRequest) = true; })
-          .text([](App& a) { return std::string(zoomPiano(a) ? i18n::tr("Zoom to fit the pattern") : i18n::tr("Zoom to fit the song")); })
+          .text([](App& a) {
+            if (zoomPiano(a) && livelook::active(a)) return std::string(i18n::tr("Zoom to fit the clip"));
+            return std::string(zoomPiano(a) ? i18n::tr("Zoom to fit the pattern") : i18n::tr("Zoom to fit the song"));
+          })
           .keyText([](App& a) { return keys::label(zoomPiano(a) ? "piano.zoomFit" : "playlist.zoomFit"); }).only(notTracks),
       md::item(N_("Zoom to ticks (snap turns free)"), [](App& a) { zoomRequest(a) = 1e9f; }).only(studioNotTracks),
       md::item(N_("Clear time selection"), [](App& a) { a.playlist.selStart = a.playlist.selEnd = 0; })

@@ -622,7 +622,13 @@ bool resizeMode(const char* mode) {
   const char* e = std::getenv("GRIDLINE_TEST_GUI_RESIZE");
   return e && !std::strcmp(e, mode);
 }
-bool guiResizable() { return resizeMode("echo") || resizeMode("loop"); }
+// GRIDLINE_TEST_RESIZABLE_GUI (K-404 tests): resizable in 20 px steps within [240..800] x [160..480].
+bool gainResizableGui() { return std::getenv("GRIDLINE_TEST_RESIZABLE_GUI") != nullptr; }
+uint32_t snapStep(uint32_t v, uint32_t lo, uint32_t hi, uint32_t step) {
+  const uint32_t clamped = std::clamp(v, lo, hi);
+  return lo + ((clamped - lo) / step) * step;
+}
+bool guiResizable() { return resizeMode("echo") || resizeMode("loop") || gainResizableGui(); }
 bool logGui() { return std::getenv("GRIDLINE_TEST_LOG_GUI") != nullptr; }
 const clap_host_gui_t* hostGui(const Gain* g) {
   return g->host && g->host->get_extension ? static_cast<const clap_host_gui_t*>(g->host->get_extension(g->host, CLAP_EXT_GUI)) : nullptr;
@@ -686,15 +692,25 @@ const clap_plugin_gui_t kGainGui = {
       return true;
     },
     [](const clap_plugin_t*) { return guiResizable(); },
-    [](const clap_plugin_t*, clap_gui_resize_hints_t*) { return false; },
+    [](const clap_plugin_t*, clap_gui_resize_hints_t* hints) {
+      if (!gainResizableGui() || !hints) return false;
+      hints->can_resize_horizontally = true;
+      hints->can_resize_vertically = true;
+      hints->preserve_aspect_ratio = false;
+      hints->aspect_ratio_width = kGuiW;
+      hints->aspect_ratio_height = kGuiH;
+      return true;
+    },
     [](const clap_plugin_t*, uint32_t* w, uint32_t* h) {
-      if (!guiResizable()) *w = kGuiW, *h = kGuiH;
+      if (gainResizableGui()) *w = snapStep(*w, 240, 800, 20), *h = snapStep(*h, 160, 480, 20);
+      else if (!guiResizable()) *w = kGuiW, *h = kGuiH;
       return true;
     },
     [](const clap_plugin_t* p, uint32_t w, uint32_t h) {
       Gain* g = gainOf(p);
       if (logGui()) std::fprintf(stderr, "testgui set_size %ux%u\n", w, h);
       if (!guiResizable()) return w == kGuiW && h == kGuiH;
+      if (gainResizableGui()) w = snapStep(w, 240, 800, 20), h = snapStep(h, 160, 480, 20);
       g->guiW = w, g->guiH = h;
 #if defined(__APPLE__)
       if (g->view) gridlineTestViewResize(g->view, static_cast<int>(w), static_cast<int>(h));

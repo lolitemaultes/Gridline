@@ -37,8 +37,8 @@ int tabOf(int v) {
 }
 
 float sidebarW(const Ui& u) {
-  if (u.patch || isOverlay(u.view) || (u.view != VLayer && u.view != VEffects)) return 0;
-  return M(284);  // the design: 248 wide, 20 from the edge, 16 from the content
+  if (u.patch || isOverlay(u.view) || u.view != VEffects || u.large) return 0;
+  return M(284);  // Effects palette sidebar
 }
 
 namespace {
@@ -46,20 +46,6 @@ namespace {
 // ---- block ids: 0..2 layers, 3 Root, 4 Texture, 10..11 filters, 20 Amp (the sound row);
 // 100 + l LFOs, 200 + e envelopes (2..4), 300 Macros, 310 Key and touch, 320 Chance (modulation)
 constexpr int kAmpId = 20, kMacroId = 300, kKeysId = 310, kChanceId = 320;
-const std::vector<int>& defaultOrder() {
-  static const std::vector<int> v = [] {
-    std::vector<int> o = {0, 1, 2, 3, 4, 10, 11, kAmpId};
-    for (int l = 0; l < kLfos; ++l) o.push_back(100 + l);
-    for (int e = 1; e < kEnvs; ++e) o.push_back(200 + e);
-    o.push_back(kMacroId), o.push_back(kKeysId), o.push_back(kChanceId);
-    return o;
-  }();
-  return v;
-}
-void ensureOrder(Ui& u) {
-  if (u.order.size() == defaultOrder().size()) return;
-  u.order = defaultOrder();
-}
 
 // ---- the parts in the sidebar (the payload "PLASMA_PART": a module family, 100 + an effect
 // type, 200 + a table number, 1000 + an LFO shape)
@@ -171,124 +157,10 @@ int addPart(Ctx& c, int p) {
     default: return -1;
   }
 }
-// Removes a block: its slot goes off and back to its start settings, its links go (one undo step).
-void removeBlock(Ctx& c, int id) {
-  Ui& u = c.u;
-  auto resetRange = [](PluginState& st, int k0, int n) {
-    for (int k = k0; k < k0 + n; ++k)
-      if (const ParamDesc* d = pdesc(k); d && k < static_cast<int>(st.params.size())) st.params[static_cast<size_t>(k)] = d->def;
-  };
-  auto dropLinks = [&](PluginState& st, int src) {
-    for (int s = 0; s < kModSlots; ++s)
-      if (static_cast<int>(std::lround(st.params[static_cast<size_t>(modP(s, M_Source))])) == src) resetRange(st, modP(s, 0), M_Count);
-  };
-  const Model def = defaultModel();
-  const char* label = "Remove part";
-  if (id < 3)
-    editState(c.a, c.t, label, [&](PluginState& st, Model& m) {
-      resetRange(st, oscP(id, 0), O_Count);
-      st.params[static_cast<size_t>(oscP(id, O_Enable))] = 0;
-      m.osc[static_cast<size_t>(id)] = def.osc[static_cast<size_t>(id)];
-    });
-  else if (id == 3)
-    editState(c.a, c.t, label, [&](PluginState& st, Model&) {
-      resetRange(st, subP(0), S_Count);
-      st.params[static_cast<size_t>(subP(S_Enable))] = 0;
-    });
-  else if (id == 4)
-    editState(c.a, c.t, label, [&](PluginState& st, Model& m) {
-      resetRange(st, noiseP(0), N_Count);
-      st.params[static_cast<size_t>(noiseP(N_Enable))] = 0;
-      m.noiseFile.clear();
-    });
-  else if (id == 10 || id == 11)
-    editState(c.a, c.t, label, [&](PluginState& st, Model&) {
-      resetRange(st, filtP(id - 10, 0), F_Count);
-      st.params[static_cast<size_t>(filtP(id - 10, F_Enable))] = 0;
-    });
-  else if (id >= 100 && id < 100 + kLfos) {
-    const int l = id - 100;
-    editState(c.a, c.t, label, [&](PluginState& st, Model& m) {
-      resetRange(st, lfoP(l, 0), L_Count);
-      dropLinks(st, SrcLfo1 + l), dropLinks(st, SrcLfo1Y + l);
-      m.lfo[static_cast<size_t>(l)] = def.lfo[static_cast<size_t>(l)];
-    });
-    u.added &= ~(1u << l);
-  } else if (id >= 200 && id < 200 + kEnvs) {
-    const int e = id - 200;
-    editState(c.a, c.t, label, [&](PluginState& st, Model&) {
-      resetRange(st, envP(e, 0), E_Count);
-      dropLinks(st, SrcEnv1 + e);
-    });
-    u.added &= ~(1u << (10 + e));
-  } else if (id == kKeysId || id == kChanceId) {
-    const int fam = id == kKeysId ? FamKey : FamChance;
-    editState(c.a, c.t, label, [&](PluginState& st, Model&) {
-      for (int s = 0; s < kModSlots; ++s) {
-        const int src = static_cast<int>(std::lround(st.params[static_cast<size_t>(modP(s, M_Source))]));
-        if (src > SrcNone && familyOf(src) == fam) resetRange(st, modP(s, 0), M_Count);
-      }
-    });
-    u.added &= ~(1u << (id == kKeysId ? 22 : 23));
-  }
-}
-// Loads factory table t (1-based) into layer o.
-void loadTable(Ctx& c, int o, int t) {
-  auto& d = c.m.osc[static_cast<size_t>(o)];
-  d.table.clear(), d.tableName.clear(), d.frames.clear();
-  commitParams(c, "Choose table", {{oscP(o, O_Table), t}, {oscP(o, O_Type), OscWavetable}});  // one undo step
-}
 void loadShape(Ctx& c, int l, int sh) {
   LfoData& ld = c.m.lfo[static_cast<size_t>(l)];
   ld.pts.clear(), ld.loop = -1, ld.name.clear();
   commitParams(c, "LFO shape", {{lfoP(l, L_Shape), sh}});
-}
-
-// The family colour of a block.
-ImU32 blockFam(const Ctx& c, int id) {
-  if (id < 10) return c.P.knob;
-  if (id < kAmpId) return c.P.good;
-  if (id == kAmpId) return c.P.fam[FamEnv];
-  if (id < 200) return c.P.fam[FamLfo];
-  if (id < 300) return c.P.fam[FamEnv];
-  if (id == kMacroId) return c.P.fam[FamMacro];
-  if (id == kKeysId) return c.P.fam[FamKey];
-  return c.P.fam[FamChance];
-}
-std::string blockTitle(const Ctx& c, int id) {
-  (void)c;
-  if (id < 3) return "Layer " + std::to_string(id + 1);
-  if (id == 3) return "Root";
-  if (id == 4) return "Texture";
-  if (id == 10 || id == 11) return "Filter " + std::to_string(id - 9);
-  if (id == kAmpId) return "Amp";
-  if (id >= 100 && id < 200) return "LFO " + std::to_string(id - 99);
-  if (id >= 200 && id < 300) return "Envelope " + std::to_string(id - 199);
-  if (id == kMacroId) return "Macros";
-  if (id == kKeysId) return "Key and touch";
-  return "Chance";
-}
-enum Section : int { SecSources = 0, SecShape, SecMove, SecCount };
-constexpr int kFreeLayer = -2, kFreeFilter = -3;  // the free slots' ids
-int sectionOf(int id) { return id < 10 ? SecSources : id < 100 ? SecShape : SecMove; }
-int sectionOfPart(int part) {
-  if (part < 0 || (part >= kPartFx && part < kPartTable)) return -1;
-  if (part >= kPartShape) return SecMove;
-  if (part >= kPartTable) return SecSources;
-  return part <= PTexture ? SecSources : part == PFilter ? SecShape : SecMove;
-}
-
-const ImGuiPayload* partPayload() {
-  const ImGuiPayload* p = ImGui::GetDragDropPayload();
-  return p && p->IsDataType("PLASMA_PART") ? p : nullptr;
-}
-int draggedPart(const Ui& u) {
-  if (const ImGuiPayload* p = partPayload()) {
-    int v = 0;
-    std::memcpy(&v, p->Data, sizeof(int));
-    return v;
-  }
-  return u.devDrag;
 }
 
 void partGlyph(Ctx& c, int p, float x, float y, float w, float h, ImU32 col) {
@@ -344,517 +216,6 @@ void partGlyph(Ctx& c, int p, float x, float y, float w, float h, ImU32 col) {
       for (int i = 0; i < 5; ++i) c.dl->AddCircleFilled(P(0.18f + 0.16f * i, 0.5f + 0.3f * std::sin(i * 2.1f)), c.s(1.8f), col, 8);
       break;
   }
-}
-
-// ---- the bodies of the motion blocks
-void macroBody(Ctx& c, float x, float& y, float w) {
-  const int n = macrosShown(c);
-  const int per = 4;
-  const float dx = w / per;
-  for (int i = 0; i < n; ++i) {
-    ImGui::PushID(i + 800);
-    const float cx = x + dx * (i % per + 0.5f), cy = y + 26 + (i / per) * 92.f;
-    const std::string nm = c.m.macroName[static_cast<size_t>(i)].empty() ? "Macro " + std::to_string(i + 1) : c.m.macroName[static_cast<size_t>(i)];
-    knob(c, macroP(i), cx, cy, 18, nm.c_str(), KnobValue);
-    // (renaming is in the knob's own right-click menu, Rename...)
-    sourceGrip(c, SrcMacro1 + i, cx - 26, cy - 18, 5.5f);
-    const int links = linksOf(c, SrcMacro1 + i);
-    char b[24];
-    if (links) std::snprintf(b, sizeof b, links == 1 ? "1 link" : "%d links", links);
-    else std::snprintf(b, sizeof b, "no links");
-    textC(c, cx, cy + 52, b, links ? c.P.famText[FamMacro] : c.P.textFaint, 9.5f, false);
-    macroRenamePopup(c, i);
-    ImGui::PopID();
-  }
-  y += 92.f * ((n + per - 1) / per);
-}
-void sourceList(Ctx& c, const std::vector<std::pair<int, const char*>>& list, float x, float& y, float w, int view) {
-  const float cw = (w - 6) / 2;
-  for (size_t i = 0; i < list.size(); ++i) sourceRow(c, list[i].first, x + (i % 2) * (cw + 6), y + (i / 2) * 30.f, cw, false, view, list[i].second);
-  y += 30.f * ((list.size() + 1) / 2);
-}
-void keysBody(Ctx& c, float x, float& y, float w) {
-  static const std::vector<std::pair<int, const char*>> main = {{SrcVelo, "Velocity"}, {SrcNote, "Key"}, {SrcModWheel, "Mod wheel"}, {SrcAftertouch, "Pressure"}};
-  static const std::vector<std::pair<int, const char*>> more = {{SrcReleaseVelo, "Release"}, {SrcPolyAT, "Key pressure"}, {SrcPitchBend, "Bend"},
-                                                                {SrcExprX, "Slide X"},     {SrcExprY, "Slide Y"},       {SrcExprZ, "Press Z"}};
-  sourceList(c, main, x, y, w, -1);
-  if (showDetails(c)) sourceList(c, more, x, y, w, -1);
-  if (button(c, "curves", x, y, w, 24, "Response curves...", false, 11.0f)) openView(c.u, VKeys);
-  if (ImGui::IsItemHovered()) c.a.setHint("Key and touch on the Play tab: response curves, wheels, expression");
-  y += 30;
-}
-void chanceBody(Ctx& c, float x, float& y, float w) {
-  static const std::vector<std::pair<int, const char*>> main = {{SrcRand1, "Random 1"}, {SrcRand2, "Random 2"}, {SrcNoise, "Noise"}, {SrcAlt1, "Alternate 1"}};
-  static const std::vector<std::pair<int, const char*>> more = {
-      {SrcRandDiscrete, "Random steps"}, {SrcAlt2, "Alternate 2"}, {SrcActiveVoices, "Voices"}, {SrcVoiceIndex, "Voice number"},
-      {SrcVoiceMod1, "Voice mod 1"},     {SrcVoiceMod2, "Voice mod 2"}, {SrcFixed, "Constant"},  {SrcOscA, "Layer 1"},
-      {SrcOscB, "Layer 2"},              {SrcOscC, "Layer 3"},         {SrcSub, "Root"},         {SrcFilter1, "Filter 1"},
-      {SrcFilter2, "Filter 2"}};
-  sourceList(c, main, x, y, w, -1);
-  if (showDetails(c)) sourceList(c, more, x, y, w, -1);
-}
-
-// ---- one block at (x, y), w wide: returns the y under it
-// Opens a block's advanced panel (a double-click), growing from its rectangle.
-void openAdvanced(Ctx& c, int id, ImVec2 a, ImVec2 b) {
-  Ui& u = c.u;
-  u.expandFrom = ImVec4(a.x, a.y, b.x, b.y), u.expandT = 0, u.closing = false;
-  if (id < 3) u.wtOsc = id, u.layer = id, openView(u, VTable);
-  else if (id == 3 || id == 4) u.src = id, u.large = true, u.view = VRootTex;
-  else if (id == 10 || id == 11) u.large = true, u.view = VFilters;
-  else if (id == kAmpId) u.envTab = 0, u.view = VEnv;
-  else if (id >= 100 && id < 200) u.lfoTab = id - 100, u.view = VLfo;
-  else if (id >= 200 && id < 300) u.envTab = id - 200, u.view = VEnv;
-  else if (id == kKeysId) u.view = VKeys;
-  else u.view = VLinks, u.linkGroup = 0;
-}
-float drawBlock(Ctx& c, int id, float x, float y, float w, float frameH) {
-  Ui& u = c.u;
-  ImGui::PushID(id + 20000);
-  const std::string title = blockTitle(c, id);
-  Block b;
-  BlockOpts o;
-  o.fam = blockFam(c, id);
-  o.drag = true;
-  o.canRemove = id != kAmpId && id != kMacroId && id != 100;
-  std::function<void(float, float, float, float)> mini;
-  if (id < 3) o.enable = oscP(id, O_Enable), o.selected = u.layer == id, mini = [&c, id](float a, float bb, float cc, float d) { cycleMiniPublic(c, id, a, bb, cc, d); };
-  else if (id == 3) o.enable = subP(S_Enable), mini = [&c](float a, float bb, float cc, float d) { rootWavePublic(c, vali(c, subP(S_Shape)), a, bb, cc, d, c.P.knob); };
-  else if (id == 4) o.enable = noiseP(N_Enable), mini = [&c](float a, float bb, float cc, float d) { textureMiniPublic(c, a, bb, cc, d); };
-  else if (id == 10 || id == 11) o.enable = filtP(id - 10, F_Enable), mini = [&c, id](float a, float bb, float cc, float d) { filterCurvePublic(c, id - 10, a, bb, cc, d); };
-  else if (id == kAmpId) o.grip = SrcEnv1, o.view = VEnv, o.viewTab = 0, mini = [&c](float a, float bb, float cc, float d) { envMini(c, 0, a, bb, cc, d); };
-  else if (id >= 100 && id < 200) o.grip = SrcLfo1 + id - 100, o.view = VLfo, o.viewTab = id - 100, mini = [&c, id](float a, float bb, float cc, float d) { lfoMini(c, id - 100, a, bb, cc, d); };
-  else if (id >= 200 && id < 300) o.grip = SrcEnv1 + id - 200, o.view = VEnv, o.viewTab = id - 200, mini = [&c, id](float a, float bb, float cc, float d) { envMini(c, id - 200, a, bb, cc, d); };
-  else if (id == kMacroId) o.canMore = false;
-  o.frameH = frameH, o.ownOpen = true;
-  o.hint = "Double-click for more";
-  // its menu: the parameters it owns, its Patch box, its section and what it does
-  static const char* const secName[] = {"Sources", "Shape", "Movement"};
-  o.section = secName[std::clamp(sectionOf(id), 0, 2)];
-  if (id < 3) {
-    o.pLo = oscP(id, 0), o.pN = O_Count, o.pKind = BkLayer, o.patchNode = id;
-    o.about = "A wavetable layer: it plays a table of single-cycle frames; Position scans through them, Warp bends each one";
-    o.extraMenu = [&c, id] {
-      if (menuItemLook(c, "loadtbl", "Load wavetable", ">", 11)) ImGui::OpenPopup("##loadtbl");
-      if (ImGui::BeginPopup("##loadtbl")) {
-        tableMenuPublic(c, id);
-        ImGui::EndPopup();
-      }
-      if (menuItemLook(c, "savetbl", "Save wavetable", "", 12)) exportTablePublic(c, id), ImGui::CloseCurrentPopup();
-      if (ImGui::IsItemHovered()) c.a.setHint("Save the table as a WAV of 2048-sample frames");
-    };
-  } else if (id == 3) {
-    o.pLo = subP(0), o.pN = S_Count, o.pKind = BkRoot, o.patchNode = 3;
-    o.about = "Root: a plain wave an octave or two under the layers, to hold the low end steady";
-  } else if (id == 4) {
-    o.pLo = noiseP(0), o.pN = N_Count, o.pKind = BkTexture, o.patchNode = 4;
-    o.about = "Texture: noise or a sampled loop under the layers, for air, grit or a strike at the start";
-  } else if (id == 10 || id == 11) {
-    o.pLo = filtP(id - 10, 0), o.pN = F_Count, o.pKind = BkFilter, o.patchNode = 10 + (id - 10);
-    o.about = "A filter: it takes away (or lifts) part of the spectrum of the sources routed into it";
-  } else if (id == kAmpId) {
-    o.pLo = envP(0, 0), o.pN = E_Count, o.pKind = BkEnv, o.patchNode = 20;
-    o.about = "The amp: Envelope 1 shapes the loudness of every note from key down to release";
-  } else if (id >= 100 && id < 200) {
-    o.pLo = lfoP(id - 100, 0), o.pN = L_Count, o.pKind = BkLfo, o.patchNode = 200 + SrcLfo1 + id - 100;
-    o.about = "An LFO: a repeating shape that moves whatever it is linked to; drag its dot onto a knob";
-  } else if (id >= 200 && id < 300) {
-    o.pLo = envP(id - 200, 0), o.pN = E_Count, o.pKind = BkEnv, o.patchNode = 200 + SrcEnv1 + id - 200;
-    o.about = "An envelope: a shape played once per note; drag its dot onto a knob to move it";
-  } else if (id == kMacroId) {
-    o.patchNode = 200 + SrcMacro1;
-    o.about = "Macros: eight knobs you name and link to many settings at once, for playing the sound live";
-  } else if (id == kKeysId) {
-    o.about = "Key and touch: velocity, key, wheels and pressure as sources to link";
-  } else if (id == kChanceId) {
-    o.about = "Chance: random values, noise and alternating values, new on every note";
-  }
-  // what it is, after the name (a click chooses it where there is a choice)
-  std::string sub;
-  if (id < 3) {
-    sub = layerSourceName(c, id);
-    o.subMenu = [&c, id] { tableMenuPublic(c, id); };
-    if (layerHasTable(c, id))
-      o.tools = [&c, id](float rx, float ty) {
-        const float sw = M(58), sx = rx - sw;
-        const int hit = segPick(c, "dim", sx, ty, sw, M(22), {"2D", "3D"}, c.u.wt3d[id] ? 1 : 0, true, T(10.5f));
-        if (hit >= 0) c.u.wt3d[id] = hit == 1;
-        return sx - M(6);
-      };
-  } else if (id == 3) {
-    static const char* const names[SubShapeCount] = {"Sine", "Round", "Triangle", "Saw", "Square", "Pulse"};
-    sub = names[std::clamp(vali(c, subP(S_Shape)), 0, SubShapeCount - 1)];
-    o.subMenu = [&c] {
-      for (int i = 0; i < SubShapeCount; ++i)
-        if (ImGui::MenuItem(i18n::tr(names[i]), nullptr, vali(c, subP(S_Shape)) == i)) setv(c, subP(S_Shape), i);
-    };
-  } else if (id == 4) {
-    sub = paramText(noiseP(N_Type), val(c, noiseP(N_Type)), &c.st.params);
-  } else if (id == 10 || id == 11) {
-    sub = filterDisplayName(vali(c, filtP(id - 10, F_Type)));
-    o.subMenu = [&c, id] { filterPicker(c, filtP(id - 10, F_Type)); };
-  } else if (id == kAmpId) {
-    sub = "Envelope 1, every note";
-  } else if (id >= 100 && id < 200) {
-    const int l = id - 100;
-    sub = std::string(val(c, lfoP(l, L_Bpm)) >= 0.5 ? "Tempo, " : "Free, ") + paramText(lfoP(l, L_Rate), val(c, lfoP(l, L_Rate)), &c.st.params);
-  } else if (id >= 200 && id < 300) {
-    const int src = SrcEnv1 + id - 200;
-    int n = 0;
-    for (int sl = 0; sl < kModSlots; ++sl)
-      if (vali(c, modP(sl, M_Source)) == src && vali(c, modP(sl, M_Dest)) > 0) {
-        if (n++ == 0) sub = paramLongName(vali(c, modP(sl, M_Dest)) - 1);
-      }
-    if (n == 0) sub = "no links";
-    else if (n > 1) sub += " and " + std::to_string(n - 1) + " more";
-  } else if (id == kMacroId) {
-    sub = "1 to 4";
-  }
-  o.sub = sub.c_str();
-  const float y0 = y;
-  const bool open = blockBegin(c, b, "b", x, y, w, title.c_str(), o, mini);
-  if (ImGui::BeginDragDropSource()) {
-    ImGui::SetDragDropPayload("PLASMA_BLK", &id, sizeof(int));
-    ImGui::TextUnformatted(title.c_str());
-    ImGui::EndDragDropSource();
-  }
-  if (b.titleClicked && id < 3) u.layer = id;
-  {
-    auto& mi = u.moreIds;
-    const bool had = std::find(mi.begin(), mi.end(), id) != mi.end();
-    if (b.more && !had) mi.push_back(id);
-    if (!b.more && had) mi.erase(std::remove(mi.begin(), mi.end(), id), mi.end());
-  }
-  // no-scroll sizing (Simple, in a row of set height): the picture takes the row's slack, found
-  // from what the body measured last frame (it settles in one frame)
-  const bool grows = u.full || b.more || frameH <= 0;
-  float& fit = u.picFit[id];
-  fit = 0;
-  gPicFit = 0, gPicUsed = false, gDialPushed = 0, gDialBase = 0;
-  const ImU32 fam = blockFam(c, id);
-  KnobColour kc(fam);
-  const bool design = open && !grows && id != kKeysId && id != kChanceId;
-  if (design) {  // Simple: the design's body, exactly in the row's height
-    const float bx = x + M(12), bw = w - M(24), bh = std::max(M(30), y0 + frameH - M(10) - y);
-    if (id < 3) layerBlockBody(c, id, bx, y, bw, bh);
-    else if (id == 3) rootBlockBody(c, bx, y, bw, bh);
-    else if (id == 4) textureBlockBody(c, bx, y, bw, bh);
-    else if (id == 10 || id == 11) filterBlockBody(c, id - 10, bx, y, bw, bh);
-    else if (id == kAmpId) envBlockBodyDesign(c, 0, bx, y, bw, bh, 12);
-    else if (id >= 100 && id < 200) lfoBlockBodyDesign(c, id - 100, bx, y, bw, bh);
-    else if (id >= 200 && id < 300) envBlockBodyDesign(c, id - 200, bx, y, bw, bh, 6);
-    else if (id == kMacroId) macroBlockBodyDesign(c, 0, bx, y, bw, bh);
-    y += bh;
-  } else if (open) {
-    const float bx = x + M(12), bw = w - M(24);
-    if (id < 3) y = layerColumn(c, id, bx, y, bw);
-    else if (id == 3) y = rootColumn(c, bx, y, bw);
-    else if (id == 4) y = textureColumn(c, bx, y, bw);
-    else if (id == 10 || id == 11) y = filterColumn(c, id - 10, bx, y, bw);
-    else if (id == kAmpId) y = ampColumn(c, bx, y, bw);
-    else if (id >= 100 && id < 200) y = lfoBlockBody(c, id - 100, bx, y, bw);
-    else if (id >= 200 && id < 300) y = envBlockBody(c, id - 200, bx, y, bw);
-    else if (id == kMacroId) macroBody(c, bx, y, bw);
-    else if (id == kKeysId) keysBody(c, bx, y, bw);
-    else chanceBody(c, bx, y, bw);
-  }
-  gPicFit = 0, gDialBase = 0;
-  const float natural = std::max(M(44), y + (open ? M(10) : 0.f) - y0);
-  blockEnd(c, b, y);
-  {
-    const auto it = u.contentH.find(id);
-    if (it == u.contentH.end() || std::fabs(it->second - natural) > 0.5f) gLayoutSettling = true;  // its row grows to it next frame
-  }
-  u.contentH[id] = natural;
-  const float bottom = y0 + std::max(frameH, y - 8 - y0);
-  // a double-click on its title or a picture (or "Open it large" in its menu) opens its advanced panel
-  if (b.openClicked) openAdvanced(c, id, c.p(x, y0), c.p(x + w, bottom));
-  else if (ImGui::IsMouseDoubleClicked(0) && ImGui::IsMouseHoveringRect(c.p(x, y0), c.p(x + w, bottom)) &&
-      ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && (ImGui::GetHoveredID() == 0 || isPicture(ImGui::GetHoveredID())))
-    openAdvanced(c, id, c.p(x, y0), c.p(x + w, bottom));
-  // drops on the block: another block (reorder), a table onto a layer, a shape onto an LFO
-  if (ImGui::BeginDragDropTargetCustom(ImRect(c.p(x, y0), c.p(x + w, bottom)), ImGui::GetID("drop"))) {
-    constexpr ImGuiDragDropFlags fl = ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect;
-    auto lit = [&] { c.dl->AddRect(c.p(x - 2, y0 - 2), c.p(x + w + 2, bottom + 2), c.P.accent, c.s(8), 0, std::max(1.5f, c.s(2))); };
-    if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("PLASMA_BLK", fl); p && (lit(), p->IsDelivery())) {
-      int from = 0;
-      std::memcpy(&from, p->Data, sizeof(int));
-      if (from != id && sectionOf(from) == sectionOf(id)) {
-        auto& ord = u.order;
-        ord.erase(std::remove(ord.begin(), ord.end(), from), ord.end());
-        ord.insert(std::find(ord.begin(), ord.end(), id), from);
-      }
-    }
-    const int part = draggedPart(u);
-    if ((id < 3 && part >= kPartTable && part < kPartShape) || (id >= 100 && id < 200 && part >= kPartShape))
-      if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("PLASMA_PART", fl); p && (lit(), p->IsDelivery())) {
-        int v = 0;
-        std::memcpy(&v, p->Data, sizeof(int));
-        if (id < 3) loadTable(c, id, v - kPartTable);
-        else loadShape(c, id - 100, v - kPartShape);
-      }
-    ImGui::EndDragDropTarget();
-  }
-  if (b.removeClicked) removeBlock(c, id);
-  ImGui::PopID();
-  return bottom;
-}
-
-// ---- the sections: Sources (layers, Root and Texture), Shape (filters, amp), Movement. Each has
-// its own slots; a part lands only in its own section, its slot shown as a ghost while it is
-// dragged; blocks glide to their slots. Simple: each section has a set height, so the tab fits
-// without scrolling (the pictures take what the controls leave); Full and More grow a row.
-constexpr float kSecMinH[SecCount] = {M(268), M(190), M(190)};  // Simple: the row heights (the design)
-constexpr float kSecHead = M(22 + 8), kSecGap = M(14), kGut = M(14);
-
-// A slot: one block, or (Sources) Root over Texture in one column. -1: the ghost of a dragged part.
-struct Slot {
-  std::vector<int> ids;
-  float w = 0;
-};
-float slotWidth(const Ui& u, int id, float W) {
-  const bool more = u.full || std::find(u.moreIds.begin(), u.moreIds.end(), id) != u.moreIds.end();
-  const float unit = (W - 3 * kGut) / 4, two = unit * 2 + kGut;  // four columns
-  if (more) return two;  // every setting: two columns wide
-  return id == kAmpId ? two : unit;
-}
-std::vector<Slot> slotsOf(const Ctx& c, int sec, float W, int ghostPart) {
-  const Ui& u = c.u;
-  std::vector<Slot> v;
-  Slot stack;
-  for (int id : u.order) {
-    if (sectionOf(id) != sec || !present(c, id)) continue;
-    if (id == 3 || id == 4) {  // Root and Texture share one column
-      stack.ids.push_back(id), stack.w = std::max(stack.w, slotWidth(u, id, W));
-      continue;
-    }
-    v.push_back({{id}, slotWidth(u, id, W)});
-  }
-  if (ghostPart >= 0) {
-    float gw = slotWidth(u, 0, W);
-    if (ghostPart == PLayer || ghostPart >= kPartTable) gw = slotWidth(u, 0, W);
-    else if (ghostPart == PFilter) gw = slotWidth(u, 10, W);
-    else if (ghostPart == PLfo || ghostPart >= kPartShape) gw = slotWidth(u, 100, W);
-    else if (ghostPart == PEnv || ghostPart == PKeys || ghostPart == PChance) gw = slotWidth(u, 201, W);
-    if (ghostPart == PRoot || ghostPart == PTexture) stack.ids.push_back(-1), stack.w = std::max(stack.w, slotWidth(u, 3, W));
-    else v.push_back({{-1}, gw});
-  }
-  // a family with room shows its next slot as a quiet outline (a click adds it), so a row never
-  // ends in a blank area; a dragged part of that family takes its place
-  const int gfam = ghostPart >= kPartShape ? PLfo : ghostPart >= kPartTable ? PLayer : ghostPart;
-  if (sec == SecSources && gfam != PLayer && partCount(c, PLayer).first < kOscs) v.push_back({{kFreeLayer}, slotWidth(u, 0, W)});
-  if (sec == SecShape && gfam != PFilter && partCount(c, PFilter).first < kFilters) v.push_back({{kFreeFilter}, slotWidth(u, 10, W)});
-  if (!stack.ids.empty()) v.push_back(stack);
-  return v;
-}
-
-float gPagerRx = 0;  // the right end of the Movement page dots
-ImU32 partFamCol(const Ctx& c, int fam) {
-  switch (fam) {
-    case PLayer: return partCol(c, 0);
-    case PRoot: return partCol(c, 3);
-    case PTexture: return partCol(c, 4);
-    case PFilter: return partCol(c, 10);
-    case PLfo: return partCol(c, 100);
-    case PEnv: return partCol(c, 201);
-    case PMacro: return partCol(c, 300);
-    case PKeys: return partCol(c, 310);
-    default: return partCol(c, 320);
-  }
-}
-// A slot that is not a block yet: a dashed outline (tinted), a plus in a ring, the name, a line.
-void slotOutline(const Ctx& c, float x, float y, float w, float h, ImU32 col, float tint, const char* name, const char* line, bool strong) {
-  const ImVec2 a = c.p(x, y), b = c.p(x + w, y + h);
-  if (tint > 0) c.dl->AddRectFilled(a, b, theme::withAlpha(col, tint), c.s(M(6)));
-  const ImU32 dc = theme::withAlpha(col, strong ? 0.7f : 0.9f);
-  const float th = std::max(1.f, c.s(M(1.5f))), dl = c.s(M(5)), gp = c.s(M(4));
-  for (float d = a.x; d < b.x; d += dl + gp) {
-    c.dl->AddLine(ImVec2(d, a.y), ImVec2(std::min(b.x, d + dl), a.y), dc, th);
-    c.dl->AddLine(ImVec2(d, b.y), ImVec2(std::min(b.x, d + dl), b.y), dc, th);
-  }
-  for (float d = a.y; d < b.y; d += dl + gp) {
-    c.dl->AddLine(ImVec2(a.x, d), ImVec2(a.x, std::min(b.y, d + dl)), dc, th);
-    c.dl->AddLine(ImVec2(b.x, d), ImVec2(b.x, std::min(b.y, d + dl)), dc, th);
-  }
-  const float cy = y + std::min(h * 0.5f - M(16), M(34) + M(15));
-  c.dl->AddCircle(c.p(x + w * 0.5f, cy), c.s(M(15)), dc, 24, th);
-  c.dl->AddLine(c.p(x + w * 0.5f - M(6), cy), c.p(x + w * 0.5f + M(6), cy), dc, th);
-  c.dl->AddLine(c.p(x + w * 0.5f, cy - M(6)), c.p(x + w * 0.5f, cy + M(6)), dc, th);
-  textC(c, x + w * 0.5f, cy + M(15 + 6), name, strong ? c.P.text : c.P.label, T(13), true);
-  if (line && textW(c, line, T(11), false) < w - M(12)) textC(c, x + w * 0.5f, cy + M(15 + 6 + 20), line, c.P.textFaint, T(11), false);
-}
-// Where the layers go, in a few words ("Layers 1 and 2 to Filter 1, Layer 3 to Filter 2").
-std::string routingSummary(const Ctx& c) {
-  std::string to[2];
-  int n[2] = {0, 0};
-  for (int o = 0; o < kOscs; ++o) {
-    if (val(c, oscP(o, O_Enable)) < 0.5 || vali(c, routeP(o, R_Dest)) != RouteFilter) continue;
-    const double bal = val(c, routeP(o, R_Balance));
-    for (int f = 0; f < 2; ++f)
-      if (f == 0 ? bal < 0.99 : bal > -0.99) {
-        if (n[f]) to[f] += n[f] == 1 ? " and " : ", ";
-        to[f] += n[f] ? std::to_string(o + 1) : "Layer " + std::to_string(o + 1);
-        ++n[f];
-      }
-  }
-  std::string s;
-  for (int f = 0; f < 2; ++f) {
-    if (!n[f]) continue;
-    if (n[f] > 1) to[f].replace(0, 5, "Layers");
-    if (!s.empty()) s += ", ";
-    s += to[f] + " to Filter " + std::to_string(f + 1);
-  }
-  return s;
-}
-
-// One section: its title row, then its slots in rows (Movement: one row, paged). Returns the y
-// under it.
-float sectionRows(Ctx& c, int sec, float x, float y, float W, float originY, int ghostPart, float forceH) {
-  Ui& u = c.u;
-  const bool anim = c.a.settings.getBool("ui.animations") && !std::getenv("GL_PLASMA_VIEW") && !std::getenv("GL_PLASMA_VIEWS");
-  const float k = anim ? 1.f - std::exp(-ImGui::GetIO().DeltaTime / 0.05f) : 1.f;  // about 150 ms to settle
-  const std::vector<Slot> slots = slotsOf(c, sec, W, ghostPart);
-  // rows of slots that fit the width
-  std::vector<std::vector<size_t>> rows(1);
-  float rw = 0;
-  for (size_t i = 0; i < slots.size(); ++i) {
-    if (!rows.back().empty() && rw + slots[i].w > W + 0.5f) rows.emplace_back(), rw = 0;
-    rows.back().push_back(i), rw += slots[i].w + kGut;
-  }
-  const bool paged = sec == SecMove && !u.full && rows.size() > 1;
-  if (paged) {  // the page dots at the right of the title row
-    u.movePage = std::clamp(u.movePage, 0, static_cast<int>(rows.size()) - 1);
-    for (size_t r = 0; r < rows.size(); ++r)  // a dragged part shows the page its slot is on
-      for (size_t i : rows[r])
-        if (slots[i].ids.front() < 0) u.movePage = static_cast<int>(r);
-    const float dx = gPagerRx - M(11) * rows.size();
-    for (size_t i = 0; i < rows.size(); ++i) {
-      ImGui::PushID(static_cast<int>(i) + 9100);
-      ImGui::SetCursorScreenPos(c.p(dx + i * M(11), y - kSecHead + M(4)));
-      if (ImGui::InvisibleButton("##pg", c.F.sz(M(10), M(14)))) u.movePage = static_cast<int>(i);
-      if (ImGui::IsItemHovered()) c.a.setHint("Movement page " + std::to_string(i + 1) + " of " + std::to_string(rows.size()));
-      c.dl->AddCircleFilled(c.p(dx + i * M(11) + M(3), y - kSecHead + M(11)), c.s(M(3)), static_cast<int>(i) == u.movePage ? c.P.label : c.P.lineHi, 12);
-      ImGui::PopID();
-    }
-  }
-  float rowTop = y;
-  for (size_t r = 0; r < rows.size(); ++r) {
-    if (paged && static_cast<int>(r) != u.movePage) continue;
-    // the row's height: the section's set height, or more when a block's content needs it (Full, More)
-    float rowH = forceH > 0 ? forceH : kSecMinH[sec];
-    for (size_t i : rows[r]) {
-      float stackH = 0;
-      for (int id : slots[i].ids) {
-        const auto it = u.contentH.find(id);
-        const bool grows = u.full || std::find(u.moreIds.begin(), u.moreIds.end(), id) != u.moreIds.end();
-        const float h = it != u.contentH.end() && grows ? it->second : 0.f;
-        stackH += (slots[i].ids.size() > 1 ? std::max(h, (rowH - kGut) / 2) : h) + (stackH > 0 ? kGut : 0);
-      }
-      rowH = std::max(rowH, stackH);
-    }
-    float cx = x;
-    for (size_t i : rows[r]) {
-      const Slot& sl = slots[i];
-      const float n = static_cast<float>(sl.ids.size());
-      const float each = n > 1 ? (rowH - kGut * (n - 1)) / n : rowH;
-      float cy = rowTop;
-      for (int id : sl.ids) {
-        const ImVec2 target(cx - x, cy - originY);
-        auto it = u.blockPos.find(id);
-        if (it == u.blockPos.end() || !anim) {
-          ImVec2 from = target;
-          if (anim && u.dropAt.x >= 0 && id >= 0) from = u.dropAt;  // a dropped part glides in from the pointer
-          it = u.blockPos.insert_or_assign(id, from).first;
-        }
-        ImVec2& pos = it->second;
-        pos.x += (target.x - pos.x) * k, pos.y += (target.y - pos.y) * k;
-        if (std::fabs(target.x - pos.x) < 0.3f && std::fabs(target.y - pos.y) < 0.3f) pos = target;
-        else gLayoutSettling = true;  // gliding to its place: the layout check judges where it lands
-        const float bx = x + pos.x, by = originY + pos.y;
-        if (id == kFreeLayer || id == kFreeFilter) {  // a free slot: a quiet outline, a click adds the part
-          const int fp = id == kFreeLayer ? PLayer : PFilter;
-          ImGui::PushID(id);
-          ImGui::SetCursorScreenPos(c.p(bx, by));
-          const bool hit = ImGui::InvisibleButton("##free", c.F.sz(sl.w, each));
-          const bool hv = ImGui::IsItemHovered();
-          ImGui::PopID();
-          if (hv) c.a.setHint(std::string("Click to add ") + partName(fp) + ", or drag one here from the parts at the right");
-          const std::string nm = std::string(partName(fp)) + " " + std::to_string(partCount(c, fp).first + 1);
-          slotOutline(c, bx, by, sl.w, each, hv ? c.P.lineHi : c.P.line, 0.f, nm.c_str(), "Click to add it, or drag one here", hv);
-          if (hit) {
-            u.dropAt = ImVec2(-1, -1);
-            const int nid = addPart(c, fp);
-            if (nid >= 0) u.blockPos[nid] = ImVec2(bx - x, by - originY);  // it opens where its slot was
-          }
-        } else if (id < 0) {  // the ghost: where the dragged part will go
-          const int gf = ghostPart >= kPartShape ? PLfo : ghostPart >= kPartTable ? PLayer : ghostPart;
-          const auto [cnt, of] = partCount(c, gf);
-          (void)of;
-          std::string msg = partName(gf);
-          if (gf == PLayer || gf == PFilter || gf == PLfo || gf == PEnv) msg += " " + std::to_string(cnt + 1 + (gf == PEnv ? 1 : 0));
-          slotOutline(c, bx, by, sl.w, each, partFamCol(c, gf), 0.07f, msg.c_str(), "Release to place it here", true);
-        } else {
-          drawBlock(c, id, bx, by, sl.w, each);
-        }
-        cy += each + kGut;
-      }
-      cx += sl.w + kGut;
-    }
-    rowTop += rowH + kGut;
-  }
-  if (slots.empty()) {  // an empty section: a quiet line where its parts go
-    const char* msg = sec == SecMove ? "Drag an LFO, an envelope or a macro here from the parts at the right" : "Drag a part here from the parts at the right";
-    textMid(c, x, x + W, rowTop + M(22), msg, c.P.textFaint, T(11.5f), false);
-    rowTop += M(56);
-  }
-  return rowTop - kGut;
-}
-
-// The section a dragged part lands in, if its family has room (-1: none).
-int ghostFor(const Ctx& c, int part, int sec) {
-  if (part < 0 || sectionOfPart(part) != sec) return -1;
-  int fam = part >= kPartShape ? PLfo : part >= kPartTable ? PLayer : part;
-  const auto [n, of] = partCount(c, fam);
-  if (n >= of || fam == PMacro) return -1;
-  return part;
-}
-
-float synthGrid(Ctx& c, float x, float y, float w) {
-  Ui& u = c.u;
-  ensureOrder(u);
-  const float originY = y;
-  const int part = draggedPart(u);
-  static const char* const names[SecCount] = {"Sources", "Shape", "Movement"};
-  static const char* const subs[SecCount] = {"three wavetable layers, a root and a texture", "filters, then the amp", "drag a dot onto any knob to link it"};
-  // the rows share the tab's height (the drawer slides over it: the tab then scrolls that far)
-  const float avail = (kPlayY - M(16)) - (kTopH + M(16)) - SecCount * kSecHead - (SecCount - 1) * kSecGap;
-  const float scale = std::max(1.f, avail / (kSecMinH[0] + kSecMinH[1] + kSecMinH[2]));
-  for (int sec = 0; sec < SecCount; ++sec) {
-    char right[64] = "";
-    if (sec == SecSources) std::snprintf(right, sizeof right, "Layers %d of %d", partCount(c, PLayer).first, kOscs);
-    if (sec == SecMove) std::snprintf(right, sizeof right, "Links %d of %d", linksUsed(c), kModSlots);
-    float rx = sectionHead(c, x, y, w, names[sec], subs[sec], sec == SecShape ? "" : right);
-    if (sec == SecShape) {  // where the layers go, and the routing page
-      const float bw = textW(c, "Routing", T(11.5f), false) + M(16);
-      if (btnLook(c, "routing", rx - bw, y, bw, M(22), "Routing", false, false, T(11.5f))) openView(u, VRouting);
-      if (ImGui::IsItemHovered()) c.a.setHint("Routing: which part feeds which filter, the sends, the order of the filters");
-      const std::string rs = routingSummary(c);
-      const float rw = textW(c, rs.c_str(), T(11), false);
-      if (rw < w * 0.5f) text(c, rx - bw - M(8) - rw, y + M(11) - T(11) * 0.68f, rs.c_str(), c.P.textFaint, T(11), false);
-    }
-    if (sec == SecMove) {  // Links opens the Links tab
-      const float lw = textW(c, right, T(11), false);
-      ImGui::SetCursorScreenPos(c.p(x + w - lw, y));
-      if (ImGui::InvisibleButton("##links", c.F.sz(lw, M(22)))) u.view = VLinks;
-      if (ImGui::IsItemHovered()) c.a.setHint("Links: every link, grouped by source or by target");
-      gPagerRx = rx;
-    }
-    y += kSecHead;
-    if (sec == SecMove) u.modY = y - kSecHead - originY;
-    y = sectionRows(c, sec, x, y, w, originY, ghostFor(c, part, sec), std::floor(kSecMinH[sec] * scale)) + kSecGap;
-  }
-  u.dropAt = ImVec2(-1, -1);  // used by the block the drop added, this frame
-  return y;
 }
 
 // The ghost of a part being dragged (screenshots only; a real drag shows the tooltip).
@@ -983,13 +344,19 @@ void fxTile(Ctx& c, int type, float x, float y, float w, float h, bool full) {
         break;
       }
     }
+    if (l2.empty())  // even the first word is wider than the tile ("Frequency shift"): split at the first space
+      if (const size_t sp = s.find(' '); sp != std::string::npos) l1 = s.substr(0, sp), l2 = s.substr(sp + 1);
   }
+  // a word still wider than the tile: the type shrinks to fit (never below the editor's smallest size)
+  float fs = T(11.5f);
+  if (const float widest = std::max(textW(c, l1.c_str(), fs, false), l2.empty() ? 0.f : textW(c, l2.c_str(), fs, false)); widest > tw && widest > 0)
+    fs = std::max(kTypeFloor, fs * tw / widest);
   const float lh = M(12.6f);
-  if (l2.empty()) labelBeside(c, tx, y, h, l1.c_str(), fade(c.P.text), T(11.5f), false);
+  if (l2.empty()) labelBeside(c, tx, y, h, l1.c_str(), fade(c.P.text), fs, false);
   else {
     const float ty = y + h * 0.5f - lh;
-    text(c, tx, ty + lh * 0.5f - T(11.5f) * 0.68f, l1.c_str(), fade(c.P.text), T(11.5f), false);
-    text(c, tx, ty + lh * 1.5f - T(11.5f) * 0.68f, l2.c_str(), fade(c.P.text), T(11.5f), false);
+    text(c, tx, ty + lh * 0.5f - fs * 0.68f, l1.c_str(), fade(c.P.text), fs, false);
+    text(c, tx, ty + lh * 1.5f - fs * 0.68f, l2.c_str(), fade(c.P.text), fs, false);
   }
   ImGui::PopID();
 }
@@ -1730,7 +1097,8 @@ void libraryPage(Ctx& c) {
     if (hit >= 0 && hit != u.sbLib) u.sbLib = hit, u.libScroll = 0, u.libInto = 0;
     if (btnLook(c, "import", ix, Y0 + M(14), iw, M(28), "Import", false, false, T(12))) {
       if (u.sbLib == 2) {
-        openPresetDialog(c);
+        importPresetDialog(c);
+        u.browserDir = "user";
       } else {
         openFile(c, i18n::tr("Import a wavetable"), {".wav"}, [](App& a, const PluginTarget&, const std::string& p) {
           std::error_code ec;
@@ -1747,7 +1115,7 @@ void libraryPage(Ctx& c) {
         u.libGroup[0] = "*My tables";
       }
     }
-    if (ImGui::IsItemHovered()) c.a.setHint(u.sbLib == 2 ? "Open a sound file" : "Copy a wavetable WAV into My tables");
+    if (ImGui::IsItemHovered()) c.a.setHint(u.sbLib == 2 ? "Import a preset file into Plasma's user preset folder" : "Copy a wavetable WAV into My tables");
   }
   if (u.sbLib == 0) tablesTab(c);
   else if (u.sbLib == 1) shapesTab(c);
@@ -1776,44 +1144,18 @@ void macroRenamePopup(Ctx& c, int i) {
 void synthTab(Ctx& c) {
   Ui& u = c.u;
   static int devFrames = 0;
-  if (u.devLayers > 0 && ++devFrames > 3) {  // dev: n layers on
+  if (u.devLayers > 0 && ++devFrames > 3) {
     for (int o = 0; o < kOscs; ++o)
       if ((val(c, oscP(o, O_Enable)) >= 0.5) != (o < u.devLayers)) setv(c, oscP(o, O_Enable), o < u.devLayers ? 1 : 0);
     u.devLayers = 0;
   }
-  if (u.devPlay && ++devFrames > 4) {  // dev (+play): a held note with LFO 1 moving Layer 1's position, for the live views
+  if (u.devPlay && ++devFrames > 4) {
     setv(c, modP(0, M_Source), SrcLfo1), setv(c, modP(0, M_Amount), 0.8), setv(c, modP(0, M_Dest), oscP(0, O_WtPos) + 1);
     previewKey(c, 60, true);
     u.devPlay = false;
   }
-  const float x1 = kW - sidebarW(u);
   panelRect(c, 0, kTopH, kW, kPlayY - kTopH, c.P.frame);
-  // the design: the content 20 from the left, 16 under the top bar, 16 left of the sidebar
-  const float y0 = kTopH + M(16) - 4, y1 = kPlayY - drawerH(u) - M(6);
-  if (u.devScrollMod && u.modY > 0 && ++devFrames > 6) u.synthScroll = u.modY - 8;
-  scrollBody(c, M(20) - 12, y0, x1 - M(20) + 24, y1, u.synthScroll, u.synthContent, [](Ctx& cc, float x, float y, float w) { return synthGrid(cc, x, y, w); });
-  // a part dropped on empty space: add it (a table: a new layer with it; a shape: a new LFO)
-  if (ImGui::BeginDragDropTargetCustom(ImRect(c.p(0, y0), c.p(x1, y1)), ImGui::GetID("##synthdrop"))) {
-    if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("PLASMA_PART", ImGuiDragDropFlags_AcceptNoDrawDefaultRect)) {
-      int v = 0;
-      std::memcpy(&v, p->Data, sizeof(int));
-      {
-        const ImVec2 m = ImGui::GetIO().MousePos;
-        u.dropAt = ImVec2((m.x - c.p(0, 0).x) / c.s(1) - 12, (m.y - c.p(0, y0 + 4 - u.synthScroll).y) / c.s(1));
-      }
-      if (v >= kPartShape) {
-        const int id = addPart(c, PLfo);
-        if (id >= 100) loadShape(c, id - 100, v - kPartShape);
-      } else if (v >= kPartTable) {
-        const int id = addPart(c, PLayer);
-        if (id >= 0 && id < 3) loadTable(c, id, v - kPartTable);
-      } else if (v < kPartFx) {
-        addPart(c, v);
-      }
-    }
-    ImGui::EndDragDropTarget();
-  }
-  if (u.devDrag >= 0 && (u.devDrag < kPartFx || u.devDrag >= kPartTable)) devGhost(c, u.devDrag, x1 - 220, 300);
+  drawStageGrid(c);
 }
 
 void effectsTab(Ctx& c) {

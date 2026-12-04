@@ -823,5 +823,51 @@ int main() {
     h.undo();
     expect(h.sel() && h.sel()->b == m1.b, "undo back to a version with one brings it");
   }
+  {  // c080 (the stage-and-inspector editor): old saved states load and play exactly as before
+    const PluginInfo* info = findPlugin(kType);
+    // The parameter table is the same: names, ranges, defaults and choices (a fingerprint of all).
+    uint64_t fp = 1469598103934665603ull;
+    auto mixIn = [&fp](const std::string& v) {
+      for (unsigned char ch : v) fp = (fp ^ ch) * 1099511628211ull;
+      fp = (fp ^ 0xFFu) * 1099511628211ull;
+    };
+    for (const ParamDesc& d : info->params) {
+      char b[96];
+      std::snprintf(b, sizeof b, "%.6g|%.6g|%.6g|%d", d.min, d.max, d.def, static_cast<int>(d.kind));
+      mixIn(d.name), mixIn(d.unit), mixIn(b);
+      for (const auto& c : d.choices) mixIn(c);
+    }
+    expect(fp == 0xbec4270ec0a988bfull, "the parameter table is unchanged (names, units, ranges, defaults, choices)");
+    // A state saved before the output level existed (7 parameters): padded with the defaults, the
+    // saved values and data untouched.
+    PluginState old;
+    old.type = kType;
+    old.params = {1.0f, 2.0f, -30.0f, 0.5f, 0.0f, 1.0f, 1.0f};
+    old.data = "loupe-take-0123456789ab.wav";
+    PluginState st = old;
+    normalizePluginState(st);
+    bool kept = st.params.size() == static_cast<size_t>(EdCount) && st.data == old.data;
+    for (size_t k = 0; kept && k < old.params.size(); ++k) kept = st.params[k] == old.params[k];
+    expect(kept && st.params[EdOutGain] == static_cast<float>(info->params[EdOutGain].def) && st.params[EdOutGain] == 0.0f,
+           "an old 7-parameter state keeps its values and its take; the playback level is 0 dB");
+    // ... and plays the take bit for bit (0 dB: the samples themselves, looped as saved).
+    EdisonFx fx;
+    Audio au = sine(330, 0.05, 44100, 0.7);
+    ChannelAux aux;
+    aux.samples.push_back(toSample(au, "old"));
+    ProcessContext ctx;
+    std::vector<float> L(256, 0.f), R(256, 0.f);
+    fx.play(0, 0, false);
+    fx.processAux(st, aux, ctx, L.data(), R.data(), 256);
+    bool exact = true;
+    for (int i = 0; i < 256; ++i) exact = exact && L[static_cast<size_t>(i)] == au.L[static_cast<size_t>(i)] && R[static_cast<size_t>(i)] == au.R[static_cast<size_t>(i)];
+    expect(exact, "an old state's playback is sample-exact");
+    // A current state round-trips unchanged through normalize.
+    PluginState cur = defaultPluginState(kType);
+    cur.params[EdOutGain] = -6.0f;
+    PluginState again = cur;
+    normalizePluginState(again);
+    expect(again.params == cur.params, "a current state normalizes to itself");
+  }
   return finish();
 }

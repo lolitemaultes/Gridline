@@ -10,8 +10,9 @@ namespace speechui {
 
 void open(App& a);
 void draw(App& a);  // per frame (Dialogs)
-// (dev) speech [<style> ["<text>"]] [preview]: opens the dialog with that style and text, previewing when asked.
-void devSet(const std::string& style, const std::string& text, bool preview);
+// (dev) speech [<style> ["<text>"]] [preview|add]: opens the dialog with that style and text, previewing or
+// adding the channel (as the Add channel button) when asked.
+void devSet(const std::string& style, const std::string& text, bool preview, bool add = false);
 
 }  // namespace speechui
 }  // namespace gl

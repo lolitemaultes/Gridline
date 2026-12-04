@@ -9,11 +9,17 @@
 //                          octave lower); its own interface on macOS (a
 //                          fixed 360 x 220 NSView).
 //   "Gridline Test Gain"   effect, single component (processor = controller),
-//                          sidechain bus, 32 samples reported latency.
+//                          sidechain bus, 32 samples reported latency; a "Linear"
+//                          switch adds a second (48000 samples) the way a linear
+//                          phase mode does, announced with restartComponent from
+//                          the thread that switched it (GitHub #92); a state can
+//                          ask for an infinite tail (a recorder's "keep running").
 // GRIDLINE_TEST_CHIP="<floor dBFS>:<busy microseconds per 256 frames>" makes the synth behave like a chip-level
 // emulation (GitHub #66): a faint noise floor and a fixed cost in every block whatever it plays,
 // and an infinite tail; "<floor>:<busy>:fx" does the same to the gain effect instead.
+#include <algorithm>
 #include <atomic>
+#include <iterator>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -125,11 +131,13 @@ const FUID kSynthUid(0x47524944, 0x4C494E45, 0x54535931, 0x00000001);
 const FUID kSynthCtrlUid(0x47524944, 0x4C494E45, 0x54535931, 0x00000002);
 const FUID kGainUid(0x47524944, 0x4C494E45, 0x54535931, 0x00000003);
 
-enum SynthParam : ParamID { kGain = 0, kWave = 1, kPing = 2, kMode = 3, kPoke = 5, kBend = 6, kProgram = 7 };
+enum SynthParam : ParamID { kGain = 0, kWave = 1, kPing = 2, kMode = 3, kPreset = 4, kPoke = 5, kBend = 6, kProgram = 7 };
 // Programs: gain per program.
 const double kProgramGain[3] = {0.25, 0.5, 1.0};
 const char* const kProgramNames[3] = {"Quiet", "Normal", "Loud"};
-enum GainParam : ParamID { kFxGain = 10, kFxSide = 11, kFxBypass = 12 };
+enum GainParam : ParamID { kFxGain = 10, kFxSide = 11, kFxBypass = 12, kFxLinear = 13, kFxClick = 14 };
+// GitHub #92: the latency the gain's Linear switch adds (one second at 48 kHz).
+constexpr int32 kLinearLatency = 48000;
 
 bool same(const TUID a, const FUID& b) { return std::memcmp(a, b.toTUID(), sizeof(TUID)) == 0; }
 
@@ -307,6 +315,10 @@ class SynthProcessor final : public RefCounted, public IComponent, public IAudio
     wave_ = w;
     notesPlayed_ = n;
     mode_ = m;
+    // GitHub #92: an optional fifth value, a latency (samples) the synth reports from then on (a
+    // lookahead setting) without announcing it: the processor has no component handler.
+    double la = 0;
+    lookahead_ = readValue(s, la) ? std::clamp(la, 0.0, 1048576.0) : 0.0;
     return kResultOk;
   }
   tresult PLUGIN_API getState(IBStream* s) override {
@@ -315,6 +327,7 @@ class SynthProcessor final : public RefCounted, public IComponent, public IAudio
     writeValue(s, wave_);
     writeValue(s, notesPlayed_);
     writeValue(s, mode_);
+    if (lookahead_ > 0) writeValue(s, lookahead_);
     return kResultOk;
   }
   // IAudioProcessor
@@ -327,7 +340,7 @@ class SynthProcessor final : public RefCounted, public IComponent, public IAudio
     return kResultOk;
   }
   tresult PLUGIN_API canProcessSampleSize(int32 s) override { return s == kSample32 ? kResultTrue : kResultFalse; }
-  uint32 PLUGIN_API getLatencySamples() override { return 0; }
+  uint32 PLUGIN_API getLatencySamples() override { return static_cast<uint32>(lookahead_); }
   tresult PLUGIN_API setupProcessing(ProcessSetup& setup) override {
     sr_ = setup.sampleRate;
     return kResultOk;
@@ -429,6 +442,7 @@ class SynthProcessor final : public RefCounted, public IComponent, public IAudio
   IConnectionPoint* peer_ = nullptr;
   bool active_ = false;
   double sr_ = 44100, gain_ = 0.5, wave_ = 0, mode_ = 0;
+  double lookahead_ = 0;  // GitHub #92 (see setState)
   int32 notesPlayed_ = 0;
   int32 noteId_ = -1;
   double pitch_ = 60, bend_ = 0, midiBend_ = 0, amp_ = 0, phase_ = 0, subPhase_ = 0, noteVol_ = 1;
@@ -548,6 +562,10 @@ class SynthController final : public RefCounted,
     if (id >= 8) return kInvalidArgument;
     v_[id] = v;
     if (id == kProgram) v_[kGain] = kProgramGain[v >= 0.75 ? 2 : v >= 0.25 ? 1 : 0];
+    if (id == kPreset && handler_) {  // test hook: a preset picked in the plugin's own browser (no parameter of its own)
+      v_[kGain] = v;
+      handler_->restartComponent(kReloadComponent | kParamValuesChanged);
+    }
     if (id == kPoke && handler_) {  // test hook: behave like an edit in the plugin's own editor
       handler_->beginEdit(kGain);
       handler_->performEdit(kGain, v);
@@ -700,17 +718,44 @@ class GainEffect final : public RefCounted, public IComponent, public IAudioProc
     if (dir == kInput && index == 1) scActive_ = state;
     return kResultOk;
   }
-  tresult PLUGIN_API setActive(TBool) override { return kResultOk; }
+  tresult PLUGIN_API setActive(TBool on) override {
+    if (on) clearDelay();
+    return kResultOk;
+  }
+  // GitHub #92: a state may go on with two latencies (realtime, offline: int32 each, added to the
+  // fixed 32). Such a state makes the effect really delay its output by what it reports, and the new
+  // latency is announced with restartComponent, as plugins whose latency follows their settings do.
   tresult PLUGIN_API setState(IBStream* s) override {
     double g, sc;
     if (!readValue(s, g) || !readValue(s, sc)) return kResultFalse;
     gain_ = g;
     side_ = sc;
+    int32 extra = 0, extraOff = 0;
+    if (readValue(s, extra) && readValue(s, extraOff)) {
+      const uint32 was = getLatencySamples();
+      delays_ = true;
+      extra_ = std::clamp<int32>(extra, 0, kDelayCap - kLinearLatency - 64);
+      extraOffline_ = std::clamp<int32>(extraOff, 0, kDelayCap - kLinearLatency - 64);
+      // GitHub #92: a third value: 1 = an infinite tail; 2 = the latency change is not announced
+      // from here (a plugin that tells it later from its own interface thread, or not at all);
+      // 4 = Linear on.
+      int32 flags = 0;
+      readValue(s, flags);
+      forever_ = (flags & 1) != 0;
+      quietState_ = (flags & 2) != 0;
+      linear_.store((flags & 4) != 0);
+      if (handler_ && getLatencySamples() != was && !quietState_) handler_->restartComponent(kLatencyChanged);
+    }
     return kResultOk;
   }
   tresult PLUGIN_API getState(IBStream* s) override {
     writeValue(s, gain_);
     writeValue(s, side_);
+    if (delays_ || linear_.load()) {
+      writeValue(s, extra_);
+      writeValue(s, extraOffline_);
+      writeValue(s, static_cast<int32>((forever_ ? 1 : 0) | (quietState_ ? 2 : 0) | (linear_.load() ? 4 : 0)));
+    }
     return kResultOk;
   }
   tresult PLUGIN_API setBusArrangements(SpeakerArrangement* in, int32 numIns, SpeakerArrangement* out, int32 numOuts) override {
@@ -723,10 +768,18 @@ class GainEffect final : public RefCounted, public IComponent, public IAudioProc
     return kResultOk;
   }
   tresult PLUGIN_API canProcessSampleSize(int32 s) override { return s == kSample32 ? kResultTrue : kResultFalse; }
-  uint32 PLUGIN_API getLatencySamples() override { return 32; }
-  tresult PLUGIN_API setupProcessing(ProcessSetup&) override { return kResultOk; }
+  uint32 PLUGIN_API getLatencySamples() override {
+    return static_cast<uint32>(32 + (delays_ ? (offline_ ? extraOffline_ : extra_) : 0) + (linear_.load() ? kLinearLatency : 0));
+  }
+  tresult PLUGIN_API setupProcessing(ProcessSetup& setup) override {
+    offline_ = setup.processMode == kOffline;
+    gProbe.setupRate = setup.sampleRate;
+    gProbe.setupMode = setup.processMode;
+    return kResultOk;
+  }
   tresult PLUGIN_API setProcessing(TBool) override { return kResultOk; }
-  uint32 PLUGIN_API getTailSamples() override { return 0; }
+  // GitHub #92 (a recorder): a state may ask for process calls whatever comes in (an infinite tail).
+  uint32 PLUGIN_API getTailSamples() override { return forever_ ? kInfiniteTail : 0; }
   tresult PLUGIN_API process(ProcessData& d) override {
     noteContext(d);
     // Sample-accurate gain: every point of the gain queue applies from its offset.
@@ -740,7 +793,11 @@ class GainEffect final : public RefCounted, public IComponent, public IAudioProc
         if (q->getParameterId() == kFxGain) gq = q;
         if (q->getParameterId() == kFxSide && q->getPoint(q->getPointCount() - 1, off, v) == kResultOk) side_ = v;
         if (q->getParameterId() == kFxBypass && q->getPoint(q->getPointCount() - 1, off, v) == kResultOk) bypass_ = v >= 0.5;
+        if (q->getParameterId() == kFxLinear && q->getPoint(q->getPointCount() - 1, off, v) == kResultOk) switchLinear(v >= 0.5, true);
       }
+    ++gProbe.gainBlocks;
+    gProbe.gainContext = d.processContext ? *d.processContext : ProcessContext{};
+    gProbe.gainMode = d.processMode;
     if (d.numInputs < 1 || d.numOutputs < 1) return kResultOk;
     int32 gi = 0, gn = gq ? gq->getPointCount() : 0;
     for (int32 i = 0; i < d.numSamples; ++i) {
@@ -755,8 +812,16 @@ class GainEffect final : public RefCounted, public IComponent, public IAudioProc
       for (int c = 0; c < 2; ++c) {
         float x = d.inputs[0].channelBuffers32[c][i];
         float sc = d.numInputs > 1 && d.inputs[1].numChannels > c ? d.inputs[1].channelBuffers32[c][i] : 0.0f;
-        d.outputs[0].channelBuffers32[c][i] = bypass_ ? x : static_cast<float>(x * gain_ * 2.0 + sc * side_);
+        const float y = bypass_ ? x : static_cast<float>(x * gain_ * 2.0 + sc * side_);
+        if (!delays_ && !linear_.load()) {
+          d.outputs[0].channelBuffers32[c][i] = y;
+          continue;
+        }
+        const int32 lat = static_cast<int32>(getLatencySamples());
+        ring_[c][static_cast<size_t>(at_)] = y;
+        d.outputs[0].channelBuffers32[c][i] = ring_[c][static_cast<size_t>((at_ - lat + kDelayCap) % kDelayCap)];
       }
+      if (delays_ || linear_.load()) at_ = (at_ + 1) % kDelayCap;
     }
     if (chip_.on) chip_.block(d.outputs[0].channelBuffers32[0], d.outputs[0].channelBuffers32[1], d.numSamples);
     return kResultOk;
@@ -770,15 +835,15 @@ class GainEffect final : public RefCounted, public IComponent, public IAudioProc
     return kResultOk;
   }
   // setState/getState are shared with IComponent (same signature): one state.
-  int32 PLUGIN_API getParameterCount() override { return 3; }
+  int32 PLUGIN_API getParameterCount() override { return 4; }
   tresult PLUGIN_API getParameterInfo(int32 index, ParameterInfo& info) override {
-    if (index < 0 || index > 2) return kInvalidArgument;
+    if (index < 0 || index > 3) return kInvalidArgument;
     info = ParameterInfo{};
     info.id = static_cast<ParamID>(kFxGain + index);
     info.flags = index == 2 ? (ParameterInfo::kCanAutomate | ParameterInfo::kIsBypass) : ParameterInfo::kCanAutomate;
-    info.stepCount = index == 2 ? 1 : 0;
+    info.stepCount = index >= 2 ? 1 : 0;
     info.defaultNormalizedValue = index == 0 ? 0.5 : 0.0;
-    setString(info.title, index == 0 ? "Level" : index == 1 ? "Sidechain" : "Bypass");
+    setString(info.title, index == 0 ? "Level" : index == 1 ? "Sidechain" : index == 2 ? "Bypass" : "Linear");
     return kResultOk;
   }
   tresult PLUGIN_API getParamStringByValue(ParamID, ParamValue v, String128 s) override {
@@ -789,15 +854,49 @@ class GainEffect final : public RefCounted, public IComponent, public IAudioProc
   ParamValue PLUGIN_API normalizedParamToPlain(ParamID, ParamValue v) override { return v; }
   ParamValue PLUGIN_API plainParamToNormalized(ParamID, ParamValue v) override { return v; }
   ParamValue PLUGIN_API getParamNormalized(ParamID id) override {
-    return id == kFxGain ? gain_ : id == kFxSide ? side_ : id == kFxBypass ? (bypass_ ? 1.0 : 0.0) : 0.0;
+    return id == kFxGain ? gain_ : id == kFxSide ? side_ : id == kFxBypass ? (bypass_ ? 1.0 : 0.0) : id == kFxLinear ? (linear_.load() ? 1.0 : 0.0) : 0.0;
   }
-  tresult PLUGIN_API setParamNormalized(ParamID, ParamValue) override { return kResultOk; }  // processor owns the values
-  tresult PLUGIN_API setComponentHandler(IComponentHandler*) override { return kResultOk; }
+  // The processor owns the values. Linear switches here too (its own interface's switch, on the
+  // interface thread), as a plugin whose mode sets its latency at once does.
+  tresult PLUGIN_API setParamNormalized(ParamID id, ParamValue v) override {
+    if (id == kFxLinear) switchLinear(v >= 0.5, false);
+    if (id == kFxClick) {  // test hook (not listed): Linear clicked in the plugin's own interface, which tells the host
+      if (handler_) {
+        handler_->beginEdit(kFxLinear);
+        handler_->performEdit(kFxLinear, v >= 0.5 ? 1.0 : 0.0);
+        handler_->endEdit(kFxLinear);
+      }
+      switchLinear(v >= 0.5, false);
+    }
+    return kResultOk;
+  }
+  tresult PLUGIN_API setComponentHandler(IComponentHandler* h) override {
+    handler_ = h;
+    return kResultOk;
+  }
   IPlugView* PLUGIN_API createView(FIDString) override { return nullptr; }
 
  private:
+  static constexpr int32 kDelayCap = 1 << 17;  // > 32 + kLinearLatency + the state's extra
+  // GitHub #92: Linear on or off. The new latency is announced at once from the calling thread
+  // (`audio`: from process()), as plugins do from wherever their mode changes.
+  void switchLinear(bool on, bool audio) {
+    if (linear_.exchange(on) == on || quietState_) return;  // (a quiet state: never announced)
+    ++gProbe.latencyRestarts[audio ? 0 : 1];
+    if (handler_) handler_->restartComponent(kLatencyChanged);
+  }
+  void clearDelay() {
+    for (auto& ch : ring_) std::fill(std::begin(ch), std::end(ch), 0.0f);
+    at_ = 0;
+  }
   double gain_ = 0.5, side_ = 0;
   bool bypass_ = false, scActive_ = false;
+  bool delays_ = false, offline_ = false;  // GitHub #92 (see setState)
+  std::atomic<bool> linear_{false};        // GitHub #92: the Linear switch (any thread)
+  bool forever_ = false, quietState_ = false;  // GitHub #92: the state's flags (see setState)
+  int32 extra_ = 0, extraOffline_ = 0, at_ = 0;
+  float ring_[2][kDelayCap] = {};
+  IComponentHandler* handler_ = nullptr;
   Chip chip_{true};
 };
 

@@ -48,6 +48,7 @@
 #include "../host/PluginPrefs.h"
 #include "../host/ui/NativeView.h"
 #include "ForeignGl.h"
+#include "AraUi.h"
 #include "FreezeUi.h"
 #include "App.h"
 #include "AppIcon.h"
@@ -345,7 +346,15 @@ struct PluginWindow {
   // 0.7.8: inside Gridline. The interface sits in one of Gridline's own windows (`host`: the main
   // window, or the one its pane was popped out into), drawn into its pane by drawDockedInterface and
   // placed after each frame (placeDockedInterfaces). No window, GL or ImGui context of its own.
+  // 0.8.0 (K-404 part 2): `dockHost` distinguishes standalone panes (###channelsettings / ###fxeditor)
+  // from inline Studio Device chain slots so single-editor and K-142 detach rules stay exact.
+  enum class DockHost : uint8_t { None = 0, StandalonePane = 1, DeviceChain = 2 };
   bool docked = false;
+  DockHost dockHost = DockHost::None;
+  int chainNatW = 0, chainNatH = 0;  // natural size when opened in Device chain
+  int chainAvailH = 0;               // last panel body height negotiated against (window units)
+  bool chainInViewport = true;
+  bool autoCovered = false;          // kHideCovered was set automatically by an overlay over docked view
   SDL_Window* host = nullptr;
   ImGuiID hostRoot = 0, hostViewport = 0;  // the pane's ImGui window (root of its dock tree) and viewport
   int drawnFrame = -1;                     // ImGui frame the pane last drew it
@@ -405,6 +414,10 @@ struct PluginWindow {
     const int ow = pw, oh = ph;
     pw = std::max(w, lay::kMinPluginW);
     ph = std::max(h, lay::kMinPluginH);
+    if (dockHost == DockHost::DeviceChain) {
+      chainNatW = pw;
+      chainNatH = ph;
+    }
     apply();
     if (pw != w || ph != h) notifySize = true;
     if (pw != ow || ph != oh) {
@@ -454,7 +467,7 @@ struct PluginWindow {
       if (!external && resizable) sizes()[target.key()] = {pw, ph};
     }
     if (external && extFrame[2] > 0 && extFrame[0] != host::Editor::kNoPlace) places()[target.key()] = {extFrame[0], extFrame[1]};
-    if (docked && resizable) sizes()[target.key()] = {pw, ph};
+    if (dockHost == DockHost::StandalonePane && resizable) sizes()[target.key()] = {pw, ph};
     if (backend && backend->lost()) (void)editor.release();  // K-9: closing it would call the lost plugin, and that throws
     if (editor && backend && complete && !external && backend->bridged()) {  // K-37
       backend->setEditorClosing(true);
@@ -874,6 +887,23 @@ bool hostedEditorEngaged(const PluginTarget& t) {
                       (SDL_GetWindowFlags(w->host) & SDL_WINDOW_INPUT_FOCUS) != 0;
     return idlepace::editorInUse(false, shown, over, keys);
   }
+  if (w->external) {
+    // 0.7.9 E3: sandboxed external windows publish a lock-free SHM in-use flag so an idle open
+    // sandbox window lets the host rest; combining with the parent's own global pointer check
+    // against extFrame + bar focus guarantees zero wake delay the instant it becomes active.
+    const int shmState = w->editor ? w->editor->externalInUse() : -1;
+    bool overExt = false;
+    if (w->extFrame[2] > 0 && w->extFrame[3] > 0 && w->extFrame[0] != host::Editor::kNoPlace) {
+      int gx = 0, gy = 0;
+      SDL_GetGlobalMouseState(&gx, &gy);
+      overExt = gx >= w->extFrame[0] && gx < w->extFrame[0] + w->extFrame[2] &&
+                gy >= w->extFrame[1] && gy < w->extFrame[1] + w->extFrame[3];
+    }
+    const bool barMouse = w->win && SDL_GetMouseFocus() == w->win;
+    const bool barKey = w->win && (SDL_GetWindowFlags(w->win) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    const bool shown = w->editor && w->editor->isOpen();
+    return idlepace::editorInUseExternal(shmState, shown, overExt || barMouse, barKey);
+  }
   const bool sdlWindow = w->win && !w->external;
   const bool shown = w->shown && w->hiddenBy == 0;
   return idlepace::editorInUse(!sdlWindow, shown, sdlWindow && SDL_GetMouseFocus() == w->win,
@@ -892,10 +922,11 @@ void devPrintPluginWindows(int frame) {
                 w->format.c_str(), w->external ? 1 : 0, static_cast<unsigned long>(reinterpret_cast<uintptr_t>(w->nw.handle)),
                 static_cast<unsigned long>(reinterpret_cast<uintptr_t>(w->container)), x, y, ww, wh, w->L.plugin.x, w->L.plugin.y, w->L.plugin.w, w->L.plugin.h,
                 w->resizable ? 1 : 0);
-    if (w->docked)  // 0.7.8: inside Gridline
-      std::printf("  plugwin \"%s\" inside 1 host 0x%lx at %d,%d size %dx%d visible %d,%d %dx%d holes %zu drawn %d\n", w->name.c_str(),
+    if (w->docked)  // 0.7.8: inside Gridline (0.8.0: chain 1 = Studio Device chain inline embed)
+      std::printf("  plugwin \"%s\" inside 1 host 0x%lx at %d,%d size %dx%d visible %d,%d %dx%d holes %zu drawn %d chain %d\n", w->name.c_str(),
                   static_cast<unsigned long>(reinterpret_cast<uintptr_t>(w->nw.handle)), w->shownFull.x, w->shownFull.y, w->shownFull.w, w->shownFull.h,
-                  w->shownVisible.x, w->shownVisible.y, w->shownVisible.w, w->shownVisible.h, w->shownHoles.size(), w->drawnFrame);
+                  w->shownVisible.x, w->shownVisible.y, w->shownVisible.w, w->shownVisible.h, w->shownHoles.size(), w->drawnFrame,
+                  w->dockHost == PluginWindow::DockHost::DeviceChain ? 1 : 0);
     std::printf("  plugwin \"%s\" slot %llu/%d level %ld shown %d aside %u instance 0x%lx\n", w->name.c_str(), static_cast<unsigned long long>(w->target.owner),
                 w->target.slot, native::windowLevel(w->nw), w->shown ? 1 : 0, w->hiddenBy,
                 static_cast<unsigned long>(reinterpret_cast<uintptr_t>(w->backend)));  // 0.7.8
@@ -1003,7 +1034,20 @@ static void setAside(PluginWindow& w, unsigned reasons, bool hide) {
 
 bool setHostedEditorHidden(const PluginTarget& t, bool hidden, unsigned reasons) {
   PluginWindow* w = windowFor(t);
-  if (!w || w->external || w->docked) return false;
+  if (!w || w->external) return false;
+  if (w->docked) {
+    // K-404 / K-142: docked & Device chain inline views also honour explicit hide bits immediately.
+    if (w->dead || w->closing) return false;
+    w->autoCovered = false;
+    w->hiddenBy = hidden ? (w->hiddenBy | reasons) : (w->hiddenBy & ~reasons);
+    if (w->hiddenBy != 0 && w->container) {
+      native::setDockedFrame(w->nw, w->container, w->shownFull, lay::Rect{}, {});
+      w->shownVisible = lay::Rect{};
+      w->shownHoles.clear();
+      w->placed = true;
+    }
+    return true;
+  }
   setAside(*w, reasons, hidden);
   return true;
 }
@@ -1036,12 +1080,12 @@ void closeHostedEditor(App& a, const PluginTarget& t, const char* why) {
   auto it = windows().find(t.key());
   if (it == windows().end()) return;
   if (why && !it->second->closeWhy) it->second->closeWhy = why;
-  const bool docked = it->second->docked;
+  const PluginWindow::DockHost dockHost = it->second->dockHost;
   it->second->close();
   auto w = std::move(it->second);
   windows().erase(it);
   retire(std::move(w));
-  if (docked) hostedui::hidePane(a, t);  // 0.7.8: inside Gridline its window closes with it
+  if (dockHost == PluginWindow::DockHost::StandalonePane) hostedui::hidePane(a, t);  // 0.7.8: inside Gridline its window closes with it
 }
 
 void closeAllHostedEditors(App& a) {
@@ -1079,9 +1123,14 @@ static void notifyOnce(App& a, const std::string& text, const std::string& forma
 bool openHostedEditor(App& a, const PluginTarget& t) {
   if (!freezeui::beforeEditorOpens(a, t)) return false;  // K-87: a frozen plugin is unloaded; a hibernating one wakes
   if (PluginWindow* ex = windowFor(t)) {
-    if (ex->win) SDL_RaiseWindow(ex->win);
-    if (ex->docked) hostedui::showInside(a, t);  // 0.7.8: its pane to the front
-    return true;
+    if (ex->dockHost == PluginWindow::DockHost::DeviceChain) {
+      // K-404 single-editor guarantee: detach the inline Device chain embed before opening its window.
+      hostedui::detachChainEmbed(t, "opening its own window");
+    } else {
+      if (ex->win) SDL_RaiseWindow(ex->win);
+      if (ex->docked) hostedui::showInside(a, t);  // 0.7.8: its pane to the front
+      return true;
+    }
   }
   for (auto& c : closingWindows())  // K-37: it opens as soon as its old interface has closed
     if (c->target.key() == t.key() && c->closing) {
@@ -1259,6 +1308,7 @@ bool openHostedEditor(App& a, const PluginTarget& t) {
 }
 
 bool hostedEditorEvent(App& a, const SDL_Event& ev) {
+  if (araui::windowEvent(a, ev)) return true;  // K-91: an ARA plug-in's window
   Uint32 id = 0;
   switch (ev.type) {
     case SDL_WINDOWEVENT: id = ev.window.windowID; break;
@@ -1368,12 +1418,13 @@ void pluginWindowsGraphicsBack(SDL_Window* mainWindow, SDL_GLContext mainGl) {
 // open interface is closed and opened again, where it was, so the plugin builds its view (and its
 // OpenGL) anew. A sandboxed interface lives in the sandbox's process, which lost its context too.
 int reopenHostedEditorsAfterGraphicsReset(App& a) {
-  std::vector<PluginTarget> open;
+  std::vector<std::pair<PluginTarget, bool>> open;
   for (const auto& [key, w] : windows())
-    if (w && !w->dead) open.push_back(w->target);
-  for (const PluginTarget& t : open) closeHostedEditor(a, t);
+    if (w && !w->dead) open.emplace_back(w->target, w->dockHost == PluginWindow::DockHost::DeviceChain);
+  for (const auto& [t, isChain] : open) closeHostedEditor(a, t);
   int reopened = 0;
-  for (const PluginTarget& t : open) {
+  for (const auto& [t, isChain] : open) {
+    if (isChain) continue;  // Device chain automatically re-embeds inline on its next visible frame
     const bool ok = openHostedEditor(a, t);
     reopened += ok ? 1 : 0;
     std::fprintf(stderr, "[plugin-window] interface %s after the graphics reset\n", ok ? "opened again" : "could not be opened again");
@@ -1559,6 +1610,7 @@ DockOpen openDocked(App& a, const PluginTarget& t, SDL_Window* host) {
   w.format = b->format();
   w.backend = b;
   w.docked = true;
+  w.dockHost = PluginWindow::DockHost::StandalonePane;
   w.host = host;
   w.nw = nativeOf(host);
   int ew = 640, eh = 420;
@@ -1702,6 +1754,11 @@ void hostedui::drawDockedInterface(App& a, const PluginTarget& t, float width) {
   }
   PluginWindow* w = windowFor(t);
   const float s = dockScale();
+  if (w && w->dockHost == PluginWindow::DockHost::DeviceChain) {
+    // K-404 single-editor guarantee: standalone pane takes ownership; detach inline chain view first.
+    hostedui::detachChainEmbed(t, "opening standalone plugin pane");
+    w = nullptr;
+  }
   if (w && !w->docked) {  // (its own window is open: the pane says so)
     ImGui::TextColored(theme::vec(theme::pal().textDim), "%s", i18n::tr("Its interface is open in a window of its own."));
     return;
@@ -1763,6 +1820,485 @@ void hostedui::drawDockedInterface(App& a, const PluginTarget& t, float width) {
   }
 }
 
+// ---------------------------------------------------------------- 0.8.0 (K-404 part 2): Device chain native embedding
+
+namespace {
+
+bool gMainWindowVisible = true;
+bool gDevWayland = false;
+
+struct ChainCacheEntry {
+  std::string type;
+  const host::Backend* backend = nullptr;
+  int natW = 0, natH = 0;
+  int fitW = 0, fitH = 0;
+  int lastAvailH = 0;
+  bool canResize = false;
+  bool fits = true;
+  bool probed = false;
+};
+
+std::map<uint64_t, ChainCacheEntry>& chainCache() {
+  static std::map<uint64_t, ChainCacheEntry> m;
+  return m;
+}
+
+bool platformCanEmbedChain() { return videodriver::interfaceProblem().empty() && !gDevWayland; }
+
+// Opens the target's native interface directly inside Studio's Device chain card, negotiating its
+// nearest supported size (`canResize` / `constrain`) to fit `availNativeH` (window units).
+// Returns NotYet (without attaching) if the plugin cannot fit in `availNativeH` (caller shows
+// compact card cleanly and caches `fits = false` until the panel is resized taller).
+DockOpen openChainDocked(App& a, const PluginTarget& t, SDL_Window* host, int availNativeH, int maxNativeW) {
+  if (hostedui::standaloneWindowOpen(a, t)) return DockOpen::NotYet;  // single-editor guarantee
+  host::HostedInstance* hi = hostedInstanceFor(a, t);
+  if (!hi || hi->crashed()) return DockOpen::NotYet;
+  if (hi->sandboxed() || !platformCanEmbedChain()) return DockOpen::OwnWindow;
+  if (!freezeui::beforeEditorOpens(a, t)) return DockOpen::NotYet;
+  host::Backend* b = hi->backend();
+  const host::HostedClass& cls = hi->hostedClass();
+  if (!b->editorAvailable() || host::hostOptions(cls.type).genericEditor) return DockOpen::Failed;
+
+  std::unique_ptr<host::Editor> editor;
+  {
+    crash::InsideScope inside("a plugin opening its interface inside the Device chain:", cls.name);
+    try {
+      editor = b->createEditor();
+    } catch (...) {
+      b->markLost();
+      return DockOpen::NotYet;
+    }
+  }
+  if (!editor) return DockOpen::Failed;
+  if (editor->external()) return DockOpen::OwnWindow;  // external-only UI (LV2 external / sandbox)
+
+  int natW = 640, natH = 420;
+  const bool sizeKnownPreAttach = editor->size(natW, natH);
+  if (sizeKnownPreAttach) {
+    natW = std::max(natW, lay::kMinPluginW);
+    natH = std::max(natH, lay::kMinPluginH);
+  }
+  bool canResize = editor->canResize();
+  devchain::SizeProposal prop;
+  if (sizeKnownPreAttach) {
+    prop = devchain::negotiateNativeSize(natW, natH, canResize, availNativeH, maxNativeW,
+                                         [&](int& cw, int& ch) { editor->constrain(cw, ch); });
+    if (!prop.fits) {
+      ChainCacheEntry& ce = chainCache()[t.key()];
+      ce = ChainCacheEntry{cls.type, b, natW, natH, prop.width, prop.height, availNativeH, canResize, false, true};
+      return DockOpen::NotYet;  // cleanly falls back to compact card without ever attaching
+    }
+  } else {
+    prop.width = natW;
+    prop.height = natH;
+    prop.fits = true;
+  }
+
+  if (gUiThread == std::thread::id()) gUiThread = std::this_thread::get_id();
+  auto pw = std::make_unique<PluginWindow>();
+  PluginWindow& w = *pw;
+  w.app = &a;
+  w.target = t;
+  w.type = cls.type;
+  w.name = cls.name;
+  w.format = b->format();
+  w.backend = b;
+  w.docked = true;
+  w.dockHost = PluginWindow::DockHost::DeviceChain;
+  w.host = host;
+  w.nw = nativeOf(host);
+  w.askedW = natW;
+  w.askedH = natH;
+  w.chainNatW = natW;
+  w.chainNatH = natH;
+  w.chainAvailH = availNativeH;
+  w.pw = std::max(prop.width, lay::kMinPluginW);
+  w.ph = std::max(prop.height, lay::kMinPluginH);
+  w.resizable = canResize;
+  w.computeLayout();
+  w.container = native::createDockedContainer(w.nw, lay::Rect{0, 0, w.pw, w.ph});
+  if (!w.container) return DockOpen::Failed;
+  w.shownFull = lay::Rect{0, 0, w.pw, w.ph};
+  native::setDockedFrame(w.nw, w.container, w.shownFull, lay::Rect{}, {});  // shown once placed
+  {
+    double cs = native::backingScale(w.nw);
+#if !defined(__APPLE__) && !defined(_WIN32)
+    cs = std::max(cs, static_cast<double>(uiscale::detected()));
+#endif
+    editor->setContentScale(cs);
+  }
+  PluginWindow* raw = &w;
+  editor->requestResize = [raw](int nw, int nh) {
+    if (raw->dead) return false;
+    if (std::this_thread::get_id() != gUiThread) {
+      raw->pendingW.store(nw);
+      raw->pendingH.store(nh);
+      return true;
+    }
+    return raw->pluginResize(nw, nh);
+  };
+  bool attached = false;
+  {
+    crash::InsideScope inside("a plugin attaching its interface inside the Device chain:", cls.name);
+    try {
+      attached = editor->attach(w.container);
+    } catch (...) {
+      b->markLost();
+    }
+  }
+  if (!attached) {
+    w.editor = std::move(editor);
+    w.close();
+    return DockOpen::Failed;
+  }
+
+  // Some formats (LV2 / VST2 / AU) report their real size or resize capability only after attach().
+  int postW = w.askedW, postH = w.askedH;
+  const bool postGot = editor->size(postW, postH);
+  const bool postResize = editor->canResize();
+  if (postResize != w.resizable) w.resizable = postResize;
+  if (postGot && (!sizeKnownPreAttach || postW != w.askedW || postH != w.askedH)) {
+    w.chainNatW = std::max(postW, lay::kMinPluginW);
+    w.chainNatH = std::max(postH, lay::kMinPluginH);
+    const devchain::SizeProposal postProp = devchain::negotiateNativeSize(
+        w.chainNatW, w.chainNatH, w.resizable, availNativeH, maxNativeW, [&](int& cw, int& ch) { editor->constrain(cw, ch); });
+    if (!postProp.fits) {
+      ChainCacheEntry& ce = chainCache()[t.key()];
+      ce = ChainCacheEntry{cls.type, b, w.chainNatW, w.chainNatH, postProp.width, postProp.height, availNativeH, w.resizable, false, true};
+      w.editor = std::move(editor);
+      w.close();
+      return DockOpen::NotYet;
+    }
+    w.pw = std::max(postProp.width, lay::kMinPluginW);
+    w.ph = std::max(postProp.height, lay::kMinPluginH);
+  }
+  if (w.resizable && (w.pw != w.chainNatW || w.ph != w.chainNatH)) editor->setSize(w.pw, w.ph);
+
+  w.editor = std::move(editor);
+  b->onGoingAway = [raw]() {
+    raw->instanceGoing = true;
+    if (!raw->closeWhy) raw->closeWhy = "the plugin was unloaded or loaded again";
+    raw->close();
+  };
+  w.complete = true;
+  w.log("opened inline in Device chain");
+  ChainCacheEntry& ce = chainCache()[t.key()];
+  ce = ChainCacheEntry{cls.type, b, w.chainNatW, w.chainNatH, w.pw, w.ph, availNativeH, w.resizable, true, true};
+  windows()[t.key()] = std::move(pw);
+  return DockOpen::Opened;
+}
+
+}  // namespace
+
+bool hostedui::standaloneWindowOpen(App& a, const PluginTarget& t) { return pluginWindowShown(a, t); }
+
+void hostedui::focusStandaloneWindow(App& a, const PluginTarget& t) {
+  if (PluginWindow* w = windowFor(t); w && w->dockHost != PluginWindow::DockHost::DeviceChain) {
+    if (w->hiddenBy != 0) setHostedEditorHidden(t, false, kHideAny);
+    if (w->win) SDL_RaiseWindow(w->win);
+    if (w->dockHost == PluginWindow::DockHost::StandalonePane) hostedui::showInside(a, t);
+    return;
+  }
+  if (t.isChannel() && a.settingsChannel == t.owner) a.focusWindow = "###channelsettings";
+  else if (!t.isChannel() && a.fxEditor == std::make_pair(t.owner, t.slot)) a.focusWindow = "###fxeditor";
+}
+
+void hostedui::closeStandaloneWindow(App& a, const PluginTarget& t) {
+  if (PluginWindow* w = windowFor(t); w && w->dockHost != PluginWindow::DockHost::DeviceChain)
+    closeHostedEditor(a, t, "brought back inline in Device chain");
+  hostedui::hidePane(a, t);
+}
+
+bool hostedui::isChainEmbedded(const PluginTarget& t) {
+  const PluginWindow* w = windowFor(t);
+  return w && w->dockHost == PluginWindow::DockHost::DeviceChain;
+}
+
+void hostedui::detachChainEmbed(const PluginTarget& t, const char* why) {
+  PluginWindow* w = windowFor(t);
+  if (!w || w->dockHost != PluginWindow::DockHost::DeviceChain) return;
+  if (w->container) {
+    native::setDockedFrame(w->nw, w->container, w->shownFull, lay::Rect{}, {});
+    w->shownVisible = lay::Rect{};
+    w->shownHoles.clear();
+  }
+  dropDocked(t, why ? why : "Device chain embed detached");
+}
+
+void hostedui::detachAllChainEmbeds(const char* why) {
+  std::vector<PluginTarget> list;
+  for (const auto& [k, w] : windows())
+    if (w && !w->dead && w->dockHost == PluginWindow::DockHost::DeviceChain) list.push_back(w->target);
+  for (const PluginTarget& t : list) detachChainEmbed(t, why);
+}
+
+hostedui::ChainEmbedInfo hostedui::probeChainEmbed(App& a, const PluginTarget& t, float availBodyH, float maxBodyW) {
+  ChainEmbedInfo info;
+  const float s = dockScale();
+  const float cappedH = std::min(availBodyH, devchain::kMaxChainNativeH);
+  const float cappedW = std::min(maxBodyW, devchain::kMaxChainNativeW);
+  const int availNativeH = std::max(1, static_cast<int>(std::floor(cappedH * s)));
+  const int maxNativeW = std::max(lay::kMinPluginW, static_cast<int>(std::floor(cappedW * s)));
+
+  if (standaloneWindowOpen(a, t)) {
+    info.mode = devchain::HostedSlotMode::ShownInWindow;
+    info.reason = devchain::EmbedFallbackReason::FloatingWindowOpen;
+    return info;
+  }
+  host::HostedInstance* hi = hostedInstanceFor(a, t);
+  if (!hi || hi->crashed()) {
+    info.mode = devchain::HostedSlotMode::CompactCard;
+    info.reason = devchain::EmbedFallbackReason::NoNativeInterface;
+    return info;
+  }
+  if (!platformCanEmbedChain()) {
+    info.mode = devchain::HostedSlotMode::CompactCard;
+    info.reason = devchain::EmbedFallbackReason::WaylandUnsupported;
+    return info;
+  }
+  if (hi->sandboxed()) {
+    info.mode = devchain::HostedSlotMode::CompactCard;
+    info.reason = devchain::EmbedFallbackReason::SandboxedProcess;
+    return info;
+  }
+  host::Backend* b = hi->backend();
+  const host::HostedClass& cls = hi->hostedClass();
+  if (!b->editorAvailable() || host::hostOptions(cls.type).genericEditor) {
+    info.mode = devchain::HostedSlotMode::CompactCard;
+    info.reason = devchain::EmbedFallbackReason::NoNativeInterface;
+    return info;
+  }
+  if (embedRefused().count(t.key())) {
+    info.mode = devchain::HostedSlotMode::CompactCard;
+    info.reason = devchain::EmbedFallbackReason::EmbedRefused;
+    return info;
+  }
+
+  // Already embedded inline in the Device chain: smoothly re-fit when panel height changes.
+  if (PluginWindow* w = windowFor(t); w && w->dockHost == PluginWindow::DockHost::DeviceChain && w->backend == b) {
+    if (std::abs(availNativeH - w->chainAvailH) >= 2 && w->editor) {
+      const devchain::SizeProposal prop = devchain::negotiateNativeSize(
+          w->chainNatW, w->chainNatH, w->resizable, availNativeH, maxNativeW,
+          [&](int& cw, int& ch) { w->editor->constrain(cw, ch); });
+      ChainCacheEntry& ce = chainCache()[t.key()];
+      ce = ChainCacheEntry{cls.type, b, w->chainNatW, w->chainNatH, prop.width, prop.height, availNativeH, w->resizable, prop.fits, true};
+      if (!prop.fits) {
+        detachChainEmbed(t, "Device chain panel resized smaller than plugin minimum size");
+        info.mode = devchain::HostedSlotMode::CompactCard;
+        info.reason = devchain::EmbedFallbackReason::TooTallForPanel;
+        info.canResize = ce.canResize;
+        return info;
+      }
+      w->chainAvailH = availNativeH;
+      if (prop.width != w->pw || prop.height != w->ph) {
+        w->pw = std::max(prop.width, lay::kMinPluginW);
+        w->ph = std::max(prop.height, lay::kMinPluginH);
+        if (w->resizable) w->editor->setSize(w->pw, w->ph);
+        w->log("Device chain resized");
+      }
+    }
+    info.mode = devchain::HostedSlotMode::NativeEmbed;
+    info.reason = devchain::EmbedFallbackReason::None;
+    info.nativeW = w->pw;
+    info.nativeH = w->ph;
+    info.logicalW = std::ceil(static_cast<float>(w->pw) / s);
+    info.logicalH = std::ceil(static_cast<float>(w->ph) / s);
+    info.attached = true;
+    info.shown = (w->hiddenBy == 0 && !w->shownVisible.empty());
+    info.canResize = w->resizable;
+    return info;
+  }
+
+  // Not yet attached: consult cached size negotiation so fixed-size plugins never re-probe on resize.
+  if (auto it = chainCache().find(t.key()); it != chainCache().end() && it->second.probed && it->second.type == cls.type && it->second.backend == b) {
+    ChainCacheEntry& ce = it->second;
+    if (!ce.canResize) {
+      const devchain::SizeProposal prop = devchain::negotiateNativeSize(ce.natW, ce.natH, false, availNativeH, maxNativeW, [](int&, int&) {});
+      ce.fits = prop.fits;
+      ce.fitW = prop.width;
+      ce.fitH = prop.height;
+      ce.lastAvailH = availNativeH;
+      if (!prop.fits) {
+        info.mode = devchain::HostedSlotMode::CompactCard;
+        info.reason = devchain::EmbedFallbackReason::TooTallForPanel;
+        return info;
+      }
+      info.mode = devchain::HostedSlotMode::NativeEmbed;
+      info.nativeW = prop.width;
+      info.nativeH = prop.height;
+      info.logicalW = std::ceil(static_cast<float>(prop.width) / s);
+      info.logicalH = std::ceil(static_cast<float>(prop.height) / s);
+      return info;
+    }
+    if (!ce.fits && availNativeH <= ce.lastAvailH + 1) {
+      info.mode = devchain::HostedSlotMode::CompactCard;
+      info.reason = devchain::EmbedFallbackReason::TooTallForPanel;
+      info.canResize = true;
+      return info;
+    }
+    // Resizable plugin previously seen: keep exact negotiated size at same height, else aspect-estimate.
+    const double aspect = ce.natH > 0 ? static_cast<double>(ce.natW) / static_cast<double>(ce.natH) : 1.5;
+    const bool sameHeight = ce.fits && std::abs(availNativeH - ce.lastAvailH) < 2 && ce.fitW > 0 && ce.fitH > 0;
+    const int estH = sameHeight ? ce.fitH : std::min(availNativeH, ce.fits ? ce.fitH : availNativeH);
+    const int estW = sameHeight ? ce.fitW : std::clamp(static_cast<int>(std::lround(estH * aspect)), lay::kMinPluginW, maxNativeW);
+    info.mode = devchain::HostedSlotMode::NativeEmbed;
+    info.nativeW = estW;
+    info.nativeH = estH;
+    info.logicalW = std::ceil(static_cast<float>(estW) / s);
+    info.logicalH = std::ceil(static_cast<float>(estH) / s);
+    info.canResize = true;
+    return info;
+  }
+
+  // First time seen in this panel: eligible for native embed (exact size resolved when drawn & attached).
+  info.mode = devchain::HostedSlotMode::NativeEmbed;
+  info.reason = devchain::EmbedFallbackReason::None;
+  return info;
+}
+
+bool hostedui::drawChainInterface(App& a, const PluginTarget& t, float bodyW, float bodyH, float maxBodyW, bool unclippedInViewport) {
+  if (!gMainWindowVisible || !unclippedInViewport || standaloneWindowOpen(a, t)) {
+    detachChainEmbed(t, !gMainWindowVisible ? "main window hidden or minimized" : "Device chain slot not visible");
+    return false;
+  }
+  ImGuiWindow* iw = ImGui::GetCurrentWindow();
+  if (!iw) return false;
+  ImGuiViewport* vp = iw->Viewport;
+  SDL_Window* hostWin = windowOfViewport(vp);
+  if (!gMainWin) {
+    gMainWin = SDL_GL_GetCurrentWindow();
+    gMainGl = SDL_GL_GetCurrentContext();
+  }
+  if (!hostWin || (SDL_GetWindowFlags(hostWin) & SDL_WINDOW_MINIMIZED) != 0) {
+    detachChainEmbed(t, "host window minimized");
+    return false;
+  }
+  PluginWindow* w = windowFor(t);
+  if (w && w->dockHost != PluginWindow::DockHost::DeviceChain) return false;  // single-editor guarantee
+  if (w && w->host != hostWin) {
+    dropDocked(t, "Device chain moved to another window");
+    w = nullptr;
+  }
+  const float s = dockScale();
+  const float cappedH = std::min(bodyH, devchain::kMaxChainNativeH);
+  const float cappedW = std::min(std::max(maxBodyW, static_cast<float>(lay::kMinPluginW)), devchain::kMaxChainNativeW);
+  const int availNativeH = std::max(1, static_cast<int>(std::floor(cappedH * s)));
+  const int maxNativeW = std::max(lay::kMinPluginW, static_cast<int>(std::floor(cappedW * s)));
+
+  if (!w && !closingFor(t)) {
+    const int frame = ImGui::GetFrameCount();
+    auto at = dockAttempt().find(t.key());
+    if (at == dockAttempt().end() || frame - at->second > 15) {
+      dockAttempt()[t.key()] = frame;
+      const DockOpen r = openChainDocked(a, t, hostWin, availNativeH, maxNativeW);
+      if (r == DockOpen::Opened) {
+        dockAttempt().erase(t.key());
+        w = windowFor(t);
+      } else if (r == DockOpen::OwnWindow || r == DockOpen::Failed) {
+        embedRefused().insert(t.key());
+        return false;
+      } else {
+        return false;  // TooTallForPanel (cached) or loading: caller renders compact card cleanly
+      }
+    }
+  }
+  if (!w) return false;
+
+  const auto& P = theme::pal();
+  const ImVec2 size(std::max(1.0f, std::round(static_cast<float>(w->pw) / s)), std::max(1.0f, std::round(static_cast<float>(w->ph) / s)));
+  const float offX = std::max(0.0f, std::floor((bodyW - size.x) * 0.5f));
+  const float offY = std::max(0.0f, std::floor((bodyH - size.y) * 0.5f));
+  const ImVec2 base = ImGui::GetCursorScreenPos();
+  const ImVec2 bay1(base.x + bodyW, base.y + bodyH);
+  const ImVec2 p0(base.x + offX, base.y + offY);
+  const ImVec2 p1(p0.x + size.x, p0.y + size.y);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  // Clean matte recessed bay around the native child view so fixed-size views smaller than row
+  // height sit framed cleanly with zero uneven slate bars.
+  dl->AddRectFilled(base, bay1, P.well, theme::kRadiusSm);
+  dl->AddRectFilled(p0, p1, theme::darkFaces().surface950);
+  dl->AddRect(p0, p1, theme::withAlpha(P.lineStrong, 0.55f));
+  if (a.fontRegular && size.x >= 120.0f && size.y >= 48.0f) {
+    const char* cap = i18n::tr("Native interface");
+    const ImVec2 ts = a.fontRegular->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, cap);
+    dl->AddText(a.fontRegular, theme::kFontLabel,
+                ImVec2(std::round((p0.x + p1.x - ts.x) * 0.5f), std::round((p0.y + p1.y - ts.y) * 0.5f)),
+                theme::withAlpha(theme::darkFaces().textFaint, 0.7f), cap);
+  }
+  ImGui::SetCursorScreenPos(p0);
+  ImGui::InvisibleButton("##chainnative", size);
+  w->drawnFrame = ImGui::GetFrameCount();
+  w->chainInViewport = true;
+  w->regionMin = p0;
+  w->regionMax = p1;
+  w->clipMin = dl->GetClipRectMin();
+  w->clipMax = dl->GetClipRectMax();
+  w->hostRoot = iw->RootWindowDockTree ? iw->RootWindowDockTree->ID : iw->ID;
+  w->hostViewport = vp ? vp->ID : 0;
+  if (w->container && native::takeDockedPress(w->container)) {
+    ImGui::FocusWindow(iw);
+    w->clicked = true;
+  }
+  if (gDevCoverFrames > 0) {
+    --gDevCoverFrames;
+    ImGui::SetNextWindowPos(ImVec2(std::floor((p0.x + p1.x) * 0.5f), std::floor((p0.y + p1.y) * 0.5f)), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::BeginTooltip();
+    ImGui::TextUnformatted("Dev tooltip over an interface");
+    ImGui::EndTooltip();
+  }
+  return true;
+}
+
+void hostedui::compositeDockedViewsForScreenshot(SDL_Window* win, unsigned char* topDownRgb, int fbW, int fbH) {
+  if (!win || !topDownRgb || fbW <= 0 || fbH <= 0) return;
+  int ww = 0, wh = 0;
+  SDL_GetWindowSize(win, &ww, &wh);
+  if (ww <= 0 || wh <= 0) return;
+  native::compositeDockedViews(nativeOf(win), topDownRgb, fbW, fbH, ww, wh);
+}
+
+void hostedui::setMainWindowVisible(bool visible) {
+  if (gMainWindowVisible == visible) return;
+  gMainWindowVisible = visible;
+  if (!visible) detachAllChainEmbeds("main window hidden or minimized");
+}
+
+bool hostedui::mainWindowVisible() { return gMainWindowVisible; }
+
+bool hostedui::hasVisibleHostedEditor() {
+  for (const auto& [k, w] : windows()) {
+    if (!w || w->dead || w->closing) continue;
+    if (w->docked) {
+      if (gMainWindowVisible && w->hiddenBy == 0 && !w->shownVisible.empty()) return true;
+    } else if (w->external) {
+      if (w->editor && w->editor->isOpen()) {
+        // 0.7.9 E3: an open sandboxed window whose SHM flag reports idle lets IdlePace enter deep sleep!
+        if (w->editor->externalInUse() != 0 || hostedEditorEngaged(w->target)) return true;
+      }
+    } else if (w->shown && w->hiddenBy == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool hostedui::hasFloatingOrExternalEditor() {
+  for (const auto& [k, w] : windows()) {
+    if (!w || w->dead || w->closing || w->docked) continue;
+    if (w->external) {
+      if (w->editor && w->editor->isOpen()) return true;
+    } else if (w->shown && w->hiddenBy == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void hostedui::devSimulateWayland(bool on) {
+  gDevWayland = on;
+  if (on) detachAllChainEmbeds("Wayland simulation enabled");
+}
+
 void hostedui::devCoverDocked(int frames) { gDevCoverFrames = frames; }
 
 void hostedui::placeDockedInterfaces() {
@@ -1770,12 +2306,29 @@ void hostedui::placeDockedInterfaces() {
   const int frame = ImGui::GetFrameCount();
   const float s = dockScale();
   const bool holesCut = native::dockedHolesCut();
+  std::vector<PluginTarget> chainToDetach;
   for (auto& [k, wp] : windows()) {
     PluginWindow& w = *wp;
     if (!w.docked || w.dead || !w.container || w.closing) continue;
+    const bool isChain = w.dockHost == PluginWindow::DockHost::DeviceChain;
+    const bool hostMinimized = w.host && (SDL_GetWindowFlags(w.host) & SDL_WINDOW_MINIMIZED) != 0;
+    const bool hostVisible = gMainWindowVisible && !hostMinimized;
+    if (isChain && (!hostVisible || w.drawnFrame != frame || !w.chainInViewport || (w.hiddenBy & ~kHideCovered) != 0)) {
+      // K-404 / K-142: immediately hide & detach inline Device chain native view the instant it
+      // collapses, scrolls off-screen, the Device chain closes, or the main window hides/minimizes.
+      if (!w.shownVisible.empty() || !w.placed) {
+        native::setDockedFrame(w.nw, w.container, w.shownFull, lay::Rect{}, {});
+        w.shownVisible = lay::Rect{};
+        w.shownHoles.clear();
+        w.placed = true;
+      }
+      chainToDetach.push_back(w.target);
+      continue;
+    }
     lay::Rect full = w.shownFull, visible;
     std::vector<lay::Rect> holes;
-    const ImGuiViewport* vp = w.drawnFrame == frame ? ImGui::FindViewportByID(w.hostViewport) : nullptr;
+    bool covered = false;
+    const ImGuiViewport* vp = (hostVisible && w.drawnFrame == frame) ? ImGui::FindViewportByID(w.hostViewport) : nullptr;
     if (vp && windowOfViewport(vp) == w.host) {
       full = toWindowUnits(w.regionMin, w.regionMax, vp->Pos, s);
       full.w = w.pw, full.h = w.ph;  // the interface's own size (the pane rounds)
@@ -1789,7 +2342,21 @@ void hostedui::placeDockedInterfaces() {
         const lay::DockedShow d = lay::dockedShow(full, clip, covers, holesCut);
         visible = d.visible;
         holes = d.holes;
+        covered = visible.empty() && !lay::intersect(full, clip).empty();
+      } else {
+        covered = true;
       }
+    }
+    if (covered) {
+      w.autoCovered = true;
+      w.hiddenBy |= kHideCovered;
+    } else if (w.autoCovered) {
+      w.autoCovered = false;
+      w.hiddenBy &= ~kHideCovered;
+    }
+    if (w.hiddenBy != 0) {
+      visible = lay::Rect{};
+      holes.clear();
     }
     // An interface opened, re-opened in another window or shown again never takes the keyboard on its
     // own (some plugins make their view first responder when it opens): only a click on it gives it.
@@ -1801,6 +2368,8 @@ void hostedui::placeDockedInterfaces() {
     w.shownFull = full, w.shownVisible = visible, w.shownHoles = holes;
     w.placed = true;
   }
+  for (const PluginTarget& t : chainToDetach)
+    dropDocked(t, "Device chain slot hidden, collapsed, off-screen, closed, or minimized");
 }
 
 bool hostedui::devCaptureMainWindow(const std::string& pngPath) {
@@ -1889,8 +2458,12 @@ void hostedui::pluginWindowsIdle(App& a) {
   if (gUiThread == std::thread::id()) gUiThread = std::this_thread::get_id();
   for (auto it = windows().begin(); it != windows().end();) {
     PluginWindow& w = *it->second;
-    if (!w.dead && w.docked && !hostedui::showsInterfaceInside(a, w.target)) {  // 0.7.8: its pane closed or shows something else
+    if (!w.dead && w.dockHost == PluginWindow::DockHost::StandalonePane && !hostedui::showsInterfaceInside(a, w.target)) {  // 0.7.8: its pane closed or shows something else
       if (!w.closeWhy) w.closeWhy = "its plugin window closed or shows another plugin";
+      w.close();
+    } else if (!w.dead && w.dockHost == PluginWindow::DockHost::DeviceChain && hostedui::standaloneWindowOpen(a, w.target)) {
+      // K-404 single-editor guarantee: a standalone window/pane opened for this target.
+      if (!w.closeWhy) w.closeWhy = "standalone plugin window opened";
       w.close();
     }
     if (!w.dead && w.editor) {

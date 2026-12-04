@@ -137,8 +137,11 @@ int suiteCliMain(int argc, char** argv) {
       gl::Json o = gl::Json::makeObject();
       o.object["type"] = gl::Json::makeString(m.type);
       o.object["name"] = gl::Json::makeString(m.name);
+      o.object["brand"] = gl::Json::makeString(m.brand);
+      o.object["vendor"] = gl::Json::makeString(m.vendor);
+      o.object["version"] = gl::Json::makeString(m.version);
       o.object["kind"] = gl::Json::makeString(m.instrument ? "instrument" : "effect");
-      o.object["category"] = gl::Json::makeString(m.info->category);
+      o.object["category"] = gl::Json::makeString(m.category);
       o.object["clap"] = gl::Json::makeString(m.clapId);
       o.object["vst3"] = gl::Json::makeString(gl::suite::vst3UidText(m.vst3Uid));
       o.object["au"] = gl::Json::makeString(gl::suite::fourcc(m.auType) + "/" + gl::suite::fourcc(m.auSubtype) + "/GrLn");

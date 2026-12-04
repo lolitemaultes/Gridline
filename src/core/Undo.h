@@ -141,6 +141,8 @@ class UndoStack {
   }
   void setNote(size_t i, NoteSlot slot, StepNotePtr n);
   uint64_t serialAt(size_t i) const { return i < serials_.size() ? serials_[i] : 0; }
+  // K-98: UTC Unix timestamp (seconds) when step `i` was recorded or last amended.
+  int64_t timestampAt(size_t i) const { return i < timestamps_.size() ? timestamps_[i] : 0; }
   // Recomputes the byte count of step `i` (its note grew).
   void touchBytes(size_t i);
   // Stops the next push from merging into the current top (e.g. on mouse-up).
@@ -177,6 +179,7 @@ class UndoStack {
   size_t stepBytes(size_t i) const;
   std::vector<CommandPtr> cmds_;
   std::vector<uint64_t> serials_;  // serial of the state after each command
+  std::vector<int64_t> timestamps_;  // K-98: UTC seconds when each step was recorded
   std::vector<std::array<StepNotePtr, 2>> notes_;
   std::vector<size_t> sizes_;      // approxBytes of each step (command + notes)
   size_t bytes_ = 0;

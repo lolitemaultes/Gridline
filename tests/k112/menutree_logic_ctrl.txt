@@ -107,6 +107,7 @@ File > Export > Render again with the last settings...			e-
 File > Export > Song as MIDI file...	Ctrl+Alt+E	file.exportMidi	e-
 File > Export > Pattern as MIDI file...			e-
 File > Export > Time selection as MIDI file...			--
+File > Export > Chord track as MIDI file...			--
 File > Export > Project data files...			e-
 File > Export > Project bones...			e-
 File > Export > Gridline zipped project (.gridlinez)...			e-
@@ -115,6 +116,7 @@ File > Export > Leave out frozen audio			e-
 File > Export > FL Studio project (.flp)...			e-
 File > Export > FL Studio zipped loop package (.zip)...			e-
 File > Export > FL Studio export report...			--
+File > Export > Tracker module (.xm)...			e-
 File > Locate missing samples...			e-
 File > New collaborative project...			e-
 File > Open collaborative project...			e-
@@ -364,6 +366,7 @@ View > More windows and views > Plugin picker	F8	view.pluginPicker	e-
 View > More windows and views > Channel settings			e-
 View > More windows and views > Master chain			e-
 View > More windows and views > Undo history	Alt+Z	edit.history	e-
+View > More windows and views > History timeline			e-
 View > More windows and views > Performance			e-
 View > More windows and views > Panels > Inspector			ec
 View > More windows and views > Panels > Library			ec
@@ -378,13 +381,15 @@ View > More windows and views > Panels > Smart controls			e-
 View > More windows and views > Panels > Pattern editor			e-
 View > More windows and views > Panels > Order list			e-
 View > More windows and views > Panels > Seltmann			e-
+View > More windows and views > Panels > Chord lane > Show the chord lane			e-
+View > More windows and views > Panels > Chord lane > Fold the chord lane			--
 View > More windows and views > Clear time selection			--
 View > More windows and views > Close plugin windows	Alt+F12	view.closePlugins	e-
 View > More windows and views > Close all windows	F12	view.closeAll	e-
 View > More windows and views > Bring all windows back into Gridline			--
 View > More windows and views > Window layout > Studio			e-
-View > More windows and views > Window layout > Clips			e-
-View > More windows and views > Window layout > Smooth			ec
+View > More windows and views > Window layout > Clips	Beta		e-
+View > More windows and views > Window layout > Smooth	Beta		ec
 View > More windows and views > Window layout > Tracker			e-
 View > More windows and views > Window layout > Layout settings...			e-
 View > More windows and views > Workspaces > New workspace			e-
@@ -411,13 +416,15 @@ View > More windows and views > Mixer layout > Compact strips			e-
 View > More windows and views > Mixer layout > Normal strips			ec
 View > More windows and views > Mixer layout > Wide strips			e-
 View > More windows and views > Show played chords in the hint bar			e-
-Window > Main window	Ctrl+1	view.playlist	e-
+Window > Arrangement	Ctrl+1	view.playlist	ec
 Window > Mixer	Ctrl+2	view.mixer	e-
 Window > LFO board	Alt+F9	view.lfoBoard	e-
 Window > Step sequencer	Ctrl+3	view.channelRack	e-
 Window > Piano roll	Ctrl+4	view.pianoRoll	e-
 Window > Smart controls			e-
+Window > Pads			e-
 Window > Undo history	Alt+Z	edit.history	e-
+Window > History timeline			e-
 Window > Performance			e-
 Window > Typing keyboard to piano	Ctrl+K	options.typingKeyboard	e-
 Window > Hide all plugin windows	V	view.hidePlugins	e-

@@ -809,7 +809,7 @@ int sourceOf(int id) {
   }
 }
 
-enum Conv { Copy, Pct, Pan50, Deg, Bool, EnvT, Porta, Sqrt, Div64, Pct2, LfoRate, PctCube, Detune };
+enum Conv { Copy, Pct, Pan50, Deg, Bool, EnvT, Porta, Sqrt, Div64, Pct2, LfoRate, PctCube, Detune, Ratio };
 double conv(Conv c, double v) {
   switch (c) {
     case Pct: return v / 100.0;
@@ -823,10 +823,12 @@ double conv(Conv c, double v) {
     // J-201: the source's unison spread is +-range * stored^1.24 (measured with two voices at key 60,
     // range 2: stored 0.25 -> +-0.36 st, 0.5 -> +-0.85 st, 1 -> +-2 st; range 12, 0.25 -> +-2.1 st);
     // Plasma's is +-range * knob^2, so knob = stored^0.62
-    case Detune: return std::pow(std::max(0.0, v), 0.62);
+    case Detune: return std::pow(std::max(0.0, v), 0.625);  // K-398: spread = range * knob^1.25 (measured, 2 voices, knob 0.05..1 within 0.1 cent)
     case Div64: return v / 64.0;
     case PctCube: return std::pow(std::clamp(v / 100.0, 0.0, 1.0), 3.0);  // bus sends: the source's gain is the knob cubed
     case LfoRate: return lfoHzInv(std::clamp(v, 0.0, 100.0), false);  // Hz (free) / the same knob curve (tempo divisions)
+    // K-398: PitchRatio stores -1..1 as 2^(v - 1) (0.25x..1.0x) and >= 1 linearly as v.
+    case Ratio: return v >= 1.0 ? v : std::exp2(v - 1.0);
     default: return v;
   }
 }
@@ -839,7 +841,7 @@ struct KeyMap {
 const KeyMap kOscMain[] = {{"kParamEnable", O_Enable, Bool},        {"kParamVolume", O_Level, Sqrt},
                            {"kParamPan", O_Pan, Pan50},             {"kParamOctave", O_Octave, Copy},
                            {"kParamPitch", O_Semi, Copy},           {"kParamFine", O_Fine, Copy},
-                           {"kParamCoarsePit", O_Coarse, Copy},     {"kParamPitchRatio", O_Ratio, Copy},
+                           {"kParamCoarsePit", O_Coarse, Copy},     {"kParamPitchRatio", O_Ratio, Ratio},
                            {"kParamHzOffset", O_HzOffset, Copy},    {"kParamPitchTrack", O_PitchTrack, Bool},
                            {"kParamUnison", O_Unison, Copy},        {"kParamDetune", O_UniDetune, Detune},
                            {"kParamDetuneWid", O_UniBlend, Pct},    {"kParamUnisonStereo", O_UniWidth, Pct},
@@ -848,7 +850,7 @@ const KeyMap kOscMain[] = {{"kParamEnable", O_Enable, Bool},        {"kParamVolu
                            {"kParamUnisonWarp2", O_UniWarp2, Pct},  {"kParamStart", O_Start, Pct},
                            {"kParamEnd", O_End, Pct},               {"kParamReverse", O_Reverse, Bool},
                            {"kParamScanRate", O_ScanRate, Pct2},    {"kParamScanTempoLock", O_ScanSync, Bool},
-                           {"kParamScanRange", O_ScanKey, Bool},    {"kParamPosition", O_Position, Pct},
+                           {"kParamPosition", O_Position, Pct},
                            {"kParamLoopStart", O_LoopStart, Pct},   {"kParamLoopEnd", O_LoopEnd, Pct},
                            {"kParamLoopCrossfade", O_LoopXfade, Pct}, {"kParamLoopStartLink", O_RelLoop, Bool},
                            {"kParamKeyZoneMin", O_KeyMin, Copy},    {"kParamKeyZoneMax", O_KeyMax, Copy},
@@ -873,7 +875,7 @@ const KeyMap kOscSub[] = {{"kParamWarp", O_Warp1, Copy},           {"kParamWarp2
 const KeyMap kFiltMap[] = {{"kParamEnable", F_Enable, Bool},  {"kParamFreq", F_Freq, Copy},     {"kParamReso", F_Res, Pct},
                            {"kParamDrive", F_Drive, Pct},     {"kParamVar", F_Var, Pct},        {"kParamStereo", F_Stereo, Pct},
                            {"kParamWet", F_Wet, Pct},         {"kParamLevelOut", F_Level, Copy}, {"kParamKeyTrack", F_KeyTrack, Bool}};
-// (the source's filter X / Y have no measurable effect on any of its filter types, J-203b: not mapped)
+// (filter X / Y only affect PZ_SVF snapshots, imported in filters() and destParam() when type is PZ_SVF)
 const KeyMap kEnvMap[] = {{"kParamAttack", E_Attack, EnvT},   {"kParamHold", E_Hold, EnvT},     {"kParamDecay", E_Decay, EnvT},
                           {"kParamSustain", E_Sustain, Copy}, {"kParamRelease", E_Release, EnvT}, {"kParamCurve1", E_CurveA, Copy},
                           {"kParamCurve2", E_CurveD, Copy},   {"kParamCurve3", E_CurveR, Copy}, {"kParamStart", E_Start, Copy},
@@ -900,7 +902,8 @@ struct Importer {
   double noisePitchModScale = 0.75;
   bool builtinNoise = false;          // the noise is a built-in type (its pitch knob is a tone filter)
   bool geigerNoise = false;           // the knob is a density there: routes to it are dropped
-  static constexpr double kNoiseLevelTrim = 1.0;  // Plasma noise pitch range per unit of the source's knob (matrix amounts)
+  double noiseLevelTrim = 1.0;        // K-398: level trim applied to built-in noise (base + matrix routes)
+  static constexpr double kSubLevelTrim = 0.8128;  // -3.6 dB sub level trim (base + matrix routes)
   static constexpr double kNoiseDetuneRef = 0.4758218478413068;
   const PluginInfo* info = findPlugin(kType);
 
@@ -1226,6 +1229,17 @@ struct Importer {
         pitchMode = std::max(0, indexOf(pm, 4, s));
         set(oscP(i, O_PitchMode), pitchMode);
       }
+      // Imported harmonics pitch mode (K-398): kParamPitch encodes 4 harmonic steps per unit
+      // (h >= 0 -> 1 + h, h < 0 -> 1 / (1 - h)) and replaces semitone offset while keeping Octave/Coarse/Fine.
+      if (pitchMode == 2) {
+        double hp = 0;
+        if (num(pp, "kParamPitch", hp)) {
+          const int h = static_cast<int>(std::lround(4.0 * hp));
+          const double r = h >= 0 ? static_cast<double>(1 + h) : 1.0 / static_cast<double>(1 - h);
+          set(oscP(i, O_Ratio), std::clamp(r, 0.25, 64.0));
+        }
+        set(oscP(i, O_Semi), 0.0);
+      }
       // J-201: the source only adds its Hz offset in Ratio mode (measured: a 100 Hz offset moves a
       // key-36 tone from 65.4 to 165.4 Hz in Ratio mode and leaves it at 65.4 Hz in the other modes).
       if (pitchMode != 3) set(oscP(i, O_HzOffset), 0.0);
@@ -1244,19 +1258,31 @@ struct Importer {
       }
       double v;
       if (num(pp, "kParamLoopEndsAtRelease", v) && v >= 0.5) note("Sample loop that ends at note release: plays as a normal loop");
-      if (num(pp, "kParamScanBPMRate", v)) note("Tempo-synced sample scan rate: approximated by the free scan rate");
+      if (num(pp, "kParamScanBPMRate", v)) {
+        if (v >= 0.5) m.osc[static_cast<size_t>(i)].scanBpmRate = true;
+        note("Tempo-synced sample scan rate: approximated by the free scan rate");
+      }
       if (const Json* sm = osc->find("sliceMarkers"); sm && sm->type == Json::Type::Array)
         for (const auto& x : sm->array)
           if (x.type == Json::Type::Number) m.osc[static_cast<size_t>(i)].slices.push_back(static_cast<float>(std::clamp(x.number, 0.0, 1.0)));
+      if (text(pp, "kParamSlicingEnabled", s) && s != "Off" && s != "kOff") m.osc[static_cast<size_t>(i)].sliceKey = true;
+      else if (num(pp, "kParamSlicingEnabled", v) && v >= 0.5) m.osc[static_cast<size_t>(i)].sliceKey = true;
+      if (num(pp, "kParamSlicingRootNote", v))
+        m.osc[static_cast<size_t>(i)].sliceRoot = std::clamp((static_cast<int>(std::lround(v)) + 2) * 12, 0, 127);
+      if (num(pp, "kParamScanRange", v))
+        m.osc[static_cast<size_t>(i)].scanRange = std::clamp(static_cast<int>(std::lround(v)), 0, 2);
+      if (num(pp, "kParamPitchSource", v))
+        m.osc[static_cast<size_t>(i)].pitchSource = std::clamp(static_cast<int>(std::lround(v)), 0, 4);
+      if (num(pp, "kParamManualPositionMode", v) && v >= 0.5) m.osc[static_cast<size_t>(i)].manualPos = true;
       set(oscP(i, O_PhaseMemory), 2);  // Serum's default: all voices share free-running phases
       // sub-objects of the active type
       static const char* const subNames[] = {"WTOsc", "MultiSampleOsc", "SampleOsc", "GranularOsc", "SpectralOsc"};
       const Json* sub = osc->find(subNames[type] + std::to_string(i));
       const Json* sp = plain(sub);
-      // a spectral oscillator plays its sample's analysed pitch (the stored base note) at that key,
-      // where Plasma's spectral oscillator plays the sample's own pitch at key 60 (measured against
-      // the reference: a sample stored with base note 72 sounds an octave lower at key 60)
-      if (double bn = 0; type == OscSpectral && sub && num(sub, "baseNote", bn) && bn >= 0 && bn <= 127)
+      // a spectral / sample / granular oscillator plays its sample's analysed pitch (the stored base note)
+      // at that key, where Plasma plays the sample's own pitch at key 60 (measured against the reference:
+      // a sample stored with base note 72 sounds an octave lower at key 60)
+      if (double bn = 0; (type == OscSpectral || type == OscSample || type == OscGranular) && sub && num(sub, "baseNote", bn) && bn >= 0 && bn <= 127)
         set(oscP(i, O_Coarse), static_cast<double>(st.params[static_cast<size_t>(oscP(i, O_Coarse))]) + 60.0 - bn);
       for (int k = 0; k < 5; ++k)  // the other source types' settings are not heard
         if (k != type)
@@ -1266,6 +1292,9 @@ struct Importer {
       // a wavetable starts at 180 degrees unless the preset says otherwise (J-203i, measured: single
       // cycles of the start-up saw move by half a cycle between phase 0 and the default)
       if (type == OscWavetable) set(oscP(i, O_Phase), 0.5);
+      // K-398: a spectral oscillator keeps transients only when the preset says so (stored as 1 when on;
+      // without it the reference fades in over ~50 ms instead of restarting phases on onsets)
+      if (type == OscSpectral) set(oscP(i, O_STransients), 0.0);
       apply(sp, kOscSub, sizeof(kOscSub) / sizeof(kOscSub[0]), oscP(i, 0));
       for (int w = 0; w < 2; ++w) {
         if (text(sp, w == 0 ? "kParamWarpMenu" : "kParamWarpMenu2", s)) {
@@ -1282,10 +1311,13 @@ struct Importer {
       if (!sub) continue;
       if (type == OscWavetable) wavetable(i, *sub, sp);
       else sampleSource(i, type, *sub, sp);
-      // remap curves / flex: the wavetable's drawable warp curve
+      // remap curves / flex: the wavetable's drawable warp curve, or the spectral oscillator's drawable filter curve
       if (const Json* fl = sub->find("flex")) {
         Curve c = curve(fl);
-        if (c.size() >= 2) m.osc[static_cast<size_t>(i)].remap[0] = c;
+        if (c.size() >= 2) {
+          m.osc[static_cast<size_t>(i)].remap[0] = c;
+          if (type == OscSpectral) m.osc[static_cast<size_t>(i)].hasSpecFlex = true;
+        }
       }
     }
   }
@@ -1330,6 +1362,8 @@ struct Importer {
     OscData& d = m.osc[static_cast<size_t>(i)];
     std::string s;
     if (type == OscMultisample) {
+      double v;
+      if (num(sp, "kParamVelTrackOverride", v)) d.velTrackOv = v >= 0.5;
       const std::string rel = sub.text("sfzPathRelative", sub.text("sfzPath"));
       std::string emb = files ? embeddedMap(sub, rel) : std::string();
       if (emb.empty() && files) emb = referencedMap(sub, rel);
@@ -1354,6 +1388,8 @@ struct Importer {
       set(oscP(i, O_GLength), num(sp, "kParamGrainLength", v) ? std::pow(std::clamp(v / 10.0, 0.0, 1.0), 0.25) : 0.5);
       if (!num(sp, "kParamWindowParam", v)) set(oscP(i, O_GWinParam), 1.0);
       if (num(sp, "kParamRandomPitch", v)) set(oscP(i, O_GRndPitch), v / 12.0);
+      // Imported granular law (K-398): default density mode when omitted is grain-count mode (kDensityGrains = 2).
+      set(oscP(i, O_GDensMode), 2);
       if (text(sp, "kParamDensityMode", s)) {
         static const char* const k[] = {"kDensityFree", "kDensityBPM", "kDensityGrains"};
         set(oscP(i, O_GDensMode), std::max(0, indexOf(k, 3, s)));
@@ -1388,7 +1424,7 @@ struct Importer {
       // embedded sines from 30 Hz to 10 kHz, the earlier 1.122 played 2 dB too loud)
       double lv = 0.0625;
       num(pp, "kParamVolume", lv);
-      set(noiseP(N_Level), std::min(1.0, std::sqrt(std::max(0.0, lv)) * kNoiseLevelTrim));
+      set(noiseP(N_Level), std::min(1.0, std::sqrt(std::max(0.0, lv)) * noiseLevelTrim));
       if (num(pp, "kParamPan", v)) set(noiseP(N_Pan), v / 50.0);
       double track = 0;
       num(pp, "kParamPitchTrack", track);
@@ -1448,18 +1484,18 @@ struct Importer {
         set(noiseP(N_Fine), 0.0);
         set(noiseP(N_PitchTrack), 0.0);
         if (tone) set(tailP(T_NoiseTone), std::clamp(2.0 * (x - 0.5), -1.0, 1.0));
-        set(noiseP(N_Level), std::min(1.0, std::sqrt(std::max(0.0, lv)) * std::pow(10.0, trimDb / 40.0)));
+        noiseLevelTrim = std::pow(10.0, trimDb / 40.0);
+        set(noiseP(N_Level), std::min(1.0, std::sqrt(std::max(0.0, lv)) * noiseLevelTrim));
         builtinNoise = tone;
       };
       if (type == "White") builtin("White", -3.9, true);
       else if (type == "Pink") builtin("Pink", -2.4, true);
       else if (type == "Brown") builtin("Brown", -1.4, true);
       else if (type == "Geiger") {
-        // a different click texture than the source's; level matched on held notes (+10 dB),
-        // its knob (density on the source) is left at the centre
-        builtin("Geiger", 10.0, false);
+        // K-398: real-time Poisson impulse Geiger generator reads density (0..1) from T_NoiseTone
+        // and supports live matrix modulation of NoiseOsc.kParamColor.
+        builtin("Geiger", 0.0, true);
         geigerNoise = true;
-        note("Geiger noise: approximated (click texture and density differ)");
       }
       else if (sub) {
         const std::string rel = sub->text("relativePathToNoiseSample", sub->text("pathToNoiseSample"));
@@ -1486,7 +1522,7 @@ struct Importer {
       // (also at the default level, which a preset does not store)
       double v = 0.75;  // the source's default (stored as knob squared)
       num(plain(o.find("Oscillator4")), "kParamVolume", v);
-      set(subP(S_Level), std::sqrt(std::max(0.0, v)) * 0.8128);
+      set(subP(S_Level), std::sqrt(std::max(0.0, v)) * kSubLevelTrim);
     }
     if (const Json* s = o.find("Oscillator4")) {
       const Json* pp = plain(s);
@@ -1496,6 +1532,10 @@ struct Importer {
       if (num(pp, "kParamOctave", v)) set(subP(S_Octave), v);
       if (num(pp, "kParamCoarsePit", v)) set(subP(S_Coarse), v);
       if (num(pp, "kParamPitchTrack", v)) set(subP(S_PitchTrack), v);
+      if (num(pp, "kParamKeyZoneMin", v)) m.subKeyMin = std::clamp(static_cast<int>(std::lround(v)), 0, 127);
+      if (num(pp, "kParamKeyZoneMax", v)) m.subKeyMax = std::clamp(static_cast<int>(std::lround(v)), 0, 127);
+      if (num(pp, "kParamVelocityZoneMin", v)) m.subVelMin = std::clamp(static_cast<int>(std::lround(v)), 0, 127);
+      if (num(pp, "kParamVelocityZoneMax", v)) m.subVelMax = std::clamp(static_cast<int>(std::lround(v)), 0, 127);
       const Json* sp = plain(s->find("SubOsc4"));
       std::string shape;
       if (text(sp, "kParamShape", shape)) {
@@ -1508,16 +1548,47 @@ struct Importer {
   }
   void filters(const Json& o) {
     for (int f = 0; f < kFilters; ++f) {
-      const Json* pp = plain(o.find("VoiceFilter" + std::to_string(f)));
+      const Json* vf = o.find("VoiceFilter" + std::to_string(f));
+      const Json* pp = plain(vf);
       apply(pp, kFiltMap, sizeof(kFiltMap) / sizeof(kFiltMap[0]), filtP(f, 0));
       std::string s;
+      int ft = 1;
       if (text(pp, "kParamType", s)) {
         const int t = indexOf(kFilterKeys, kFilterKeyCount, s);
         if (t < 0) note("Filter type " + s + " is not available");
-        set(filtP(f, F_Type), t < 0 ? 1 : t);
+        ft = t < 0 ? 1 : t;
+        set(filtP(f, F_Type), ft);
       }
       double v;
       if (num(pp, "kParamPad", v)) set(tailP(T_Pad1 + f), v >= 0.5 ? 1.0 : 0.0);
+      if (ft == 103) {
+        if (num(pp, "kParamX", v)) set(filtP(f, F_X), v);
+        if (num(pp, "kParamY", v)) set(filtP(f, F_Y), v);
+      }
+      if (const Json* pzs = vf ? vf->find("PZs") : nullptr; pzs && pzs->type == Json::Type::Array && !pzs->array.empty()) {
+        PzBank& bank = m.pz[static_cast<size_t>(f)];
+        bank.has = true;
+        for (size_t si = 0; si < std::min<size_t>(pzs->array.size(), 4); ++si) {
+          const Json& sj = pzs->array[si];
+          if (sj.type != Json::Type::Object) continue;
+          PzSlot& sl = bank.slots[si];
+          sl.gain = static_cast<float>(std::clamp(sj.num("gain", 0.5), 0.0, 1.0));
+          auto rd = [&](const char* k, std::array<float, 8>& dst) {
+            if (const Json* a = sj.find(k); a && a->type == Json::Type::Array)
+              for (size_t b = 0; b < std::min<size_t>(a->array.size(), 8); ++b)
+                if (a->array[b].type == Json::Type::Number && std::isfinite(a->array[b].number))
+                  dst[b] = static_cast<float>(std::clamp(a->array[b].number, 0.0, 1.0));
+          };
+          rd("fp", sl.fp);
+          rd("fz", sl.fz);
+          rd("qp", sl.qp);
+          rd("qz", sl.qz);
+          if (const Json* a = sj.find("types"); a && a->type == Json::Type::Array)
+            for (size_t b = 0; b < std::min<size_t>(a->array.size(), 8); ++b)
+              if (a->array[b].type == Json::Type::Number && std::isfinite(a->array[b].number))
+                sl.types[b] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(a->array[b].number)), 0, 15));
+        }
+      }
       // Drive: the source's filter keeps the driven level (drive 0.5 is about +14 dB): the
       // Boost drive mode (set below) follows its measured gain and clip law.
     }
@@ -1550,6 +1621,13 @@ struct Importer {
       if (e > 0) set(envP(e, E_Attack), envTimeInv(0.0005));
       apply(plain(o.find("Env" + std::to_string(e))), kEnvMap, sizeof(kEnvMap) / sizeof(kEnvMap[0]), envP(e, 0));
     }
+    std::array<bool, kLfos> lfoRateMod{};
+    for (int s = 0; s < kModSlots; ++s) {
+      const Json* ms = o.find("ModSlot" + std::to_string(s));
+      if (!ms || ms->text("destModuleTypeString") != "LFO" || ms->text("destModuleParamName") != "kParamRate") continue;
+      const int id = static_cast<int>(ms->num("destModuleID", -1));
+      if (id >= 0 && id < kLfos) lfoRateMod[static_cast<size_t>(id)] = true;
+    }
     for (int l = 0; l < kLfos; ++l) {
       const Json* lfo = o.find("LFO" + std::to_string(l));
       if (!lfo) continue;
@@ -1558,13 +1636,14 @@ struct Importer {
       double r10 = 0, rate = 0;
       if (num(pp, "kParamRate10x", r10) && r10 >= 0.5 && num(pp, "kParamRate", rate)) set(lfoP(l, L_Rate), lfoHzInv(std::clamp(rate, 0.0, 1000.0), true));
       else if (st.params[lfoP(l, L_Bpm)] >= 0.5f && num(pp, "kParamRate", rate)) {
-        // Synced: the stored rate picks a division on the same knob curve, but where Plasma's knob
-        // rounds at half a step, the source moves to the next faster division only when it is
-        // within 0.16 of a step of it (measured at 120 BPM: 0.6 -> 2 bars, 1.5 -> 1 bar, 3.3 -> 1/2,
-        // 6 -> 1/4, 10 -> 1/8, 16 -> 1/16, 30 -> 1/32).
+        // Synced: the stored rate sits on the same normalized knob curve as free Hz. When Dotted,
+        // Triplets, or a matrix route to Rate is active, preserve the continuous knob position so
+        // lfoRateHz evaluates the 3-substep (straight / next-dotted / triplet) synced grid exactly;
+        // otherwise snap to the straight division with the measured 0.16 threshold.
         const int top = lfoRateDivisionCount() - 1;
-        const double x = lfoHzInv(std::clamp(rate, 0.0, 100.0), false) * top;
-        set(lfoP(l, L_Rate), std::clamp(std::floor(x + 0.16), 0.0, static_cast<double>(top)) / top);
+        const double u = std::clamp(lfoHzInv(std::clamp(rate, 0.0, 100.0), false), 0.0, 1.0);
+        const bool keepCont = st.params[lfoP(l, L_Dot)] >= 0.5f || st.params[lfoP(l, L_Trip)] >= 0.5f || lfoRateMod[static_cast<size_t>(l)];
+        set(lfoP(l, L_Rate), keepCont ? u : std::clamp(std::floor(u * top + 0.168), 0.0, static_cast<double>(top)) / top);
       }
       std::string s;
       if (text(pp, "kParamMode", s)) {
@@ -1595,6 +1674,9 @@ struct Importer {
         }
       if (const Json* cd = lfo->find("curveData")) {
         Curve c = curve(cd);
+        // K-398: an LFO shape closes on itself; the stored end point's level is not played (measured on Envelope and
+        // Free LFOs into the main tuning: the last segment returns to the first point's level whatever the end stores)
+        if (c.size() >= 3 && c.back().x >= 1.f && c[c.size() - 2].x < 1.f) c.back().y = c.front().y;
         if (c.size() >= 2) {
           LfoData& d = m.lfo[static_cast<size_t>(l)];
           d.pts = c;
@@ -1604,17 +1686,33 @@ struct Importer {
           set(lfoP(l, L_Shape), 0);
         }
       }
-      if (const Json* pd = lfo->find("pathData")) {
-        Curve c = curve(pd);
-        if (c.size() >= 2) {
-          LfoData& d = m.lfo[static_cast<size_t>(l)];
-          d.path.clear();
-          d.pathX.clear();
-          for (size_t i = 0; i < c.size(); ++i) {
-            d.path.push_back({static_cast<float>(i) / static_cast<float>(c.size() - 1), c[i].y, c[i].c});
-            d.pathX.push_back(c[i].x);
+      if (const Json* pd = lfo->find("pathData"); pd && pd->type == Json::Type::Object) {
+        // K-398: Path LFO stores exact numPoints 2D vertices with non-monotonic xVals, bottom-up
+        // yVals (0..1), per-segment curveVals[i] on edge i -> (i+1)%N, and isOpen (false = closed loop).
+        const Json* xs = pd->find("xVals");
+        const Json* ys = pd->find("yVals");
+        const Json* cs = pd->find("curveVals");
+        if (xs && ys && xs->type == Json::Type::Array && ys->type == Json::Type::Array) {
+          const int np = static_cast<int>(pd->num("numPoints", static_cast<double>(xs->array.size())));
+          const int n = std::min({np, static_cast<int>(xs->array.size()), static_cast<int>(ys->array.size()), 128});
+          if (n >= 2) {
+            LfoData& d = m.lfo[static_cast<size_t>(l)];
+            d.path.clear();
+            d.pathX.clear();
+            bool isOpen = false;
+            if (const Json* op = pd->find("isOpen"))
+              isOpen = op->type == Json::Type::Bool ? op->boolean : (op->type == Json::Type::Number && op->number != 0.0);
+            d.pathOpen = isOpen;
+            for (int i = 0; i < n; ++i) {
+              const float px = static_cast<float>(std::clamp(xs->array[static_cast<size_t>(i)].number, 0.0, 1.0));
+              const float py = static_cast<float>(std::clamp(ys->array[static_cast<size_t>(i)].number, 0.0, 1.0));
+              float pc = 0.f;
+              if (cs && cs->type == Json::Type::Array && static_cast<size_t>(i) < cs->array.size())
+                pc = static_cast<float>(std::clamp((cs->array[static_cast<size_t>(i)].number - 0.5) * 2.0, -1.0, 1.0));
+              d.path.push_back({static_cast<float>(i) / static_cast<float>(n - 1), py, pc});
+              d.pathX.push_back(px);
+            }
           }
-          note("Path LFO: points are traversed at an even speed");
         }
       }
     }
@@ -1712,6 +1810,7 @@ struct Importer {
       set(G_MidiOut, std::max(0, indexOf(k, 3, s)));
     }
     if (const Json* mpe = o.find("mpeEnabled"); mpe && mpe->type == Json::Type::Bool) set(G_MpeOn, mpe->boolean ? 1 : 0);
+    else if (const Json* mc = o.find("mpeConfig"); mc && mc->type == Json::Type::Number) set(G_MpeOn, mc->number >= 0.5 ? 1 : 0);
     if (const Json* b = o.find("mpePitchBendRange"); b && b->type == Json::Type::Number) set(G_MpeBend, b->number);
     const Json* pq = o.find("PitchQuantizer0");
     const Json* qp = plain(pq);
@@ -1801,6 +1900,32 @@ struct Importer {
           set(fxP(slot, X_P0 + q), serum2Body && fxSerumDefault(type, q, v) ? static_cast<float>(fxNorm(type, q, v)) : fxDefaultNorm(type, q));
         }
         fxValues(slot, type, *body);
+        if (type == FxFilter && !m.fxExtra[static_cast<size_t>(slot)].pz.has) {
+          if (const Json* pzs = fx.find("PZs"); pzs && pzs->type == Json::Type::Array && !pzs->array.empty()) {
+            PzBank& bank = m.fxExtra[static_cast<size_t>(slot)].pz;
+            bank.has = true;
+            for (size_t si = 0; si < std::min<size_t>(pzs->array.size(), 4); ++si) {
+              const Json& sj = pzs->array[si];
+              if (sj.type != Json::Type::Object) continue;
+              PzSlot& sl = bank.slots[si];
+              sl.gain = static_cast<float>(std::clamp(sj.num("gain", 0.5), 0.0, 1.0));
+              auto rd = [&](const char* k, std::array<float, 8>& dst) {
+                if (const Json* a = sj.find(k); a && a->type == Json::Type::Array)
+                  for (size_t b = 0; b < std::min<size_t>(a->array.size(), 8); ++b)
+                    if (a->array[b].type == Json::Type::Number && std::isfinite(a->array[b].number))
+                      dst[b] = static_cast<float>(std::clamp(a->array[b].number, 0.0, 1.0));
+              };
+              rd("fp", sl.fp);
+              rd("fz", sl.fz);
+              rd("qp", sl.qp);
+              rd("qz", sl.qz);
+              if (const Json* a = sj.find("types"); a && a->type == Json::Type::Array)
+                for (size_t b = 0; b < std::min<size_t>(a->array.size(), 8); ++b)
+                  if (a->array[b].type == Json::Type::Number && std::isfinite(a->array[b].number))
+                    sl.types[b] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(a->array[b].number)), 0, 15));
+            }
+          }
+        }
         if (type >= FxSplitLH) {
           if (node.parent >= 0) note("Nested splitters are flattened");
           const Json* pp = plain(body);
@@ -1862,6 +1987,17 @@ struct Importer {
         double plainV = 0;
         if (kv.second.type == Json::Type::Number) {
           plainV = kv.second.number;
+          // K-398: Hyper's unison knob maps exact integers 1..7 to {0,0,1,2,3,5,5,7} voices/side,
+          // while float32-saved values (k/7.0f)*7.0 (e.g. 1.00000004, 4.00000018, 6.00000006) select
+          // floor(plainV) in 1..7 voices/side; encode 0..7 voices/side onto 1..7 (using 4.5 for 4 and 6.0 for 6).
+          if (type == FxHyper && key == "kParamUnison" && plainV > 0.0) {
+            static constexpr int kExact[8] = {0, 0, 1, 2, 3, 5, 5, 7};
+            static constexpr double kEnc[8] = {1.0, 2.0, 3.0, 4.0, 4.5, 5.0, 6.0, 7.0};
+            const double fl = std::floor(plainV);
+            const int nSide = (plainV - fl > 1e-12) ? std::clamp(static_cast<int>(fl), 1, 7)
+                                                    : kExact[std::clamp(static_cast<int>(std::lround(plainV)), 0, 7)];
+            plainV = kEnc[nSide];
+          }
         } else if (kv.second.type == Json::Type::String) {
           const std::string& s = kv.second.str;
           int k = -1;
@@ -1914,6 +2050,56 @@ struct Importer {
       set(fxP(slot, X_P0 + fxParamIndex(FxReverb, "kParamDelay")), std::sqrt(std::clamp(tv / 250.0, 0.0, 1.0)));
     }
     FxExtra& ex = m.fxExtra[static_cast<size_t>(slot)];
+    if (type == FxFilter) {
+      if (const Json* pzs = body.find("PZs"); pzs && pzs->type == Json::Type::Array && !pzs->array.empty()) {
+        PzBank& bank = ex.pz;
+        bank.has = true;
+        for (size_t si = 0; si < std::min<size_t>(pzs->array.size(), 4); ++si) {
+          const Json& sj = pzs->array[si];
+          if (sj.type != Json::Type::Object) continue;
+          PzSlot& sl = bank.slots[si];
+          sl.gain = static_cast<float>(std::clamp(sj.num("gain", 0.5), 0.0, 1.0));
+          auto rd = [&](const char* k, std::array<float, 8>& dst) {
+            if (const Json* a = sj.find(k); a && a->type == Json::Type::Array)
+              for (size_t b = 0; b < std::min<size_t>(a->array.size(), 8); ++b)
+                if (a->array[b].type == Json::Type::Number && std::isfinite(a->array[b].number))
+                  dst[b] = static_cast<float>(std::clamp(a->array[b].number, 0.0, 1.0));
+          };
+          rd("fp", sl.fp);
+          rd("fz", sl.fz);
+          rd("qp", sl.qp);
+          rd("qz", sl.qz);
+          if (const Json* a = sj.find("types"); a && a->type == Json::Type::Array)
+            for (size_t b = 0; b < std::min<size_t>(a->array.size(), 8); ++b)
+              if (a->array[b].type == Json::Type::Number && std::isfinite(a->array[b].number))
+                sl.types[b] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(a->array[b].number)), 0, 15));
+        }
+      }
+    }
+    if (type == FxHyper) {
+      // K-398: preserve per-voice initial Hyper chorus LFO phases stored in the preset's FXHyperD.lfo[2][8].
+      if (const Json* lfo = body.find("lfo"); lfo && lfo->type == Json::Type::Array && lfo->array.size() >= 2) {
+        bool ok = false;
+        for (size_t ch = 0; ch < 2; ++ch) {
+          const Json& ca = lfo->array[ch];
+          std::vector<float> vf;
+          if (ca.type == Json::Type::Array) {
+            for (const auto& x : ca.array)
+              if (x.type == Json::Type::Number && std::isfinite(x.number)) vf.push_back(static_cast<float>(x.number));
+          } else if (ca.type == Json::Type::String) {
+            serum::floatsOf(ca, vf);
+          }
+          if (vf.size() >= 7) {
+            for (size_t v = 0; v < 7; ++v) ex.hyperPh[ch][v] = std::clamp(vf[v], 0.f, 1.f);
+            ok = true;
+          }
+        }
+        if (ok) {
+          ex.hasHyperPh = true;
+          used.insert(lfo);
+        }
+      }
+    }
     if (type == FxDistortion) {
       // X-Shaper curves live next to the module ("flex": A, B)
       (void)ex;
@@ -2034,7 +2220,13 @@ struct Importer {
       return -1;
     }
     if (type == "SubOsc") return key == "kParamInitialPhase" ? subP(S_Phase) : -1;
-    if (type == "VoiceFilter" && id >= 0 && id < kFilters) return inMap(kFiltMap, sizeof(kFiltMap) / sizeof(kFiltMap[0]), filtP(id, 0));
+    if (type == "VoiceFilter" && id >= 0 && id < kFilters) {
+      if (static_cast<int>(std::lround(st.params[static_cast<size_t>(filtP(id, F_Type))])) == 103) {
+        if (key == "kParamX") return filtP(id, F_X);
+        if (key == "kParamY") return filtP(id, F_Y);
+      }
+      return inMap(kFiltMap, sizeof(kFiltMap) / sizeof(kFiltMap[0]), filtP(id, 0));
+    }
     if (type == "Env" && id >= 0 && id < kEnvs) return inMap(kEnvMap, sizeof(kEnvMap) / sizeof(kEnvMap[0]), envP(id, 0));
     if (type == "LFO" && id >= 0 && id < kLfos) {
       if (key == "kParamRise") return lfoP(id, L_Rise);
@@ -2114,8 +2306,7 @@ struct Importer {
       const std::string key = slot->text("destModuleParamName");
       int dest = destParam(type, id, key);
       const bool noiseKnob = dest == noiseP(N_Pitch) && type == "NoiseOsc";
-      if (noiseKnob && builtinNoise) dest = tailP(T_NoiseTone);  // the knob is a tone filter there
-      if (noiseKnob && geigerNoise) dest = -1;
+      if (noiseKnob && (builtinNoise || geigerNoise)) dest = tailP(T_NoiseTone);  // tone filter or Geiger click density
       if (ms < 0 || dest < 0 || !modulatable(dest)) {
         note("Matrix: " + (dest < 0 ? type + " " + key + " is not a Plasma destination" : "a source is not available"));
         ++rep.skipped;
@@ -2128,16 +2319,20 @@ struct Importer {
       set(modP(out, M_Dest), dest + 1);
       double amt = num(pp, "kParamAmount", v) ? v / 100.0 : 0.0;
       if (noiseKnob && !builtinNoise) amt *= noisePitchModScale;
+      // K-398: preserve static sub (-3.6 dB) and built-in noise level trims across matrix routes to volume.
+      if (dest == subP(S_Level)) amt *= kSubLevelTrim;
+      else if (dest == noiseP(N_Level)) amt *= noiseLevelTrim;
       set(modP(out, M_Amount), amt);
       if (num(pp, "kParamBipolar", v)) set(modP(out, M_Bipolar), v);
       if (num(pp, "kParamOut", v)) set(modP(out, M_Out), v / 100.0);
       if (num(pp, "kParamBypass", v)) set(modP(out, M_Bypass), v);
       if (num(pp, "kParamCurveIn", v)) set(modP(out, M_Curve), v / 100.0);
-      if (num(pp, "kParamAuxCurve", v)) set(modP(out, M_AuxCurve), v / 100.0);
+      // K-398: kParamCurveOut shapes the aux modulator source (identical law to M_AuxCurve, verified to 0.001).
+      if (num(pp, "kParamCurveOut", v)) set(modP(out, M_AuxCurve), v / 100.0);
+      else if (num(pp, "kParamAuxCurve", v)) set(modP(out, M_AuxCurve), v / 100.0);
       if (num(pp, "kParamAuxInverted", v)) set(modP(out, M_AuxInv), v);
       // J-203g: the source's route smoothing (rise / fall, linked or not) left velocity, envelope
       // and LFO routes unchanged at every setting measured (10..100 %), so it is not carried over
-      if (num(pp, "kParamCurveOut", v) && std::fabs(v) > 1e-3) note("Matrix output curve: approximated by the input curve");
       if (num(pp, "kParamDelayOffset", v)) note("Matrix delay offset is not modelled");
       if (as > SrcNone) set(modP(out, M_Aux), as);
       if (const Json* fl = slot->find("flex"); fl && fl->type == Json::Type::Array) {
@@ -2154,17 +2349,30 @@ struct Importer {
   }
 
   // ---------------------------------------------------------------- arp / clips
-  static std::vector<ClipNote> clipNotes(const Json* clip, float& endBeats) {
+  static std::vector<ClipNote> clipNotes(const Json* clip, float& endBeats, bool allowNeg = false) {
     std::vector<ClipNote> out;
     if (!clip) return out;
-    endBeats = static_cast<float>(clip->num("regionEndBeats", 0));
+    const double rawStart = clip->num("regionStartBeats", 0);
+    const double rawEnd = clip->num("regionEndBeats", 0);
+    const bool trimStart = !allowNeg && rawStart > 1e-6 && rawEnd > rawStart;
+    endBeats = static_cast<float>(trimStart ? (rawEnd - rawStart) : rawEnd);
     const Json* ns = clip->find("notes");
     if (!ns || ns->type != Json::Type::Array) return out;
     for (const auto& n : ns->array) {
       ClipNote c;
-      c.start = static_cast<float>(n.num("timeStamp", 0));
-      c.len = static_cast<float>(std::max(0.01, n.num("length", 0.25)));
-      c.key = std::clamp(static_cast<int>(n.num("noteNum", 60)), 0, 127);
+      double stB = n.num("timeStamp", 0);
+      double lnB = std::max(0.01, n.num("length", 0.25));
+      if (trimStart) {
+        if (stB + lnB <= rawStart + 1e-6 || stB >= rawEnd - 1e-6) continue;
+        stB -= rawStart;
+        if (stB < 0.0) {
+          lnB = std::max(0.01, lnB + stB);
+          stB = 0.0;
+        }
+      }
+      c.start = static_cast<float>(stB);
+      c.len = static_cast<float>(lnB);
+      c.key = std::clamp(static_cast<int>(n.num("noteNum", 60)), allowNeg ? -48 : 0, 127);
       const Json* at = n.find("attributes");
       c.vel = at && at->type == Json::Type::Array && !at->array.empty() ? static_cast<float>(std::clamp(at->array[0].number, 0.0, 1.0)) : 0.8f;
       if (at && at->type == Json::Type::Array && at->array.size() >= 8) {
@@ -2174,6 +2382,22 @@ struct Importer {
       }
       const Json* mu = n.find("muted");
       c.mute = mu && ((mu->type == Json::Type::Bool && mu->boolean) || (mu->type == Json::Type::Number && mu->number != 0));
+      if (const Json* ee = n.find("expressionEvents"); ee && ee->type == Json::Type::Array) {
+        auto readExpr = [&](size_t slot, std::vector<std::pair<float, float>>& dst) {
+          if (slot >= ee->array.size() || ee->array[slot].type != Json::Type::Object) return;
+          const Json* ts = ee->array[slot].find("timeStamps");
+          const Json* vs = ee->array[slot].find("values");
+          if (!ts || !vs || ts->type != Json::Type::Array || vs->type != Json::Type::Array) return;
+          const size_t cnt = std::min<size_t>(std::min(ts->array.size(), vs->array.size()), 64);
+          for (size_t k = 0; k < cnt; ++k)
+            if (ts->array[k].type == Json::Type::Number && vs->array[k].type == Json::Type::Number &&
+                std::isfinite(ts->array[k].number) && std::isfinite(vs->array[k].number))
+              dst.push_back({static_cast<float>(std::clamp(ts->array[k].number, 0.0, 1024.0)),
+                             static_cast<float>(std::clamp(vs->array[k].number, 0.0, 1.0))});
+        };
+        readExpr(0, c.exprGain);
+        readExpr(2, c.exprPitch);
+      }
       out.push_back(c);
       if (out.size() >= 4096) break;
     }
@@ -2208,6 +2432,8 @@ struct Importer {
     if (num(ap, "kParamEnabled", v)) set(G_ArpOn, v);
     if (num(ap, "kParamActiveClipID", v)) m.arpActive = std::clamp(static_cast<int>(v), 0, kArpSlots - 1);
     if (num(ap, "kParamLaunchQuantize", v)) m.arpLaunchQuant = std::clamp(static_cast<int>(v), 0, 15);
+    if (num(ap, "kParamKeyZoneMin", v)) m.arpKeyMin = std::clamp(static_cast<int>(std::lround(v)), 0, 127);
+    if (num(ap, "kParamKeyZoneMax", v)) m.arpKeyMax = std::clamp(static_cast<int>(std::lround(v)), 0, 127);
     for (int s = 0; s < kArpSlots; ++s) {
       const Json* ac = o.find("ArpClip" + std::to_string(s));
       if (!ac) continue;
@@ -2220,6 +2446,7 @@ struct Importer {
                                         "PinkyUD", "Converge", "Diverge", "ConvAndDiv", "Played", "Chord", "Rand", "RandNoDup", "RandDrift", "RandOnce"};
         a.shape = std::max(0, indexOf(k, 20, str));
       }
+      if (text(pp, "kParamStepAction", str) && str == "Chord") a.stepAction = 1;
       // J-201: the rate knob steps through straight divisions, one per ninth of its range around
       // 1/16 at 0.5 (measured at 120 BPM: 0.34..0.44 -> 1/8, 0.46..0.54 -> 1/16, 0.56..0.66 -> 1/32,
       // 0.68.. -> 1/64 and faster). J-203t: each division's band splits in three steps
@@ -2256,19 +2483,41 @@ struct Importer {
       if (num(pp, "kParamBeatRetrig", v)) a.retrigRate = v >= 0.5;
       if (num(pp, "kParamNoteRetrig", v)) a.retrigNote = v >= 0.5;
       if (num(pp, "kParamFirstNoteRetrig", v)) a.retrigFirst = v >= 0.5;
-      if (num(pp, "kParamRetrigRate", v)) a.retrigDiv = static_cast<int>(v);
+      // K-398: imported BeatRetrig rate runs fast-to-slow (0=1/16 .. 5=1 bar, 6=2 bars, 7=4 bars; default 1 bar = div 3).
+      a.retrigDiv = 3;
+      if (num(pp, "kParamRetrigRate", v)) {
+        static const int kRtMap[9] = {7, 6, 5, 4, 4, 3, 2, 1, 0};
+        a.retrigDiv = kRtMap[std::clamp(static_cast<int>(std::lround(v)), 0, 8)];
+      }
       if (num(pp, "kParamVeloEnabled", v)) a.velo = v >= 0.5;
       if (num(pp, "kParamVeloRetrig", v)) a.veloRetrig = v >= 0.5;
-      if (num(pp, "kParamVeloDecay", v)) a.veloDecay = static_cast<float>(v);
+      if (num(pp, "kParamVeloDecay", v)) a.veloDecay = static_cast<float>(v / 100.0);
       if (num(pp, "kParamVeloTarget", v)) a.veloTarget = static_cast<float>(v / 100.0);
       if (num(pp, "kParamWrapRange", v)) a.rangeWrap = static_cast<int>(v);
-      // J-201: pattern rows past the held notes repeat them at the same pitch by default
-      // (measured: rows 1, 2 and 12 over one held key all play that key)
+      if (num(pp, "kParamWrapPhantomNote", v)) a.phantomNote = std::clamp(static_cast<int>(std::lround(v)), 0, 127);
+      // J-201 / K-398: pattern rows past the held notes repeat by default, or substitute the phantom note in Phantom mode.
       a.wrap = 2;
-      if (text(pp, "kParamRangeWrapMode", str)) note("Arp pattern wrap mode " + str + ": rows past the held notes repeat them");
+      if (text(pp, "kParamRangeWrapMode", str)) {
+        if (str == "Phantom") a.wrap = 3;
+        else if (str == "Octave") a.wrap = 0;
+        else if (str == "Transpose") a.wrap = 1;
+        else if (str != "Repeat") note("Arp pattern wrap mode " + str + ": rows past the held notes repeat them");
+      }
       float end = 0;
-      auto ns = clipNotes(ac->find("clip"), end);
-      for (const auto& n : ns) a.steps.push_back({n.start, n.len, std::clamp(n.key, 0, 31), n.vel, false, 0});
+      auto ns = clipNotes(ac->find("clip"), end, true);
+      // K-398: capture strum direction & spread from imported noteNum == -26 control steps into Step::strum.
+      const Json* rawNotes = ac->find("clip") ? ac->find("clip")->find("notes") : nullptr;
+      for (size_t ni = 0; ni < ns.size(); ++ni) {
+        const auto& n = ns[ni];
+        float strum = 0.f;
+        if (n.key == -26 && rawNotes && rawNotes->type == Json::Type::Array && ni < rawNotes->array.size()) {
+          const Json& rn = rawNotes->array[ni];
+          const std::string st = rn.text("strumType");
+          const double mag = std::clamp(1.15 * static_cast<double>(n.vel) * std::max(0.0, 1.0 - static_cast<double>(n.velRand) / 0.75), 0.0, 1.0);
+          if (mag > 1e-4) strum = (st == "Down") ? -static_cast<float>(mag) : static_cast<float>(mag);
+        }
+        a.steps.push_back({n.start, n.len, std::clamp(n.key, -48, 31), n.vel, false, strum});
+      }
       if (end > 0) a.patternBeats = end;
     }
     const Json* cp = plain(o.find("ClipPlayer0"));
@@ -2289,22 +2538,21 @@ struct Importer {
           if (!m.clipPoly) m.clipRun = 0;
           m.clipRun |= 1u << k;
         }
-      } else if (clipOn) {
-        // J-201: with no active clip the source passes the keys through (measured:
-        // such presets play like the clip player is off), so nothing plays from clips.
-        // J-203i: unless the player names a keyboard-span clip: then the keys play that clip,
-        // transposed. J-203t: in mono and poly span mode, looped, one-shot and static clips alike
-        // (measured: a static clip holds the notes at its start while the key is held, a poly
-        // span plays one copy per key); the offset span mode stays off (not measured).
+      }
+      if (clipOn) {
+        // J-201 / J-203t / K-398: check for a keyboard-spanned clip (Mono, Poly, or Offset),
+        // which may run alone OR concurrently alongside song-launched activeClips.
         double sc = -1;
         std::string mode;
         const Json* scp = num(cp, "kParamSpanKeyboardClip", sc) && sc >= 0 && sc < kClipSlots
                               ? plain(o.find("MidiClip" + std::to_string(static_cast<int>(sc))))
                               : nullptr;
-        const bool span = scp && text(scp, "kParamSpanKeyboardMode", mode) && (mode == "Mono" || mode == "Poly");
+        const bool span = scp && text(scp, "kParamSpanKeyboardMode", mode) &&
+                          (mode == "Mono" || mode == "Poly" || (mode == "Offset" && m.clipRun != 0));
         if (span) {
-          m.clipActive = static_cast<int>(sc);
-        } else {
+          m.clipSpan = static_cast<int>(sc);
+          if (m.clipRun == 0) m.clipActive = static_cast<int>(sc);
+        } else if (m.clipRun == 0) {
           set(G_ClipOn, 0);
           clipOn = false;
         }

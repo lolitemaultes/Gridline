@@ -69,6 +69,11 @@ std::vector<std::string> songDiff(const Song& a, const Song& b, size_t maxLines)
     L.add("Meter " + std::to_string(a.timeSigNum) + "/" + std::to_string(a.timeSigDen) + " -> " + std::to_string(b.timeSigNum) + "/" + std::to_string(b.timeSigDen));
   if (a.swing != b.swing) L.add("Swing " + num(a.swing) + " -> " + num(b.swing));
   if (a.masterPitch != b.masterPitch) L.add("Master pitch " + num(a.masterPitch) + " -> " + num(b.masterPitch));
+  if (a.strictXm != b.strictXm || a.xmChannels != b.xmChannels) {
+    if (!a.strictXm && b.strictXm) L.add("Strict .xm mode enabled (" + std::to_string(b.xmChannels > 0 ? b.xmChannels : 8) + " ch)");
+    else if (a.strictXm && !b.strictXm) L.add("Strict .xm mode disabled");
+    else L.add("Strict .xm channels " + std::to_string(a.xmChannels) + " -> " + std::to_string(b.xmChannels));
+  }
   if (!(a.info == b.info)) L.add("Project info changed");
   // Channels.
   for (const Channel& c : a.channels)

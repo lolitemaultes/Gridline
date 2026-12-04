@@ -107,6 +107,12 @@ double refTension(double u, double t) {
   return 1 - (std::pow(k + 1, 1 - u) - 1) / k;
 }
 
+// Reference model amount law (-256..256): an exponential gain, `scale` at the end of the travel times 5.
+double refAmountLaw(double a, double scale) {
+  const double m = std::exp(std::fabs(a) / 256.0 * std::log(6.0)) - 1.0;
+  return (a < 0 ? -1.0 : 1.0) * scale * m;
+}
+
 class PeakFollower final : public Effect {
  public:
   PeakFollower() : tab_(&peakTables()) {}  // built on the UI thread, before the first block
@@ -166,10 +172,7 @@ class PeakFollower final : public Effect {
  private:
   // ---- J-42 reference model (one evaluation per song tick).
   static double tension(double u, double t) { return refTension(u, t); }
-  static double amountLaw(double a, double scale) {
-    const double m = std::exp(std::fabs(a) / 256.0 * std::log(6.0)) - 1.0;
-    return (a < 0 ? -1.0 : 1.0) * scale * m;
-  }
+  static double amountLaw(double a, double scale) { return refAmountLaw(a, scale); }
   // Table value at the phase, as 0..1 (computed in float like the reference).
   double wave01(int shape, uint32_t pos) const { return (tab_->t[std::clamp(shape, 0, 4)][pos >> 18] + 1.f) * 0.5f; }
   void tick(const PluginState& s, int ppq) {
@@ -304,6 +307,7 @@ class FormulaController final : public Effect {
         vars[FvBar] = beat / beatsPerBar;
         vars[FvIn] = clamp01(inEnv_);
         target_ = fa && !fa->expr.empty() ? clamp01(fa->expr.eval(vars, &rng_)) : vars[FvA];
+        seenT_ = vars[FvT], seenBeat_ = vars[FvBeat], seenIn_ = vars[FvIn], seenTempo_ = vars[FvTempo];
         if (!primed_) {
           out_ = target_;
           primed_ = true;
@@ -322,8 +326,16 @@ class FormulaController final : public Effect {
     out[0] = static_cast<float>(clamp01(out_));
     return 1;
   }
+  // K-401 round 22: the variables of the last evaluation for the editor's live values (t, beat, in, tempo).
+  int meters(float* out, int max) const override {
+    const float v[4] = {static_cast<float>(seenT_), static_cast<float>(seenBeat_), static_cast<float>(seenIn_), static_cast<float>(seenTempo_)};
+    const int k = std::min(4, max);
+    for (int i = 0; i < k; ++i) out[i] = v[i];
+    return k;
+  }
 
  private:
+  double seenT_ = 0, seenBeat_ = 0, seenIn_ = 0, seenTempo_ = 0;
   bool primed_ = false;
   uint64_t clock_ = 0;
   uint32_t rng_ = 0x1234567u;
@@ -901,6 +913,44 @@ class SidechainDucker final : public Effect {
 double peakTensionLaw(const PluginState& s, bool lfo, double x) {
   if (prm(s, PkModel, 0) >= 0.5f) return refTension(clamp01(x), prm(s, lfo ? LfRTension : PkRTension));
   return tensionCurve(x, prm(s, lfo ? LfTension : PkTension));
+}
+
+double peakAmountLaw(double a, double scale) { return refAmountLaw(a, scale); }
+
+double peakLevelLaw(const PluginState& s, double level) {
+  const double u = clamp01(level);
+  if (prm(s, PkModel, 0) >= 0.5f)
+    return clamp01(prm(s, PkRBase) / 65536.0 + refAmountLaw(prm(s, PkRAmount, 128), 0.4) * refTension(u, prm(s, PkRTension)));
+  return clamp01(prm(s, PkBase) + prm(s, PkAmount, 1) * tensionCurve(u, prm(s, PkTension)));
+}
+
+int peakLfoPeriodTicks(const PluginState& s, int ppq) {
+  ppq = std::max(1, ppq);
+  if (prm(s, PkModel, 0) >= 0.5f) {  // the engine's float steps (PeakFollower::processRef), without the random shape's x 16384
+    const float a = static_cast<float>(prm(s, LfRSpeed, 32950) * (1.0 / 65536.0));
+    const float S = static_cast<float>(std::exp(static_cast<double>(a) * 6.90875477931522) - 1.0);
+    float q = static_cast<float>(ppq >> 2) * S;
+    q = q / 48.f;
+    q = q * 24576.f;
+    q = q / 1000.f;
+    return std::max<int32_t>(static_cast<int32_t>(std::nearbyint(q)), 3);
+  }
+  if (prm(s, LfSync, 1) >= 0.5f) return std::max(1, static_cast<int>(std::lround(rateBeats(prm(s, LfSyncRate, 2)) * ppq)));
+  return 0;  // free running: a rate in Hz, not a tick count
+}
+
+double peakLfoValue(const PluginState& s, double cycles) {
+  const int shape = std::clamp(static_cast<int>(prm(s, LfShape) + 0.5f), 0, 4);
+  if (prm(s, PkModel, 0) >= 0.5f) {
+    const double frac = cycles - std::floor(cycles);
+    const uint32_t off = static_cast<uint32_t>(static_cast<int64_t>(prm(s, LfRPhase)) << 16);
+    const uint32_t pos = static_cast<uint32_t>(static_cast<uint64_t>(frac * 4294967296.0)) + off;
+    const double w = (peakTables().t[shape][pos >> 18] + 1.f) * 0.5f;
+    return clamp01(prm(s, LfRBase) / 65536.0 + refAmountLaw(prm(s, LfRAmount), 0.2) * refTension(w, prm(s, LfRTension)));
+  }
+  const double ph = cycles + prm(s, LfPhase);
+  const double w = lfoWave(shape, ph, static_cast<uint64_t>(std::max(0.0, std::floor(ph))));
+  return clamp01(prm(s, LfBase) + prm(s, LfAmount, 1) * tensionCurve(w, prm(s, LfTension)));
 }
 
 // Pack-level helpers for the formula controller's prepared data and the

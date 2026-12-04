@@ -5,8 +5,10 @@
 #include <cstdio>
 #include <map>
 #include <mutex>
+#include "../core/HeldFeatures.h"
 #include "../core/PluginParams.h"
 #include "SamplePrecompute.h"
+#include "pitch/ScribeLink.h"
 
 namespace gl {
 
@@ -97,7 +99,8 @@ SamplePtr processedSample(const SamplePtr& in, const Processing& p, double start
   return out;
 }
 
-ClipSource make(const Channel& ch, SamplePtr raw) {
+// `path`: the file `raw` was read from (the precomputed effects read it by name).
+ClipSource make(const Channel& ch, SamplePtr raw, const std::string& path) {
   ClipSource s;
   if (!raw || raw->frames() < 2 || raw->sampleRate <= 0) return s;
   double a = 0, b = 1;
@@ -105,7 +108,7 @@ ClipSource make(const Channel& ch, SamplePtr raw) {
   SamplePtr smp = raw;
   if (isSampler(ch)) {
     const SamplePrecomputeFx fx = samplePrecomputeFx(ch.plugin);
-    if (!fx.neutral()) smp = precomputedSample(ch.plugin.data, fx);  // (the raw sample is decoded: no wait)
+    if (!fx.neutral()) smp = precomputedSample(path, fx);  // (the raw sample is decoded: no wait)
     if (!smp) smp = raw;
     smp = processedSample(smp, processingOf(ch), a, b);
   }
@@ -139,10 +142,30 @@ double clampTrimHandle(bool isEnd, double v, double other, double seconds) {
   return isEnd ? std::max(v, std::min(1.0, other + gap)) : std::min(v, std::max(0.0, other - gap));
 }
 
-ClipSource clipSource(const Channel& ch) { return make(ch, ch.plugin.data.empty() ? nullptr : sampleCache().get(ch.plugin.data)); }
+ClipSource clipSource(const Channel& ch) {
+  return make(ch, ch.plugin.data.empty() ? nullptr : sampleCache().get(ch.plugin.data), ch.plugin.data);
+}
 
 ClipSource clipSourceIfReady(const Channel& ch) {
-  return make(ch, ch.plugin.data.empty() ? nullptr : sampleCache().request(ch.plugin.data));
+  return make(ch, ch.plugin.data.empty() ? nullptr : sampleCache().request(ch.plugin.data), ch.plugin.data);
+}
+
+namespace {
+ClipSource withTake(const Channel& ch, const Clip& c, SamplePtr raw, bool wait) {
+  // (Scribe held for 0.8.0, core/HeldFeatures.h: the clip plays its audio unedited, its saved edits kept as they are)
+  if (SamplePtr t = raw && !c.scribe.empty() && held::scribe() ? pitch::link::clipTake(c, raw, wait) : nullptr) return make(ch, t, t->path);
+  return make(ch, std::move(raw), ch.plugin.data);
+}
+}  // namespace
+
+ClipSource clipSource(const Channel& ch, const Clip& c) {
+  if (c.scribe.empty()) return clipSource(ch);
+  return withTake(ch, c, ch.plugin.data.empty() ? nullptr : sampleCache().get(ch.plugin.data), !SampleCache::NonBlocking::active());
+}
+
+ClipSource clipSourceIfReady(const Channel& ch, const Clip& c) {
+  if (c.scribe.empty()) return clipSourceIfReady(ch);
+  return withTake(ch, c, ch.plugin.data.empty() ? nullptr : sampleCache().request(ch.plugin.data), false);
 }
 
 bool clipPlaysReversed(const Channel& ch, const Clip& c) { return c.reverse != (par(ch, pp::SmpReverse, 0) >= 0.5); }

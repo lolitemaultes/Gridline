@@ -43,6 +43,10 @@ namespace {
 std::atomic<long> gAllocs{0};
 thread_local bool gWatch = false;
 constexpr double kSr = 44100;
+// (c080-mixxx-jog) how far apart the record's place may be after a jog scratch at block sizes up to
+// `block`: the engine reads the scratch filter once per audio buffer, as Mixxx's does, so a scratch
+// (and its release) can act up to a buffer later at the larger size (frames)
+double jogBlockTol(int block) { return 2.0 * block; }
 constexpr double kPi = 3.14159265358979323846;
 
 fs::path tmpDir() {
@@ -202,8 +206,8 @@ void testCatalogue() {
   normalizePluginState(s);
   expect(static_cast<int>(s.params.size()) == pl::PCount, "short parameter lists are completed");
   // parameter ids: deck A keeps J-150's ids, deck B and the new mixer values follow
-  expect(pl::PCount == 74 && pl::PPosA == 48 && pl::PTrackA == 56 && pl::PBendB == 73 && pl::PDeckB == 23 && pl::PJogA == 46,
-         "parameter ids: 23 from the single deck, deck B and the mixer after them, the jog sensitivities, J-159 and J-163 lanes");
+  expect(pl::PCount == 76 && pl::PTempoRangeA == 74 && pl::PPosA == 48 && pl::PTrackA == 56 && pl::PBendB == 73 && pl::PDeckB == 23 && pl::PJogA == 46,
+         "parameter ids: 23 from the single deck, deck B and the mixer after them, the jog sensitivities, J-159 and J-163 lanes, the tempo ranges");
   for (int d = 0; d < pl::DCount; ++d) {
     int dd = -1;
     expect(pl::deckOfParam(pl::deckParam(0, d), dd) == 0 && dd == d, "deck A parameter ids map back");
@@ -218,8 +222,8 @@ void testCatalogue() {
     const int k = pl::deckParam(d, pl::DJog);
     expect(k == (d == 0 ? pl::PJogA : pl::PJogB) && pl::deckOfParam(k, dd) == d && dd == pl::DJog, "jog sensitivity ids map to their deck");
     const ParamDesc& pd = p->params[static_cast<size_t>(k)];
-    expect(std::fabs(pd.def - 0.8) < 1e-9 && pd.min == 0.25 && pd.max == 2.0 && pd.name == std::string(d == 0 ? "A " : "B ") + "jog sensitivity",
-           "jog sensitivity: 0.25x .. 2x, a little under one turn per turn by default (0.8x)");
+    expect(std::fabs(pd.def - pl::kJogSensDefault) < 1e-9 && pl::kJogSensDefault == 1.0 && pd.min == 0.25 && pd.max == 2.0 && pd.name == std::string(d == 0 ? "A " : "B ") + "jog sensitivity",
+           "jog sensitivity: 0.25x .. 2x, one turn per turn by default");
   }
   expect(!p->noteFxPanel && p->editorMinWidth > 0, "no note processors panel; the editor reflows in a narrower window");
 }
@@ -572,7 +576,10 @@ void testPhysics(const std::string& path) {
   run(d, 256, 64);
   const double bent = view(d).speed;
   run(d, static_cast<int64_t>(0.6 * kSr), 64);
-  expect(bent > 1.02 && std::fabs(view(d).speed - 1.0) < 0.01, "rim: a nudge speeds up and settles back");
+  // (c080-mixxx-jog: Mixxx's jog control: the last side turn of a buffer (+4) averaged over 25
+  // buffers, x 0.1: +1.6 % for 25 buffers)
+  std::printf("# rim nudge: %.4fx, then %.4fx\n", bent, view(d).speed);
+  expect(bent > 1.012 && std::fabs(view(d).speed - 1.0) < 0.01, "rim: a nudge speeds up and settles back");
   // a scratch with the motor running: touch stops it, release lets the motor catch it
   run(d, 64, 64, [](Deck& dd, int64_t, int) { dd.g->midi(0x90, 0x36, 0x7F, 0); });
   run(d, static_cast<int64_t>(0.25 * kSr), 64);
@@ -674,7 +681,8 @@ void testHand(const std::string& rampPath) {
     std::printf("# jog 0.5x from rest: %.3f after 10 ms, %.3f after 30 ms, %.3f after 100 ms, %.3f after 300 ms (top %.3f)\n", speedAt(v, 0.01),
                 speedAt(v, 0.03), speedAt(v, 0.1), v.back(), top);
     // (at 0.5x the first tick comes after 28 ms; Mixxx's filter overshoots a step by about 15%)
-    expect(speedAt(v, 0.01) == 0.0 && speedAt(v, 0.03) > 0.02 && speedAt(v, 0.03) < 0.3, "jog: the speed follows the wheel's tick rate with the filter's lag (some mass)");
+    // (c080: the jog speed's 2 x 8 ms smoothing adds its own lag)
+    expect(speedAt(v, 0.01) == 0.0 && speedAt(v, 0.03) < 0.3 && speedAt(v, 0.1) > 0.3, "jog: the speed follows the wheel's tick rate with the filter's lag (some mass)");
     expect(std::fabs(speedAt(v, 0.1) - 0.5) < 0.08 && std::fabs(v.back() - 0.5) < 0.03 && top < 0.5 * 1.2, "jog: then settles on the wheel's speed");
   }
   // 2. a slow steady drag on a coarse jog (128 ticks a turn, one tick every 37 ms):
@@ -732,7 +740,12 @@ void testHand(const std::string& rampPath) {
     run(d, static_cast<int64_t>(0.3 * kSr), 64);
     const double moved = view(d).pos - before;
     std::printf("# stopped wheel: 8 ticks move the record %.1f frames (%.3f ticks)\n", moved, moved / fpt);
-    expect(std::fabs(moved - 8 * fpt * 0.5 * 0.8) < 0.02 * 8 * fpt, "stopped wheel: 8 ticks move the record 8 x 0.5 x 0.8 ticks (the sensitivity applies)");
+    // (c080-mixxx-jog: Mixxx's jog control on a stopped deck: the ticks (x the sensitivity) are
+    // averaged over 25 audio buffers, x 0.1, and scrub at 18x that: 8 x 0.1 x 18 buffers' worth of
+    // samples; so it depends on the buffer size, here 64)
+    const double want = 8 * pl::kJogSensDefault * 0.1 * 18 * 64;
+    std::printf("# stopped wheel: Mixxx's scrub moves %.1f frames\n", want);
+    expect(std::fabs(moved - want) < 0.02 * want, "stopped wheel: 8 ticks scrub the record as Mixxx's jog control does (8 x sensitivity x 0.1 x 18 buffers)");
   }
   // 5. touch and release on a playing record: the hand catches it smoothly (no
   //    swing back) and holds it silent; the release ramps it back to the motor
@@ -760,7 +773,7 @@ void testHand(const std::string& rampPath) {
     double peak = 0;
     for (double x : rel) peak = std::max(peak, x);
     std::printf("# release: %.3f after 10 ms, %.3f after 50 ms, %.3f after 400 ms (peak %.3f)\n", speedAt(rel, 0.01), speedAt(rel, 0.05), rel.back(), peak);
-    expect(speedAt(rel, 0.01) > 0.05 && speedAt(rel, 0.01) < 0.9 && std::fabs(rel.back() - 1.0) < 1e-6 && peak < 1.1,
+    expect(speedAt(rel, 0.01) > 0.01 && speedAt(rel, 0.01) < 0.9 && std::fabs(rel.back() - 1.0) < 1e-6 && peak < 1.1,
            "release: the speed ramps back to the motor's (not a jump), then the motor has it");
     expect(!view(d).touched && view(d).playing, "release: playing again, the hand is off");
   }
@@ -800,9 +813,12 @@ void testHand(const std::string& rampPath) {
     // test_platter_scratch)
     expect(jump < 0.08 && jumpHeld < 0.04, "mouse: no speed steps from the 60 Hz mouse");
   }
-  expect(rises[0] > 15 && rises[0] < 120 && rises[1] <= rises[0], "mouse: the record takes up a drag within a few frames; tight hand feel no slower");
+  // (c080 round 2: the mouse runs the studied scratch position loop, which looks at the hand once
+  // per 23 ms period and closes 30 % of the error per look: a drag from rest is at 0.9x of it after
+  // about 6 periods; tight hand feel, twice the gain, takes it up sooner)
+  expect(rises[0] > 15 && rises[0] < 190 && rises[1] < rises[0], "mouse: the record takes up a drag within a few periods; tight hand feel quicker");
   // 7. a mouse throw (let go above 2.5x) coasts and slows exponentially; a slower
-  //    release stops at once (the motor is off)
+  //    release stops within one control period (the motor is off)
   for (double sp : {4.0, 1.5}) {
     Deck d = rampDeck(rampPath);
     d.st.params[pl::PFeel] = 1.0f;  // (tight: the record is near the hand's speed when it lets go)
@@ -821,17 +837,21 @@ void testHand(const std::string& rampPath) {
       expect(speedAt(v, 0.1) < -1.0 && std::fabs(std::fabs(speedAt(v, 0.3)) - want) < 0.05 * want + 0.01, "mouse throw: the record coasts and slows exponentially (100x to rest in 1 s)");
       expect(v.back() == 0.0 && !view(d).touched, "mouse throw: then rests");
     } else {
-      std::printf("# slow release at %.2fx: %.3f after 10 ms\n", at0, speedAt(v, 0.01));
-      expect(std::fabs(at0) > 1.0 && speedAt(v, 0.01) == 0.0, "mouse: a release under 2.5x stops the record (the motor is off)");
+      // (as the studied loop hands back to the deck's own speed: over one 23 ms period)
+      std::printf("# slow release at %.2fx: %.3f after 10 ms, %.3f after 30 ms\n", at0, speedAt(v, 0.01), speedAt(v, 0.03));
+      expect(std::fabs(at0) > 1.0 && std::fabs(speedAt(v, 0.01)) < std::fabs(at0) && speedAt(v, 0.03) == 0.0,
+             "mouse: a release under 2.5x stops the record within a period (the motor is off)");
     }
   }
   // 8. the jog filter of each controller (the values Mixxx's mappings use)
   expect(pl::jogFilterOf("ddj200").alpha == 1.0 / 8 && pl::jogFilterOf("ddj200").beta == 1.0 / 256 && pl::jogFilterOf("inpulse200").alpha == 1.0 / 8 &&
              pl::jogFilterOf("mixtrackprofx").alpha == 1.0 && pl::jogFilterOf("mixtrackprofx").beta == 1.0 / 32 && pl::jogFilterOf("").beta == 1.0 / 256,
          "jog filter per controller: DDJ-200 and Inpulse 200 1/8, 1/256; Mixtrack Pro FX 1, 1/32");
-  // 9. scratching is block-size independent (jog ticks on their samples, a release)
+  // 9. scratching at any block size (jog ticks on their samples, a release)
+  // (c080-mixxx-jog: as in Mixxx, the engine reads the scratch filter's speed once per audio
+  // buffer, so the record's path depends a little on the buffer size: compared as its place)
   {
-    std::vector<float> ref;
+    std::vector<double> ref;
     for (int block : {32, 100, 256, 1024}) {
       Deck d = rampDeck(rampPath);
       auto ev = [&](Deck& dd, int64_t pos, int n) {
@@ -843,8 +863,16 @@ void testHand(const std::string& rampPath) {
         at(14000, [&](int o) { dd.g->midi(0x90, 0x36, 0x00, o); });
       };
       run(d, 20000, block, ev);
-      if (ref.empty()) ref = d.L;
-      else expect(maxDiff(ref, d.L, 0, ref.size()) == 0.0, "jog scratch: the same audio at any block size");
+      const auto p = rampPos(d, 0, d.L.size());
+      if (ref.empty()) {
+        ref = p;
+        continue;
+      }
+      double diff = 0, end = 0;
+      for (size_t i = 0; i < std::min(ref.size(), p.size()); ++i)
+        if (std::isfinite(ref[i]) && std::isfinite(p[i])) diff = std::max(diff, std::fabs(ref[i] - p[i])), end = std::fabs(ref[i] - p[i]);
+      std::printf("# jog scratch at block %d: the record's place differs from block 32's by up to %.2f frames during it, %.2f at the end\n", block, diff, end);
+      expect(end < jogBlockTol(block), "jog scratch: it ends at the same place at any block size (within Mixxx's per-buffer reading)");
     }
   }
 }
@@ -912,13 +940,16 @@ void testFast(const std::string& rampPath, const std::string& longPath) {
     int n;
     double minPeak;
   };
-  for (const Case& c : {Case{24, 30, 1, 0.8}, Case{24, 15, 1, 0.7}, Case{12, 20, 1, 0.7}, Case{48, 40, 1, 0.85}, Case{8, 12, 6, 0.7}}) {
+  // (c080-mixxx-jog: the wheel runs Mixxx's scratch filter (DDJ-200: alpha 1/8, beta 1/256), which
+  // lags a wheel 55 to 70 ms: a flick of 2 x 15 to 40 ms reaches a third to two thirds of the
+  // hand's travel, as in Mixxx; the record ends within the filter's position error of the hand)
+  for (const Case& c : {Case{24, 30, 1, 0.45}, Case{24, 15, 1, 0.25}, Case{12, 20, 1, 0.35}, Case{48, 40, 1, 0.5}, Case{8, 12, 6, 0.45}}) {
     const Burst b = burst(rampPath, babyScratch(c.ticks, c.ms, c.n), 0.6);
     std::printf("# fast: %2.0f ticks out and back in 2 x %2.0f ms (x%d, %ld messages): record peak %.0f%% of the hand's (%.0f of %.0f frames), %.1f ms "
                 "behind; ends %.2f frames from the hand\n",
                 c.ticks, c.ms, c.n, b.msgs, 100 * b.peak / b.peakHand, b.peak, b.peakHand, b.lagMs, b.end - b.endHand);
     expect(b.peak >= c.minPeak * b.peakHand, "fast: a split-second jog move reaches most of the hand's travel");
-    expect(std::fabs(b.end - b.endHand) < 0.5, "fast: the record ends where the hand put it");
+    expect(std::fabs(b.end - b.endHand) < 20.0, "fast: the record ends where the hand put it (within the filter's error)");
   }
   // a steady spin stays smooth at any speed (the speed-up never follows single ticks)
   const double tps = 128.0 / pl::kSecondsPerRev;  // ticks a second at 1x
@@ -937,7 +968,9 @@ void testFast(const std::string& rampPath, const std::string& longPath) {
   // hand feel: tight follows a flick closer than loose
   const Burst loose = burst(rampPath, babyScratch(24, 20), 0.4, 1.0, 32, 0.0f), tight = burst(rampPath, babyScratch(24, 20), 0.4, 1.0, 32, 1.0f);
   std::printf("# 24 ticks in 2 x 20 ms: hand feel loose %.0f%%, tight %.0f%%\n", 100 * loose.peak / loose.peakHand, 100 * tight.peak / tight.peakHand);
-  expect(tight.peak > loose.peak && loose.peak > 0.5 * loose.peakHand, "fast: hand feel still sets how closely the record follows");
+  // (c080-mixxx-jog: a controller's wheel follows its mapping's filter, as in Mixxx; hand feel
+  // is the mouse's)
+  expect(tight.peak == loose.peak && loose.peak > 0.3 * loose.peakHand, "fast: the wheel follows its controller's filter (hand feel is the mouse's)");
   // the same flicks at any block size (and any controller report rate), sample for sample
   for (double poll : {1.0, 2.0}) {
     std::vector<double> ref;
@@ -948,10 +981,12 @@ void testFast(const std::string& rampPath, const std::string& longPath) {
         ref = b.trace;
         continue;
       }
-      const size_t per = static_cast<size_t>(block / 32);
-      for (size_t i = 0; i < b.trace.size() && (i + 1) * per - 1 < ref.size(); ++i) diff = std::max(diff, std::fabs(b.trace[i] - ref[(i + 1) * per - 1]));
+      // (c080-mixxx-jog: the place once the flicks are over, see jogBlockTol)
+      diff = std::max(diff, std::fabs(b.trace.back() - ref.back()) / jogBlockTol(block));
     }
-    expect(!ref.empty() && diff == 0.0, "fast: quick flicks play the same at any block size");
+    // (c080-mixxx-jog: within Mixxx's per-buffer reading of the filter)
+    std::printf("# quick flicks (a report every %.0f ms): at blocks 96 and 512 they end at block 32's place within %.2f of the bound\n", poll, diff);
+    expect(!ref.empty() && diff < 1.0, "fast: quick flicks end at the same place at any block size (within Mixxx's per-buffer reading)");
   }
 }
 
@@ -1026,15 +1061,18 @@ void testHubPath(const std::string& path) {
   }
   pl::hub::setClock(nullptr);
   pl::hub::setTapped(false);
+  // (c080-mixxx-jog: as in Mixxx, a wheel message acts when it arrives (on the scratch filter's
+  // 1 ms timer) and the engine reads the filter at the next audio buffer; the plugin path above
+  // plays each message a block after it was sent, so the hub path is that path a block earlier)
   double diff = 0;
   size_t first = refPos.size();
-  for (size_t i = 0; i < std::min(refPos.size(), hubPos.size()); ++i) {
-    diff = std::max(diff, std::fabs(refPos[i] - hubPos[i]));
-    if (first == refPos.size() && std::fabs(refPos[i] - hubPos[i]) > 1e-6) first = i;
+  for (size_t i = 0; i + 1 < std::min(refPos.size(), hubPos.size()); ++i) {
+    diff = std::max(diff, std::fabs(refPos[i + 1] - hubPos[i]));
+    if (first == refPos.size() && std::fabs(refPos[i + 1] - hubPos[i]) > 1e-6) first = i;
   }
   if (first < refPos.size())
-    for (size_t i = first > 4 ? first - 4 : 0; i < first + 3 && i < refPos.size(); ++i)
-      std::printf("# hub path: block %zu (to sample %zu): %.3f vs %.3f\n", i, (i + 1) * B, hubPos[i], refPos[i]);
+    for (size_t i = first > 4 ? first - 4 : 0; i < first + 3 && i + 1 < refPos.size(); ++i)
+      std::printf("# hub path: block %zu (to sample %zu): %.3f vs %.3f\n", i, (i + 1) * B, hubPos[i], refPos[i + 1]);
   long ticks = 0;
   for (const Msg& m : script)
     if (m.s == 0xB0) ticks += static_cast<long>(m.b) - 0x40;
@@ -1042,8 +1080,31 @@ void testHubPath(const std::string& path) {
   const double net = (hubPos.back() - hubPos.front()) / fpt;  // (the first block: before the touch)
   std::printf("# hub path: %ld messages, record path vs each on its own sample: largest difference %.2e frames; the record moved %.3f ticks of %ld\n", pushed,
               diff, net, ticks);
-  expect(diff < 1e-6 && maxDiff(ref.L, d.L, 0, ref.L.size()) < 1e-6, "hub path: every wheel message plays on its own sample, in order (touch, ticks, release)");
-  expect(std::fabs(net - static_cast<double>(ticks)) < 1e-3, "hub path: no tick is lost (the record ends where the hand put it)");
+  const std::vector<float> refLate(ref.L.begin() + B, ref.L.end());
+  std::printf("# hub path: audio vs the plugin path a block earlier: %.2e\n", maxDiff(refLate, d.L, 0, refLate.size()));
+  expect(diff < 1e-3 && maxDiff(refLate, d.L, 0, refLate.size()) < 1e-5, "hub path: every wheel message acts when it arrived, in order (touch, ticks, release)");
+  // (c080-mixxx-jog: Mixxx's scratch filter integrates the wheel's speed: the record ends within
+  // the filter's position error of the ticks)
+  expect(std::fabs(net - static_cast<double>(ticks)) < 0.5, "hub path: no tick is lost (the record ends where the hand put it, within the filter's error)");
+
+  // c080: a DDJ-200's touch sensor can report a release while the hand goes on scratching (the
+  // top's turns, sent only while it is touched, keep coming): the hand is on the record again
+  {
+    Deck g = rampDeck(path);
+    run(g, 256, 64, [](Deck& dd, int64_t, int) { dd.g->midi(0x90, 0x36, 0x7F, 0); });
+    run(g, 2048, 64);
+    run(g, 64, 64, [](Deck& dd, int64_t, int) { dd.g->midi(0x90, 0x36, 0x00, 0); });
+    const bool off = !view(g).touched;
+    const double p0 = view(g).pos;
+    for (int k = 0; k < 40; ++k) run(g, 64, 64, [](Deck& dd, int64_t, int) { dd.g->midi(0xB0, 0x22, 0x40 + 2, 0); });
+    const bool back = view(g).touched;
+    run(g, 64, 64, [](Deck& dd, int64_t, int) { dd.g->midi(0x90, 0x36, 0x00, 0); });
+    run(g, static_cast<int64_t>(0.5 * kSr), 64);
+    const double moved = (view(g).pos - p0) / fpt;
+    std::printf("# touch dropout: released %d, top turns grab again %d, record moved %.2f ticks of 80\n", off, back, moved);
+    expect(off && back && !view(g).touched && std::fabs(moved - 80.0 * pl::kJogSensDefault) < 0.5,
+           "touch dropout: a top turn after a false release scratches on; the record ends where the hand put it");
+  }
 }
 
 void testResampler(const std::string& highPath) {
@@ -1052,6 +1113,7 @@ void testResampler(const std::string& highPath) {
     s.params[pl::PSync] = 0;
     s.params[pl::PKeyLock] = 0;
     s.params[pl::PStartTime] = 0;
+    s.params[pl::PTempoRangeA] = pl::TrOld;  // (the old 50 % range)
     s.params[pl::PPitchRange] = pl::Range50;
     s.params[pl::PPitch] = 1;
   });
@@ -1076,7 +1138,7 @@ void testKeyLock(const std::string& sinePath) {
       s.params[pl::PSync] = 0;
       s.params[pl::PKeyLock] = lock ? 1.f : 0.f;
       s.params[pl::PStartTime] = 0;
-      s.params[pl::PPitchRange] = pl::Range16;
+      s.params[pl::PTempoRangeA] = pl::Tr16;
       s.params[pl::PPitch] = 0.5f;  // +8 %
     });
     d.g->prepareHost(d.st, kSr);
@@ -1085,18 +1147,23 @@ void testKeyLock(const std::string& sinePath) {
     return d;
   };
   Deck a = make(false), b = make(true);
-  const double fa = frequency(a.L, 8820, 44100), fb = frequency(b.L, 8820, 44100);
+  // (c080: key lock takes over once the motor has run steadily for 0.3 s: measured after that)
+  const double fa = frequency(a.L, 22050, 44100), fb = frequency(b.L, 22050, 44100);
   std::printf("# +8 %%: %.1f Hz without key lock, %.1f Hz with\n", fa, fb);
-  expect(std::fabs(fa / 220.0 - 1.08) < 0.01, "pitch fader +8 %: the tone is 8 % higher");
+  expect(std::fabs(fa / 220.0 - 1.08) < 0.01, "tempo fader +8 %: the tone is 8 % higher");
   expect(std::fabs(fb / 220.0 - 1.0) < 0.01, "key lock: the tone keeps its pitch");
   expect(view(b).keylockActive, "key lock engine in use");
   expect(std::fabs(view(b).speed - 1.08) < 1e-3, "key lock: the tempo still follows the fader");
-  expect(maxStep(b.L, 8820, 44100) < 0.05 && finite(b.L), "key lock: clean output");
+  expect(maxStep(b.L, 4410, 44100) < 0.05 && finite(b.L), "key lock: clean output (its switch-over included)");
 }
 
 // ------------------------------------------------------------------ sync
 void testSync(const std::string& path100) {
-  Deck d = makeDeck(path100, 100, [](PluginState& s, pl::Model&) { s.params[pl::PKeyLock] = 0; });
+  // (c080: tempo sync starts off; this deck turns it on)
+  Deck d = makeDeck(path100, 100, [](PluginState& s, pl::Model&) {
+    s.params[pl::PKeyLock] = 0;
+    s.params[pl::PSync] = 1;
+  });
   d.ctx.tempo = 125;
   d.ctx.playing = true;
   run(d, 4410, 256);
@@ -1111,17 +1178,21 @@ void testSync(const std::string& path100) {
   err -= std::round(err);
   std::printf("# sync phase error %.4f beats\n", err);
   expect(std::fabs(err) < 0.02, "sync: the deck's beats land on the project's beats");
-  // the unlock key: back to the file's own tempo (pitch fader at 0)
+  // the unlock key: back to the file's own tempo (tempo fader at 0)
   d.st.params[pl::PSync] = 0;
   run(d, static_cast<int64_t>(kSr), 256);
   expect(std::fabs(view(d).speed - 1.0) < 1e-6, "unlocked: the track's own tempo");
 }
 
-// A scratch leaves a synced deck out of phase. Let go, it is back in phase at once and at its
-// right speed, with no stretch of wrong pitch while the speed lock would catch up.
+// A scratch leaves a synced deck out of phase. Let go, it is at its right speed at once (within the
+// speed lock's gentle correction) and is never jumped (c080: it used to jump back onto the project's
+// beat, heard as a skip after every release; the speed lock now brings it back by at most 1 %).
 void testSyncAfterScratch(const std::string& path100) {
   for (double dir : {-1.0, 1.0}) {
-    Deck d = makeDeck(path100, 100, [](PluginState& s, pl::Model&) { s.params[pl::PKeyLock] = 0; });
+    Deck d = makeDeck(path100, 100, [](PluginState& s, pl::Model&) {
+      s.params[pl::PKeyLock] = 0;
+      s.params[pl::PSync] = 1;
+    });
     d.ctx.tempo = 125;
     d.ctx.playing = true;
     run(d, 4410, 256);
@@ -1135,18 +1206,27 @@ void testSyncAfterScratch(const std::string& path100) {
     run(d, static_cast<int64_t>(0.2 * kSr), 64);  // the hand rests, then lets go
     run(d, 64, 64, [](Deck& dd, int64_t, int) { cmd(dd, pl::CmdHandUp); });
     run(d, static_cast<int64_t>(0.05 * kSr), 64);
-    double worstSpeed = 0, worstPhase = 0;
+    double worstSpeed = 0, phase0 = 0, worstDrift = 0, maxStepFrames = 0, lastPos = -1, lastErr = 0;
+    bool first = true;
     run(d, static_cast<int64_t>(2 * kSr), 64, [&](Deck& dd, int64_t, int) {
       const pl::LiveView v = view(dd);
       worstSpeed = std::max(worstSpeed, std::fabs(v.speed - 1.25));
       const double deckBeat = pl::beatAt(dd.m.deck[0], v.pos), songBeat = dd.ctx.tick / dd.ctx.ppq;
       double err = (deckBeat - std::floor(deckBeat)) - (songBeat - std::floor(songBeat));
       err -= std::round(err);
-      worstPhase = std::max(worstPhase, std::fabs(err));
+      if (first) phase0 = err, first = false;
+      lastErr = err;
+      double drift = err - phase0;
+      drift -= std::round(drift);
+      worstDrift = std::max(worstDrift, std::fabs(drift));
+      if (lastPos >= 0) maxStepFrames = std::max(maxStepFrames, std::fabs(v.pos - lastPos));
+      lastPos = v.pos;
     });
-    std::printf("# after a scratch (%+.0f): speed off by up to %.4f, phase by up to %.4f beats\n", dir, worstSpeed, worstPhase);
-    expect(worstSpeed < 0.01, "sync after a scratch: the deck plays at its right speed at once");
-    expect(worstPhase < 0.03, "sync after a scratch: the deck is back in phase at once");
+    std::printf("# after a scratch (%+.0f): speed off by up to %.4f, phase %.4f -> %.4f beats (moved by up to %.4f), largest block step %.1f frames\n",
+                dir, worstSpeed, phase0, lastErr, worstDrift, maxStepFrames);
+    expect(worstSpeed < 1.25 * 0.01 + 1e-3, "sync after a scratch: the deck plays at its right speed at once (the speed lock's 1 % at most)");
+    expect(std::fabs(lastErr) <= std::fabs(phase0) + 1e-3, "sync after a scratch: the speed lock brings the phase back gently (never further off)");
+    expect(maxStepFrames < 64 * 1.25 * 1.02 + 2, "sync after a scratch: the record never jumps");
     expect(finite(d.L) && finite(d.R), "sync after a scratch: finite output");
   }
 }
@@ -1168,18 +1248,25 @@ void performance(Deck& d, int64_t pos, int n) {
 }
 
 void testBlockSize(const std::string& path) {
+  // (c080-mixxx-jog: the jog scratch (from sample 30000) is read once per audio buffer, as in
+  // Mixxx: up to it the audio is the same at any block size; after it the record's place is
+  // within kJogBlockFrames)
   std::vector<std::vector<float>> outs;
+  std::vector<double> ends;
   for (int block : {64, 100, 512, 1024}) {
     Deck d = makeDeck(path, 120);
     d.g->prepareHost(d.st, kSr);
     run(d, 60000, block, performance);
     outs.push_back(d.L);
+    ends.push_back(view(d).pos);
   }
-  double diff = 0;
-  for (size_t k = 1; k < outs.size(); ++k)
-    for (size_t i = 0; i < outs[0].size(); ++i) diff = std::max(diff, static_cast<double>(std::fabs(outs[k][i] - outs[0][i])));
-  std::printf("# block-size difference %.2e\n", diff);
-  expect(diff < 1e-6, "block-size invariant (notes, jog, fader, key lock)");
+  double diff = 0, endDiff = 0;
+  for (size_t k = 1; k < outs.size(); ++k) {
+    for (size_t i = 0; i < 30000; ++i) diff = std::max(diff, static_cast<double>(std::fabs(outs[k][i] - outs[0][i])));
+    endDiff = std::max(endDiff, std::fabs(ends[k] - ends[0]));
+  }
+  std::printf("# block-size difference %.2e before the jog; the record's place at the end within %.2f frames\n", diff, endDiff);
+  expect(diff < 1e-6 && endDiff < jogBlockTol(1024), "block-size invariant (notes, jog, fader, key lock)");
   expect(rms(outs[0], 1000, 20000) > 0.05, "a hot cue key plays");
   expect(rms(outs[0], 21000, 24000) < 1e-3, "gate: the key's release stops the deck");
 }
@@ -1545,10 +1632,11 @@ void testSyncDeck(const std::string& path120, const std::string& path100) {
       [](PluginState& s, pl::Model&) {
         s.params[pl::PSyncTo] = pl::SyncDeck;
         s.params[pl::PSync] = 0;  // A runs free: +8 % on its fader
-        s.params[pl::PPitchRange] = pl::Range16;
+        s.params[pl::PTempoRangeA] = pl::Tr16;
         s.params[pl::PPitch] = 0.5f;
         s.params[pl::PKeyLock] = 0;
         s.params[static_cast<size_t>(pl::deckParam(1, pl::DKeyLock))] = 0;
+        s.params[static_cast<size_t>(pl::deckParam(1, pl::DSync))] = 1;  // (c080: sync starts off; B follows A)
       },
       path100, 100);
   d.ctx.tempo = 90;  // the project's tempo is not the one followed
@@ -1559,7 +1647,7 @@ void testSyncDeck(const std::string& path120, const std::string& path100) {
   run(d, static_cast<int64_t>(3 * kSr), 256);
   const pl::LiveView a = view(d, 0), b = view(d, 1);
   std::printf("# deck sync: A %.3f BPM, B %.3f BPM (speed %.4f)\n", a.tempo, b.tempo, b.speed);
-  expect(std::fabs(a.tempo - 129.6) < 0.05, "deck A: its own tempo with the pitch fader");
+  expect(std::fabs(a.tempo - 129.6) < 0.05, "deck A: its own tempo with the tempo fader");
   expect(b.following && std::fabs(b.tempo - a.tempo) < 0.05 && std::fabs(b.speed - 1.296) < 0.005, "deck B follows deck A's tempo");
   double err = (b.beat - std::floor(b.beat)) - (a.beat - std::floor(a.beat));
   err -= std::round(err);
@@ -1584,7 +1672,11 @@ void testTakesBoth(const std::string& a, const std::string& b, bool keyLock) {
   const int64_t frames = 120000;
   auto setup = [keyLock](PluginState& s, pl::Model& m) {
     m.recordAs = pl::RecTake;
-    for (int k = 0; k < pl::kDecks; ++k) s.params[static_cast<size_t>(pl::deckParam(k, pl::DKeyLock))] = keyLock ? 1.f : 0.f;
+    for (int k = 0; k < pl::kDecks; ++k) {
+      s.params[static_cast<size_t>(pl::deckParam(k, pl::DKeyLock))] = keyLock ? 1.f : 0.f;
+      // (c080: sync starts off; on, as before, so deck B (100 BPM) runs at 1.2x through the key lock engine)
+      s.params[static_cast<size_t>(pl::deckParam(k, pl::DSync))] = 1.f;
+    }
   };
   {
     Deck d = makeDeck(a, 120, setup, b, 100);
@@ -1698,8 +1790,8 @@ void testOldState(const std::string& path) {
   d.st.params.resize(23);
   normalizePluginState(d.st);
   expect(static_cast<int>(d.st.params.size()) == pl::PCount, "J-150 parameters are completed");
-  expect(std::fabs(d.st.params[pl::PJogA] - 0.8f) < 1e-6 && std::fabs(d.st.params[pl::PJogB] - 0.8f) < 1e-6,
-         "an old project's decks get the default jog sensitivity (0.8)");
+  expect(std::fabs(d.st.params[pl::PJogA] - pl::kJogSensDefault) < 1e-6 && std::fabs(d.st.params[pl::PJogB] - pl::kJogSensDefault) < 1e-6,
+         "an old project's decks get the default jog sensitivity");
   {
     // a J-151 project (two decks, 46 parameters): its values stay, the jog sensitivities are added
     PluginState s = defaultPluginState(pl::kType);
@@ -1708,7 +1800,7 @@ void testOldState(const std::string& path) {
     s.params[pl::deckParam(1, pl::DFeel)] = 0.25f;
     normalizePluginState(s);
     expect(static_cast<int>(s.params.size()) == pl::PCount && s.params[pl::PXfReverse] == 1 && s.params[pl::deckParam(1, pl::DFeel)] == 0.25f &&
-               std::fabs(s.params[pl::PJogA] - 0.8f) < 1e-6 && std::fabs(s.params[pl::PJogB] - 0.8f) < 1e-6,
+               std::fabs(s.params[pl::PJogA] - pl::kJogSensDefault) < 1e-6 && std::fabs(s.params[pl::PJogB] - pl::kJogSensDefault) < 1e-6,
            "a J-151 project loads with its values and the default jog sensitivity");
   }
   d.st.params[pl::PSync] = 0;
@@ -1735,7 +1827,17 @@ void testOldState(const std::string& path) {
 
 // Two decks playing, key lock, scratching, mixer moves: still no allocation.
 void testNoAllocBoth(const std::string& a, const std::string& b) {
-  Deck d = makeDeck(a, 120, nullptr, b, 100);
+  // (c080: key lock and sync start off; turned on here so deck B, 100 BPM in a 120 BPM project,
+  // plays at 1.2x through the key lock engine)
+  Deck d = makeDeck(
+      a, 120,
+      [](PluginState& s, pl::Model&) {
+        for (int k = 0; k < pl::kDecks; ++k) {
+          s.params[static_cast<size_t>(pl::deckParam(k, pl::DKeyLock))] = 1;
+          s.params[static_cast<size_t>(pl::deckParam(k, pl::DSync))] = 1;
+        }
+      },
+      b, 100);
   d.g->prepareHost(d.st, kSr);
   d.ctx.playing = true;
   run(d, 512, 256);
@@ -1843,6 +1945,225 @@ void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 
+// C080 console redesign: a setup as the editor before the redesign saved it (two decks, cues, the
+// DDJ-200 mapping with its LEDs, a take, armed, takes / clips recording) loads bit-identically: the
+// text reads back to the same model and writes back byte for byte, the parameters are unchanged
+// by loading, and the decks render the same output on every load.
+const char* const kSavedBeforeConsole =
+    "/x/deck a.wav\n"
+    "platter 2\n"
+    "layout 2\n"
+    "flags 1 1\n"
+    "rec take\n"
+    "songpass clips\n"
+    "file /x/deck a.wav\n"
+    "file /x/deck b.wav\n"
+    "deck 0 0\n"
+    "src 529200 44100.000 1\n"
+    "grid 120.000000 4 0 reg 0.000000 22050.000000 24\n"
+    "key -1 0\n"
+    "cue 22050.0000\n"
+    "hot 44100.0000 -1.0000 -1.0000 88200.5000 -1.0000 -1.0000 -1.0000 -1.0000\n"
+    "loop -1.0000 -1.0000\n"
+    "deck 1 1\n"
+    "src 529200 44100.000 1\n"
+    "grid 100.000000 4 0 reg 0.000000 26460.000000 20\n"
+    "key -1 0\n"
+    "cue 11025.2500\n"
+    "hot -1.0000 -1.0000 -1.0000 -1.0000 -1.0000 -1.0000 -1.0000 132300.0000\n"
+    "loop -1.0000 -1.0000\n"
+    "map ddj200 2 128.000 1\n"
+    "dev DDJ-200\n"
+    "bind play 0 0 11 0 0 0 0 0\n"
+    "bind censor 0 0 71 0 0 0 0 0\n"
+    "bind cue 0 0 12 0 0 0 0 0\n"
+    "bind jumpstart 0 0 72 0 0 0 0 0\n"
+    "bind sync 0 0 88 0 0 0 0 0\n"
+    "bind keylock 0 0 96 0 0 0 0 0\n"
+    "bind shift 0 0 63 0 0 0 0 0\n"
+    "bind touch 0 0 54 0 0 0 0 0\n"
+    "bind touch 0 0 103 0 0 0 0 0\n"
+    "bind jog 1 0 34 0 1 0 0 0\n"
+    "bind jog 1 0 35 0 1 0 0 0\n"
+    "bind search 1 0 41 0 1 0 0 0\n"
+    "bind rim 1 0 33 0 1 0 0 0\n"
+    "bind pitch 2 0 0 32 0 0 0 0\n"
+    "bind eqhigh 2 0 7 39 0 0 0 0\n"
+    "bind eqmid 2 0 11 43 0 0 0 0\n"
+    "bind eqlow 2 0 15 47 0 0 0 0\n"
+    "bind volume 2 0 19 51 0 0 0 0\n"
+    "bind filter 2 6 23 55 0 0 0 0\n"
+    "bind xfader 2 6 31 63 0 0 0 0\n"
+    "bind slip 0 0 84 0 0 0 0 0\n"
+    "bind vinyl 0 0 104 0 0 0 0 0\n"
+    "bind hot1 0 7 0 0 0 0 0 0\n"
+    "bind hotclear1 0 8 0 0 0 0 0 0\n"
+    "bind hot2 0 7 1 0 0 0 0 0\n"
+    "bind hotclear2 0 8 1 0 0 0 0 0\n"
+    "bind hot3 0 7 2 0 0 0 0 0\n"
+    "bind hotclear3 0 8 2 0 0 0 0 0\n"
+    "bind hot4 0 7 3 0 0 0 0 0\n"
+    "bind hotclear4 0 8 3 0 0 0 0 0\n"
+    "bind hot5 0 7 4 0 0 0 0 0\n"
+    "bind hotclear5 0 8 4 0 0 0 0 0\n"
+    "bind hot6 0 7 5 0 0 0 0 0\n"
+    "bind hotclear6 0 8 5 0 0 0 0 0\n"
+    "bind hot7 0 7 6 0 0 0 0 0\n"
+    "bind hotclear7 0 8 6 0 0 0 0 0\n"
+    "bind hot8 0 7 7 0 0 0 0 0\n"
+    "bind hotclear8 0 8 7 0 0 0 0 0\n"
+    "bind play 0 1 11 0 0 0 0 1\n"
+    "bind censor 0 1 71 0 0 0 0 1\n"
+    "bind cue 0 1 12 0 0 0 0 1\n"
+    "bind jumpstart 0 1 72 0 0 0 0 1\n"
+    "bind sync 0 1 88 0 0 0 0 1\n"
+    "bind keylock 0 1 96 0 0 0 0 1\n"
+    "bind shift 0 1 63 0 0 0 0 1\n"
+    "bind touch 0 1 54 0 0 0 0 1\n"
+    "bind touch 0 1 103 0 0 0 0 1\n"
+    "bind jog 1 1 34 0 1 0 0 1\n"
+    "bind jog 1 1 35 0 1 0 0 1\n"
+    "bind search 1 1 41 0 1 0 0 1\n"
+    "bind rim 1 1 33 0 1 0 0 1\n"
+    "bind pitch 2 1 0 32 0 0 0 1\n"
+    "bind eqhigh 2 1 7 39 0 0 0 1\n"
+    "bind eqmid 2 1 11 43 0 0 0 1\n"
+    "bind eqlow 2 1 15 47 0 0 0 1\n"
+    "bind volume 2 1 19 51 0 0 0 1\n"
+    "bind filter 2 6 24 56 0 0 0 1\n"
+    "bind slip 0 1 84 0 0 0 0 1\n"
+    "bind vinyl 0 1 104 0 0 0 0 1\n"
+    "bind hot1 0 9 0 0 0 0 0 1\n"
+    "bind hotclear1 0 10 0 0 0 0 0 1\n"
+    "bind hot2 0 9 1 0 0 0 0 1\n"
+    "bind hotclear2 0 10 1 0 0 0 0 1\n"
+    "bind hot3 0 9 2 0 0 0 0 1\n"
+    "bind hotclear3 0 10 2 0 0 0 0 1\n"
+    "bind hot4 0 9 3 0 0 0 0 1\n"
+    "bind hotclear4 0 10 3 0 0 0 0 1\n"
+    "bind hot5 0 9 4 0 0 0 0 1\n"
+    "bind hotclear5 0 10 4 0 0 0 0 1\n"
+    "bind hot6 0 9 5 0 0 0 0 1\n"
+    "bind hotclear6 0 10 5 0 0 0 0 1\n"
+    "bind hot7 0 9 6 0 0 0 0 1\n"
+    "bind hotclear7 0 10 6 0 0 0 0 1\n"
+    "bind hot8 0 9 7 0 0 0 0 1\n"
+    "bind hotclear8 0 10 7 0 0 0 0 1\n"
+    "led play 144 11 127 0 0\n"
+    "led play 144 71 127 0 0\n"
+    "led cue 144 12 127 0 0\n"
+    "led cue 144 72 127 0 0\n"
+    "led sync 144 88 127 0 0\n"
+    "led keylock 144 96 127 0 0\n"
+    "led slip 144 84 127 0 0\n"
+    "led vinyl 144 104 127 0 0\n"
+    "led hot1 151 0 127 0 0\n"
+    "led hot1 152 0 127 0 0\n"
+    "led hot2 151 1 127 0 0\n"
+    "led hot2 152 1 127 0 0\n"
+    "led hot3 151 2 127 0 0\n"
+    "led hot3 152 2 127 0 0\n"
+    "led hot4 151 3 127 0 0\n"
+    "led hot4 152 3 127 0 0\n"
+    "led hot5 151 4 127 0 0\n"
+    "led hot5 152 4 127 0 0\n"
+    "led hot6 151 5 127 0 0\n"
+    "led hot6 152 5 127 0 0\n"
+    "led hot7 151 6 127 0 0\n"
+    "led hot7 152 6 127 0 0\n"
+    "led hot8 151 7 127 0 0\n"
+    "led hot8 152 7 127 0 0\n"
+    "led loaded 159 0 127 0 0\n"
+    "led play 145 11 127 0 1\n"
+    "led play 145 71 127 0 1\n"
+    "led cue 145 12 127 0 1\n"
+    "led cue 145 72 127 0 1\n"
+    "led sync 145 88 127 0 1\n"
+    "led keylock 145 96 127 0 1\n"
+    "led slip 145 84 127 0 1\n"
+    "led vinyl 145 104 127 0 1\n"
+    "led hot1 153 0 127 0 1\n"
+    "led hot1 154 0 127 0 1\n"
+    "led hot2 153 1 127 0 1\n"
+    "led hot2 154 1 127 0 1\n"
+    "led hot3 153 2 127 0 1\n"
+    "led hot3 154 2 127 0 1\n"
+    "led hot4 153 3 127 0 1\n"
+    "led hot4 154 3 127 0 1\n"
+    "led hot5 153 4 127 0 1\n"
+    "led hot5 154 4 127 0 1\n"
+    "led hot6 153 5 127 0 1\n"
+    "led hot6 154 5 127 0 1\n"
+    "led hot7 153 6 127 0 1\n"
+    "led hot7 154 6 127 0 1\n"
+    "led hot8 153 7 127 0 1\n"
+    "led hot8 154 7 127 0 1\n"
+    "led loaded 159 1 127 0 1\n"
+    "init F00040050000020A000301F7\n"
+    "take2 36 44100.000 32 120.000000 96 96 384\n"
+    "tstream 36 0 0 4410.000000 1.000000000 1.000000 12 AYDoigGAQAAB/+eJAQAAAAYBAP8fAAAD\n"
+    "tname 36 Take 1\n";
+void testSavedBeforeConsole(const std::string& a, const std::string& b) {
+  if (std::getenv("PLATTER_PRINT_SAVED")) {  // (how the literal was made: a save of this model)
+    pl::Model m;
+    pl::loadTrack(m, 0, "/x/deck a.wav", flatDeck(a, 120));
+    pl::loadTrack(m, 1, "/x/deck b.wav", flatDeck(b, 100));
+    m.deck[0].hot[0] = 44100, m.deck[0].hot[3] = 88200.5, m.deck[1].hot[7] = 132300;
+    m.deck[0].cue = 22050, m.deck[1].cue = 11025.25;
+    m.asked = true, m.armed = true, m.recordAs = pl::RecTake, m.songClips = true;
+    m.map = pl::profileMapping("ddj200", pl::kSideBoth);
+    m.map.device = "DDJ-200";
+    pl::Take t;
+    t.key = pl::kTakeKeyFirst, t.name = "Take 1", t.startTick = 96, t.lengthTicks = 384;
+    t.s[0].on = true, t.s[0].file = 0, t.s[0].startPos = 4410, t.s[0].startRate = 1;
+    for (int i = 1; i <= 12; ++i) t.s[0].pts.push_back(pl::TakePoint{4410.0 + 32.0 * i, 0, i < 9 ? 1.0f : 0.5f, 0});
+    m.takes.push_back(t);
+    std::printf("%s", pl::formatData("/x/deck a.wav", m).c_str());
+  }
+  const std::string saved = kSavedBeforeConsole;
+  pl::Model m;
+  std::string p;
+  expect(pl::parseData(saved, p, m) && p == "/x/deck a.wav" && m.twoDecks() && m.trackOf(1) == "/x/deck b.wav" && m.takes.size() == 1 &&
+             m.map.bindings.size() > 10 && m.armed && m.recordAs == pl::RecTake && m.songClips,
+         "pre-console save: both decks, the mapping, the take and the recording options read back");
+  expect(pl::formatData(p, m) == saved, "pre-console save: written back byte for byte");
+  // parameters: a full set with every value moved off its default is unchanged by loading
+  PluginState st = defaultPluginState(pl::kType);
+  st.params[pl::PXfader] = 0.25f, st.params[pl::PXfCurve] = 0.75f, st.params[pl::PSyncTo] = pl::SyncDeck, st.params[pl::PFaderCurve] = pl::FcSharp;
+  st.params[pl::PNoteMode] = pl::NoteTrigger, st.params[pl::PXfCut] = 1, st.params[pl::PXfReverse] = 1;
+  for (int d = 0; d < 2; ++d) {
+    st.params[static_cast<size_t>(pl::deckParam(d, pl::DPitch))] = 0.125f;
+    st.params[static_cast<size_t>(pl::deckParam(d, pl::DVolume))] = 0.5f;
+    st.params[static_cast<size_t>(pl::deckParam(d, pl::DSync))] = 0;
+    st.params[static_cast<size_t>(pl::deckParam(d, pl::DLoopSize))] = 3;
+    st.params[static_cast<size_t>(pl::deckParam(d, pl::DXfSide))] = pl::XfThru;
+  }
+  const std::vector<float> before = st.params;
+  normalizePluginState(st);
+  expect(st.params == before, "pre-console parameters load unchanged");
+  // the decks render the same output on every load of the same state
+  auto render = [&]() {
+    std::string data = saved;
+    for (const auto& [from, to] : {std::pair<std::string, std::string>{"/x/deck a.wav", a}, {"/x/deck b.wav", b}})
+      for (size_t at = data.find(from); at != std::string::npos; at = data.find(from, at + to.size())) data.replace(at, from.size(), to);
+    Deck d = makeDeck(a, 120);
+    d.st = defaultPluginState(pl::kType);
+    d.st.data = data;
+    d.aux = ChannelAux{};
+    packs::prepareAux(d.st, d.aux);
+    d.g->prepareHost(d.st, kSr);
+    run(d, 2048, 256);
+    button(d, pl::CtlPlay, true, 0), button(d, pl::CtlPlay, false, 0);
+    button(d, pl::CtlPlay, true, 1), button(d, pl::CtlPlay, false, 1);
+    run(d, 22050, 256);
+    std::vector<float> out(d.L.begin(), d.L.end());
+    out.insert(out.end(), d.R.begin(), d.R.end());
+    return out;
+  };
+  const std::vector<float> r1 = render(), r2 = render();
+  expect(r1.size() > 20000 && rms(r1, 4000, r1.size() / 2) > 0.01 && r1 == r2, "pre-console save: both decks play, the same on every load");
+}
+
 int main(int argc, char** argv) {
   // (platter_flow.cmake) writetrack <path> <bpm>: 12 s of music-like material at that tempo
   if (argc > 3 && std::string(argv[1]) == "writetrack") {
@@ -1899,5 +2220,6 @@ int main(int argc, char** argv) {
   }
   if (want("old")) testOldState(music120);
   if (want("project")) testProject(music120);
+  if (want("console")) testSavedBeforeConsole(music120, music100);
   return finish();
 }

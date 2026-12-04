@@ -16,6 +16,7 @@
 // UI reaches them through hostedInstance().
 #pragma once
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -43,6 +44,7 @@ struct HostedClass {
   bool needsBridge32 = false;  // K-323: 32-bit Windows PE plugin hosted out-of-process via gridline-bridge32
   bool sidechain = false;
   bool eventInput = false, eventOutput = false;  // takes / sends notes and MIDI
+  bool ara = false;  // K-91: ARA 2 capable (edits playlist audio clips; host/ara/AraHost.h)
   int inputChannels = 0, outputChannels = 0;     // K-78: main bus channels (cross-format matching)
   std::vector<std::string> auxOutputs;  // extra output names
   std::vector<std::string> programs;    // program / factory preset names
@@ -78,6 +80,25 @@ class UiThreadRenderScope {
   UiThreadRenderScope& operator=(const UiThreadRenderScope&) = delete;
 };
 void runUiThreadTasks();
+// GitHub #92: an offline render's program build. Instances prepared on this thread inside the scope
+// (prepareHost) switch to their offline processing mode first, when their options say so
+// (HostOptions::notifyRender), and make the restarts their state asks for before the build reads
+// their latency: delay compensation then lines the export up with the latency the plugins render
+// with, not the one they reported before (a plugin's latency often follows its settings, its
+// oversampling or its offline quality).
+class OfflineBuildScope {
+ public:
+  OfflineBuildScope();
+  ~OfflineBuildScope();
+  OfflineBuildScope(const OfflineBuildScope&) = delete;
+  OfflineBuildScope& operator=(const OfflineBuildScope&) = delete;
+
+ private:
+  bool was_;
+};
+// K-91: runs `fn` on the interface thread when called inside a UiThreadRenderScope (and waits for it),
+// else right here (ARA documents live on the interface thread).
+void callOnUiThreadForRender(const std::function<void()>& fn);
 // Interface thread: `running` is the worker's own flag; serves its calls until it is false.
 void serveUiThreadTasksWhile(const std::atomic<bool>& running);
 

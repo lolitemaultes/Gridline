@@ -31,7 +31,7 @@ const Channel* trackerChannel(App& a, ObjectId id) {
 std::string root(App& a) { return presetRoot(a.configDir()); }
 
 std::string twoDigits(int v) {
-  char b[8];
+  char b[12];  // any int fits
   std::snprintf(b, sizeof b, "%02d", v);
   return b;
 }

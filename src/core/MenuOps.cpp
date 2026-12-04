@@ -659,6 +659,7 @@ bool clonePlaylistTrack(Document& d, int index, bool withClips) {
     x.tracks.insert(x.tracks.begin() + index + 1, x.tracks[static_cast<size_t>(index)]);
     {  // PL-08: a mixer track or channel belongs to one track; a cloned audio track gets a free mixer track
       PlaylistTrack& k = x.tracks[static_cast<size_t>(index) + 1];
+      k.id = kNoId;  // c080: note references keep pointing at the original
       const bool audio = k.mode == TrackMode::Audio;
       k.mode = TrackMode::Unassigned;
       k.mixer = k.channel = kNoId;

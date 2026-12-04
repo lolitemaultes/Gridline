@@ -1,0 +1,9 @@
+# K-457: dark regions in Light that are true content, not surfaces. One line per box:
+# type<TAB>x<TAB>y<TAB>w<TAB>h<TAB>reason (logical px inside the editor; a region inside the box, 6 px slack, is allowed).
+gl.turntable	36	88	184	214	the drawn vinyl record on the platter (a picture of a record, content not surface)
+gl.turntablefx	36	88	184	214	the drawn vinyl record on the platter (a picture of a record, content not surface)
+gl.autox	32	136	64	372	the notes keyboard down the left of the pitch view (redesigned editor): its black keys are piano keys (content, as on the other editors' keyboards)
+gl.scratcher	36	72	184	172	the drawn vinyl record on the platter (a picture of a record, content not surface, as on Turntable)
+gl.splinescratch	96	312	664	48	the patches keyboard: its black keys are piano keys (content, as on the other editors' keyboards)
+gl.keymap	74	198	550	50	the input keyboard's black keys (piano keys: content, as on the other editors' keyboards)
+gl.keymap	74	322	550	50	the output keyboard's black keys (piano keys: content, as on the other editors' keyboards)

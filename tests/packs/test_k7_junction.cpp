@@ -1364,7 +1364,64 @@ void testFlExport() {
   }
 }
 
+// The stage-and-dock editor (c080) changed the editor only. A Junction saved by the editor before it
+// (macros, a snapshot, module places, a muted module, a cable level, a Panel parameter) loads with
+// every parameter bit-identical, re-saves its graph text unchanged (module places included: the map
+// spreads them on screen only), and renders the samples the build before the change rendered.
+uint64_t fnv(const std::vector<float>& v) {
+  uint64_t h = 1469598103934665603ull;
+  for (float x : v) {
+    uint32_t b;
+    std::memcpy(&b, &x, 4);
+    for (int k = 0; k < 4; ++k) h = (h ^ ((b >> (8 * k)) & 0xFF)) * 1099511628211ull;
+  }
+  return h;
+}
+std::string readFile(const char* path) {
+  std::string text;
+  if (FILE* f = std::fopen(path, "rb")) {
+    char buf[4096];
+    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) text.append(buf, n);
+    std::fclose(f);
+  }
+  while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
+  return text;
+}
+// tests/fixtures/c080_junction_saved.json is the plugin state as the build before the change saved it:
+// a Synth into a Filter (macro 1 "Tone" on its cutoff, 0.2..0.8) into a muted Delay (cable at 0.7) and
+// a Reverb named "Room" (mix 0.35, its first parameter on the Panel as "Room size"), a snapshot "Bright",
+// hand-placed modules, macro 1 at 0.62 and Output 0.8. The reference hash is that build's render (the
+// engine and the saved format are untouched by the editor change).
+void testEditorRedesignOldState() {
+  const std::string text = readFile("tests/fixtures/c080_junction_saved.json");
+  Json j;
+  expect(!text.empty() && jsonParse(text, j), "old Junction state: the saved text parses");
+  PluginState st = pluginStateFromJson(j);
+  normalizePluginState(st);
+  const Json* ps = j.find("params");
+  bool same = st.type == "gl.patcher" && ps && ps->array.size() == st.params.size();
+  for (size_t k = 0; same && k < st.params.size(); ++k) {
+    const float want = static_cast<float>(ps->array[k].number);
+    same = std::memcmp(&want, &st.params[k], sizeof(float)) == 0;
+  }
+  expect(same, "old Junction state: every parameter loads bit-identical");
+  expect(jsonCompact(pluginStateToJson(st)) == text, "old Junction state: re-saves byte for byte");
+  const md::JGraph g = md::junctionOf(st);
+  expect(md::serializeJunction(g) == st.data, "old Junction state: the graph text re-serializes unchanged");
+  const md::JNode* syn = g.node(16);
+  const md::JNode* dly = g.node(18);
+  const md::JNode* rev = g.node(19);
+  expect(syn && syn->x == 200.f && syn->y == 20.f && g.inX == 10.f && g.outX == 840.f && dly && dly->mode == md::JMode::Mute && rev && rev->name == "Room" &&
+             rev->mix == 0.35f && g.snaps.size() == 1 && g.controls.size() == 9,
+         "old Junction state: places, modes, names, mix, snapshot and Panel controls read back");
+  const AudioBuffer a = render(instrumentDoc(st));
+  char h[32];
+  std::snprintf(h, sizeof h, "%016llx", static_cast<unsigned long long>(fnv(a.data)));
+  expect(a.data.size() == 220502 && std::string(h) == "1b76b5f25e468747", (std::string("old Junction state: renders the reference samples (") + h + ")").c_str());
+}
+
 int main() {
+  testEditorRedesignOldState();
   testModel();
   testChains();
   testFeedback();

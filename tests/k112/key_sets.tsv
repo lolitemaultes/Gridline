@@ -1736,26 +1736,128 @@ studio	view.sampleEditor	0
 studio	view.zoomTracksIn	0	
 studio	view.zoomTracksOut	0	
 studio	view.zoomTracksFit	0	
+studio	notes.bold	8	Ctrl+B;
+studio	notes.italic	8	Ctrl+I;
+studio	notes.strike	8	Ctrl+Shift+X;
+studio	notes.highlight	8	Ctrl+Shift+H;
+studio	notes.code	8	Ctrl+E;
+studio	notes.link	8	Ctrl+K;
+studio	notes.heading	8	Ctrl+Alt+1;
+studio	notes.subheading	8	Ctrl+Alt+2;
+studio	notes.text	8	Ctrl+Alt+0;
+studio	notes.numbered	8	Ctrl+Shift+7;
+studio	notes.bullets	8	Ctrl+Shift+8;
+studio	notes.checklist	8	Ctrl+Shift+9;
+studio	notes.tick	8	Ctrl+Enter;
+studio	notes.insert	8	Ctrl+/;
+studio	notes.time	8	Ctrl+Shift+T;
+studio	notes.clear	8	Ctrl+\;
+studio	notes.mention	8	Ctrl+Shift+2;
 live	view.sampleEditor	0	
 live	view.zoomTracksIn	0	
 live	view.zoomTracksOut	0	
 live	view.zoomTracksFit	0	
+live	notes.bold	8	Ctrl+B;
+live	notes.italic	8	Ctrl+I;
+live	notes.strike	8	Ctrl+Shift+X;
+live	notes.highlight	8	Ctrl+Shift+H;
+live	notes.code	8	Ctrl+E;
+live	notes.link	8	Ctrl+K;
+live	notes.heading	8	Ctrl+Alt+1;
+live	notes.subheading	8	Ctrl+Alt+2;
+live	notes.text	8	Ctrl+Alt+0;
+live	notes.numbered	8	Ctrl+Shift+7;
+live	notes.bullets	8	Ctrl+Shift+8;
+live	notes.checklist	8	Ctrl+Shift+9;
+live	notes.tick	8	Ctrl+Enter;
+live	notes.insert	8	
+live	notes.time	8	
+live	notes.clear	8	Ctrl+\;
+live	notes.mention	8	Ctrl+Shift+2;
 logic	view.sampleEditor	0	
 logic	view.zoomTracksIn	0	
 logic	view.zoomTracksOut	0	
 logic	view.zoomTracksFit	0	
+logic	notes.bold	8	
+logic	notes.italic	8	Ctrl+I;
+logic	notes.strike	8	Ctrl+Shift+X;
+logic	notes.highlight	8	Ctrl+Shift+H;
+logic	notes.code	8	Ctrl+E;
+logic	notes.link	8	
+logic	notes.heading	8	Ctrl+Alt+1;
+logic	notes.subheading	8	Ctrl+Alt+2;
+logic	notes.text	8	Ctrl+Alt+0;
+logic	notes.numbered	8	Ctrl+Shift+7;
+logic	notes.bullets	8	Ctrl+Shift+8;
+logic	notes.checklist	8	Ctrl+Shift+9;
+logic	notes.tick	8	Ctrl+Enter;
+logic	notes.insert	8	Ctrl+/;
+logic	notes.time	8	Ctrl+Shift+T;
+logic	notes.clear	8	Ctrl+\;
+logic	notes.mention	8	Ctrl+Shift+2;
 studio+cmd	view.sampleEditor	0	
 studio+cmd	view.zoomTracksIn	0	
 studio+cmd	view.zoomTracksOut	0	
 studio+cmd	view.zoomTracksFit	0	
+studio+cmd	notes.bold	8	Ctrl+B;
+studio+cmd	notes.italic	8	Ctrl+I;
+studio+cmd	notes.strike	8	Ctrl+Shift+X;
+studio+cmd	notes.highlight	8	Ctrl+Shift+H;
+studio+cmd	notes.code	8	Ctrl+E;
+studio+cmd	notes.link	8	Ctrl+K;
+studio+cmd	notes.heading	8	Ctrl+Alt+1;
+studio+cmd	notes.subheading	8	Ctrl+Alt+2;
+studio+cmd	notes.text	8	Ctrl+Alt+0;
+studio+cmd	notes.numbered	8	Ctrl+Shift+7;
+studio+cmd	notes.bullets	8	Ctrl+Shift+8;
+studio+cmd	notes.checklist	8	Ctrl+Shift+9;
+studio+cmd	notes.tick	8	Ctrl+Enter;
+studio+cmd	notes.insert	8	Ctrl+/;
+studio+cmd	notes.time	8	Ctrl+Shift+T;
+studio+cmd	notes.clear	8	Ctrl+\;
+studio+cmd	notes.mention	8	Ctrl+Shift+2;
 live+cmd	view.sampleEditor	0	
 live+cmd	view.zoomTracksIn	0	
 live+cmd	view.zoomTracksOut	0	
 live+cmd	view.zoomTracksFit	0	
+live+cmd	notes.bold	8	Ctrl+B;
+live+cmd	notes.italic	8	Ctrl+I;
+live+cmd	notes.strike	8	Ctrl+Shift+X;
+live+cmd	notes.highlight	8	Ctrl+Shift+H;
+live+cmd	notes.code	8	Ctrl+E;
+live+cmd	notes.link	8	Ctrl+K;
+live+cmd	notes.heading	8	Ctrl+Alt+1;
+live+cmd	notes.subheading	8	Ctrl+Alt+2;
+live+cmd	notes.text	8	Ctrl+Alt+0;
+live+cmd	notes.numbered	8	Ctrl+Shift+7;
+live+cmd	notes.bullets	8	Ctrl+Shift+8;
+live+cmd	notes.checklist	8	Ctrl+Shift+9;
+live+cmd	notes.tick	8	Ctrl+Enter;
+live+cmd	notes.insert	8	
+live+cmd	notes.time	8	
+live+cmd	notes.clear	8	Ctrl+\;
+live+cmd	notes.mention	8	Ctrl+Shift+2;
 logic+cmd	view.sampleEditor	0	
 logic+cmd	view.zoomTracksIn	0	
 logic+cmd	view.zoomTracksOut	0	
 logic+cmd	view.zoomTracksFit	0	
+logic+cmd	notes.bold	8	
+logic+cmd	notes.italic	8	Cmd+I;
+logic+cmd	notes.strike	8	Cmd+Shift+X;
+logic+cmd	notes.highlight	8	Cmd+Shift+H;
+logic+cmd	notes.code	8	Cmd+E;
+logic+cmd	notes.link	8	
+logic+cmd	notes.heading	8	Cmd+Alt+1;
+logic+cmd	notes.subheading	8	Cmd+Alt+2;
+logic+cmd	notes.text	8	Cmd+Alt+0;
+logic+cmd	notes.numbered	8	Cmd+Shift+7;
+logic+cmd	notes.bullets	8	Cmd+Shift+8;
+logic+cmd	notes.checklist	8	Cmd+Shift+9;
+logic+cmd	notes.tick	8	Cmd+Enter;
+logic+cmd	notes.insert	8	Cmd+/;
+logic+cmd	notes.time	8	Cmd+Shift+T;
+logic+cmd	notes.clear	8	Cmd+\;
+logic+cmd	notes.mention	8	Cmd+Shift+2;
 tracker	file.new	0	Ctrl+N;
 tracker	file.open	0	Ctrl+O;
 tracker	file.save	0	Ctrl+S;
@@ -1921,6 +2023,23 @@ tracker	playlist.toolPlay	1	Y;
 tracker	playlist.toolWarp	1	W;
 tracker	wave.warpMode	7	Alt+W;
 tracker	wave.spectrum	7	Shift+W;
+tracker	notes.bold	8	Ctrl+B;
+tracker	notes.italic	8	Ctrl+I;
+tracker	notes.strike	8	Ctrl+Shift+X;
+tracker	notes.highlight	8	Ctrl+Shift+H;
+tracker	notes.code	8	Ctrl+E;
+tracker	notes.link	8	Ctrl+K;
+tracker	notes.heading	8	
+tracker	notes.subheading	8	
+tracker	notes.text	8	
+tracker	notes.numbered	8	Ctrl+Shift+7;
+tracker	notes.bullets	8	Ctrl+Shift+8;
+tracker	notes.checklist	8	Ctrl+Shift+9;
+tracker	notes.tick	8	Ctrl+Enter;
+tracker	notes.insert	8	
+tracker	notes.time	8	Ctrl+Shift+T;
+tracker	notes.clear	8	Ctrl+\;
+tracker	notes.mention	8	Ctrl+Shift+2;
 tracker	playlist.marker	1	Alt+T;
 tracker	playlist.loopMarkers	1	Shift+T;
 tracker	playlist.meterChange	1	Alt+Shift+T;

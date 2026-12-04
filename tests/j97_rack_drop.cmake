@@ -2,9 +2,11 @@
 # hidden (off-screen, isolated config) on a copy of the demo song and drags
 # files and plugins onto rack rows through the J-75 drag hooks (the same ImGui
 # drag a browser item or a file from another application makes):
-#   audio onto a synth row (gl.kick "Kick")    -> a sampler holding the file;
-#   audio onto that row again (now a sampler)  -> its sample is replaced;
-#   audio onto a row with a typed name ("Perc", drum pads with piano-roll notes) -> a sampler, the name and notes stay;
+#   audio onto a synth row (gl.kick "Kick")    -> the synth stays, a new sampler holding the file goes
+#                                                 right below it (0.7.9 rack audio drop: rows of instruments
+#                                                 that play no sample are kept);
+#   audio onto that new sampler row             -> its sample is replaced;
+#   audio onto a row with a typed name ("Perc", drum pads with piano-roll notes) -> it stays, name and notes too;
 #   an instrument (plugin) onto a row ("Clap")  -> its instrument is replaced;
 #   an instrument preset onto a row ("Snare")   -> its instrument from the preset, named after it;
 #   audio onto the free area under the rows    -> a new channel (as before);
@@ -85,12 +87,15 @@ string(REGEX REPLACE "\\..*" "" ox "${ox}")
 string(REGEX REPLACE "\\..*" "" oy "${oy}")
 string(REGEX REPLACE "\\..*" "" rowPitch "${rowPitch}")
 math(EXPR x "${ox} + 160")            # over the row (between the name button and the steps)
+# Rows: 0 Kick, 1 Clap, 2 Hat, 3 Open hat, 4 Snare, 5 Bass, 6 Chords, 7 Perc. A sampler dropped on a synth row
+# goes right below it, so the rows under it move down one pitch.
 math(EXPR yKick "${oy}")               # row 0: Kick (gl.kick, named "Kick" = its instrument: an automatic name)
-math(EXPR yClap "${oy} + ${rowPitch}")  # row 1: Clap
-math(EXPR ySnare "${oy} + 4 * ${rowPitch}")  # row 4: Snare (gl.snare "Snare": an automatic name)
-math(EXPR yBass "${oy} + 7 * ${rowPitch}")  # row 7: Perc (gl.pads "Abacus": a typed name, piano-roll notes)
-math(EXPR yGap "${oy} + ${rowPitch} / 2")  # the edge between row 0 and row 1: insert between Kick and Clap
-math(EXPR yFree "${oy} + 9 * ${rowPitch} + 40")  # under the last row (9 rows by then)
+math(EXPR ySamp "${oy} + ${rowPitch}")  # row 1 after the first drop: the new sampler below Kick
+math(EXPR yClap "${oy} + 2 * ${rowPitch}")  # row 2 by then: Clap
+math(EXPR ySnare "${oy} + 4 * ${rowPitch}")  # row 4 once every drop is undone: Snare (gl.snare "Snare": an automatic name)
+math(EXPR yBass "${oy} + 8 * ${rowPitch}")  # row 8 by then: Perc (gl.pads "Abacus": a typed name, piano-roll notes)
+math(EXPR yGap "${oy} + ${rowPitch} / 2")  # the edge between row 0 and row 1: insert between Kick and the sampler
+math(EXPR yFree "${oy} + 11 * ${rowPitch} + 40")  # under the last row (11 rows by then)
 math(EXPR xFree "${ox} + 20")          # left of the channel settings window the insert opens
 
 set(snap "${OUT}/Snap.wav")
@@ -103,8 +108,8 @@ run(drops 120 "9 channels
 17 dragmove ${x} ${yKick}
 18 drop
 24 channels
-26 dragenter ${x} ${yKick} \"${tick}\"
-28 dragmove ${x} ${yKick}
+26 dragenter ${x} ${ySamp} \"${tick}\"
+28 dragmove ${x} ${ySamp}
 30 drop
 36 channels
 38 dragenter ${x} ${yBass} \"${snap}\"
@@ -161,40 +166,48 @@ foreach(k mixer vol pan steps notes)
   chan(clap0_${k} "${d0}" 21 ${k})
 endforeach()
 
-# Audio onto a synth row: a sampler with the file, renamed (automatic name), routing / mix / steps kept.
-chan(t "${d1}" 20 type)
-chan(dat "${d1}" 20 data)
-chan(nm "${d1}" 20 name)
+# Audio onto a synth row: the synth stays as it is, a new sampler with the file goes right below it
+# (0.7.9 rack audio drop, c080-rack-audio-drop: a row whose instrument plays no sample is kept).
 count(n1 "${d1}")
-check("audio onto a synth row: it becomes a sampler holding Snap.wav (${t}, ${dat})" t STREQUAL "gl.sampler" AND dat STREQUAL "Snap.wav")
-check("... renamed after the file (its name was automatic): ${nm}" nm STREQUAL "Snap")
-foreach(k mixer vol pan steps notes)
+foreach(k type name mixer vol pan steps notes)
   chan(v "${d1}" 20 ${k})
-  check("... keeps its ${k} (${kick0_${k}} -> ${v})" v STREQUAL kick0_${k})
+  chan(v0 "${d0}" 20 ${k})
+  check("audio onto a synth row: Kick keeps its ${k} (${v0} -> ${v})" v STREQUAL v0)
 endforeach()
-math(EXPR want "${n0_undo} + 1")
-check("... one undo step, no new channel (${n0} -> ${n1}, undo ${n0_undo} -> ${n1_undo})" n1 EQUAL n0 AND n1_undo EQUAL want)
+string(REGEX MATCH "\n  channel 20 [^\n]*\n  channel ([0-9]+) Snap type gl.sampler data Snap.wav " below "${d1}")
+set(samp "${CMAKE_MATCH_1}")
+check("... a new sampler named after the file, holding Snap.wav, right below Kick (channel '${samp}')" samp MATCHES "^[0-9]+$")
+math(EXPR want "${n0} + 1")
+math(EXPR wantu "${n0_undo} + 1")
+check("... one new channel, one undo step (${n0} -> ${n1}, undo ${n0_undo} -> ${n1_undo})" n1 EQUAL want AND n1_undo EQUAL wantu)
 
 # Audio onto the sampler row: the sample is replaced, the name follows (it was the old sample's).
-chan(t "${d2}" 20 type)
-chan(dat "${d2}" 20 data)
-chan(nm "${d2}" 20 name)
+chan(t "${d2}" ${samp} type)
+chan(dat "${d2}" ${samp} data)
+chan(nm "${d2}" ${samp} name)
+chan(mx1 "${d1}" ${samp} mixer)
+chan(st1 "${d1}" ${samp} steps)
 count(n2 "${d2}")
 check("audio onto a sampler row: its sample is replaced (${dat}), still a sampler" t STREQUAL "gl.sampler" AND dat STREQUAL "Tick.wav")
 check("... renamed after the new file (${nm})" nm STREQUAL "Tick")
-chan(v "${d2}" 20 mixer)
-chan(st "${d2}" 20 steps)
-check("... routing and steps kept" v STREQUAL kick0_mixer AND st STREQUAL kick0_steps)
+chan(v "${d2}" ${samp} mixer)
+chan(st "${d2}" ${samp} steps)
+check("... routing and steps kept" v STREQUAL mx1 AND st STREQUAL st1)
 math(EXPR want "${n1_undo} + 1")
-check("... one undo step" n2_undo EQUAL want)
+check("... one undo step, no new channel (${n1} -> ${n2})" n2_undo EQUAL want AND n2 EQUAL n1)
 
-# A typed name stays.
+# A typed name on a drum-pad row (an instrument that plays no sample): the row stays, name and notes too,
+# and the sampler goes right below it.
 chan(t "${d3}" 27 type)
 chan(nm "${d3}" 27 name)
 chan(v "${d3}" 27 mixer)
 chan(nt "${d3}" 27 notes)
-check("audio onto a drum-pad row with a typed name: a sampler (${t}), the name stays (${nm})" t STREQUAL "gl.sampler" AND nm STREQUAL "Perc")
+count(n3 "${d3}")
+check("audio onto a drum-pad row with a typed name: it stays (${t}), the name stays (${nm})" t STREQUAL "gl.pads" AND nm STREQUAL "Perc")
 check("... routing and piano-roll notes kept (mixer ${v}, ${nt} notes)" v STREQUAL bass0_mixer AND nt STREQUAL bass0_notes AND nt GREATER 0)
+string(REGEX MATCH "\n  channel 27 [^\n]*\n  channel [0-9]+ Snap type gl.sampler data Snap.wav " below "${d3}")
+math(EXPR want "${n2} + 1")
+check("... a new sampler right below it (${n2} -> ${n3} channels)" below MATCHES "." AND n3 EQUAL want)
 
 # An instrument from the browser onto a row: its instrument is replaced (FL "Replace").
 chan(t "${d4}" 21 type)
@@ -205,16 +218,17 @@ foreach(k mixer vol pan steps notes)
   chan(v "${d4}" 21 ${k})
   check("... keeps its ${k} (${clap0_${k}} -> ${v})" v STREQUAL clap0_${k})
 endforeach()
-check("... no new channel" n4 EQUAL n0)
+check("... no new channel" n4 EQUAL n3)
 chan(t "${d5}" 21 type)
 chan(nm "${d5}" 21 name)
 check("undo: the instrument drop is undone in one step (${t}, ${nm})" t STREQUAL "gl.clap" AND nm STREQUAL "Clap")
 
 # Between two rows: a new channel inserted there (FL).
+count(n5 "${d5}")
 count(n6 "${d6}")
-math(EXPR want "${n0} + 1")
-check("audio onto the edge between Kick and Clap: a new channel (${n0} -> ${n6})" n6 EQUAL want)
-string(REGEX MATCH "\n  channel 20 [^\n]*\n  channel [0-9]+ Tick type gl.sampler data Tick.wav[^\n]*\n  channel 21 " ins "${d6}")
+math(EXPR want "${n5} + 1")
+check("audio onto the edge between Kick and the sampler below it: a new channel (${n5} -> ${n6})" n6 EQUAL want)
+string(REGEX MATCH "\n  channel 20 [^\n]*\n  channel [0-9]+ Tick type gl.sampler data Tick.wav[^\n]*\n  channel ${samp} " ins "${d6}")
 check("... inserted between them" ins MATCHES ".")
 
 # The free area under the rows still adds a channel.

@@ -267,7 +267,7 @@ void put(Json& j, const char* k, const std::string& v) {
 }
 
 // K-322: the known keys of each part of the saved object (everything else is kept as it was).
-const char* const kSongKeys[] = {"artist", "title", "category", "share", "fee", "tier", "holders", "basis"};
+const char* const kSongKeys[] = {"artist", "title", "category", "share", "fee", "tier", "holders", "basis", "categoryFrom", "online"};
 const char* const kFileKeys[] = {"ticked", "song", "ranges", "seconds", "uses"};
 const char* const kReleaseKeys[] = {"title", "performer", "licensee", "isrc", "date", "distributor"};
 
@@ -320,6 +320,15 @@ std::string savedToJson(const Saved& s) {
     Json& o = objectAt(objectAt(j, "songs"), k);
     put(o, "artist", f.artist), put(o, "title", f.title), put(o, "category", f.category), put(o, "share", f.share);
     put(o, "fee", f.fee), put(o, "tier", f.tier), put(o, "holders", f.holders), put(o, "basis", f.basis);
+    put(o, "categoryFrom", f.categoryFrom);
+    if (!(f.online == OnlineInfo{})) {  // what the song page says
+      const OnlineInfo& n = f.online;
+      Json on = Json::makeObject();
+      put(on, "state", n.state), put(on, "url", n.url), put(on, "licence", n.licence), put(on, "year", n.year);
+      put(on, "genres", n.genres), put(on, "key", n.key), put(on, "label", n.label), put(on, "region", n.region);
+      put(on, "date", n.date), put(on, "note", n.note);
+      o.object["online"] = on;
+    }
   }
   for (const auto& [k, f] : s.files) {
     if (f == FileFields{}) continue;
@@ -382,6 +391,13 @@ Saved savedFromJson(const std::string& json) {
       SongFields f;
       f.artist = o.text("artist"), f.title = o.text("title"), f.category = o.text("category"), f.share = o.text("share");
       f.fee = o.text("fee"), f.tier = o.text("tier"), f.holders = o.text("holders"), f.basis = o.text("basis");
+      f.categoryFrom = o.text("categoryFrom");
+      if (const Json* on = o.find("online"); on && on->type == Json::Type::Object) {
+        OnlineInfo& n = f.online;
+        n.state = on->text("state"), n.url = on->text("url"), n.licence = on->text("licence"), n.year = on->text("year");
+        n.genres = on->text("genres"), n.key = on->text("key"), n.label = on->text("label"), n.region = on->text("region");
+        n.date = on->text("date"), n.note = on->text("note");
+      }
       s.songs[k] = f;
     }
   if (const Json* files = j.find("files"); files && files->type == Json::Type::Object)

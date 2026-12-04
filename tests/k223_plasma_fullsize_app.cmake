@@ -5,7 +5,7 @@
 #      note processor row) and its frame take no more than kRowsMax px of its height;
 #   2. 1440x900 and 1280x800: it is reduced to fit, still whole, without a scrollbar;
 #   3. a global plugin window size of 60 % leaves Plasma at full size, a size picked for Plasma
-#      itself wins, and another instrument keeps the global size (75 % by default).
+#      itself wins, and another instrument keeps the global size (100 % by default).
 #   cmake -DAPP=<gridline-app> -DOUT=<dir> -P k223_plasma_fullsize_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -92,7 +92,7 @@ if(NOT z STREQUAL "0.75")
   message(FATAL_ERROR "FAIL: Plasma's own size of 75 % gave ${z}")
 endif()
 run(other 1920x1080 gl.synth "")
-if(NOT z STREQUAL "0.75")
-  message(FATAL_ERROR "FAIL: another instrument opened at ${z}, not at the global 75 %")
+if(NOT z STREQUAL "1.00")
+  message(FATAL_ERROR "FAIL: another instrument opened at ${z}, not at the global 100 %")
 endif()
 message(STATUS "ok - Plasma opens at full size on 1920x1080, reduced to fit on smaller screens")

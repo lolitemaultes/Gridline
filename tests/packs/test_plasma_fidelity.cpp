@@ -161,16 +161,24 @@ std::vector<float> render(const PluginState& st, int key, double seconds, double
   }
   return out;
 }
-double frequency(const std::vector<float>& x, double from, double to) {  // positive zero crossings per second
+// positive zero crossings per second; a crossing counts only after the signal has been below a third of its
+// negative peak, so the ringing of a band-limited edge (the source's half-band passes to 23 kHz) is not a cycle
+double frequency(const std::vector<float>& x, double from, double to) {
   const size_t a = static_cast<size_t>(from * kSr), b = std::min(x.size(), static_cast<size_t>(to * kSr));
+  float lo = 0;
+  for (size_t i = a; i < b; ++i) lo = std::min(lo, x[i]);
   int n = 0;
   double first = -1, last = -1;
-  for (size_t i = a + 1; i < b; ++i)
-    if (x[i - 1] <= 0 && x[i] > 0) {
+  bool armed = false;
+  for (size_t i = a + 1; i < b; ++i) {
+    if (x[i] < lo / 3) armed = true;
+    if (armed && x[i - 1] <= 0 && x[i] > 0) {
+      armed = false;
       const double t = static_cast<double>(i - 1) + x[i - 1] / (x[i - 1] - x[i]);
       if (first < 0) first = t;
       last = t, ++n;
     }
+  }
   return n > 1 ? (n - 1) * kSr / (last - first) : 0;
 }
 double rmsDb(const std::vector<float>& x, double from, double to) {
@@ -279,7 +287,10 @@ int main() {
     expect(finite(dark) && rmsDb(open, 0.1, 0.5) - rmsDb(dark, 0.1, 0.5) > 6, "noise tone below 0 is a low-pass");
     st.params[static_cast<size_t>(pl::tailP(pl::T_NoiseTone))] = 0.9f;
     const auto bright = render(st, 60, 0.6, 0.6);
-    expect(finite(bright) && rmsDb(open, 0.1, 0.5) - rmsDb(bright, 0.1, 0.5) > 6, "noise tone above 0 is a high-pass");
+    std::printf("# noise tone: open %.1f dB, -0.4 %.1f dB, +0.9 %.1f dB\n", rmsDb(open, 0.1, 0.5), rmsDb(dark, 0.1, 0.5), rmsDb(bright, 0.1, 0.5));
+    // (+0.9: a 17.8 kHz corner keeps the white noise's top 6 kHz, about 6 dB down, as the
+    // source's half-band passes it flat to 23 kHz)
+    expect(finite(bright) && rmsDb(open, 0.1, 0.5) - rmsDb(bright, 0.1, 0.5) > 4.5, "noise tone above 0 is a high-pass");
   }
 
   // ---- sample noise level: stored knob^2, no extra trim (measured flat within 0.1 dB, 30 Hz..10 kHz)
@@ -885,6 +896,90 @@ int main() {
     };
     const double fixed = pair(0), spread = pair(25);
     expect(std::fabs(spread - fixed) < 0.5, std::string("random phase 25 % keeps two copies close to in phase (" + std::to_string(spread - fixed) + " dB)").c_str());
+  }
+
+  // ---- K-398: an imported patch decimates through the source's all-pass half-band, and its highest quality
+  // plays exactly as the 2x one (bit-identical in the source); 1x has no decimator, so the 2x edge comes later
+  // by the half-band's delay (about 3.7 samples, the FIR's 7)
+  {
+    PluginState st;
+    pl::ImportReport rep;
+    auto osRender = [&](double os) {
+      if (!import(obj({{"Oscillator0", plain({{"kParamEnable", num(1)}})}, {"Global0", plain({{"kParamOversampling", num(os)}})}}), st, rep, cache))
+        return std::vector<float>{};
+      return render(st, 36, 0.3, 0.3);
+    };
+    const auto o0 = osRender(0), o1 = osRender(1), o2 = osRender(2);
+    expect(!o1.empty() && o1 == o2, "an imported patch's highest quality renders as its 2x");
+    int lag = -1;  // the best-correlating delay of the 2x render against the 1x one
+    double best = -1e30;
+    for (int d = 0; d <= 12 && !o0.empty() && o0.size() == o1.size(); ++d) {
+      double c = 0;
+      for (size_t i = static_cast<size_t>(0.1 * kSr); i < static_cast<size_t>(0.25 * kSr); ++i)
+        c += static_cast<double>(o0[i]) * o1[i + static_cast<size_t>(d)];
+      if (c > best) best = c, lag = d;
+    }
+    std::printf("# imported half-band: 2x lags 1x by %d samples\n", lag);
+    expect(finite(o1) && lag >= 2 && lag <= 5, "the imported 2x decimator delays by about 4 samples");
+  }
+
+  // ---- K-398 r14: phase distortion from a wavetable oscillator moves the phase by 8 a^4 (1 + its output) cycles, so
+  // it also advances the carrier by 8 a^4 cycles (fitted on the source's renders: with both oscillators in phase at key
+  // 36, nulls at PD 0.3 / 0.4 / 0.5 went -5.9 / -2.8 / -10.6 -> -17.5 / -16.6 / -14.0 dB, and with the modulator an
+  // octave up -7.0 -> -20.0 dB). A modulator 2 octaves + 5 semitones up (no sideband near the carrier's fundamental)
+  // leaves the fundamental only that advance:
+  // 2 pi 8 a^4 = 0.407 / 1.287 rad at 0.3 / 0.4 (the r8 law, 8 a^4 (2 a)^1.4 times the output, advanced it by 0)
+  {
+    PluginState st;
+    pl::ImportReport rep;
+    auto pdRender = [&](double a) {
+      if (!import(obj({{"Oscillator0", obj({{"plainParams", obj({{"kParamEnable", num(1)}})},
+                                           {"WTOsc0", plain({{"kParamRandomPhase", num(0)}, {"kParamInitialPhase", num(0)}, {"kParamWarpMenu", str("kPD_OSC")}, {"kParamWarp", num(a)}})}})},
+                       {"Oscillator1", obj({{"plainParams", obj({{"kParamEnable", num(1)}, {"kParamVolume", num(0)}, {"kParamOctave", num(2)}, {"kParamPitch", num(5)}})},
+                                           {"WTOsc1", plain({{"kParamRandomPhase", num(0)}, {"kParamInitialPhase", num(0)}})}})}}),
+                  st, rep, cache))
+        return std::vector<float>{};
+      return render(st, 36, 0.9, 0.9);
+    };
+    auto phaseAt = [](const std::vector<float>& x) {  // phase of the fundamental (key 36) over 0.3 .. 0.8 s
+      const double w = 2 * 3.14159265358979 * 440.0 * std::exp2((36 - 69) / 12.0) / kSr;
+      double re = 0, im = 0;
+      const size_t a = static_cast<size_t>(0.3 * kSr), n = static_cast<size_t>(0.5 * kSr);
+      for (size_t i = a; i < a + n && i < x.size(); ++i) {
+        const double h = 0.5 - 0.5 * std::cos(2 * 3.14159265358979 * static_cast<double>(i - a) / static_cast<double>(n));  // Hann
+        re += h * x[i] * std::cos(w * static_cast<double>(i)), im -= h * x[i] * std::sin(w * static_cast<double>(i));
+      }
+      return std::atan2(im, re);
+    };
+    const auto d0 = pdRender(0), d3 = pdRender(0.3), d4 = pdRender(0.4);
+    const double p0 = phaseAt(d0), l3 = std::remainder(phaseAt(d3) - p0, 2 * 3.14159265358979), l4 = std::remainder(phaseAt(d4) - p0, 2 * 3.14159265358979);
+    std::printf("# imported PD from a wavetable: the carrier advances %.3f / %.3f rad at 0.3 / 0.4\n", l3, l4);
+    expect(finite(d3) && finite(d4) && std::fabs(l3 - 0.407) < 0.05 && std::fabs(l4 - 1.287) < 0.08,
+           "PD from a wavetable oscillator advances the carrier by 8 a^4 cycles");
+  }
+
+  // ---- K-398 r15: FMP from an oscillator or the sub never runs the carrier backwards: where FM would push its
+  // frequency below 0 the phase stands still, so the output holds flat (fitted on the source's renders: FMP from an
+  // oscillator at 0.3 / 0.6 went 2.0 / 10.4 -> 0.6 / 3.3 dB stft error, from the sub 11-22 -> 5-10 dB); FM keeps
+  // running backwards, and FMP from noise keeps plain FM (the source's noise renders fit neither law throughout)
+  {
+    PluginState st;
+    pl::ImportReport rep;
+    auto flatShare = [&](const char* menu, bool noise) {  // share of 0.3 .. 0.8 s where the carrier holds still
+      if (!import(obj({{"Oscillator0", obj({{"plainParams", obj({{"kParamEnable", num(1)}})},
+                                           {"WTOsc0", plain({{"kParamRandomPhase", num(0)}, {"kParamWarpMenu", str(menu)}, {"kParamWarp", num(0.6)}})}})},
+                       {noise ? "Oscillator3" : "Oscillator1", obj({{"plainParams", obj({{"kParamEnable", num(1)}, {"kParamVolume", num(0)}})}})}}),
+                  st, rep, cache))
+        return -1.0;
+      const auto x = render(st, 48, 0.9, 0.9);
+      size_t flat = 0, n = 0;
+      for (size_t i = static_cast<size_t>(0.3 * kSr); i < static_cast<size_t>(0.8 * kSr) && i < x.size(); ++i, ++n)
+        if (std::fabs(x[i] - x[i - 1]) < 1e-5f) ++flat;
+      return n ? static_cast<double>(flat) / static_cast<double>(n) : -1.0;
+    };
+    const double fmp = flatShare("kFMP_OSC", false), fm = flatShare("kFM_OSC", false), fmpNoise = flatShare("kFMP_NOISE", true);
+    std::printf("# imported FMP: the carrier holds still %.3f of the time (FM %.3f, FMP from noise %.3f)\n", fmp, fm, fmpNoise);
+    expect(fmp > 0.05 && fm >= 0 && fm < 0.01 && fmpNoise >= 0 && fmpNoise < 0.01, "FMP from an oscillator stops the carrier instead of running it backwards");
   }
 
   // ---- old states pad the new parameters with their defaults (noise tone off, even unison mix)

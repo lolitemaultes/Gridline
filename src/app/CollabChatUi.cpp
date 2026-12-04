@@ -1,5 +1,6 @@
 // K-86 part 2 (0.7.9): Collaboration chat panel, "Send to chat" prompt, and "View" + element flash.
 #include "CollabChatUi.h"
+#include "LiveLook.h"
 
 #include "App.h"
 #include "CollabUi.h"
@@ -659,6 +660,8 @@ bool viewAttachment(App& a, const ChatAttachment& att) {
           a.channelTab = 0;
           a.focusWindow = "###channelsettings";
           collabui::triggerFlash(a, pluginFlashKey(pid.owner, -1), kFlashRgb, kViewFlashSec);
+        } else if (livelook::active(a)) {  // clips-audit (F1): Clips has no rack: the track's device band
+          livelook::showDetailView(a, false, true);
         } else {
           a.showRack = true;
           a.focusWindow = "Channel rack";

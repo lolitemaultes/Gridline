@@ -43,6 +43,8 @@ markers) stay on the stem clips, which play the stems exactly as the clip plays 
 | Result | For a clip: **New tracks under the clip, lined up with it** or **Files only, in the Stems folder**, and **Mute the original clip**. For part of a clip: **lined up with the part** and **Mute that part of the original clip**, which cuts the clip at the part's edges and mutes the piece between them. |
 | Split | Starts the split. The window shows the progress and the time left; **Cancel** (or Esc) stops it. You can keep working while it runs. |
 
+The window keeps the size it opened with while a split runs, at every interface scale.
+
 New tracks are inserted right under the clip's track, one per stem (vocals, drums, bass, other,
 guitar, piano), named and coloured after the stem. Each stem clip sits exactly where the part is,
 with the same length, stretch, pitch, gain, fades, reverse setting and warp markers, and plays on

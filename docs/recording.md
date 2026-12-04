@@ -14,6 +14,17 @@ A mixer track records when it has an input and is armed. Pick the input in the m
 A track with no input gets the first input pair when you arm it. While the record button is on and
 the transport plays, every armed track records into the playlist track linked to it.
 
+When no input device is chosen in **Settings > Audio**, arming a track opens the computer's default
+input (**Input device** then shows **System default**, and you can pick another there). This works
+the same from the mixer, the track headers and the menus of every layout.
+
+**Settings > Audio** also shows a live **Input level** meter for the input device and an **Input
+status** line that says what the input is doing: for example that it is mono (stereo track inputs
+then hear In 1 on both sides) or that no audio has arrived yet, which points to the system's audio
+permissions or routing. On Linux, Gridline opens a USB microphone or other input as it is, mono or
+at another sample rate, and converts it, so it records without clicks through PipeWire or
+PulseAudio.
+
 ## The Recording card
 
 Clicking the record button on opens a small **Recording card** at the bottom right of the window.
@@ -90,8 +101,8 @@ inputs belong to each computer.
 
 Two options in **Recording options > Monitoring** apply to every armed track:
 
-- **Input only monitoring** keeps the input on in Auto all the time.
-- **Low latency monitoring** makes armed tracks skip their effects that add latency while they
+- **Input only** keeps the input on in Auto all the time.
+- **Low latency** makes armed tracks skip their effects that add latency while they
   record, so the performer hears the input sooner. The effects come back when recording stops.
 
 ## Punch range, pre-roll and post-roll

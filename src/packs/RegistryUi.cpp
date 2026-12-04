@@ -21,6 +21,12 @@ GL_DECLARE_PACK_UI(platter)
 GL_DECLARE_PACK_UI(trackerpack)
 GL_DECLARE_PACK_UI(chater)
 GL_DECLARE_PACK_UI(terrace)
+GL_DECLARE_PACK_UI(autox)
+GL_DECLARE_PACK_UI(scribe)
+#include "scribe/scribe_ui.h"
+namespace gl::packs::utility {
+bool notesDevCommand(App& a, const std::string& cmd, const std::vector<std::string>& args);  // c080: "notesed ..."
+}  // namespace gl::packs::utility
 namespace gl::packs::terrace {
 bool devCommand(App& a, const std::string& cmd, const std::vector<std::string>& args);  // "terrace": bands, solo, lanes, undo
 }  // namespace gl::packs::terrace
@@ -42,6 +48,8 @@ bool dockDevCommand(App& a, const std::string& cmd, const std::vector<std::strin
 namespace gl::packs::modulation {
 bool junctionDevCommand(App& a, const std::string& cmd, const std::vector<std::string>& args);  // K-7
 void tickVoltage(App& a);  // K-170: voltage calibration window, clock follow
+void drawNoteFxWindows(App& a);  // round 22: note processors popped out into their own window
+bool noteFxDevCommand(App& a, const std::string& cmd, const std::vector<std::string>& args);  // "notefxpop"
 }  // namespace gl::packs::modulation
 namespace gl::packs::synths {
 void tickPictureLoads(App& a);                                              // J-184
@@ -84,12 +92,13 @@ bool loadAudioIntoPlugin(App& a, const PluginTarget& t, const std::string& path,
 }  // namespace gl::packs::samplers
 namespace gl::packs::trackerpack {
 bool loadAudioIntoPlugin(App& a, const PluginTarget& t, const std::string& path);
+bool devCommand(App& a, const std::string& cmd, const std::vector<std::string>& args);  // K-467: "tsam dump|reach ..."
 }  // namespace gl::packs::trackerpack
 namespace gl::packs::plasma {
 bool loadAudioIntoPlugin(App& a, const PluginTarget& t, const std::string& path, int subTarget);
 }  // namespace gl::packs::plasma
 
-#define GL_PACK_LIST X(synths) X(samplers) X(spacefx) X(spectral) X(dynamics) X(modulation) X(models) X(utility) X(creative) X(edison) X(flexpack) X(tideline) X(seltmann) X(plasma) X(mini) X(platter) X(trackerpack) X(chater) X(terrace)
+#define GL_PACK_LIST X(synths) X(samplers) X(spacefx) X(spectral) X(dynamics) X(modulation) X(models) X(utility) X(creative) X(edison) X(flexpack) X(tideline) X(seltmann) X(plasma) X(mini) X(platter) X(trackerpack) X(chater) X(terrace) X(autox) X(scribe)
 
 namespace gl::packs {
 
@@ -107,6 +116,8 @@ void drawWindows(App& a) {
   synths::tickPictureLoads(a);  // J-184: Pixel Tone pictures decoded in the background
   seltmann::tick(a);  // J-218: recording into Seltmann (also while its editor is hidden)
   modulation::tickVoltage(a);  // K-170: voltage calibration and clock follow
+  scribe::drawWindows(a);       // K-84: the Scribe service's tick and the clip windows
+  modulation::drawNoteFxWindows(a);  // round 22: note processors in their own window
 }
 
 bool loadPicture(App& a, const PluginTarget& t, const std::string& path) { return synths::loadPicture(a, t, path); }
@@ -116,7 +127,7 @@ bool loadAudioIntoPlugin(App& a, const PluginTarget& t, const std::string& path,
          edison::loadAudioIntoPlugin(a, t, path) || spacefx::loadAudioIntoPlugin(a, t, path) ||
          spectral::loadAudioIntoPlugin(a, t, path) || models::loadAudioIntoPlugin(a, t, path) ||
          samplers::loadAudioIntoPlugin(a, t, path, subTarget) || trackerpack::loadAudioIntoPlugin(a, t, path) ||
-         plasma::loadAudioIntoPlugin(a, t, path, subTarget);
+         plasma::loadAudioIntoPlugin(a, t, path, subTarget) || scribe::loadAudioIntoPlugin(a, t, path);
 }
 
 bool claimMidi(App& a, const std::string& device) { return platter::claimMidi(a, device); }
@@ -146,8 +157,11 @@ void drawLoupeSizeMenu(App& a) { edison::drawSizeMenu(a); }
 bool showInLoupePanel(App& a, const PluginTarget& t) { return edison::showInPanel(a, t); }
 
 bool devCommand(App& a, const std::string& cmd, const std::vector<std::string>& args) {
-  return edison::dockDevCommand(a, cmd, args) || modulation::junctionDevCommand(a, cmd, args) || chater::devCommand(a, cmd, args) ||
-         samplers::patchPlayerDevCommand(a, cmd, args) || terrace::devCommand(a, cmd, args);
+  return edison::dockDevCommand(a, cmd, args) || modulation::junctionDevCommand(a, cmd, args) || modulation::noteFxDevCommand(a, cmd, args) ||
+         chater::devCommand(a, cmd, args) ||
+         samplers::patchPlayerDevCommand(a, cmd, args) || terrace::devCommand(a, cmd, args) || scribe::devCommand(a, cmd, args) ||
+         utility::notesDevCommand(a, cmd, args) ||  // c080: notes editor checks
+         trackerpack::devCommand(a, cmd, args);     // K-467: the Tracker Sampler's plugin window
 }
 
 int armAudioEditorRecording(App& a, ObjectId track) { return edison::armTransportRecording(a, track); }

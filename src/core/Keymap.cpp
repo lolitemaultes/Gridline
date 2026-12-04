@@ -36,7 +36,7 @@ constexpr uint8_t C = kCtrl, S = kShift, A = kAlt, H = C | A | S;  // H: the fre
 std::vector<Command> buildCommands() {
   using K = Key;
   const Context G = Context::Global, PL = Context::Playlist, PR = Context::PianoRoll, CR = Context::ChannelRack,
-                MX = Context::Mixer, AU = Context::Automation, ST = Context::Stage, WF = Context::Waveform;
+                MX = Context::Mixer, AU = Context::Automation, ST = Context::Stage, WF = Context::Waveform, NO = Context::Notes;
   return {
       // ---- global: file ----
       {"file.new", G, N_("New project"), {ch(K::N, C)}},
@@ -233,6 +233,23 @@ std::vector<Command> buildCommands() {
       {"playlist.toolWarp", PL, N_("Warp tool"), {ch(K::W)}},  // K-85
       {"wave.warpMode", WF, N_("Warp mode (audio clip editor, sampler, Kerf, pads, Loupe)"), {ch(K::W)}},  // K-248
       {"wave.spectrum", WF, N_("Spectrum view (Loupe, audio clip editor)"), {ch(K::W, S)}},  // K-248: was W in Loupe
+      {"notes.bold", NO, N_("Bold (Notes page)"), {ch(K::B, C)}},  // c080
+      {"notes.italic", NO, N_("Italic (Notes page)"), {ch(K::I, C)}},  // c080
+      {"notes.strike", NO, N_("Strikethrough (Notes page)"), {ch(K::X, C | S)}},  // c080
+      {"notes.highlight", NO, N_("Highlight in the last colour (Notes page)"), {ch(K::H, C | S)}},  // c080
+      {"notes.code", NO, N_("Code (Notes page)"), {ch(K::E, C)}},  // c080
+      {"notes.link", NO, N_("Link (Notes page)"), {ch(K::K, C)}},  // c080
+      {"notes.heading", NO, N_("Heading (Notes page)"), {ch(K::D1, C | A)}},  // c080
+      {"notes.subheading", NO, N_("Subheading (Notes page)"), {ch(K::D2, C | A)}},  // c080
+      {"notes.text", NO, N_("Plain text line (Notes page)"), {ch(K::D0, C | A)}},  // c080
+      {"notes.numbered", NO, N_("Numbered list (Notes page)"), {ch(K::D7, C | S)}},  // c080
+      {"notes.bullets", NO, N_("Bullet list (Notes page)"), {ch(K::D8, C | S)}},  // c080
+      {"notes.checklist", NO, N_("Checklist (Notes page)"), {ch(K::D9, C | S)}},  // c080
+      {"notes.tick", NO, N_("Tick or untick the task on the caret line (Notes page)"), {ch(K::Enter, C)}},  // c080
+      {"notes.insert", NO, N_("Insert menu (Notes page)"), {ch(K::Slash, C)}},  // c080
+      {"notes.time", NO, N_("Time stamp at the song position (Notes page)"), {ch(K::T, C | S)}},  // c080
+      {"notes.clear", NO, N_("Clear formatting (Notes page)"), {ch(K::Backslash, C)}},  // c080
+      {"notes.mention", NO, N_("Mention a track, pattern or marker (Notes page)"), {ch(K::D2, C | S)}},  // c080
       {"playlist.marker", PL, N_("Add a marker at the song position"), {ch(K::T, A)}},
       {"playlist.loopMarkers", PL, N_("Place loop: around the time selection, else a loop marker at the song position"), {ch(K::T, S)}},
       {"playlist.meterChange", PL, N_("Add a meter change at the song position"), {ch(K::T, A | S)}},  // K-179
@@ -454,6 +471,7 @@ const char* contextName(Context c) {
     case Context::Automation: return N_("Automation clip editor");
     case Context::Stage: return N_("Stage");
     case Context::Waveform: return N_("Waveform");
+    case Context::Notes: return N_("Notes page");
     default: return "";
   }
 }

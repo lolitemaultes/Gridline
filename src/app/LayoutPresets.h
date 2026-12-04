@@ -10,6 +10,8 @@
 #include "../core/LayoutPreset.h"
 #include "../core/MenuStyle.h"
 
+struct ImGuiWindow;
+
 namespace gl {
 class App;
 }
@@ -90,11 +92,19 @@ std::string openWindows(App& a);
 void paneGroupsFrame(App& a);
 // view.editors: the editors in the bottom pane on / off (the last one used comes back).
 void toggleEditors(App& a);
-// view.toggleMain: the main view between the playlist and the live pads.
+// view.toggleMain: the main view between the playlist and the live pads (Studio and Smooth: tabs of the main
+// area; Smooth remembers which in "ui.layout.logic.view").
 void toggleMainView(App& a);
+// c080-pads-dock: a docked window brought to the front of its node (its tab selected; a node with no tab bar
+// shows its first window, so it goes first).
+void bringDocked(ImGuiWindow* w);
+// c080-pads-dock: the Live pads window is the main area's shown tab.
+bool padsInFront(App& a);
 // K-124 view.backToPlaylist: the playlist shown, in front and focused; docked in a pane, its tab is
 // the active one (the live pads step back behind it in the Live layout).
 void showPlaylist(App& a);
+// c080-pads-polish: the Pads view shown, in front of the main area (Smooth's Window > Pads, its key).
+void showPads(App& a);
 
 }  // namespace gl::layoutui
 

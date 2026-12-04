@@ -541,16 +541,14 @@ bool browserRow(const char* id, ui::Icon icon, const char* name, const char* det
   ImDrawList* dl = ImGui::GetWindowDrawList();
   // Checkpoint 31 (Smooth layout): a list as 158 and 111 draw it: the chosen row a grey band (no
   // orange edge), a folder row led by its disclosure chevron instead of a coloured folder.
-  const bool lg = layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic);
+  // K-452: Smooth's list is Studio's (its own grey glyphs, blue folders, chevron folders and no tree guides
+  // are gone with the rest of Smooth's look).
+  const bool lg = false;
   const bool trk = trkLook(a);
   if (trk) {  // the Tracker: square highlights, as its Files page and file lists
     if (selected) dl->AddRectFilled(q, ImVec2(q.x + w, q.y + gRowH), theme::withAlpha(P.surface600, 0.95f));
     else if (hov || ImGui::IsItemActive()) dl->AddRectFilled(q, ImVec2(q.x + w, q.y + gRowH), theme::withAlpha(P.surface700, ImGui::IsItemActive() ? 0.9f : 0.6f));
-  } else if (lg) {
-    if (selected || hov || ImGui::IsItemActive())
-      dl->AddRectFilled(q, ImVec2(q.x + w, q.y + gRowH), selected ? P.surface600 : ImGui::IsItemActive() ? P.surface700 : theme::withAlpha(P.surface700, 0.6f),
-                        theme::kRadiusSm);
-  } else {
+  } else {  // (K-452: Smooth's list too: it had a grey band for the chosen row)
     if (selected) dl->AddRectFilled(q, ImVec2(q.x + w, q.y + gRowH), theme::withAlpha(P.hot, 0.16f), theme::kRadiusSm);
     if (hov || ImGui::IsItemActive()) dl->AddRectFilled(q, ImVec2(q.x + w, q.y + gRowH), ImGui::IsItemActive() ? P.surface700 : P.surface800, theme::kRadiusSm);
     if (selected) dl->AddRectFilled(q, ImVec2(q.x + 2, q.y + gRowH), P.hot);
@@ -1010,7 +1008,7 @@ void afterMoves(App& a, const fileops::Result& r, const std::string& label) {
                                                                 clearListings();
                                                               }));
   std::string msg = label + ": " + fs::path(top.second).filename().string();
-  if (refs > 0) msg += "  \xC2\xB7  " + std::to_string(refs) + " " + i18n::tr(refs == 1 ? "project reference updated" : "project references updated");
+  if (refs > 0) msg += "  \xC2\xB7  " + std::to_string(refs) + " " + (refs == 1 ? i18n::tr("project reference updated") : i18n::tr("project references updated"));
   a.notify(msg);
 }
 
@@ -1867,7 +1865,7 @@ void sectionCurrentProject(App& a) {
       const std::string id = "##mac" + std::to_string(pid.packed());
       const std::string name = paramDisplayName(s, pid);
       const size_t n = macro::links(s, pid.owner, static_cast<int>(pid.index - kLayerMacroBase)).size();
-      const std::string where = std::to_string(n) + " " + i18n::tr(n == 1 ? "control" : "controls");
+      const std::string where = std::to_string(n) + " " + (n == 1 ? i18n::tr("control") : i18n::tr("controls"));
       browserRow(id.c_str(), ui::Icon::Plug, name.c_str(), where.c_str(), in + 14, &dbl);
       if (dbl) automate = pid;
       if (ImGui::BeginPopupContextItem((id + "menu").c_str())) {

@@ -1,56 +1,39 @@
-// Gridline — Delay editor on the reference delay's 747 × 217 panel grid
-// (input slider, time / stereo / feedback / filter / lo-fi / output rows on top,
-// modulation / diffusion / distortion + transfer display underneath), drawn
-// with the plugin's rack skin. Shown for the reference delay model.
+// Gridline — Tracer (gl.delay) editor, c080 "Echo stage": the two controls that define a delay (Time,
+// Feedback) as a matching pair of hero cards with the echoes they make drawn between them; four
+// character cards (Modulation, Diffusion, Drive, Lo-fi) on one knob baseline; a slim Mix strip.
+//
+// K-261: one view for every engine. A state keeps the engine it was saved with (core/TracerView.h):
+// every control binds to the parameter that engine plays for its job; the controls it has no use for
+// are dimmed and take no input; the stereo reference engine binds its own normalised controls.
+// The echo picture is the engine's own response to one hit (core/TracerEcho.h), rendered by a
+// private instance on the UI thread with a per-frame cost cap; the live instance is never touched.
 #include "../core/DelayCurves.h"
 #include "../core/TimeKnob.h"
+#include "../core/TracerEcho.h"
 #include "../core/TracerView.h"
-#include <array>
+#include <map>
+#include <memory>
 #include <vector>
 
-#include "../engine/Delay3Ref.h"
 #include "../core/I18n.h"
+#include "../engine/Delay3Ref.h"
 #include "../engine/Dsp.h"
 #include "../engine/GraphModels.h"
-#include "../engine/LiveGraph.h"
+#include "../packs/synths/synths_dusk_ui.h"
+#include "DuskGridUi.h"
 #include "PluginEditorsCommon.h"
-#include "PluginSkin.h"
 
 namespace gl {
 
-using theme::pal;
 using namespace pp;
 
 namespace {
 
 using namespace ed;
+namespace lg = dusk::lg;
+using dusk::Canvas;
 
-const skin::Skin& delaySkin() {
-  static skin::Skin k = [] {
-    skin::Skin s = skin::Skin::make(0x566065, 0x5A656B, 0xB1E758, 0x9ADF26, 0x3F484D, 0xB9BFC3);
-    s.panelHi = skin::hex(0x5E696E);
-    s.panelLo = skin::hex(0x373F42);
-    s.lcdBg = skin::hex(0x2B3235);
-    s.lcdText = skin::hex(0xC8F07E);
-    s.graphBg = skin::hex(0x2B3235);
-    s.graphGrid = skin::hex(0x3B4448);
-    s.graphGridStrong = skin::hex(0x4C575C);
-    s.graphText = skin::hex(0xB9BFC3);
-    s.handle = skin::hex(0x30373A);
-    s.select = skin::hex(0xB1E758);
-    return s;
-  }();
-  return k;
-}
-
-void wheelL(App& a, const PluginTarget& t, int param, const skin::Form& F, float x, float y, float size, const skin::Skin& k, const char* label,
-            int flags = 0) {
-  skin::wheel(a, t, param, F.p(x, y), size * F.s, k, flags);
-  if (label)
-    skin::label(ImGui::GetWindowDrawList(), F.p(x + size * 0.5f, 0).x, F.p(0, y + size + 1.5f).y, label, k.textDim, std::clamp(8.0f * F.s, 10.0f, 13.0f));
-}
-
-// Musical divisions of the reference time menu (ticks of 1/192 beat).
+// Musical divisions of the time menu (ticks of 1/192 beat).
 struct Division {
   const char* name;
   int ticks;
@@ -59,360 +42,439 @@ const Division kDivisions[] = {{"1/64", 12},        {"1/32", 24},       {"1/16",
                                {"1/2", 384},        {"1/16 dotted", 72}, {"1/8 dotted", 144}, {"1/4 dotted", 288}, {"1/2 dotted", 576},
                                {"1/16 triplet", 32}, {"1/8 triplet", 64}, {"1/4 triplet", 128}, {"1/2 triplet", 256}, {"1 bar", 768}};
 
+// ---- the parameter each control edits on this state's engine ----
+struct Bind {
+  int engine = 1;
+  bool raw = false;  // engine 3: normalised controls
+  int input = 0, sync = 0, keep = 0, timeP = 0, smooth = 0, timeR = 0, type = 0, spread = 0, fb = 0, cutoff = 0, res = 0, filter = 0, rate = 0, bits = 0,
+      wet = 0, tone = 0, dry = 0, modRate = 0, modTime = 0, modCut = 0, difLevel = 0, difSpread = 0, distType = 0, thresh = 0, hard = 0, sym = 0;
+  // dimmed: the engine has no use for the control
+  bool dInput = false, dSync = false, dSmooth = false, dSpread = false, dRes = false, dFilter = false, dLofi = false, dWet = false, dMod = false,
+       dRest = false;
+  const char* const* typeLabels = nullptr;
+  int typeN = 4;
+  const char* const* filterLabels = nullptr;
+  int filterN = 4;
+  const char* const* distLabels = nullptr;
+  int distN = 3;
+  bool isSync = true;
+  bool menu = false;  // the divisions menu applies
+  bool anyDead() const { return dInput || dSync || dSmooth || dSpread || dRes || dFilter || dLofi || dWet || dMod || dRest; }
+};
 
-// Transfer curve of the loop distortion (limit / saturate): the feedback display.
-void distortionVisual(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const PluginState& st, const skin::Skin& k) {
-  skin::graphWell(dl, p0, p1, k);
-  const float w = p1.x - p0.x, h = p1.y - p0.y;
-  const int type = ival(st, DlyDistType);
-  const double thrN = std::clamp(val(st, DlyDistThresh) / -28.5, 0.0, 1.0);
-  const double T = dsp::dbToGain(dly::distThreshDb(thrN)), makeup = dly::distMakeup(thrN);
-  const double hard = val(st, DlyDistHardness), sym = val(st, DlyDistSymmetry);
-  auto f = [&](double x) {
-    if (type == 1) return std::clamp(x, -T * makeup, T * makeup);
-    if (type == 2) {
-      double top = T * (x >= 0 ? 1 + sym : 1 - sym), ax = std::fabs(x), lin = hard * top, kk = std::max(1e-11, (1 - hard) * top);
-      double y = ax <= lin ? ax : (ax < lin + 2 * kk ? ax - (ax - lin) * (ax - lin) / (4 * kk) : lin + kk);
-      return (x < 0 ? -y : y) * makeup;
-    }
-    return x;
-  };
-  double range = std::max(1.5, std::max(std::fabs(f(10.0)), std::fabs(f(-10.0))) * 1.25);
-  const ImVec2 c((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
-  dl->AddLine(ImVec2(p0.x + 2, c.y), ImVec2(p1.x - 2, c.y), k.graphGrid);
-  dl->AddLine(ImVec2(c.x, p0.y + 2), ImVec2(c.x, p1.y - 2), k.graphGrid);
-  for (float u : {-1.0f, 1.0f}) {
-    float px = c.x + u * static_cast<float>(w * 0.5 / range), py = c.y - u * static_cast<float>(h * 0.5 / range);
-    dl->AddLine(ImVec2(px, c.y - 3), ImVec2(px, c.y + 3), k.graphGridStrong);
-    dl->AddLine(ImVec2(c.x - 3, py), ImVec2(c.x + 3, py), k.graphGridStrong);
+Bind bind(const PluginState& st) {
+  Bind b;
+  b.engine = tracer::engineOf(val(st, DlyModel, 1));
+  static const char* types3[4] = {"Fake st.", "Stereo", "Ping-pong", "Off"};
+  static const char* types0[5] = {"Normal", "Ping-pong", "Invert", "Mono", "Off"};
+  static const char* types2[3] = {"Normal", "Swap", "Ping-pong"};
+  static const char* filt[4] = {"LP", "HP", "BP", "Off"};
+  static const char* filt0[5] = {"Soft", "LP", "HP", "BP", "Off"};
+  static const char* dist3[3] = {"Off", "Limit", "Sat"};
+  static const char* dist2[2] = {"Limit", "Sat"};
+  if (b.engine == 3) {
+    b.raw = true;
+    auto R = [](int k) { return DlyD3Raw0 + k; };
+    b.input = R(d3ref::PInWet), b.sync = R(d3ref::PSync), b.keep = R(d3ref::PKeepPitch), b.timeP = R(d3ref::PTime), b.smooth = R(d3ref::PSmooth);
+    b.timeR = R(d3ref::POffset), b.type = R(d3ref::PType), b.spread = R(d3ref::PSpread), b.fb = R(d3ref::PFeedback), b.cutoff = R(d3ref::PCutoff);
+    b.res = R(d3ref::PRes), b.filter = R(d3ref::PFilter), b.rate = R(d3ref::PRate), b.bits = R(d3ref::PBits), b.wet = R(d3ref::POutWet);
+    b.tone = R(d3ref::PTone), b.dry = R(d3ref::PDry), b.modRate = R(d3ref::PModRate), b.modTime = R(d3ref::PModTime), b.modCut = R(d3ref::PModCut);
+    b.difLevel = R(d3ref::PDifLevel), b.difSpread = R(d3ref::PDifSpread), b.distType = R(d3ref::PDistType), b.thresh = R(d3ref::PThresh);
+    b.hard = R(d3ref::PHard), b.sym = R(d3ref::PSym);
+    b.typeLabels = types3, b.filterLabels = filt, b.distLabels = dist2, b.distN = 2;
+    b.isSync = val(st, b.sync) >= 0.5f;
+    return b;
   }
-  ImVec2 pts[64];
-  for (int i = 0; i < 64; ++i) {
-    double x = (i / 63.0 * 2 - 1) * range;
-    pts[i] = ImVec2(p0.x + w * i / 63.0f, c.y - static_cast<float>(std::clamp(f(x) / range, -1.0, 1.0)) * h * 0.5f);
-  }
-  dl->AddPolyline(pts, 64, k.fill, 0, 1.6f);
+  auto P = [&](int ref) { return tracer::control(b.engine, ref); };
+  auto B = [&](int ref) { return P(ref) >= 0 ? P(ref) : ref; };
+  b.input = B(DlyInput), b.dInput = P(DlyInput) < 0;
+  b.sync = DlySync, b.keep = DlyKeepPitch, b.dSync = P(DlySync) < 0;
+  b.isSync = b.engine == 2 || bval(st, DlySync, true);
+  b.timeP = b.isSync ? P(DlyTicks) : DlyTimeMs;
+  b.menu = b.isSync && b.timeP == DlyTicks;
+  b.smooth = DlyTimeSmooth, b.dSmooth = P(DlyTimeSmooth) < 0;
+  b.timeR = B(DlyTimeR);
+  b.type = B(DlyType3), b.typeLabels = b.engine == 0 ? types0 : b.engine == 2 ? types2 : types3, b.typeN = b.engine == 0 ? 5 : b.engine == 2 ? 3 : 4;
+  b.spread = B(DlySpread3), b.dSpread = P(DlySpread3) < 0;
+  b.fb = B(DlyFeedback);
+  b.cutoff = B(DlyCutoff3);
+  b.res = DlyResonance, b.dRes = P(DlyResonance) < 0;
+  b.filter = B(DlyFilter3), b.dFilter = P(DlyFilter3) < 0, b.filterLabels = b.engine == 0 ? filt0 : filt, b.filterN = b.engine == 0 ? 5 : 4;
+  b.rate = B(DlyRate3), b.bits = DlyBits, b.dLofi = P(DlyRate3) < 0;
+  b.wet = DlyWet, b.dWet = P(DlyWet) < 0;
+  b.tone = B(DlyTone), b.dry = B(DlyDry);
+  b.modRate = B(DlyModRate3), b.modTime = DlyModDepth, b.modCut = DlyModCutoff, b.dMod = P(DlyModRate3) < 0;
+  b.difLevel = DlyDiffusion, b.difSpread = DlyDiffSpread, b.distType = DlyDistType, b.thresh = DlyDistThresh, b.hard = DlyDistHardness;
+  b.sym = DlyDistSymmetry, b.dRest = P(DlyDiffusion) < 0;
+  b.distLabels = dist3, b.distN = 3;
+  return b;
 }
 
-}  // namespace
-
-// J-35: the stereo delay reference (DlyModel = 3): the same grid, every control
-// bound to the reference's normalised value (DlyD3Raw0 + index).
-void editorDelayStereo(App& a, const PluginTarget& t, float width, const PluginState& st) {
-  const skin::Skin& K = delaySkin();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  constexpr float kW = 747, kH = 217  /* K-261: no model row */;
-  skin::Form F{ImGui::GetCursorScreenPos(), width / kW};
-  const float s = F.s;
-  const float fsL = std::clamp(8.0f * s, 10.0f, 13.0f), fsV = std::clamp(8.5f * s, 10.0f, 13.0f);
-  skin::panel(dl, F.o, ImVec2(F.o.x + width, F.o.y + kH * s), K, 4);
-  auto R = [](int k) { return DlyD3Raw0 + k; };
-  auto rv = [&](int k) { return val(st, R(k)); };
-  auto cell = [&](int k, int count) { return std::clamp(static_cast<int>(rv(k) * (count - 1) + 0.5), 0, count - 1); };
-  // A row (or column) of option buttons writing idx / (count - 1).
-  auto opts = [&](const char* id, int k, const char* const* names, int count, float x, float y, float w, float h, bool vertical) {
-    const int on = cell(k, count);
-    for (int i = 0; i < count; ++i) {
-      ImVec2 tl = vertical ? F.p(x, y + i * h / count) : F.p(x + i * w / count, y);
-      ImVec2 sz = vertical ? ImVec2(w * s, (h / count - 1) * s) : ImVec2((w / count - 1) * s, h * s);
-      char bid[48];
-      std::snprintf(bid, sizeof bid, "%s%d", id, i);
-      if (skin::button(bid, tl, sz, K, names[i], i == on, fsL)) a.doc.setParam(t.pid(R(k)), count > 1 ? static_cast<double>(i) / (count - 1) : 0, false);
-    }
-  };
-  auto caption = [&](float x0, float x1, float y, const char* text) {
-    dl->AddLine(F.p(x0, y + 4), F.p(x1, y + 4), skin::darken(K.panel, 0.25f), 1.0f);
-    skin::label(dl, F.p((x0 + x1) * 0.5f, 0).x, F.p(0, y - 1).y, text, K.textDim, fsL);
-  };
-  caption(6, 54, 8, "IN");
-  caption(62, 250, 8, "TIME");
-  caption(256, 374, 8, "STEREO");
-  caption(380, 588, 8, "FEEDBACK");
-  caption(589, 684, 8, "LO-FI");
-  caption(690, 742, 8, "OUT");
-  caption(62, 248, 126, "MODULATION");
-  caption(262, 370, 126, "DIFFUSION");
-  caption(380, 684, 126, "DISTORTION");
-  skin::vslider(a, t, R(d3ref::PInWet), F.p(11, 26), ImVec2(38 * s, 153 * s), K);
-  skin::label(dl, F.p(30, 0).x, F.p(0, 182).y, "WET", K.textDim, fsL);
-  const bool sync = rv(d3ref::PSync) >= 0.5;
-  skin::wheel(a, t, R(d3ref::PTime), F.p(67, 30), 64 * s, K, skin::WheelBigLine);
-  {
-    char buf[24];
-    if (sync) {
-      const int ticks = static_cast<int>(rv(d3ref::PTime) * 767 + 0.5) + 1;
+std::string timeText(const PluginState& st, const Bind& b) {
+  char buf[32];
+  if (b.raw) {
+    const double v = val(st, b.timeP);
+    if (b.isSync) {
+      const int ticks = static_cast<int>(v * 767 + 0.5) + 1;
       std::snprintf(buf, sizeof buf, "%d:%02d", ticks / 48, ticks % 48);
     } else {
-      std::snprintf(buf, sizeof buf, "%.0f ms", d3ref::freeTimeSec(rv(d3ref::PTime)) * 1000);
+      std::snprintf(buf, sizeof buf, "%.0f ms", d3ref::freeTimeSec(v) * 1000);
     }
-    skin::lcd(dl, F.p(73, 97), F.p(121, 112), K, buf, fsV);
+    return buf;
   }
-  static const char* onOff[2] = {"OFF", "ON"};
-  skin::label(dl, F.p(170, 0).x, F.p(0, 30).y, "TEMPO SYNC", K.textDim, fsL);
-  opts("##d3sync", d3ref::PSync, onOff, 2, 137, 40, 65, 13, false);
-  skin::label(dl, F.p(170, 0).x, F.p(0, 56).y, "KEEP PITCH", K.textDim, fsL);
-  opts("##d3kp", d3ref::PKeepPitch, onOff, 2, 137, 66, 65, 13, false);
-  skin::hslider(a, t, R(d3ref::PSmooth), F.p(135, 86), ImVec2(71 * s, 13 * s), K);
-  skin::label(dl, F.p(170, 0).x, F.p(0, 101).y, "SMOOTH", K.textDim, fsL);
-  wheelL(a, t, R(d3ref::POffset), F, 207, 42, 40, K, "R/L OFS", skin::WheelCentered | skin::WheelBigLine);
-  static const char* types[4] = {"FAKE ST", "STEREO", "PING PONG", "OFF"};
-  opts("##d3type", d3ref::PType, types, 4, 258, 31, 66, 62, true);
-  wheelL(a, t, R(d3ref::PSpread), F, 330, 42, 40, K, "SPREAD", skin::WheelBigLine);
-  skin::wheel(a, t, R(d3ref::PFeedback), F.p(382, 30), 64 * s, K, skin::WheelBigLine);
-  {
-    char buf[24];
-    std::snprintf(buf, sizeof buf, "%.0f%%", rv(d3ref::PFeedback) * 125);
-    skin::lcd(dl, F.p(390, 97), F.p(438, 112), K, buf, fsV);
-  }
-  wheelL(a, t, R(d3ref::PCutoff), F, 452, 42, 40, K, "CUTOFF", skin::WheelBigLine);
-  wheelL(a, t, R(d3ref::PRes), F, 499, 42, 40, K, "RES", skin::WheelBigLine);
-  static const char* modes[4] = {"LP", "HP", "BP", "OFF"};
-  opts("##d3flt", d3ref::PFilter, modes, 4, 551, 31, 35, 62, true);
-  wheelL(a, t, R(d3ref::PRate), F, 591, 42, 40, K, "RATE", skin::WheelBigLine);
-  wheelL(a, t, R(d3ref::PBits), F, 639, 42, 40, K, "BITS", skin::WheelBigLine);
-  wheelL(a, t, R(d3ref::POutWet), F, 696, 31, 40, K, "WET", skin::WheelBigLine);
-  wheelL(a, t, R(d3ref::PTone), F, 696, 93, 40, K, "TONE", skin::WheelCentered | skin::WheelBigLine);
-  wheelL(a, t, R(d3ref::PDry), F, 696, 155, 40, K, "DRY", skin::WheelBigLine);
-  wheelL(a, t, R(d3ref::PModRate), F, 70, 150, 40, K, "RATE", skin::WheelBigLine);
-  wheelL(a, t, R(d3ref::PModTime), F, 156, 150, 40, K, "TIME", skin::WheelBigLine);
-  wheelL(a, t, R(d3ref::PModCut), F, 207, 150, 40, K, "CUTOFF", skin::WheelBigLine);
-  wheelL(a, t, R(d3ref::PDifLevel), F, 269, 150, 40, K, "LEVEL", skin::WheelBigLine);
-  wheelL(a, t, R(d3ref::PDifSpread), F, 321, 150, 40, K, "SPREAD", skin::WheelBigLine);
-  static const char* dt[2] = {"LIMIT", "SAT"};
-  opts("##d3dist", d3ref::PDistType, dt, 2, 384, 148, 50, 44, true);
-  wheelL(a, t, R(d3ref::PThresh), F, 452, 150, 40, K, "THRES", skin::WheelBigLine);
-  wheelL(a, t, R(d3ref::PHard), F, 499, 150, 40, K, "HARD", skin::WheelBigLine);
-  wheelL(a, t, R(d3ref::PSym), F, 550, 150, 40, K, "SYM", skin::WheelBigLine);
-  // J-68: the feedback visual (610,138 70×70): the loop distortion's transfer
-  // curve from the engine's own limiter / knee law, redrawn when the
-  // distortion controls move.
-  {
-    const int type = cell(d3ref::PDistType, 2);
-    const double thr = rv(d3ref::PThresh), hard = rv(d3ref::PHard), sym = rv(d3ref::PSym);
-    const uint64_t in = livegraph::Hasher().i(type).d(thr).d(hard).d(sym).value();
-    constexpr int kPts = 65;
-    const livegraph::Curve& c = livegraph::memo<livegraph::Curve>(t.key(), 0x44334656).get(in, [&](livegraph::Curve& o) {
-      o.resize(kPts);
-      for (int i = 0; i < kPts; ++i) o[static_cast<size_t>(i)] = static_cast<float>(graphmodel::delay3Transfer(type, thr, hard, sym, (i / (kPts - 1.0) * 2 - 1) * 1.5));
-    });
-    ImVec2 q0 = F.p(610, 138), q1 = F.p(680, 208);
-    skin::graphWell(dl, q0, q1, K);
-    const ImVec2 cc((q0.x + q1.x) * 0.5f, (q0.y + q1.y) * 0.5f);
-    const float hw = (q1.x - q0.x) * 0.5f - 3, hh = (q1.y - q0.y) * 0.5f - 3;
-    dl->AddLine(ImVec2(q0.x + 2, cc.y), ImVec2(q1.x - 2, cc.y), K.graphGrid);
-    dl->AddLine(ImVec2(cc.x, q0.y + 2), ImVec2(cc.x, q1.y - 2), K.graphGrid);
-    ImVec2 pts[kPts];
-    float peak = 0;  // output axis follows the curve's own peak (the make-up gain can lift or lower it)
-    for (float y : c) peak = std::max(peak, std::fabs(y));
-    const float ys = std::max(0.25f, peak * 1.15f);
-    for (int i = 0; i < kPts; ++i)
-      pts[i] = ImVec2(cc.x + hw * (i / (kPts - 1.0f) * 2 - 1), cc.y - hh * std::clamp(c[static_cast<size_t>(i)] / ys, -1.0f, 1.0f));
-    dl->AddPolyline(pts, kPts, K.fill, 0, 1.6f);
-    ImGui::SetCursorScreenPos(q0);
-    ImGui::InvisibleButton("##d3fbvis", ImVec2(q1.x - q0.x, q1.y - q0.y));
-    if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Feedback distortion: input level (x) to output level (y)"));
-  }
-  ImGui::SetCursorScreenPos(F.o);
-  ImGui::Dummy(ImVec2(width, kH * s));
+  if (const auto tk = timeknob::forParam("gl.delay", b.timeP)) return timeknob::readout(*tk, val(st, b.timeP, b.isSync ? 192 : 300), 0, true);
+  if (b.timeP == DlyTime)  // the first engine: a note-value choice
+    return timeknob::noteName(static_cast<int>(std::lround(pp::kDelayBeats[std::clamp(ival(st, DlyTime, 3), 0, pp::kDelayBeatCount - 1)] * 192)), true);
+  return "";
 }
+std::string fbText(const PluginState& st, const Bind& b) {
+  char buf[24];
+  std::snprintf(buf, sizeof buf, "%.0f %%", val(st, b.fb, 0.625f) * (b.raw ? 125 : 100));
+  return buf;
+}
+bool filterOff(const PluginState& st, const Bind& b) {
+  const int m = b.raw ? static_cast<int>(val(st, b.filter) * 3 + 0.5) : ival(st, b.filter);
+  return (b.engine != 0 && m == 3) || (b.engine == 0 && m == 4);
+}
+std::string cutText(const PluginState& st, const Bind& b, double v) {
+  char buf[24];
+  if (filterOff(st, b)) return "off";
+  if (b.raw || b.engine == 2) std::snprintf(buf, sizeof buf, "%.0f %%", v * 100);
+  else if (v >= 1000) std::snprintf(buf, sizeof buf, "%.1f kHz", v / 1000);
+  else std::snprintf(buf, sizeof buf, "%.0f Hz", v);
+  return buf;
+}
+
+// ---- the echo picture ----
+std::map<uint64_t, std::unique_ptr<tracer::EchoPicture>> echoPictures;
+
+const tracer::EchoShape& echoOf(App& a, const PluginTarget& t, const PluginState& st) {
+  std::unique_ptr<tracer::EchoPicture>& p = echoPictures[t.key()];
+  if (!p) p = std::make_unique<tracer::EchoPicture>();
+  p->update(st, a.engine.sampleRate() > 0 ? a.engine.sampleRate() : 48000.0, a.doc.song().tempo);
+  return p->shown();
+}
+
+// The echo picture in a well: L above the centre line, R below, a beat grid, each echo's peak and the
+// decay as a dashed line joining them.
+void echoView(App& a, const Canvas& cv, float x, float y, float w, float h, const Bind& b, const tracer::EchoShape& e, ImU32 col, ImU32 colR) {
+  auto [p0, p1] = dusk::well(cv, x, y, w, h);
+  lg::geo("display", "echoes", x, y, w, h);
+  const float pw = p1.x - p0.x, ph = p1.y - p0.y;
+  const float mid = (p0.y + p1.y) * 0.5f;
+  const float lane = ph * 0.5f - cv.d(16.0f);  // room for the beat labels at the bottom
+  const float axisY = mid - cv.d(6.0f);
+  const float gx0 = p0.x + cv.d(26.0f), gw = pw - cv.d(36.0f);
+  cv.dl->PushClipRect(p0, p1, true);
+  ImGui::PushFont(app().fontMono, cv.font(10.5f));
+  if (e.valid && e.span > 0) {
+    const double beat = 60.0 / std::max(20.0, e.tempo);
+    double step = beat;
+    while (e.span / step > 16) step *= 2;
+    while (e.span / step < 3 && step > beat / 8) step *= 0.5;
+    int k = 0;
+    for (double tt = 0; tt <= e.span + 1e-9; tt += step, ++k) {
+      const float gx = gx0 + static_cast<float>(tt / e.span) * gw;
+      cv.dl->AddLine(ImVec2(gx, p0.y + cv.d(4.0f)), ImVec2(gx, p1.y - cv.d(18.0f)), k == 0 ? cv.c.gridLine : cv.c.gridSub, 1.0f);
+      if (k == 0) continue;
+      char buf[24];
+      const double beats = tt / beat;
+      if (b.isSync) std::snprintf(buf, sizeof buf, std::fabs(beats - std::round(beats)) < 1e-6 ? "%.0f" : "%.2g", beats);
+      else std::snprintf(buf, sizeof buf, "%.0f ms", tt * 1000);
+      const ImVec2 ts = ImGui::CalcTextSize(buf);
+      if (gx + ts.x * 0.5f < p1.x - cv.d(4.0f)) cv.dl->AddText(ImVec2(std::round(gx - ts.x * 0.5f), p1.y - cv.d(15.0f)), cv.c.textFaint, buf);
+    }
+  }
+  cv.dl->AddLine(ImVec2(p0.x + cv.d(4.0f), axisY), ImVec2(p1.x - cv.d(4.0f), axisY), cv.c.gridLine, 1.0f);
+  const size_t n = e.l.size();
+  auto hOf = [&](float v) { return v > 1e-6f ? std::clamp((20 * std::log10(v) + 48.0f) / 48.0f, 0.0f, 1.08f) : 0.0f; };
+  if (e.valid && n > 0) {
+    const int cols = std::max(8, static_cast<int>(gw / std::max(1.0f, cv.d(2.0f))));
+    static std::vector<ImVec2> up, dn;  // UI thread only; reused frame to frame
+    up.clear(), dn.clear();
+    for (int c = 0; c < cols; ++c) {
+      const size_t i0 = std::min(n, static_cast<size_t>(static_cast<double>(c) / cols * e.span * e.sr));
+      const size_t i1 = std::min(n, static_cast<size_t>(static_cast<double>(c + 1) / cols * e.span * e.sr) + 1);
+      float ml = 0, mr = 0;
+      for (size_t i = i0; i < i1; ++i) ml = std::max(ml, e.l[i]), mr = std::max(mr, e.r[i]);
+      const float gx = gx0 + (c + 0.5f) / cols * gw;
+      up.push_back(ImVec2(gx, axisY - hOf(ml) * lane));
+      dn.push_back(ImVec2(gx, axisY + hOf(mr) * (lane - cv.d(6.0f))));
+    }
+    dusk::fillUnder(cv.dl, up.data(), static_cast<int>(up.size()), axisY, col, cv.c.dark ? 0.55f : 0.45f, 0.10f, axisY - lane);
+    dusk::fillUnder(cv.dl, dn.data(), static_cast<int>(dn.size()), axisY, colR, cv.c.dark ? 0.50f : 0.40f, 0.10f, axisY + lane);
+    dusk::glowPoly(cv.dl, up.data(), static_cast<int>(up.size()), col, 1.4f, cv.c.dark);
+    dusk::glowPoly(cv.dl, dn.data(), static_cast<int>(dn.size()), colR, 1.4f, cv.c.dark);
+    // each echo's peak (the engine's own output around every multiple of the first echo), joined by a
+    // dashed line: the feedback's decay
+    if (e.tap > 0) {
+      for (int ch = 0; ch < 2; ++ch) {
+        const std::vector<float>& v = ch == 0 ? e.l : e.r;
+        ImVec2 pts[16];
+        int np = 0;
+        for (int m = 1; m * e.tap < e.span && np < 16; ++m) {
+          const size_t c0 = std::min(n, static_cast<size_t>((m - 0.35) * e.tap * e.sr)), c1 = std::min(n, static_cast<size_t>((m + 0.35) * e.tap * e.sr));
+          float best = 0;
+          size_t at = c0;
+          for (size_t i = c0; i < c1; ++i)
+            if (v[i] > best) best = v[i], at = i;
+          if (hOf(best) <= 0.02f) continue;
+          const float gx = gx0 + static_cast<float>(static_cast<double>(at) / e.sr / e.span) * gw;
+          pts[np++] = ImVec2(gx, ch == 0 ? axisY - hOf(best) * lane : axisY + hOf(best) * (lane - cv.d(6.0f)));
+        }
+        const ImU32 cc = ch == 0 ? col : colR;
+        for (int i = 0; i + 1 < np; ++i) dusk::dashedLine(cv.dl, pts[i], pts[i + 1], theme::withAlpha(cc, 0.55f), cv.d(3.0f), cv.d(3.0f), 1.0f);
+        for (int i = 0; i < np; ++i) dusk::glowDot(cv.dl, pts[i], cv.d(2.6f), cc, cv.c.dark);
+      }
+    }
+  }
+  // lane names in the gutter
+  cv.dl->AddText(ImVec2(p0.x + cv.d(9.0f), axisY - lane * 0.5f - cv.d(7.0f)), col, "L");
+  cv.dl->AddText(ImVec2(p0.x + cv.d(9.0f), axisY + lane * 0.5f - cv.d(7.0f)), colR, "R");
+  if (b.isSync) {
+    const char* unit = i18n::tr("beats");
+    const ImVec2 ts = ImGui::CalcTextSize(unit);
+    cv.dl->AddText(ImVec2(p1.x - cv.d(8.0f) - ts.x, p0.y + cv.d(5.0f)), cv.c.textFaint, unit);
+  }
+  ImGui::PopFont();
+  cv.dl->PopClipRect();
+  ImGui::SetCursorScreenPos(p0);
+  ImGui::InvisibleButton("##trecho", ImVec2(pw, ph));
+  if (ImGui::IsItemHovered()) a.setHint(i18n::tr("The echoes this Tracer makes from one hit, computed by its own engine: left above, right below"));
+}
+
+// The loop distortion's transfer curve (the engine's own law).
+void distCurve(const Canvas& cv, float x, float y, float w, float h, const PluginState& st, const Bind& b, ImU32 col) {
+  std::function<double(double)> f;
+  bool off = false;
+  if (b.raw) {
+    const int type = static_cast<int>(val(st, b.distType) + 0.5);
+    const double thr = val(st, b.thresh), hard = val(st, b.hard), sym = val(st, b.sym);
+    f = [=](double x) { return graphmodel::delay3Transfer(type, thr, hard, sym, x); };
+  } else {
+    const int type = ival(st, DlyDistType);
+    off = type == 0;
+    const double thrN = std::clamp(val(st, DlyDistThresh) / -28.5, 0.0, 1.0);
+    const double T = dsp::dbToGain(dly::distThreshDb(thrN)), makeup = dly::distMakeup(thrN);
+    const double hard = val(st, DlyDistHardness), sym = val(st, DlyDistSymmetry);
+    f = [=](double x) {
+      if (type == 1) return std::clamp(x, -T * makeup, T * makeup);
+      if (type == 2) {
+        double top = T * (x >= 0 ? 1 + sym : 1 - sym), ax = std::fabs(x), lin = hard * top, kk = std::max(1e-11, (1 - hard) * top);
+        double yy = ax <= lin ? ax : (ax < lin + 2 * kk ? ax - (ax - lin) * (ax - lin) / (4 * kk) : lin + kk);
+        return (x < 0 ? -yy : yy) * makeup;
+      }
+      return x;
+    };
+  }
+  auto [p0, p1] = dusk::well(cv, x, y, w, h);
+  lg::geo("display", "curve", x, y, w, h);
+  const ImVec2 c((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
+  const float hw = (p1.x - p0.x) * 0.5f - cv.d(5.0f), hh = (p1.y - p0.y) * 0.5f - cv.d(5.0f);
+  cv.dl->AddLine(ImVec2(p0.x + 3, c.y), ImVec2(p1.x - 3, c.y), cv.c.gridLine);
+  cv.dl->AddLine(ImVec2(c.x, p0.y + 3), ImVec2(c.x, p1.y - 3), cv.c.gridLine);
+  constexpr int kPts = 65;
+  ImVec2 pts[kPts];
+  float ys[kPts], peak = 0;
+  for (int i = 0; i < kPts; ++i) {
+    ys[i] = static_cast<float>(f((i / (kPts - 1.0) * 2 - 1) * 1.5));
+    peak = std::max(peak, std::fabs(ys[i]));
+  }
+  const float sc = std::max(0.25f, peak * 1.12f);
+  for (int i = 0; i < kPts; ++i) pts[i] = ImVec2(c.x + hw * (i / (kPts - 1.0f) * 2 - 1), c.y - hh * std::clamp(ys[i] / sc, -1.0f, 1.0f));
+  dusk::glowPoly(cv.dl, pts, kPts, off ? cv.c.textFaint : col, 1.6f, cv.c.dark);
+}
+
+// The time field: the readout, and the divisions menu (its chevron) when it applies.
+void timeField(App& a, const PluginTarget& t, const Canvas& cv, const PluginState& st, const Bind& b, float x, float y, float w, ImU32 col) {
+  const std::string tt = timeText(st, b);
+  if (lg::field(cv, "##trtime", x, y, w, lg::kCtl, tt.c_str(), b.menu, col, b.menu ? "Set the time to a musical division" : nullptr) && b.menu)
+    ImGui::OpenPopup("##trdivs");
+  if (ImGui::BeginPopup("##trdivs")) {
+    const int cur = ival(st, DlyTicks, 192);
+    for (const Division& d : kDivisions)
+      if (ImGui::MenuItem(d.name, nullptr, d.ticks == cur)) a.doc.setParam(t.pid(DlyTicks), d.ticks, false);
+    ImGui::EndPopup();
+  }
+}
+
+// The feedback filter's mode as two rows of equal buttons (lines up with Tempo sync / Keep pitch).
+void filterRows(App& a, const PluginTarget& t, const Canvas& cv, const Bind& b, float x, float y, float w, ImU32 tint) {
+  const int n = b.filterN, perRow = (n + 1) / 2;
+  const float bw = (w - 4.0f * (perRow - 1)) / perRow;
+  const int cur = lg::choiceOf(a, t, b.filter, n, b.raw);
+  ImGui::PushID("##trfilter");
+  if (b.dFilter) ImGui::BeginDisabled();
+  for (int row = 0; row < 2; ++row) {
+    const int i0 = row * perRow, cnt = std::min(perRow, n - i0);
+    for (int i = 0; i < cnt; ++i)
+      lg::segment(a, t, cv, b.filter, i0 + i, n, cur, x + (bw + 4) * i, y + row * (lg::kCtl + 6), bw, lg::kCtl, b.filterLabels[i0 + i], b.raw, tint, "filter");
+  }
+  if (b.dFilter) ImGui::EndDisabled();
+  ImGui::PopID();
+  if (b.dFilter) lg::dimCover(cv, x, y, w, 2 * lg::kCtl + 6);
+}
+
+struct Tints {
+  ImU32 time, loop, character, mix, echoL, echoR;
+};
+Tints tints() {
+  Tints k;
+  k.time = theme::litRole(theme::role::kDraw);
+  k.loop = theme::litRole(theme::role::kGraph);
+  k.character = theme::litRole(theme::role::kStamp);
+  k.mix = theme::litRole(theme::role::kPlay);
+  k.echoL = k.loop;
+  k.echoR = theme::litRole(theme::role::kPaint);
+  return k;
+}
+
+const char* engineNote(int engine) {
+  switch (engine) {
+    case 0: return i18n::N_("Plays the first Tracer engine: dimmed controls are not part of it");
+    case 2: return i18n::N_("Plays the classic tempo delay: dimmed controls are not part of it");
+    case 3: return i18n::N_("Plays the stereo reference engine");
+    default: return "";
+  }
+}
+
+constexpr float kW = 960;
+std::map<uint64_t, float> heights;
+
+// The editor: title row, Time | Echoes | Feedback, the character cards, the Mix strip. Returns its height.
+float layout(App& a, const PluginTarget& t, const Canvas& cv, const PluginState& st, const Bind& b) {
+  const Tints k = tints();
+  const tracer::EchoShape& e = echoOf(a, t, st);
+  // B2: under the plugin header the engine note is on the header row (delayHeader) and the band is left out.
+  if (!pui::headerDrawn(t)) {
+    packs::synths::duskx::titleBand(a, cv, "gl.delay", 6, 0, cv.w - 12, 440);
+    if (const char* n = engineNote(b.engine); *n) lg::textRight(cv, a.fontRegular, lg::kFBody, cv.w - lg::kM, 14, cv.c.textDim, i18n::tr(n));
+  }
+  const float M = lg::kM, G = lg::kGap, P = lg::kPad, C = lg::kCtl;
+  const float y1 = 46, h1 = 192;
+  const float sideW = 262;
+  const float ky = y1 + 38;               // first control row
+  const float fieldY = ky + 116;          // the value fields and the stereo row: one bottom line
+  const float rowY2 = ky + 2 * C + 16;    // the small knobs beside the wheels
+  // TIME
+  {
+    const float x = M;
+    lg::card(cv, "time", x, y1, sideW, h1, "Time", k.time, b.isSync ? i18n::tr("synced") : i18n::tr("free"));
+    lg::knob(a, t, cv, b.timeP, x + P + 55, ky, 90, "Delay time", 110, k.time, [](double) { return std::string(); });
+    timeField(a, t, cv, st, b, x + P, fieldY, 110, k.time);
+    const float rx = x + P + 120, rw = sideW - 2 * P - 120;
+    lg::toggle(a, t, cv, b.sync, rx, ky, rw, C, "Tempo sync", k.time, b.dSync);
+    lg::toggle(a, t, cv, b.keep, rx, ky + C + 6, rw, C, "Keep pitch", k.time, b.dSync);
+    lg::knob(a, t, cv, b.smooth, rx + rw * 0.25f, rowY2, 40, "Smooth", rw * 0.5f, k.time, {}, b.dSmooth);
+    lg::knob(a, t, cv, b.timeR, rx + rw * 0.75f, rowY2, 40, "R/L offset", rw * 0.5f, k.time);
+  }
+  // FEEDBACK
+  {
+    const float x = cv.w - M - sideW;
+    lg::card(cv, "feedback", x, y1, sideW, h1, "Feedback", k.loop, filterOff(st, b) ? i18n::tr("filter off") : i18n::tr("filtered"));
+    lg::knob(a, t, cv, b.fb, x + P + 55, ky, 90, "Feedback", 110, k.loop, [](double) { return std::string(); });
+    const std::string ft = fbText(st, b);
+    lg::field(cv, "##trfb", x + P, fieldY, 110, C, ft.c_str(), false, k.loop);
+    const float rx = x + P + 120, rw = sideW - 2 * P - 120;
+    filterRows(a, t, cv, b, rx, ky, rw, k.loop);
+    lg::knob(a, t, cv, b.cutoff, rx + rw * 0.25f, rowY2, 40, "Cutoff", rw * 0.5f, k.loop, [&](double v) { return cutText(st, b, v); });
+    lg::knob(a, t, cv, b.res, rx + rw * 0.75f, rowY2, 40, "Resonance", rw * 0.5f, k.loop, {}, b.dRes);
+  }
+  // ECHOES (centre)
+  {
+    const float x = M + sideW + G, w = cv.w - 2 * (M + sideW + G);
+    const std::string note = tracer::echoNote(e, timeText(st, b));
+    lg::card(cv, "echoes", x, y1, w, h1, "Echoes", k.loop, note.c_str());
+    echoView(a, cv, x + P, ky, w - 2 * P, fieldY - 10 - ky, b, e, k.echoL, k.echoR);
+    const float sw = 236;
+    lg::seg(a, t, cv, b.type, x + P, fieldY, sw, C, b.typeLabels, b.typeN, b.raw, k.loop, false, "stereo");
+    lg::valueBar(a, t, cv, b.spread, x + P + sw + 8, fieldY, w - 2 * P - sw - 8, C, "Spread", k.loop, {}, b.dSpread);
+  }
+  // ROW 2: character cards on one knob baseline
+  const float y2 = y1 + h1 + G, h2 = 124, ky2 = y2 + lg::kTitleH;
+  {
+    const float cell = 70;
+    float x = M;
+    const float wMod = 3 * cell + 2 * P, wDif = 2 * cell + 2 * P, wLo = 2 * cell + 2 * P;
+    const float wDist = cv.w - 2 * M - wMod - wDif - wLo - 3 * G;
+    lg::card(cv, "mod", x, y2, wMod, h2, "Modulation", k.character);
+    lg::knob(a, t, cv, b.modRate, x + P + cell * 0.5f, ky2, 44, "Rate", cell, k.character, {}, b.dMod);
+    lg::knob(a, t, cv, b.modTime, x + P + cell * 1.5f, ky2, 44, "Time", cell, k.character, {}, b.dMod);
+    lg::knob(a, t, cv, b.modCut, x + P + cell * 2.5f, ky2, 44, "Cutoff", cell, k.character, {}, b.dMod, "Mod cutoff");
+    x += wMod + G;
+    lg::card(cv, "diff", x, y2, wDif, h2, "Diffusion", k.character);
+    lg::knob(a, t, cv, b.difLevel, x + P + cell * 0.5f, ky2, 44, "Level", cell, k.character, {}, b.dRest);
+    lg::knob(a, t, cv, b.difSpread, x + P + cell * 1.5f, ky2, 44, "Spread", cell, k.character, {}, b.dRest, "Diffusion spread");
+    x += wDif + G;
+    lg::card(cv, "drive", x, y2, wDist, h2, "Drive", k.character);
+    {
+      const float segW = 60.0f * b.distN;  // the type switch in the card's title row (26 px, centred on the title)
+      lg::seg(a, t, cv, b.distType, x + wDist - P - segW, y2 + 4, segW, C, b.distLabels, b.distN, b.raw, k.character, b.dRest, "drive");
+    }
+    lg::knob(a, t, cv, b.thresh, x + P + cell * 0.5f, ky2, 44, "Threshold", cell, k.character, {}, b.dRest);
+    lg::knob(a, t, cv, b.hard, x + P + cell * 1.5f, ky2, 44, "Hardness", cell, k.character, {}, b.dRest);
+    lg::knob(a, t, cv, b.sym, x + P + cell * 2.5f, ky2, 44, "Symmetry", cell, k.character, {}, b.dRest);
+    distCurve(cv, x + P + 3 * cell + 8, ky2, wDist - 2 * P - 3 * cell - 8, 78, st, b, k.character);
+    if (b.dRest) lg::dimCover(cv, x + P + 3 * cell + 8, ky2, wDist - 2 * P - 3 * cell - 8, 78);
+    x += wDist + G;
+    lg::card(cv, "lofi", x, y2, wLo, h2, "Lo-fi", k.character);
+    lg::knob(a, t, cv, b.rate, x + P + cell * 0.5f, ky2, 44, "Rate", cell, k.character, {}, b.dLofi, "Lo-fi rate");
+    lg::knob(a, t, cv, b.bits, x + P + cell * 1.5f, ky2, 44, "Bits", cell, k.character, {}, b.dLofi);
+  }
+  // ROW 3: mix
+  const float y3 = y2 + h2 + G, h3 = 46;
+  {
+    lg::card(cv, "mix", M, y3, cv.w - 2 * M, h3);
+    lg::rowCaption(cv, M + P, y3 + 10, C, "Mix", k.mix);
+    const float x0 = M + 96, w = cv.w - M - P - x0, bw = (w - 3 * 8) / 4;
+    lg::valueBar(a, t, cv, b.input, x0, y3 + 10, bw, C, "Input", k.mix, {}, b.dInput);
+    lg::valueBar(a, t, cv, b.dry, x0 + (bw + 8), y3 + 10, bw, C, "Dry", k.mix);
+    lg::valueBar(a, t, cv, b.wet, x0 + 2 * (bw + 8), y3 + 10, bw, C, "Wet", k.mix, {}, b.dWet);
+    lg::valueBar(a, t, cv, b.tone, x0 + 3 * (bw + 8), y3 + 10, bw, C, b.engine == 2 ? "Pan" : "Tone", k.mix);
+  }
+  return y3 + h3 + M;
+}
+
+// B2: the engine note (a saved older engine plays: why controls are dimmed) on the plugin header row; nothing
+// when the current engine plays.
+pui::HeaderParts delayHeader(App& a, const PluginTarget& t) {
+  pui::HeaderParts p;
+  const PluginState* sp = t.state(a.doc.song());
+  if (!sp) return p;
+  const char* n = engineNote(bind(*sp).engine);
+  if (!*n) return p;
+  p.switchesW = std::ceil(ImGui::CalcTextSize(i18n::tr(n)).x);
+  p.switches = [](App& a2, const PluginTarget& t2) {
+    const PluginState* sp2 = t2.state(a2.doc.song());
+    const char* n2 = sp2 ? engineNote(bind(*sp2).engine) : "";
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const char* txt = i18n::tr(n2);
+    ImGui::GetWindowDrawList()->AddText(ImVec2(at.x, theme::textTop(ImGui::GetFont(), ImGui::GetFontSize(), at.y, 22.0f)), theme::pal().textDim, txt);
+    ImGui::Dummy(ImVec2(std::ceil(ImGui::CalcTextSize(txt).x), 22.0f));
+  };
+  return p;
+}
+const pui::HeaderPartsReg kDelayHeader("gl.delay", delayHeader);
+
+}  // namespace
 
 void editorDelayRef(App& a, const PluginTarget& t, float width) {
   const PluginState* sp = t.state(a.doc.song());
   if (!sp) return;
   const PluginState st = *sp;
-  // K-261: one view. A state keeps the engine it was saved with (core/TracerView.h): the stereo
-  // reference engine has its own normalised controls on this same panel; the others bind each
-  // control to the parameter their engine plays, and dim the controls they have no use for.
-  const int engine = tracer::engineOf(val(st, DlyModel, 1));
-  if (engine == 3) {
-    editorDelayStereo(a, t, width, st);
-    return;
-  }
-  const skin::Skin& K = delaySkin();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  constexpr float kW = 747, kH = 217;
-  skin::Form F{ImGui::GetCursorScreenPos(), width / kW};
-  const float s = F.s;
-  const float fsL = std::clamp(8.0f * s, 10.0f, 13.0f), fsV = std::clamp(8.5f * s, 10.0f, 13.0f);
-  skin::panel(dl, F.o, ImVec2(F.o.x + width, F.o.y + kH * s), K, 4);
-  auto caption = [&](float x0, float x1, float y, const char* text) {
-    dl->AddLine(F.p(x0, y + 4), F.p(x1, y + 4), skin::darken(K.panel, 0.25f), 1.0f);
-    ImGui::PushFont(a.fontMonoBold, fsL);
-    ImVec2 ts = ImGui::CalcTextSize(text);
-    ImVec2 c = F.p((x0 + x1) * 0.5f, y);
-    dl->AddRectFilled(ImVec2(c.x - ts.x * 0.5f - 4, c.y - 1), ImVec2(c.x + ts.x * 0.5f + 4, c.y + ts.y), K.panel);
-    dl->AddText(ImVec2(std::round(c.x - ts.x * 0.5f), std::round(c.y - 1)), K.textDim, text);
-    ImGui::PopFont();
-  };
-  caption(6, 54, 8, "IN");
-  caption(62, 250, 8, "TIME");
-  caption(256, 374, 8, "STEREO");
-  caption(380, 588, 8, "FEEDBACK");
-  caption(589, 684, 8, "LO-FI");
-  caption(690, 742, 8, "OUT");
-  caption(62, 248, 126, "MODULATION");
-  caption(262, 370, 126, "DIFFUSION");
-  caption(380, 684, 126, "DISTORTION");
-
-  // K-261: the parameter each control edits on this state's engine; -1: dimmed.
-  auto P = [&](int ref) { return tracer::control(engine, ref); };
-  auto B = [&](int ref) { return P(ref) >= 0 ? P(ref) : ref; };
-  std::vector<std::array<float, 4>> dimmed;  // form rects of the dimmed controls
-  auto deadFrom = [&](int ref, float x, float y, float w, float h) {
-    if (P(ref) >= 0) return false;
-    dimmed.push_back({x, y, w, h});
-    ImGui::BeginDisabled();
-    return true;
-  };
-  auto deadTo = [&](bool d) {
-    if (d) ImGui::EndDisabled();
-  };
-  // Input level slider (11,26) 38x153.
-  {
-    const bool d = deadFrom(DlyInput, 9, 22, 42, 166);
-    skin::vslider(a, t, B(DlyInput), F.p(11, 26), ImVec2(38 * s, 153 * s), K);
-    deadTo(d);
-  }
-  skin::label(dl, F.p(30, 0).x, F.p(0, 182).y, "WET", K.textDim, fsL);
-  // Time (67,30) 64 + read-out (79,96) 40x15.
-  const bool sync = engine == 2 || bval(st, DlySync, true);
-  // K-230: note values (synced) or round milliseconds (free) as gentle magnets, an even travel
-  // (core/TimeKnob.h), and the readout names the value ("1/8 D", "250 ms").
-  const int timeP = sync ? P(DlyTicks) : DlyTimeMs;
-  skin::wheel(a, t, timeP, F.p(67, 30), 64 * s, K, skin::WheelBigLine);
-  {
-    std::string buf;
-    if (const auto tk = timeknob::forParam("gl.delay", timeP)) buf = timeknob::readout(*tk, val(st, timeP, sync ? 192 : 300), 0, true);
-    else if (timeP == DlyTime)  // the first engine: a note-value choice
-      buf = timeknob::noteName(static_cast<int>(std::lround(pp::kDelayBeats[std::clamp(ival(st, DlyTime, 3), 0, pp::kDelayBeatCount - 1)] * 192)), true);
-    skin::lcd(dl, F.p(73, 97), F.p(121, 112), K, buf.c_str(), fsV);
-    // Divisions menu (the reference's wheel "Set" submenu).
-    const bool menu = sync && timeP == DlyTicks;
-    if (menu && skin::button("##divs", F.p(123, 97), ImVec2(11 * s, 15 * s), K, GL_ICON_LABEL("chevron-down", "v"), false, fsL)) ImGui::OpenPopup("##dlydivs");
-    if (menu && ImGui::IsItemHovered()) a.setHint("Set the time to a musical division");
-    if (ImGui::BeginPopup("##dlydivs")) {
-      int cur = ival(st, DlyTicks, 192);
-      for (const Division& d : kDivisions)
-        if (ImGui::MenuItem(d.name, nullptr, d.ticks == cur)) a.doc.setParam(t.pid(DlyTicks), d.ticks, false);
-      ImGui::EndPopup();
-    }
-  }
-  {
-    const bool d = deadFrom(DlySync, 135, 33, 70, 40);
-    skin::check(a, t, DlySync, F.p(137, 35), ImVec2(65 * s, 17 * s), K, "TEMPO SYNC");
-    skin::check(a, t, DlyKeepPitch, F.p(137, 54), ImVec2(65 * s, 17 * s), K, "KEEP PITCH");
-    deadTo(d);
-  }
-  {
-    const bool d = deadFrom(DlyTimeSmooth, 133, 76, 75, 30);
-    skin::hslider(a, t, DlyTimeSmooth, F.p(135, 78), ImVec2(71 * s, 15 * s), K);
-    skin::label(dl, F.p(170, 0).x, F.p(0, 95).y, "SMOOTH", K.textDim, fsL);
-    deadTo(d);
-  }
-  wheelL(a, t, B(DlyTimeR), F, 207, 42, 40, K, "R/L OFS", skin::WheelCentered | skin::WheelBigLine);
-  {
-    static const char* types[4] = {"FAKE ST", "STEREO", "PING PONG", "OFF"};
-    static const char* first[5] = {"NORMAL", "PING PONG", "INVERT", "MONO", "OFF"};
-    static const char* classic[3] = {"NORMAL", "SWAP", "PING PONG"};
-    const char* const* lbl = engine == 0 ? first : engine == 2 ? classic : types;
-    skin::switchSel(a, t, B(DlyType3), F.p(258, 31), ImVec2(66 * s, 62 * s), K, lbl, engine == 0 ? 5 : engine == 2 ? 3 : 4);
-  }
-  {
-    const bool d = deadFrom(DlySpread3, 328, 40, 44, 56);
-    wheelL(a, t, B(DlySpread3), F, 330, 42, 40, K, "SPREAD", skin::WheelBigLine);
-    deadTo(d);
-  }
-  // Feedback (382,30) 64, cutoff (452,42) + read-out, resonance (499,42), mode (551,31) 35x62.
-  skin::wheel(a, t, B(DlyFeedback), F.p(382, 30), 64 * s, K, skin::WheelBigLine);
-  {
-    char buf[24];
-    std::snprintf(buf, sizeof buf, "%.0f%%", val(st, B(DlyFeedback), 0.625f) * 100);
-    skin::lcd(dl, F.p(390, 97), F.p(438, 112), K, buf, fsV);
-  }
-  const int fmode = ival(st, B(DlyFilter3));
-  const bool filterOff = (engine == 1 && fmode == 3) || (engine == 0 && fmode == 4);
-  skin::wheel(a, t, B(DlyCutoff3), F.p(452, 42), 40 * s, K, skin::WheelBigLine);
-  {
-    char buf[24];
-    if (engine == 2) {
-      std::snprintf(buf, sizeof buf, "%.0f%%", val(st, DlyClsCoef, 1) * 100);
-    } else {
-      double hz = val(st, B(DlyCutoff3), 22000);
-      if (hz >= 1000) std::snprintf(buf, sizeof buf, "%.1fk", hz / 1000);
-      else std::snprintf(buf, sizeof buf, "%.0f", hz);
-    }
-    skin::lcd(dl, F.p(450, 97), F.p(494, 112), K, filterOff ? "off" : buf, fsV);
-  }
-  {
-    const bool d = deadFrom(DlyResonance, 497, 40, 44, 56);
-    wheelL(a, t, DlyResonance, F, 499, 42, 40, K, "RES", skin::WheelBigLine);
-    deadTo(d);
-  }
-  {
-    static const char* modes[4] = {"LP", "HP", "BP", "OFF"};
-    static const char* first[5] = {"SOFT", "LP", "HP", "BP", "OFF"};
-    const bool d = deadFrom(DlyFilter3, 549, 29, 39, 66);
-    skin::switchSel(a, t, B(DlyFilter3), F.p(551, 31), ImVec2(35 * s, 62 * s), K, engine == 0 ? first : modes, engine == 0 ? 5 : 4);
-    deadTo(d);
-  }
-  {
-    const bool d = deadFrom(DlyRate3, 589, 40, 92, 56);
-    wheelL(a, t, B(DlyRate3), F, 591, 42, 40, K, "RATE", skin::WheelBigLine);
-    wheelL(a, t, DlyBits, F, 639, 42, 40, K, "BITS", skin::WheelBigLine);
-    deadTo(d);
-  }
-  {
-    const bool d = deadFrom(DlyWet, 694, 29, 44, 56);
-    wheelL(a, t, DlyWet, F, 696, 31, 40, K, "WET", skin::WheelBigLine);
-    deadTo(d);
-  }
-  wheelL(a, t, B(DlyTone), F, 696, 93, 40, K, engine == 2 ? "PAN" : "TONE", skin::WheelCentered | skin::WheelBigLine);
-  wheelL(a, t, B(DlyDry), F, 696, 155, 40, K, "DRY", skin::WheelBigLine);
-  // Modulation: rate (66,146) 48 -> arrow -> time (156,150) + cutoff (207,150), read-outs underneath.
-  const bool modDead = deadFrom(DlyModRate3, 60, 140, 196, 74);
-  skin::wheel(a, t, B(DlyModRate3), F.p(66, 146), 48 * s, K, skin::WheelBigLine);
-  {
-    char buf[24];
-    std::snprintf(buf, sizeof buf, "%.2f Hz", val(st, B(DlyModRate3), 1.14f));
-    skin::lcd(dl, F.p(62, 197), F.p(118, 212), K, buf, fsL);
-    ImVec2 c = F.p(136, 170);
-    float r = 6 * s;
-    dl->AddLine(ImVec2(c.x - r, c.y), ImVec2(c.x + r, c.y), K.textDim, 1.5f);
-    dl->AddTriangleFilled(ImVec2(c.x + r + 4, c.y), ImVec2(c.x + r - 1, c.y - 4), ImVec2(c.x + r - 1, c.y + 4), K.textDim);
-  }
-  skin::wheel(a, t, DlyModDepth, F.p(156, 150), 40 * s, K, skin::WheelBigLine);
-  skin::wheel(a, t, DlyModCutoff, F.p(207, 150), 40 * s, K, skin::WheelBigLine);
-  {
-    char buf[24];
-    std::snprintf(buf, sizeof buf, "TIME %.0f%%", val(st, DlyModDepth) * 100);
-    skin::lcd(dl, F.p(150, 197), F.p(202, 212), K, buf, fsL);
-    std::snprintf(buf, sizeof buf, "CUT %.0f%%", val(st, DlyModCutoff) * 100);
-    skin::lcd(dl, F.p(204, 197), F.p(254, 212), K, buf, fsL);
-  }
-  deadTo(modDead);
-  const bool restDead = deadFrom(DlyDiffusion, 262, 140, 422, 74);
-  if (restDead) dimmed.pop_back(), dimmed.push_back({262, 140, 108, 74}), dimmed.push_back({380, 140, 304, 74});
-  wheelL(a, t, DlyDiffusion, F, 269, 150, 40, K, "LEVEL", skin::WheelBigLine);
-  wheelL(a, t, DlyDiffSpread, F, 321, 150, 40, K, "SPREAD", skin::WheelBigLine);
-  {
-    static const char* dt[3] = {"OFF", "LIMIT", "SAT"};
-    skin::switchSel(a, t, DlyDistType, F.p(384, 148), ImVec2(50 * s, 44 * s), K, dt, 3);
-  }
-  wheelL(a, t, DlyDistThresh, F, 452, 150, 40, K, "THRES", skin::WheelBigLine);
-  wheelL(a, t, DlyDistHardness, F, 499, 150, 40, K, "HARD", skin::WheelBigLine);
-  wheelL(a, t, DlyDistSymmetry, F, 550, 150, 40, K, "SYM", skin::WheelBigLine);
-  deadTo(restDead);
-  distortionVisual(dl, F.p(610, 138), F.p(680, 208), st, K);
-  // K-261: controls this state's engine has no use for, dimmed under the panel's colour.
-  for (const auto& r : dimmed) dl->AddRectFilled(F.p(r[0], r[1]), F.p(r[0] + r[2], r[1] + r[3]), theme::withAlpha(K.panel, 0.72f), 3 * s);
-  bool overDimmed = false;
-  for (const auto& r : dimmed) overDimmed = overDimmed || ImGui::IsMouseHoveringRect(F.p(r[0], r[1]), F.p(r[0] + r[2], r[1] + r[3]));
-  if (overDimmed && ImGui::IsWindowHovered()) {
-    a.setHint(engine == 2 ? i18n::tr("This Tracer plays the classic tempo delay it was saved with: the dimmed controls are not part of it")
+  const Bind b = bind(st);
+  float& h = heights[t.key()];
+  if (h <= 0) h = 442;
+  Canvas cv = dusk::begin(width, kW, h, pui::headerDrawn(t) ? 38.0f : -1.0f);  // B2: the band is the header's
+  lg::traceCanvas(cv);
+  const float used = layout(a, t, cv, st, b);
+  if (std::fabs(used - h) > 0.5f) h = used;  // the next frame sizes the canvas to the layout
+  // K-261: a hint over the dimmed controls says why they are dimmed.
+  if (b.anyDead() && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(cv.p(0, 0), cv.p(cv.w, cv.h)) &&
+      !ImGui::IsAnyItemHovered())
+    a.setHint(b.engine == 2 ? i18n::tr("This Tracer plays the classic tempo delay it was saved with: the dimmed controls are not part of it")
                             : i18n::tr("This Tracer plays the first Tracer engine it was saved with: the dimmed controls are not part of it"));
-  }
-  ImGui::SetCursorScreenPos(F.o);
-  ImGui::Dummy(ImVec2(width, kH * s));
+  dusk::end(cv);
 }
 
 }  // namespace gl

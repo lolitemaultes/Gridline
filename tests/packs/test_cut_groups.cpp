@@ -326,8 +326,9 @@ void testEveryInstrument(const std::string& a441) {
       if (f < 1e-3) continue;  // silent there anyway
       ++checked;
       // A note-off does not stop it. Not the record decks (a note-off lets the platter run down,
-      // a cut does the same) nor the bank player (its reverb and delay tail rings on).
-      const bool deck = info.type == "gl.turntable" || info.type == "gl.splinescratch" || info.type == "gl.flex";
+      // a cut does the same) nor the bank player (its reverb and delay tail rings on), nor Scribe following the
+      // song (it plays its take with the song, not by the notes: a note-off and a cut leave it alike).
+      const bool deck = info.type == "gl.turntable" || info.type == "gl.splinescratch" || info.type == "gl.flex" || info.type == "gl.scribe";
       const bool oneShot = held && r > 0.5 * f && !deck;
       oneShots += oneShot;
       const bool ok = c <= r * 1.1 + 1e-4 && (!oneShot || c < f * 0.05);

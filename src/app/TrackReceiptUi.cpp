@@ -22,8 +22,12 @@
 #include "../core/ReceiptHashes.h"
 #include "../core/ReceiptOrigin.h"
 #include "../core/TrackReceipt.h"
+#include "../core/TracklibLookup.h"
 #include "../engine/TrackReceiptPass.h"
 #include "../host/HostedPlugins.h"
+#include "../host/net/Http.h"
+#include "../host/ui/QuietWindows.h"
+#include <sstream>
 #include "App.h"
 #include "CollabUi.h"
 #include "ContextMenus.h"
@@ -66,6 +70,96 @@ Job& J() {
   return j;
 }
 
+// The licence details of the Tracklib samples, read from their song pages while Calculate runs
+// (core/TracklibLookup.h): a thread of its own, so the measurement never waits for the network.
+struct LookupJob {
+  std::thread worker;
+  std::atomic<bool> running{false}, finished{false}, cancel{false};
+  std::mutex mu;
+  online::Run result;      // (guarded by mu)
+  std::string project;     // the project it was started on (results for another one are dropped)
+  void join() { gl::threads::safeJoin(worker); }
+  ~LookupJob() {
+    cancel = true;
+    gl::threads::joinWithin(worker, running);
+  }
+};
+LookupJob& LJ() {
+  static LookupJob j;
+  return j;
+}
+
+// Tests and screenshots: GRIDLINE_TRACKLIB_STANDIN=<folder> answers song pages from
+// <folder>/<artist>/<title>.html (404 when there is none; a file "offline" in the folder: no
+// connection), and logs each address asked for in <folder>/requests.log. Never the network.
+update::HttpResult standInPage(const std::string& folder, const std::string& url) {
+  update::HttpResult r;
+  {
+    std::ofstream log(fs::u8path(folder) / "requests.log", std::ios::app);
+    log << url << "\n";
+  }
+  std::error_code ec;
+  if (fs::exists(fs::u8path(folder) / "offline", ec)) {
+    r.offline = true;
+    r.error = "no connection";
+    return r;
+  }
+  const std::string pre = online::kSongPages;
+  if (url.rfind(pre, 0) != 0) return r.status = 404, r;
+  std::ifstream f(fs::u8path(folder) / fs::u8path(url.substr(pre.size()) + ".html"), std::ios::binary);
+  if (!f) return r.status = 404, r;
+  std::stringstream ss;
+  ss << f.rdbuf();
+  r.status = 200;
+  r.body = ss.str();
+  return r;
+}
+
+void startLookup(App& a, const Report& pick) {
+  LookupJob& j = LJ();
+  if (j.running.load()) return;
+  std::vector<online::Query> queries = online::queriesFor(pick);
+  if (!a.settings.getBool("receipt.lookupOnline") || queries.empty()) {  // the Settings switch; no file named like a Tracklib download
+    devsig::reach("receipt-lookup-done");  // (tests: nothing to wait for)
+    return;
+  }
+  j.join();
+  online::Options o;
+  const char* standIn = std::getenv("GRIDLINE_TRACKLIB_STANDIN");
+  const char* noNet = std::getenv("GRIDLINE_NO_NETWORK");
+  if (standIn && *standIn) {
+    const std::string folder = standIn;
+    o.fetch = [folder](const std::string& url) { return standInPage(folder, url); };
+  } else {
+    o.fetch = [](const std::string& url) { return http::getPage(url, online::kTimeoutSeconds); };
+    // No network: GRIDLINE_NO_NETWORK=1, and every test or hidden run (quiet windows) never asks
+    // the real site; the cache still answers.
+    o.networkOff = (noNet && std::string(noNet) == "1") || quiet::on();
+  }
+  if (noNet && std::string(noNet) == "1") o.networkOff = true;
+  o.cachePath = online::defaultCachePath();
+  o.cancel = &j.cancel;
+  j.cancel = false;
+  j.finished = false;
+  j.project = a.projectPath;
+  j.running = true;
+  j.worker = std::thread([&j, queries, o]() {
+    gl::threads::setName("gl-receipt-web");
+    online::Run run;
+    try {
+      run = online::lookup(queries, o);
+    } catch (...) {
+      run = online::Run{};  // quietly nothing: the receipt does not depend on it
+    }
+    {
+      std::lock_guard<std::mutex> lk(j.mu);
+      j.result = std::move(run);
+    }
+    j.running = false;
+    j.finished = true;
+  });
+}
+
 std::string projectName(const App& a) {
   if (a.projectPath.empty()) return "Untitled";
   return fs::u8path(a.projectPath).stem().u8string();
@@ -88,8 +182,11 @@ void commit(App& a) {
   State& s = S();
   const std::string json = savedToJson(s.saved);
   if (json != a.doc.song().trackReceipt) a.doc.editSong("Track Receipt", [&](Song& x) { x.trackReceipt = json; });
+  s.docJson = a.doc.song().trackReceipt;
   rebuild(a);
 }
+
+bool lookingUp() { return LJ().running.load(); }
 
 namespace {
 
@@ -140,6 +237,7 @@ void startMeasure(App& a) {
     j.running = false;
     j.finished = true;
   });
+  startLookup(a, s.pick);  // the song pages, alongside
 }
 
 void finish(App& a) {
@@ -175,8 +273,37 @@ void finish(App& a) {
     const std::string json = savedToJson(s.saved);
     a.doc.editSong("Track Receipt: remember sample origins", [&](Song& x) { x.trackReceipt = json; });
   }
+  s.docJson = a.doc.song().trackReceipt;
   rebuild(a);
   devsig::reach("receipt-done");
+}
+
+// The song pages were read: what they say goes into the project's receipt (one edit, which
+// reaches the others in a shared project like any receipt edit), filling only empty fields.
+void finishLookup(App& a) {
+  LookupJob& j = LJ();
+  if (!j.finished.exchange(false)) return;
+  j.join();
+  online::Run run;
+  {
+    std::lock_guard<std::mutex> lk(j.mu);
+    run = std::move(j.result);
+  }
+  if (j.project != a.projectPath) return;  // another project is open now
+  State& s = S();
+  if (Saved next = savedFromJson(a.doc.song().trackReceipt); online::apply(next, run.results)) {
+    const std::string json = savedToJson(next);
+    a.doc.editSong("Track Receipt: licence details from the song pages", [&](Song& x) { x.trackReceipt = json; });
+  }
+  online::apply(s.saved, run.results);  // (keeps a field being typed in the window)
+  s.docJson = a.doc.song().trackReceipt;
+  rebuild(a);
+  int found = 0;
+  for (const auto& r : run.results) found += r.info.state == "found" ? 1 : 0;
+  logging::info("receipt", "song pages: " + std::to_string(found) + " of " + std::to_string(run.results.size()) + " found, " +
+                               std::to_string(run.urls.size()) + " requests" + (run.offline ? ", no connection" : "") +
+                               (run.limited ? ", asked to wait" : ""));
+  devsig::reach("receipt-lookup-done");
 }
 
 // ---- outputs
@@ -258,6 +385,7 @@ void open(App& a) {
   s.focus = true;
   if (!J().running.load()) s.page = 0;
   s.saved = savedFromJson(a.doc.song().trackReceipt);
+  s.docJson = a.doc.song().trackReceipt;
   s.refs = fileRefs(a.doc.song());
   s.scanned = scan(a.doc.song(), false);
   rebuild(a);
@@ -267,8 +395,16 @@ void close() { S().open = false; }
 
 void draw(App& a) {
   finish(a);
+  finishLookup(a);
   if (J().running.load()) workerstall::watch(a, J().watch, J().beat, "Track Receipt", "");
   State& s = S();
+  // The receipt changed in the project (another person's edit, an undo): the window shows it, unless
+  // a field is being typed in (it is taken up once the field is left).
+  if (s.open && a.doc.song().trackReceipt != s.docJson && !ImGui::IsAnyItemActive()) {
+    s.saved = savedFromJson(a.doc.song().trackReceipt);
+    s.docJson = a.doc.song().trackReceipt;
+    rebuild(a);
+  }
   // Screenshots: GRIDLINE_TRACK_RECEIPT_DEMO=picker|progress|results|areas opens a page on the project given
   // (K-133: calculate also starts the measurement, as the Calculate button does).
   static int frames = 0;
@@ -287,6 +423,7 @@ void draw(App& a) {
       s.measured = measure(a.doc.song(), o);
       s.page = 2;
       rebuild(a);
+      startLookup(a, s.pick);  // (as Calculate does: the song pages)
     }
   }
   static bool faked = false;  // (tests: a stand-in measurement; the window closes after it)
@@ -335,6 +472,7 @@ void draw(App& a) {
       ui::DialogFooter(ui::ButtonRowWidth(1, bw));
       if (ui::TextButton(i18n::tr("Cancel"), false, bw) || ::gl::keys::escapePressed()) {
         j.cancel = true;
+        LJ().cancel = true;  // (the song pages too: Calculate was cancelled)
         if (s.demoProgress >= 0) s.page = 0, s.demoProgress = -1;
       }
     } else {
@@ -361,8 +499,19 @@ void draw(App& a) {
 
 void shutdown() {
   J().cancel = true;
+  LJ().cancel = true;
   host::serveUiThreadTasksWhile(J().running);
   J().join();
+  LJ().join();
+}
+
+void settingsSection(App& a) {
+  ui::BeginSection(i18n::tr("TRACK RECEIPT"));
+  bool on = a.settings.getBool("receipt.lookupOnline");
+  if (ImGui::Checkbox(i18n::tr("Look up Tracklib licence details online"), &on)) a.settings.set("receipt.lookupOnline", on);
+  ui::Hint("While Calculate runs, Gridline reads the public song page of each sample named like a Tracklib download for its "
+           "licence, release year, genres, key, label and region. One page at a time; nothing about you or the project is sent.");
+  ui::EndSection();
 }
 
 }  // namespace gl::receiptui

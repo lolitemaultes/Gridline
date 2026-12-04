@@ -39,6 +39,7 @@ struct ScannedClass {
   bool instrument = false;
   bool eventInput = false;
   bool eventOutput = false;  // sends notes / MIDI (MIDI output port)
+  bool ara = false;          // K-91: the plugin can edit audio clips over ARA 2 (host/ara/AraHost.h)
   int inputChannels = 0, outputChannels = 0, sidechainChannels = 0;
   int latency = 0;
   std::vector<std::string> auxOutputs;  // names of extra outputs (multi-output instruments)
@@ -61,7 +62,19 @@ struct ScanResult {
   std::string error;  // why the entry is blacklisted
   std::vector<ScannedClass> classes;
   std::vector<ScanFailure> failed;  // K-180: its plugins that did not load (each listed as failed on its own)
+  // GitHub #92: scans in a row (unchanged entry) that ended failed or with some of its plugins not
+  // loaded, and whether the last such failure may pass another time (an error, a crash or a timeout
+  // while loading; not "not for this computer" or too much memory). The next scan pass tries such
+  // an entry again by itself while failedScans < kAutoRescanLimit (scanAgainLater).
+  int failedScans = 0;
+  bool transient = false;
 };
+// GitHub #92: whether a cached result that failed is tried again by the next scan pass (an app start,
+// a Rescan) although the entry did not change: a plugin that fails its first load (a first start's
+// set up, a licence or content service starting, another plugin loading beside it) is listed once
+// it loads, and one that fails every time stops being tried after kAutoRescanLimit scans.
+constexpr int kAutoRescanLimit = 2;
+bool scanAgainLater(const ScanResult& cached);
 
 Json toJson(const ScanResult& r);
 bool fromJson(const Json& j, ScanResult& r);
@@ -115,7 +128,8 @@ struct ScanReport {
   std::string childLog;            // the end of what the child wrote on stderr (its steps)
 };
 // K-267: crashes and timeouts are tried once more, alone, after the other entries (a plugin that
-// fails only while others load at the same time, or the first time it starts).
+// fails only while others load at the same time, or the first time it starts). GitHub #92: an error
+// while loading too, and an entry some of whose plugins did not load (the scan worker).
 bool scanRetryable(const ScanReport& r);
 
 // K-267: the timeouts of one entry's scan child, from the base timeout (60 s; GRIDLINE_SCAN_TIMEOUT in

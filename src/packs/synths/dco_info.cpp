@@ -232,6 +232,7 @@ PluginInfo dcoSynthInfo() {
          {DcChorus, 2}}},
   };
   p.editorWidth = 1080;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   return p;
 }
 
@@ -297,7 +298,8 @@ PluginInfo warmSynthInfo() {
          {WmOsc2Coarse, -12}, {WmOsc2Fine, 0.47f}, {WmSvfOn, 1}, {WmCut, 0.22f}, {WmEmph, 0.4f}, {WmSvfEnv, 0.8f},
          {WmSvfD, 0.3f}, {WmSvfS, 0.1f}, {WmAmpS, 0.9f}}},
   };
-  p.editorWidth = 760;
+  p.editorWidth = 940;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   return p;
 }
 
@@ -344,7 +346,8 @@ PluginInfo fmDuoInfo() {
        V{{FdDecay, 1.0f}, {FdRelease, 0.3f}, {FdM1Coarse, 0.23f}, {FdM1Init, 0.2f}, {FdM1Sustain, 0.2f},
          {FdVibrato, 0.35f}, {FdLfoRate, 0.45f}}},
   };
-  p.editorWidth = 640;
+  p.editorWidth = 760;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   return p;
 }
 

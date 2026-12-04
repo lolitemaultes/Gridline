@@ -78,15 +78,16 @@ inline void caption(App& a, const char* text, ImU32 col = 0) {
 // `base`. Drag to draw (J-99: filled and smoothed, Alt raw), right-drag resets to `rest`.
 // Returns the hovered bar (or -1).
 inline int barEditor(App& a, const PluginTarget& t, const PluginState& st, int base, int count, ImVec2 size, const char* id,
-                     ImU32 col, float rest = 1.0f, const char* hint = nullptr, const char* surface = "facet") {
+                     ImU32 col, float rest = 1.0f, const char* hint = nullptr, const char* surface = "facet", ImU32 bg = 0, ImU32 grid = 0,
+                     ImU32 hoverCol = 0) {
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImVec2 p = ImGui::GetCursorScreenPos();
   ImGui::PushID(id);
   ImGui::InvisibleButton("##bars", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
   bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
-  dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), P.surface950, 6);
-  for (int g = 1; g < 4; ++g) dl->AddLine(ImVec2(p.x, p.y + size.y * g / 4), ImVec2(p.x + size.x, p.y + size.y * g / 4), P.gridStep);
+  if (bg != 1) dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), bg ? bg : P.surface950, 6);  // 1: the caller drew it
+  for (int g = 1; g < 4; ++g) dl->AddLine(ImVec2(p.x, p.y + size.y * g / 4), ImVec2(p.x + size.x, p.y + size.y * g / 4), grid ? grid : P.gridStep);
   float cw = size.x / static_cast<float>(count);
   int hovered = -1;
   ImVec2 m = ImGui::GetIO().MousePos;
@@ -95,7 +96,7 @@ inline int barEditor(App& a, const PluginTarget& t, const PluginState& st, int b
     float v = std::clamp(val(st, base + k, rest), 0.0f, 1.0f);
     float x0 = p.x + k * cw;
     float h = v * (size.y - 6);
-    ImU32 c = k == hovered ? P.paper : theme::withAlpha(col, 0.45f + 0.55f * v);
+    ImU32 c = k == hovered ? (hoverCol ? hoverCol : P.paper) : theme::withAlpha(col, 0.45f + 0.55f * v);
     dl->AddRectFilled(ImVec2(x0 + 1, p.y + size.y - 3 - h), ImVec2(x0 + cw - 1, p.y + size.y - 3), c, 1.5f);
   }
   // J-99: left-drag strokes are filled between samples and smoothed (Alt: raw); one undo step each.

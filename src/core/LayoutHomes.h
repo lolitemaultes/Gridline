@@ -29,6 +29,7 @@ enum class HomeKind : uint8_t {
   Menu,       // a menu, popup or combo
   Unchanged,  // the same in every layout (splash, welcome screen)
   Part,       // a new part (K-112 R4): a window of its own; in Studio it floats, closed by default
+  Absent,     // the layout has no such window by design (Clips has no channel rack): it never shows there
 };
 const char* kindName(HomeKind k);
 

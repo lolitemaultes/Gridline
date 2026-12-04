@@ -14,8 +14,10 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "../core/Midi2Ump.h"
 #include "../core/MidiOpen.h"
 #include "../core/MidiSync.h"
+#include "../core/Mpe.h"
 #include "../core/Remote.h"
 
 class RtMidiIn;
@@ -31,6 +33,9 @@ struct MidiEvent {
   int portNumber = -1;
   double time = 0;  // K-226: when it arrived (MidiManager::clockNow seconds, stamped on the driver thread)
   bool surfacePad = false;  // a control surface's pad, played as this note (SurfacePads); `port` is the surface's
+  // K-215: high-resolution MIDI 2.0 UMP normalized value (0..1 or -1..+1 for pitch bend) when from UMP.
+  bool hasHighRes = false;
+  double highResValue = 0.0;
 };
 
 // A SysEx message from an input (control surfaces read their devices' answers from these).
@@ -78,8 +83,34 @@ struct MidiRouting {
   bool sustain = true;            // Sustain holds notes: Gridline holds note-offs while CC 64 is down
   bool sostenuto = true, soft = true;
   float softFactor = 0.6f;
-  bool mpe = false;               // K-144: MPE controller (channel 1 = master, 2..16 = one note each)
-  float mpeBendRange = 48.0f;     // its per-note pitch bend range, semitones
+  bool mpe = false;                         // K-144 / K-99: MPE controller enabled
+  MpeZoneMode mpeZone = MpeZoneMode::Lower; // K-99: Lower / Upper / Both zones
+  int mpeLowerMembers = 15;                 // K-99: Lower zone member channels (0..15)
+  int mpeUpperMembers = 0;                  // K-99: Upper zone member channels (0..15)
+  float mpeBendRange = 48.0f;               // its per-note pitch bend range, semitones (±12/±24/±48)
+  bool mpeRawPassthrough = true;            // K-99: hosted plugins read the member channels raw (off: note expressions)
+  MpeZoneConfig mpeConfig() const {
+    MpeZoneConfig c;
+    c.enabled = mpe;
+    c.mode = mpeZone;
+    c.lowerMembers = mpeLowerMembers;
+    c.upperMembers = mpeUpperMembers;
+    c.lowerBendRange = mpeBendRange;
+    c.upperBendRange = mpeBendRange;
+    c.rawPassthrough = mpeRawPassthrough;
+    c.normalize();
+    return c;
+  }
+  void setMpeConfig(const MpeZoneConfig& c) {
+    MpeZoneConfig n = c;
+    n.normalize();
+    mpe = n.enabled;
+    mpeZone = n.mode;
+    mpeLowerMembers = n.lowerMembers;
+    mpeUpperMembers = n.upperMembers;
+    mpeBendRange = n.mode == MpeZoneMode::Upper ? n.upperBendRange : n.lowerBendRange;
+    mpeRawPassthrough = n.rawPassthrough;
+  }
   MidiRouting() {
     for (int i = 0; i < 16; ++i) {
       route[i] = -1;
@@ -184,6 +215,8 @@ class MidiManager {
   // RtMidi callback trampoline (driver thread).
   // `syncPort`: the port is the chosen sync input.
   void onMessage(const std::string& port, int portNumber, const std::vector<unsigned char>& msg, bool syncPort = true);
+  // K-215: MIDI 2.0 UMP packet input (routes full-resolution UMP directly to AudioEngine::midi2Event and UI queue).
+  void onUmpPacket(const std::string& port, int portNumber, const midi2::UmpPacket& pkt);
   struct Port;
 
   // Copies routing / sync settings to the driver threads and the engine

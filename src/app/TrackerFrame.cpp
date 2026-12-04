@@ -35,6 +35,7 @@
 #include "../core/FileOps.h"
 #include "../core/TrackerGrid.h"
 #include "../core/TrackerKeys.h"
+#include "../core/XmCompat.h"
 #include "App.h"
 #include "ChromeBanner.h"
 #include "CollabUi.h"
@@ -58,8 +59,11 @@
 #include "TrackerPages.h"
 #include "TrackerSampleFiles.h"
 #include "TrackerOrder.h"
+#include "../core/Harmony.h"
+#include "HarmonyUi.h"
 #include "TrackerView.h"
 #include "Widgets.h"
+#include "XmExportUi.h"
 #include "StageView.h"
 #include "WindowRaise.h"
 #include "Windows.h"
@@ -74,6 +78,7 @@
 #include "RenderSheetUi.h"
 #include "ToolbarUi.h"
 #include "../core/Toolbar.h"
+#include "EndlessDragUi.h"
 
 namespace gl::trackerview {
 
@@ -558,7 +563,7 @@ bool patternRowMenu(App& a, const char* id, ImVec2 p0, ImVec2 p1) {
 // One stepper row: the label, the value in a sunken field right after it, the arrows at the box's
 // right edge (down, up). `w` is the row's width, `labelW` the label column's.
 int stepper(App& a, const char* id, const char* label, const std::string& value, ImVec2 p0, float w, float h, const char* hint, float labelW, bool fill,
-            double* typed) {
+            double* typed, bool endless) {
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const float fs = ImGui::GetFontSize();
@@ -619,6 +624,7 @@ int stepper(App& a, const char* id, const char* label, const std::string& value,
     ImGui::SetCursorScreenPos(ImVec2(v0, p0.y));
     // A click (no drag) on a typed value opens it for typing (K-297 round 7).
     const bool clicked = ImGui::InvisibleButton("##val", ImVec2(vw, h));
+    if (endless) devNoteRectAt("tempoval", v0, p0.y, v0 + vw, p0.y + h);  // (dev: the endless drag's field, "sdlat tempoval")
     if (clicked && typed && ImGui::GetStateStorage()->GetFloat(ImGui::GetItemID() + 1, 0.0f) < 3.0f) {
       editing = vid;
       std::snprintf(ebuf, sizeof ebuf, "%s", value.c_str());
@@ -628,7 +634,7 @@ int stepper(App& a, const char* id, const char* label, const std::string& value,
     if (ImGui::IsItemActive()) {
       ImGuiStorage* st = ImGui::GetStateStorage();
       const ImGuiID key = ImGui::GetItemID();
-      const ImVec2 d = ImGui::GetIO().MouseDelta;
+      const ImVec2 d = endless ? endlessdrag::heldDelta(true) : ImGui::GetIO().MouseDelta;
       float acc = st->GetFloat(key, 0.0f) + (d.x - d.y) / std::max(4.0f, std::round(fs * 0.5f));
       const int n = static_cast<int>(acc);
       if (n != 0) r = n, acc -= static_cast<float>(n);
@@ -723,7 +729,7 @@ void orderRows(App& a, ImVec2 p0, ImVec2 p1) {
     const bool other = std::any_of(s.playlist.begin(), s.playlist.end(), [](const Clip& c) { return c.kind != ClipKind::Pattern; });
     // Wrapped: the box is narrow.
     dl->AddText(a.fontRegular, rf, ImVec2(p0.x + 4, p0.y + 2), P.textFaint,
-                i18n::tr(other ? "No pattern clips. Automation clips are on the Song page." : "The song is empty: type notes, or Ins puts the pattern in"), nullptr,
+                other ? i18n::tr("No pattern clips. Automation clips are on the Song page.") : i18n::tr("The song is empty: type notes, or Ins puts the pattern in"), nullptr,
                 p1.x - p0.x - 8);
     return;
   }
@@ -780,10 +786,23 @@ void orderRows(App& a, ImVec2 p0, ImVec2 p1) {
     std::snprintf(line, sizeof line, "%s %s%s", trk::hexNum(i).c_str(), audioPart ? "AU" : trk::hexNum(trk::patternNumber(s, e.pattern)).c_str(),
                   e.patterns > 1 ? "+" : !audioPart && !e.audio.empty() ? "~" : " ");
     dl->AddText(mono, rf, ImVec2(p0.x + 4, std::round(y + (rowH - rf) * 0.5f)), col, line);
+    // K-102: a key change of the song's key track inside the entry: its key, mono, at the row's right end
+    float keyRoom = 0;
+    for (const HarmonyKey& k : s.harmony.keys)
+      if (k.pos >= e.start && k.pos < e.end) {
+        const std::string kt = harmony::keyName(k, harmony::keyUsesFlats(k.root, k.scale));
+        const float kw = mono->CalcTextSizeA(rf, FLT_MAX, 0, kt.c_str()).x;
+        if (kw + 8 < room * 0.6f) {
+          dl->AddText(mono, rf, ImVec2(std::round(p1.x - 4 - kw), std::round(y + (rowH - rf) * 0.5f)), i == current ? col : P.textDim, kt.c_str());
+          keyRoom = kw + 6;
+          harmonyui::devOrderKey(kt);
+        }
+        break;
+      }
     bool cut = false;
     if (!name.empty()) {
-      cut = a.fontRegular->CalcTextSizeA(nameFs, FLT_MAX, 0, name.c_str()).x > room;
-      theme::textEllipsis(dl, a.fontRegular, nameFs, ImVec2(nameX, std::round(y + (rowH - nameFs) * 0.5f)), room, i == current ? col : P.textDim, name.c_str());
+      cut = a.fontRegular->CalcTextSizeA(nameFs, FLT_MAX, 0, name.c_str()).x > room - keyRoom;
+      theme::textEllipsis(dl, a.fontRegular, nameFs, ImVec2(nameX, std::round(y + (rowH - nameFs) * 0.5f)), room - keyRoom, i == current ? col : P.textDim, name.c_str());
     }
     ImGui::SetCursorScreenPos(ImVec2(p0.x, y));
     ImGui::PushID(i);
@@ -1082,7 +1101,7 @@ void scopes(App& a, ImVec2 p0, ImVec2 p1) {
             }
             // R5-06: said, since the tag only shows while multichannel edit is on.
             const bool nowOn = multiTrackOn(a, c.id);
-            std::string msg = c.name + ": " + i18n::tr(nowOn ? "in multichannel edit" : "left out of multichannel edit");
+            std::string msg = c.name + ": " + (nowOn ? i18n::tr("in multichannel edit") : i18n::tr("left out of multichannel edit"));
             if (!multi) msg += std::string(" (") + i18n::tr("Multichannel edit is off in Settings") + ")";
             a.notify(msg);
           }
@@ -1169,7 +1188,7 @@ void transposeTool(App& a, ImVec2 p0, ImVec2 p1) {
         const bool same = cur && sc[r].scope == TransposeScope::Track;
         const std::string hint = same ? std::string(i18n::tr("A track holds one instrument: use All instruments, Track"))
                                       : std::string(i18n::tr(sc[r].hint)) + " \xC2\xB7 " +
-                                            i18n::tr(cur ? "only the current instrument's track (each track is one instrument)" : "every instrument's notes");
+                                            (cur ? i18n::tr("only the current instrument's track (each track is one instrument)") : i18n::tr("every instrument's notes"));
         if (same) ImGui::BeginDisabled();
         if (bevelButton(a, "##tr", names[k], ImVec2(x, y), ImVec2(xr, yb), false, hint.c_str()) && !same) transposeScope(a, sc[r].scope, steps[k], cur);
         if (same) ImGui::EndDisabled();
@@ -2697,7 +2716,7 @@ void diskScreen(App& a, ImVec2 p0, ImVec2 p1) {
   // ---- the folder shown and the name field ----
   bevelBox(dl, ImVec2(p0.x, yB + gap), p1);
   const float ty = std::round(yB + gap + 3 + (rh - fs) * 0.5f);
-  const char* pathLabel = i18n::tr(gDiskRecent ? "Recent files" : "Folder");
+  const char* pathLabel = (gDiskRecent ? i18n::tr("Recent files") : i18n::tr("Folder"));
   // cp23: one label column for both rows: the folder and the name field start at one edge (they
   // started 8 px apart at 1024x640, "Folder" being wider than "Name").
   const float plw = labelColumn(a, {pathLabel, "Name"}, 8);
@@ -2764,6 +2783,13 @@ ObjectId duplicatePattern(App& a, bool intoSong) {
   }
   const trackerorder::List olHeld = trackerorder::of(a, s);  // K-142: cached per song change
   const std::vector<trk::OrderEntry>& ol = *olHeld;
+  {
+    std::string xmWhy;
+    if (!xm::canAddPattern(s, &xmWhy) || (intoSong && !xm::canAddOrderEntry(s, static_cast<int>(ol.size()), &xmWhy))) {
+      a.notify(xmWhy, true);
+      return kNoId;
+    }
+  }
   const int cur = currentEntry(a, ol);
   a.doc.beginGroup(intoSong ? "duplicate pattern into the song" : "duplicate pattern");
   const ObjectId id = a.doc.clonePattern(a.curPattern);
@@ -2986,6 +3012,7 @@ void configScreen(App& a, ImVec2 p0, ImVec2 p1) {
     const float y = std::round(p0.y + 6 + fs + static_cast<float>(j) * rr);
     ImGui::PushID(i);
     if (radioRow(a, "##cfgpage", pages[i], ImVec2(p0.x + 4, y), ImVec2(p0.x + leftW - 4, y + rr), gConfigPage == i, pageHints[i])) gConfigPage = i;
+    trackereditors::devMenuRow((std::string("Settings page ") + pages[i]).c_str(), p0.x + 4, y, p0.x + leftW - 4, y + rr);  // (dev: "menu at Settings page MIDI input")
     ImGui::PopID();
   }
   if (bevelButton(a, "##cfgall", "All settings", ImVec2(p0.x + 4, p1.y - 4 - bh * 2 - 2), ImVec2(p0.x + leftW - 4, p1.y - 4 - bh - 2), a.showSettings,
@@ -3080,7 +3107,7 @@ void configScreen(App& a, ImVec2 p0, ImVec2 p1) {
     checkSetting("##cfgjazz", "Multichannel play", "tracker.multiJazz", xb, xb + colW, 2,
           "With edit mode off, the notes played sound on the enabled tracks in turn (a chord on several instruments)");
     checkSetting("##cfgkoff", "Record key releases", "tracker.recordKeyOff", xb, xb + colW, 3, "While recording, a key let go ends its note on the row playing");
-    group(xc, xc + colW, "Editing", 3);
+    group(xc, xc + colW, "Editing", 4);
     checkSetting("##cfgcut", "Cut keeps a copy", "tracker.cutCopies", xc, xc + colW, 0, "A cut puts what it took in the clipboard; off, a cut only deletes");
     // R7-15: the classic "change pattern length when inserting or deleting a line" (by whole bars here).
     checkSetting("##cfginsdel", "Insert, delete: length", "tracker.insDelLength", xc, xc + colW, 1,
@@ -3092,12 +3119,19 @@ void configScreen(App& a, ImVec2 p0, ImVec2 p1) {
       int idx = 0;
       for (int i = 0; i < 6; ++i)
         if (kSnap[i] == cur) idx = i;
-      const std::string val = cur <= 0 ? std::string(i18n::tr("off")) : std::to_string(cur) + " " + i18n::tr(cur == 1 ? "row" : "rows");
+      const std::string val = cur <= 0 ? std::string(i18n::tr("off")) : std::to_string(cur) + " " + (cur == 1 ? i18n::tr("row") : i18n::tr("rows"));
       const float sw2 = std::min(colW - 8, std::round(ImGui::GetFontSize() * 11.5f));
       if (const int d = stepper(a, "cfgsnap", "Record snap", val, ImVec2(xc + 4, rowY(2)), sw2, rowH,
                                 "While recording, a note goes to the nearest row that is a multiple of this (1: the nearest row); off: the row playing", sw2))
         a.settings.set("tracker.recSnap", static_cast<double>(kSnap[std::clamp(idx + d, 0, 5)]));
     }
+    // 0.7.9: Strict .xm (K-433, the song's own switch, saved in the project: Song::strictXm), here with
+    // the other editing settings; before, a button at the end of the page tabs. On, the editor keeps
+    // to what a FastTracker II module holds; the page strip then shows the check pill and the channels.
+    if (checkRow(a, "##cfgstrictxm", "Strict .xm mode", ImVec2(xc + 4, rowY(3)), ImVec2(xc + colW - 4, rowY(3) + rowH), a.doc.song().strictXm,
+                 "Keep to what a .xm module holds while editing: 4 to 32 channels, 128 instruments, 256 rows, .xm effects"))
+      xm::setStrictXm(a.doc, !a.doc.song().strictXm);
+    trackereditors::devMenuRow("Settings Strict .xm mode", xc + 4, rowY(3), xc + colW - 4, rowY(3) + rowH);
     group(xd, t1.x - pad, "Files screen", 3);
     {
       const bool byType = a.settings.getString("tracker.diskSort") == "type";
@@ -3178,6 +3212,13 @@ float extendedStripH() { return std::round(ImGui::GetFontSize() + 4) * 4 + 4 * 3
 void orderEdit(App& a, bool insert) {
   const trackerorder::List olHeld = trackerorder::of(a, a.doc.song());  // K-142: cached per song change
   const std::vector<trk::OrderEntry>& ol = *olHeld;
+  if (insert) {
+    std::string xmWhy;
+    if (!xm::canAddOrderEntry(a.doc.song(), static_cast<int>(ol.size()), &xmWhy)) {
+      a.notify(xmWhy, true);
+      return;
+    }
+  }
   const int cur = currentEntry(a, ol);
   const trk::OrderEdit r = insert ? trk::orderInsert(a.doc, cur < 0 ? static_cast<int>(ol.size()) : cur, a.curPattern) : trk::orderRemove(a.doc, cur);
   if (r == trk::OrderEdit::Spans) a.notify(i18n::tr("Its clips run into the next entries: change them on the Song page"));
@@ -3472,8 +3513,14 @@ void header(App& a) {
     };
     const float r1 = y0 + pad + bh, r2 = r1 + 2 + bh;
     if (bevelButton(a, "##oins", "Ins", ImVec2(bx, y0 + pad), ImVec2(bx + bw, r1), false,
-                    "Inserts the shown pattern at the current entry (the song after it moves right)"))
-      told(trk::orderInsert(a.doc, cur < 0 ? static_cast<int>(ol.size()) : cur, a.curPattern));
+                    "Inserts the shown pattern at the current entry (the song after it moves right)")) {
+      std::string xmWhy;
+      if (!xm::canAddOrderEntry(s, static_cast<int>(ol.size()), &xmWhy)) {
+        a.notify(xmWhy, true);
+      } else {
+        told(trk::orderInsert(a.doc, cur < 0 ? static_cast<int>(ol.size()) : cur, a.curPattern));
+      }
+    }
     if (cur < 0) ImGui::BeginDisabled();
     // The current entry's pattern, one up or down (the entry plays the next or previous pattern).
     const float hw = std::floor((bw - 1) / 2);
@@ -3564,7 +3611,8 @@ void header(App& a) {
     }
     double typedBpm = std::nan("");
     if (const int d = stepper(a, "bpm", "Tempo", bpm, ImVec2(xs + pad, y), rw, srh,
-                              "The song tempo in beats per minute: click, double-click or right-click to type (arrows: steps of 1, Shift: 0.1)", lw, fill, &typedBpm)) {
+                              "The song tempo in beats per minute: click, double-click or right-click to type (arrows: steps of 1, Shift: 0.1)", lw, fill, &typedBpm,
+                              true)) {
       const double t = ImGui::GetIO().KeyShift ? std::round(s.tempo * 10 + d) / 10.0 : std::round(s.tempo) + d;
       a.doc.setParam(songParam(SongParam::Tempo), std::clamp(t, 10.0, 522.0), true);
     }
@@ -3753,7 +3801,10 @@ void header(App& a) {
     float t0, t1;
     slot(9, &t0, &t1);
     const float hw = std::floor((bx1 - bx0 - 2) / 2);
-    if (bevelButton(a, "##addtr", "Add", ImVec2(bx0, t0), ImVec2(bx0 + hw, t1), false, "Adds a track at the end (a sampler channel)")) {
+    const bool canAddCh = xm::canAddChannel(s);
+    if (!canAddCh) ImGui::BeginDisabled();
+    if (bevelButton(a, "##addtr", "Add", ImVec2(bx0, t0), ImVec2(bx0 + hw, t1), false,
+                    canAddCh ? "Adds a track at the end (a sampler channel)" : "Strict .xm channel limit reached (raise Channels or turn off Strict .xm)")) {
       // At the end, as the classic tracker adds channels (the numbers of the others stay; one undo step).
       a.doc.beginGroup("add track");
       // R5-05: the track is added and the screen stays as it was (its editor does not open; Channel
@@ -3763,6 +3814,7 @@ void header(App& a) {
       a.doc.endGroup(false);
       if (id) a.selectChannel(id);
     }
+    if (!canAddCh) ImGui::EndDisabled();
     const Channel* last = s.channels.empty() ? nullptr : &s.channels.back();
     bool lastEmpty = last != nullptr;
     for (const Pattern& p : s.patterns) {
@@ -3920,6 +3972,11 @@ void header(App& a) {
                               i18n::tr("Add instrument..."));
         }
         if (pick) {
+          std::string xmWhy;
+          if (!xm::canAddChannel(s, &xmWhy)) {
+            a.notify(xmWhy, true);
+            break;
+          }
           a.doc.beginGroup("add instrument");
           const ObjectId id = a.addInstrument("gl.tracker");
           if (id) a.doc.moveChannel(id, static_cast<int>(a.doc.song().channels.size()) - 1);
@@ -4342,6 +4399,13 @@ void showPickedInstrument(App& a, ObjectId id) {
 
 // TRK-1118: a picked instrument at the end of the list (one undo step), as the classic list fills.
 void addTrackerInstrument(App& a, const std::string& type) {
+  {
+    std::string xmWhy;
+    if (!xm::canAddChannel(a.doc.song(), &xmWhy) || !xm::canUseInstrument(a.doc.song(), type, &xmWhy)) {
+      a.notify(xmWhy, true);
+      return;
+    }
+  }
   a.doc.beginGroup("add instrument");
   const ObjectId id = a.addInstrument(type);
   if (id != kNoId) {
@@ -4356,6 +4420,13 @@ void addTrackerInstrument(App& a, const std::string& type) {
 }
 
 void replaceTrackerInstrument(App& a, ObjectId id, const std::string& type) {
+  {
+    std::string xmWhy;
+    if (!xm::canUseInstrument(a.doc.song(), type, &xmWhy)) {
+      a.notify(xmWhy, true);
+      return;
+    }
+  }
   if (menus::replaceInstrumentPick(a, id, type)) {
     showPickedInstrument(a, id);
   }
@@ -4364,10 +4435,16 @@ void replaceTrackerInstrument(App& a, ObjectId id, const std::string& type) {
 // The picker's rows: a Tracker Sampler first (the classic empty instrument), then every built-in and
 // installed instrument by category (Studio's picker, its search and favourites included).
 void addInstrumentItems(App& a) {
-  if (ImGui::MenuItem(i18n::tr("Tracker Sampler"), nullptr, false, true)) {
+  const Song& s = a.doc.song();
+  const bool canCh = xm::canAddChannel(s);
+  if (ImGui::MenuItem(i18n::tr("Tracker Sampler"), nullptr, false, canCh)) {
     a.later([&a] { addTrackerInstrument(a, "gl.tracker"); });
   }
   ImGui::Separator();
+  if (s.strictXm) {
+    ImGui::MenuItem(canCh ? i18n::tr("Other plugins disabled in Strict .xm mode") : i18n::tr("Strict .xm channel limit reached"), nullptr, false, false);
+    return;
+  }
   menus::instrumentItems([&a](const std::string& t) { a.later([&a, t] { addTrackerInstrument(a, t); }); });
 }
 
@@ -4383,14 +4460,15 @@ void instrumentMenu(App& a, ObjectId id) {
   if (!ImGui::BeginPopup("##insmenu")) return;
   const Song& s = a.doc.song();
   const int i = s.channelIndex(id), n = static_cast<int>(s.channels.size()), src = s.channelIndex(gSourceChannel);
+  const bool canClone = xm::canAddChannel(s);
   if (insMenuItem("Move up", nullptr, false, i > 0)) a.doc.moveChannel(id, i - 1);
   if (insMenuItem("Move down", nullptr, false, i >= 0 && i + 1 < n)) a.doc.moveChannel(id, i + 1);
-  if (insMenuItem("Clone (after it)")) a.doc.cloneChannel(id);
+  if (insMenuItem("Clone (after it)", nullptr, false, canClone)) a.doc.cloneChannel(id);
   // GitHub #74: the sound and its settings only (no notes in any pattern).
-  if (insMenuItem("Clone without notes")) a.doc.cloneChannel(id, Document::CloneNotes::None);
+  if (insMenuItem("Clone without notes", nullptr, false, canClone)) a.doc.cloneChannel(id, Document::CloneNotes::None);
   // GitHub #58: this instrument's notes in the current pattern, on their own in a new pattern.
   if (const Pattern* cp = s.pattern(a.curPattern)) {
-    const bool seq = ops::channelHasSequence(*cp, id);
+    const bool seq = ops::channelHasSequence(*cp, id) && xm::canAddPattern(s);
     if (insMenuItem("Copy its notes to a new pattern", nullptr, false, seq))
       a.later([&a, pid = cp->id, id] {
         if (const ObjectId np = ops::channelsToNewPattern(a.doc, pid, {id}, false); np != kNoId) a.selectPattern(np);
@@ -4413,8 +4491,16 @@ void instrumentMenu(App& a, ObjectId id) {
       trackereditors::askConvert(a, id);
     // TRK-1118: another instrument in this one's place (its notes stay), or a new one at the list's end.
     if (ImGui::BeginMenu(i18n::tr("Replace with"))) {
-      menus::instrumentItems([&a, id](const std::string& t) { a.later([&a, id, t] { replaceTrackerInstrument(a, id, t); }); },
-                             s.channels[static_cast<size_t>(i)].plugin.type);
+      if (s.strictXm) {
+        if (ImGui::MenuItem(i18n::tr("Tracker Sampler"), nullptr, s.channels[static_cast<size_t>(i)].plugin.type == "gl.tracker", true)) {
+          a.later([&a, id] { replaceTrackerInstrument(a, id, "gl.tracker"); });
+        }
+        ImGui::Separator();
+        ImGui::MenuItem(i18n::tr("Other plugins disabled in Strict .xm mode"), nullptr, false, false);
+      } else {
+        menus::instrumentItems([&a, id](const std::string& t) { a.later([&a, id, t] { replaceTrackerInstrument(a, id, t); }); },
+                               s.channels[static_cast<size_t>(i)].plugin.type);
+      }
       ImGui::EndMenu();
     }
     // K-435: the instrument as a preset, its samples as files, the song's instruments into the library.
@@ -4491,6 +4577,94 @@ void pageStrip(App& a, ImVec2 o, float W, float py0, float stripH) {
     }
     ImGui::PopID();
     px += w + 2;
+  }
+
+  // K-433 (GitHub #81): right-aligned FastTracker II Strict .xm status on the page strip, while the
+  // mode is on: the compatibility pill and the channel limit. Kept out of gPageStrip so existing
+  // pagestrip tab queries see only the page tabs. (0.7.9: the mode's switch is in Settings >
+  // Miscellaneous, the export in File > Export > Tracker module (.xm); no buttons for them here.)
+  const Song& s = a.doc.song();
+  const auto& P = pal();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  ImFont* mono = monoFont(a);
+  const float minX = px + 8.0f;
+  float rx = o.x + W;
+  const float gap = 4.0f;
+
+  if (s.strictXm) {
+    const xm::ValidationReport& rep = xmexportui::cachedReport(a);
+    // Live compatibility pill (clickable -> Compatibility Check popover)
+    std::string pillText;
+    ImU32 ledCol = P.led;
+    if (rep.clean()) {
+      pillText = i18n::tr("XM OK");
+      ledCol = P.led;
+    } else if (rep.errors > 0) {
+      pillText = std::to_string(rep.errors) + " " + (rep.errors == 1 ? i18n::tr("XM error") : i18n::tr("XM errors"));
+      ledCol = P.danger;
+    } else {
+      pillText = std::to_string(rep.warnings) + " " + (rep.warnings == 1 ? i18n::tr("XM warn") : i18n::tr("XM warns"));
+      ledCol = P.hot;
+    }
+    const float dotR = std::max(3.0f, std::round(fs * 0.24f));
+    const float pillTextW = std::ceil(a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, pillText.c_str()).x);
+    const float pillW = 10.0f + dotR * 2.0f + 6.0f + pillTextW + 10.0f;
+    if (rx - pillW >= minX) {
+      rx -= pillW;
+      const ImVec2 p0(rx, py0), p1(rx + pillW, py1);
+      ImGui::SetCursorScreenPos(p0);
+      const bool clicked = ImGui::InvisibleButton("##xmcompatpill", ImVec2(pillW, stripH));
+      const bool hov = ImGui::IsItemHovered();
+      const bool held = ImGui::IsItemActive();
+      const bool on = xmexportui::compatCheckOpen();
+      const ImU32 fill = held ? P.surface900 : on ? P.surface600 : hov ? P.surface700 : P.surface800;
+      dl->AddRectFilled(p0, p1, fill);
+      bevelBox(dl, p0, p1, held || on);
+      const float cy = std::round((py0 + py1) * 0.5f);
+      dl->AddCircleFilled(ImVec2(std::round(p0.x + 8.0f + dotR), cy), dotR, ledCol);
+      const ImU32 ink = rep.errors > 0 ? P.danger : rep.warnings > 0 ? P.hot : P.text;
+      dl->AddText(a.fontRegular, fs, ImVec2(std::round(p0.x + 8.0f + dotR * 2.0f + 6.0f), std::round(py0 + (stripH - fs) * 0.5f)), ink, pillText.c_str());
+      ui::Hint(".xm compatibility check: click to inspect and fix issues");
+      if (clicked) {
+        if (on) xmexportui::closeCompatCheck();
+        else xmexportui::openCompatCheck(a);
+      }
+      rx -= gap;
+    }
+
+    // Channel capacity stepper (-  8 / 32 ch  +)
+    const int lim = rep.channelLimit;  // the cached check: the channel count is not recounted every frame
+    const int used = rep.usedChannels;
+    char chBuf[32];
+    std::snprintf(chBuf, sizeof chBuf, "%d / %d %s", used, lim, i18n::tr("ch"));
+    const float btnW = std::max(18.0f, std::round(stripH));
+    const float readW = std::ceil(mono->CalcTextSizeA(fs, FLT_MAX, 0, chBuf).x) + 14.0f;
+    const float capW = btnW + 1.0f + readW + 1.0f + btnW;
+    if (rx - capW >= minX) {
+      rx -= capW;
+      const bool canDown = lim > xm::kMinChannels;
+      const bool canUp = lim < xm::kMaxChannels;
+      if (!canDown) ImGui::BeginDisabled();
+      if (bevelButton(a, "##xmchdn", "-", ImVec2(rx, py0), ImVec2(rx + btnW, py1), false, "Decrease Strict .xm channel limit by 2")) {
+        xm::setStrictXmChannels(a.doc, lim - 2);
+      }
+      if (!canDown) ImGui::EndDisabled();
+      const ImVec2 r0(rx + btnW + 1.0f, py0), r1(r0.x + readW, py1);
+      dl->AddRectFilled(r0, r1, P.surface900);
+      bevelBox(dl, r0, r1, true);
+      const float tw = mono->CalcTextSizeA(fs, FLT_MAX, 0, chBuf).x;
+      dl->AddText(mono, fs, ImVec2(std::round(r0.x + (readW - tw) * 0.5f), std::round(py0 + (stripH - fs) * 0.5f)), used > lim ? P.danger : valueInk(), chBuf);
+      ImGui::SetCursorScreenPos(r0);
+      ImGui::InvisibleButton("##xmchread", ImVec2(readW, stripH));
+      ui::Hint(".xm channel usage / limit (4 to 32 even channels)");
+      const float upX = r1.x + 1.0f;
+      if (!canUp) ImGui::BeginDisabled();
+      if (bevelButton(a, "##xmchup", "+", ImVec2(upX, py0), ImVec2(upX + btnW, py1), false, "Increase Strict .xm channel limit by 2")) {
+        xm::setStrictXmChannels(a.doc, lim + 2);
+      }
+      if (!canUp) ImGui::EndDisabled();
+      rx -= gap;
+    }
   }
 }
 }  // namespace

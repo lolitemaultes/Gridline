@@ -36,7 +36,8 @@ PluginInfo patchPlayerInfo() {
   p.category = "Samplers";
   p.kind = PluginKind::Generator;
   p.usesSample = true;  // line 0 of data is the SF2 file (found, relinked and shared like a sample)
-  p.editorWidth = 1028;
+  p.editorWidth = 1100;
+  p.ownTitleBand = true;
   p.params.resize(PpCount);
   p.params[PpBank] = numbers("Bank", 129);
   p.params[PpPatch] = numbers("Patch", 128);

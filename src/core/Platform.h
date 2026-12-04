@@ -73,7 +73,9 @@ class ThreadLift {
   bool lifted() const { return lifted_; }  // the system took it (tests)
 
  private:
-  void* override_ = nullptr;  // macOS: the QoS override
+#if defined(__APPLE__)
+  void* override_ = nullptr;  // the QoS override (only macOS has one: elsewhere the field would sit unused)
+#endif
   bool lifted_ = false;
 };
 std::string cacheRoot();

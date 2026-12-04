@@ -8,7 +8,9 @@
 #include <memory>
 #include <string>
 #include "../../third_party/imgui/imgui.h"
+#include "../core/BrowserIndex.h"
 #include "../core/I18n.h"
+#include "../core/LayoutPreset.h"
 #include "../core/Log.h"
 #include "../core/Mcp.h"
 #include "../core/McpTransport.h"
@@ -18,7 +20,9 @@
 #include "../core/Secrets.h"
 #include "../host/PluginScan.h"
 #include "App.h"
+#include "BrowserUi.h"
 #include "CommandPaletteUi.h"
+#include "LayoutPresets.h"
 #include "ExportUi.h"
 #include "ProgressUi.h"
 #include "ScriptUi.h"
@@ -156,6 +160,35 @@ void ensureEnv(App& a) {
   e.app.showWindow = [&a](const std::string& name, bool open, std::string& err) { return cmdpalette::setWindowOpen(a, name, open, err); };
   e.app.settings = &a.settings;
   e.app.settingsChanged = [&a] { a.settings.save(Settings::defaultPath()); };
+  // K-483: the window layout (as View > Window layout) and the browser's library.
+  e.app.layout = [] { return std::string(layout::id(layoutui::active())); };
+  e.app.setLayout = [&a](const std::string& id, std::string& err) {
+    const layout::Preset p = layout::fromId(id);
+    if (std::string(layout::id(p)) != id || !layout::available(p, a.settings)) {
+      err = "no layout \"" + id + "\"";
+      return false;
+    }
+    layoutui::choose(a, p, layout::linkedFromSettings(a.settings));
+    a.settings.save(Settings::defaultPath());
+    return true;
+  };
+  e.app.browse = [&a](const std::string& query, size_t limit) {
+    browserui::ensureIndex(a);
+    std::vector<mcp::AppBridge::LibraryFile> v;
+    for (const browse::FileMeta& m : browserui::index().search(browse::parseQuery(query), limit)) {
+      mcp::AppBridge::LibraryFile f;
+      f.path = m.path, f.kind = browse::kindName(m.kind), f.seconds = m.seconds, f.bpm = m.bpm, f.key = m.key, f.minor = m.minor;
+      f.tags = m.tags;
+      for (const auto& t : m.fileTags) f.tags.push_back(t);
+      v.push_back(std::move(f));
+    }
+    return v;
+  };
+  e.app.libraryRoots = [&a] {
+    std::vector<std::string> v;
+    for (const auto& r : browserui::indexRoots(a)) v.push_back(r.first);
+    return v;
+  };
   M.ep = std::make_unique<mcp::HttpEndpoint>(e, "");
   M.endpointFile = mcp::defaultEndpointFile();
 }

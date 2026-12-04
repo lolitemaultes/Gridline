@@ -26,7 +26,7 @@ using V = std::vector<std::pair<int, float>>;
 PluginInfo alloyInfo() {
   PluginInfo p{"gl.alloy", "Alloy", "Synth", PluginKind::Generator, {}, false, {}};
   auto& q = p.params;
-  q.resize(AlCount);
+  q.resize(AlParamCount);
   q[AlVolume] = lin("Volume", "", 0, 256, 128);
   q[AlCoarse] = lin("Coarse", "st", -24, 24, 0);
   q[AlFine] = lin("Fine", "ct", -50, 50, 0);
@@ -102,6 +102,8 @@ PluginInfo alloyInfo() {
   q[AlNatScale] = tog("Natural EQ scale", false);
   q[AlNatWeight] = tog("Natural EQ weighting", false);
   q[AlAutoLoud] = tog("Auto loudness", false);
+  q[AlRvClassic] = tog("Reverb classic", false);
+  p.legacyDefaults.push_back({AlRvClassic, 1.f});  // K-464: states saved before keep the classic reverb
   static const char* const artShort[kAlloyEnvArts] = {"Vol", "Cut", "Res", "Pitch", "Uni pitch"};
   for (int a = 0; a < kAlloyEnvArts; ++a) {
     const std::string b = std::string(artShort[a]) + " ";
@@ -116,17 +118,17 @@ PluginInfo alloyInfo() {
   }
   p.presets = {
       {"Temple Bell", V{{AlPreDecay, 60}, {AlDecay, 6200}, {AlRelease, 4200}, {AlFullness, -260}, {AlMorph, 120}, {AlSeed1, 4120},
-                        {AlSeed2, 77}, {AlCutoff, 200}, {AlRvOn, 1}, {AlRvWet, 50}, {AlRvDecay, 40}}},
+                        {AlSeed2, 77}, {AlCutoff, 200}, {AlRvOn, 1}, {AlRvWet, 50}, {AlRvDecay, 40}, {AlRvLowCut, 19}, {AlRvHighCut, 221}}},
       {"Glass Pad", V{{AlPreDecay, 0}, {AlDecay, 10000}, {AlRelease, 5600}, {AlFullness, 320}, {AlMorph, 520}, {AlSeed1, 812},
-                      {AlUniOrder, 5}, {AlUniPitch, 150}, {AlChOrder, 4}, {AlRvOn, 1}, {AlRvWet, 70}, {AlRvRoom, 70}}},
+                      {AlUniOrder, 5}, {AlUniPitch, 150}, {AlChOrder, 4}, {AlRvOn, 1}, {AlRvWet, 70}, {AlRvRoom, 70}, {AlRvLowCut, 19}, {AlRvHighCut, 221}}},
       {"Steel Pluck", V{{AlPreDecay, 420}, {AlDecay, 1400}, {AlRelease, 700}, {AlFullness, -520}, {AlMorph, 40}, {AlSeed1, 3303},
                         {AlCutoff, 150}, {AlReso, 90}}},
       {"Gong Swell", V{{AlPreDecay, 0}, {AlDecay, 9000}, {AlRelease, 7000}, {AlFullness, 700}, {AlMorph, 800}, {AlSeed1, 57},
-                       {AlSeed2, 9001}, {AlRichness, 11}, {AlDlOn, 1}, {AlDlVol, 30}, {AlRvOn, 1}, {AlRvWet, 80}}},
+                       {AlSeed2, 9001}, {AlRichness, 11}, {AlDlOn, 1}, {AlDlVol, 30}, {AlRvOn, 1}, {AlRvWet, 80}, {AlRvLowCut, 19}, {AlRvHighCut, 221}}},
       {"Hollow Keys", V{{AlPreDecay, 200}, {AlDecay, 3000}, {AlRelease, 900}, {AlFullness, -100}, {AlComb, 1}, {AlSeed1, 1234},
                         {AlRichness, 7}}},
   };
-  p.editorWidth = 760;
+  p.editorWidth = 1020;
   return p;
 }
 
@@ -168,7 +170,8 @@ PluginInfo spectraMorphInfo() {
       {"Slow Sweep", V{{SmMorphRate, 0.05f}, {SmMorphMode, 2}, {SmReverbOn, 1}, {SmAttack, 0.4f}, {SmRelease, 1.5f}}},
       {"Vowel Drift", V{{SmMorphX, 0.5f}, {SmMorphY, 0.5f}, {SmMorphRate, 0.6f}, {SmMorphMode, 4}}},
   };
-  p.editorWidth = 760;
+  p.editorWidth = 840;
+  p.ownTitleBand = true;  // the editor draws the title band (name and icon)
   return p;
 }
 
@@ -206,7 +209,8 @@ PluginInfo grainScanInfo() {
       {"Stutter Steps", V{{GsGrainSpace, 400}, {GsWaveSpace, 107}, {GsHold, 120}, {GsLoop, 1}}},
       {"Shimmer Freeze", V{{GsWaveSpace, 0}, {GsFxDepth, 200}, {GsFxSpeed, 60}, {GsStereo, 64}, {GsHoldOn, 1}}},
   };
-  p.editorWidth = 520;
+  p.editorWidth = 840;
+  p.ownTitleBand = true;  // the editor draws the title band (name and icon)
   return p;
 }
 
@@ -228,7 +232,8 @@ PluginInfo splineScratchInfo() {
       {"Fast Cuts", V{{SsSpeed, 768}, {SsAttack, 5}, {SsRelease, 600}}},
       {"Slow Drag", V{{SsSpeed, 256}, {SsAttack, 60}}},
   };
-  p.editorWidth = 760;
+  p.editorWidth = 840;
+  p.ownTitleBand = true;  // the editor draws the title band (name and icon)
   return p;
 }
 

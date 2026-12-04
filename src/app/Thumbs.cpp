@@ -8,12 +8,14 @@
 #include <SDL_opengl.h>
 #include "GlEpoch.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cfloat>
+#include <cmath>
 #include <filesystem>
 #include <map>
 #include <thread>
@@ -98,11 +100,87 @@ struct ThumbRun {
   bool crawl = false, crawling = false, crawled = false, collect = false;
   std::vector<ImVec2> clicks;
   std::vector<ImGuiID> clickIds;
+  std::vector<uint8_t> clickRight;  // K-457: a right click (context menus) for the light audit
   size_t crawlIdx = 0;
   int crawlStep = 0;
+  // K-457 --light-audit: every editor in Light, on its first page and after every click of the
+  // crawl (pages, tabs, modes, drop-downs), checked for dark surfaces (lightcheck below).
+  bool light = false;
+  std::string lightTsv;
+  std::map<std::string, std::vector<std::array<int, 4>>> lightAllow;  // type -> boxes x, y, w, h (true content: a picture of a record, ...)
+  int lightEditors = 0, lightStates = 0, lightFailStates = 0;
+  std::vector<std::string> lightFailTypes;
+  bool lightTypeFailed = false;
+  int lightTypeStates = 0, lightTypePics = 0;
+  std::string contrastTsv;  // K-457: text runs under 4.5:1 (under 3:1 fails)
+  int contrastFailStates = 0, contrastLowRuns = 0;
+  std::vector<std::string> contrastFailTypes;
+  bool contrastTypeFailed = false;
+  int contrastPics = 0;
 };
 constexpr float kAuditFactors[3] = {1.0f, 1.5f, 2.0f};
 ThumbRun run;
+
+// K-457: dark regions of a Light frame. A pixel is dark when its luma (Rec. 601) is under
+// kDarkLuma, or when it is a neutral grey (channel spread under kGreySpread) under kGreyLuma: the
+// Light theme's lowest surface role is about 0.8, so a grey slab below 0.7 is a dark-theme
+// colour (a slate panel, a grey well), while a lit accent of the same luma is content. The frame is cut into kCell x kCell cells (logical px, framebuffer scale applied)
+// and a cell is dark when at least 90 % of its pixels are. A region fails when it holds a block
+// of 3 x 3 dark cells (24 x 24 px at 1x): a dark panel, well, display, knob body or switch, never
+// a line of text, a glyph or a thin rule.
+constexpr float kDarkLuma = 0.30f, kGreyLuma = 0.70f, kGreySpread = 0.15f;
+constexpr int kCell = 8;
+struct DarkRegion {
+  int x0, y0, x1, y1;  // logical px in the image
+};
+std::vector<DarkRegion> darkRegions(const png::Image& img, float scale) {
+  std::vector<DarkRegion> out;
+  const int cell = std::max(1, static_cast<int>(static_cast<float>(kCell) * scale + 0.5f));
+  const int cw = img.width / cell, ch = img.height / cell;
+  if (cw < 3 || ch < 3) return out;
+  std::vector<uint8_t> dark(static_cast<size_t>(cw) * static_cast<size_t>(ch), 0);
+  for (int cy = 0; cy < ch; ++cy)
+    for (int cx = 0; cx < cw; ++cx) {
+      int n = 0;
+      for (int y = cy * cell; y < (cy + 1) * cell; ++y)
+        for (int x = cx * cell; x < (cx + 1) * cell; ++x) {
+          const uint8_t* px = img.pixels.data() + (static_cast<size_t>(y) * static_cast<size_t>(img.width) + static_cast<size_t>(x)) * static_cast<size_t>(img.channels);
+          const float l = (0.299f * px[0] + 0.587f * px[1] + 0.114f * px[2]) / 255.0f;
+          const float spread = static_cast<float>(std::max({px[0], px[1], px[2]}) - std::min({px[0], px[1], px[2]})) / 255.0f;
+          if (l < kDarkLuma || (l < kGreyLuma && spread < kGreySpread)) ++n;
+        }
+      dark[static_cast<size_t>(cy) * static_cast<size_t>(cw) + static_cast<size_t>(cx)] = n * 10 >= cell * cell * 9;
+    }
+  auto at = [&](int x, int y) { return dark[static_cast<size_t>(y) * static_cast<size_t>(cw) + static_cast<size_t>(x)] != 0; };
+  std::vector<uint8_t> seen(dark.size(), 0);
+  for (int y = 0; y + 2 < ch; ++y)
+    for (int x = 0; x + 2 < cw; ++x) {
+      bool block = true;
+      for (int j = 0; j < 3 && block; ++j)
+        for (int i = 0; i < 3 && block; ++i) block = at(x + i, y + j);
+      if (!block || seen[static_cast<size_t>(y) * static_cast<size_t>(cw) + static_cast<size_t>(x)]) continue;
+      // the connected dark cells around the block
+      DarkRegion r{x, y, x, y};
+      std::vector<std::pair<int, int>> st{{x, y}};
+      seen[static_cast<size_t>(y) * static_cast<size_t>(cw) + static_cast<size_t>(x)] = 1;
+      while (!st.empty()) {
+        auto [px, py] = st.back();
+        st.pop_back();
+        r.x0 = std::min(r.x0, px), r.y0 = std::min(r.y0, py), r.x1 = std::max(r.x1, px), r.y1 = std::max(r.y1, py);
+        const int nb[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (const auto& d : nb) {
+          const int nx = px + d[0], ny = py + d[1];
+          if (nx < 0 || ny < 0 || nx >= cw || ny >= ch || !at(nx, ny)) continue;
+          uint8_t& sn = seen[static_cast<size_t>(ny) * static_cast<size_t>(cw) + static_cast<size_t>(nx)];
+          if (!sn) sn = 1, st.push_back({nx, ny});
+        }
+      }
+      const float k = static_cast<float>(cell) / scale;
+      out.push_back(DarkRegion{static_cast<int>(static_cast<float>(r.x0) * k), static_cast<int>(static_cast<float>(r.y0) * k),
+                               static_cast<int>(static_cast<float>(r.x1 + 1) * k), static_cast<int>(static_cast<float>(r.y1 + 1) * k)});
+    }
+  return out;
+}
 int auditRepeat = 1;  // K-155: GRIDLINE_AUDIT_REPEAT rounds of the editor list
 
 }  // namespace
@@ -206,6 +284,24 @@ bool thumbMode() { return run.on; }
 
 void setBindingCrawl(bool on) { run.crawl = on; }
 
+void setLightAudit(const std::string& allowlist) {
+  run.light = true;
+  run.crawl = true;
+  run.lightTsv = "type\tstate\tx\ty\tw\th\n";
+  if (FILE* f = std::fopen(allowlist.c_str(), "rb")) {
+    char line[512];
+    while (std::fgets(line, sizeof line, f)) {
+      std::string l(line);
+      while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+      if (l.empty() || l[0] == '#') continue;
+      char type[128] = {0};
+      std::array<int, 4> b{};
+      if (std::sscanf(l.c_str(), "%127s %d %d %d %d", type, &b[0], &b[1], &b[2], &b[3]) == 5) run.lightAllow[type].push_back(b);
+    }
+    std::fclose(f);
+  }
+}
+
 namespace {
 // Item hook (ImGuiItemHook.h): items of the editor window, collected on its first draw.
 void onItem(ImGuiID id, ImVec2 a, ImVec2 b) {
@@ -216,8 +312,14 @@ void onItem(ImGuiID id, ImVec2 a, ImVec2 b) {
   if (!w || !w->RootWindow || std::strcmp(w->RootWindow->Name, "##thumbgen") != 0 || id == w->ID) return;
   if (b.x - a.x < 3 || b.y - a.y < 3) return;
   if (std::find(run.clickIds.begin(), run.clickIds.end(), id) != run.clickIds.end()) return;
+  if (run.light && run.clickIds.size() >= 600) return;  // K-457: a bound on very large editors
   run.clickIds.push_back(id);
   run.clicks.push_back(ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f));
+  run.clickRight.push_back(0);
+  if (run.light && run.clickIds.size() <= 4) {  // K-457: the first items' context menus too (knob / preset menus)
+    run.clicks.push_back(ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f));
+    run.clickRight.push_back(1);
+  }
 }
 
 // One step of the crawl per frame: press + release queued (ImGui trickles them
@@ -231,8 +333,9 @@ void crawlStep(App& a) {
   }
   if (run.crawlStep == 0) {
     io.AddMousePosEvent(run.clicks[run.crawlIdx].x, run.clicks[run.crawlIdx].y);
-    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    const ImGuiMouseButton btn = run.crawlIdx < run.clickRight.size() && run.clickRight[run.crawlIdx] ? ImGuiMouseButton_Right : ImGuiMouseButton_Left;
+    io.AddMouseButtonEvent(btn, true);
+    io.AddMouseButtonEvent(btn, false);
   }
   if (++run.crawlStep >= 4) {
     a.fileDialog.open = false;  // "Load…" buttons: no dialogs in an audit run
@@ -353,12 +456,13 @@ void writeBindings(const std::string& type) {
 void thumbDraw(App& a) {
   run.drawn = false;
   if (!run.on || run.idx >= run.types.size()) return;
+  if (run.light && ImGui::GetFrameCount() < 120) return;  // K-457: the first frames of a run are not the theme's yet
   const std::string& type = run.types[run.idx];
   const PluginInfo* info = findPlugin(type);
   if (!info) return;
   if (run.crawling && !run.crawled) crawlStep(a);
   if (run.phase == 0) {
-    run.clicks.clear(), run.clickIds.clear();
+    run.clicks.clear(), run.clickIds.clear(), run.clickRight.clear();
     run.setup = false;
     a.settingsChannel = kNoId;
     a.fxEditor = {kNoId, -1};
@@ -398,7 +502,7 @@ void thumbDraw(App& a) {
     if (auditing) {
       if (!run.noteFx) audit::begin();  // layout check: plugin editors only
       if (run.factor == 0) audit::bindBegin();
-      run.collect = run.crawl && !run.crawling && run.factor == 0 && run.phase == 1;
+      run.collect = run.crawl && ((!run.crawling && run.factor == 0 && run.phase == 1) || (run.light && run.crawling));  // K-457: and the pages the crawl opens
       imhook::setItemHook(&onItem);  // crawl clicks (run.collect) + J-128 alignment items
       drawBody(a, width);
       imhook::setItemHook(nullptr), run.collect = false;
@@ -524,6 +628,202 @@ bool grab(int fbW, int fbH, png::Image& img) {
   return true;
 }
 
+// K-457: one state of the current editor in Light (its window and any popup it opened).
+void grabRect(int fbW, int fbH, ImVec2 pos, ImVec2 size, png::Image& img) {
+  const ImVec2 sc = ImGui::GetIO().DisplayFramebufferScale;
+  const int x0 = std::max(0, static_cast<int>(pos.x * sc.x)), y0 = std::max(0, static_cast<int>(pos.y * sc.y));
+  const int w = std::min(static_cast<int>(size.x * sc.x), fbW - x0), h = std::min(static_cast<int>(size.y * sc.y), fbH - y0);
+  img.width = std::max(0, w), img.height = std::max(0, h), img.channels = 3;
+  if (w <= 8 || h <= 8) return;
+  img.pixels.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 3);
+  std::vector<uint8_t> raw(img.pixels.size());
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glReadPixels(x0, fbH - y0 - h, w, h, GL_RGB, GL_UNSIGNED_BYTE, raw.data());
+  for (int y = 0; y < h; ++y)
+    std::copy_n(raw.data() + static_cast<size_t>(h - 1 - y) * static_cast<size_t>(w) * 3, static_cast<size_t>(w) * 3,
+                img.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 3);
+}
+
+
+// K-457: text contrast of a Light frame. Every glyph quad in this frame's draw data (font atlas
+// texels, not the white pixel or the baked lines) inside the checked rectangle is measured against
+// the pixels actually drawn behind it: the background is the median of 6 points just above and
+// below the glyph box, the ink is the glyph colour blended over it. A glyph another window covers (no pixel
+// of the box leans toward its ink) is skipped. Glyphs of one colour on one line join into a run;
+// a run under kContrastFail fails, one under kContrastLow is reported (disabled text may sit
+// between the two; normal captions should not).
+constexpr float kContrastFail = 3.0f, kContrastLow = 4.5f;
+struct TextRun {
+  float x0, y0, x1, y1, ratio;
+  ImU32 col;
+  const char* owner;  // the draw list's window
+};
+float relLum(float r, float g, float b) {
+  auto lin = [](float c) { return c <= 0.03928f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); };
+  return 0.2126f * lin(r) + 0.7152f * lin(g) + 0.0722f * lin(b);
+}
+std::vector<TextRun> lowContrastRuns(const png::Image& img, ImVec2 origin, float scale, const ImGuiWindow* root) {
+  std::vector<TextRun> runs;
+  const ImDrawData* dd = ImGui::GetDrawData();
+  ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+  if (!dd || !atlas || img.pixels.empty()) return runs;
+  const ImVec2 white = atlas->TexUvWhitePixel;
+  ImVec4 lines = atlas->TexUvLines[0];
+  for (const ImVec4& l : atlas->TexUvLines)
+    lines = ImVec4(std::min(lines.x, l.x), std::min(lines.y, l.y), std::max(lines.z, l.z), std::max(lines.w, l.w));
+  const ImTextureID fontTex = atlas->TexRef.GetTexID();
+  auto px = [&](int x, int y, float* o) {
+    x = std::clamp(x, 0, img.width - 1), y = std::clamp(y, 0, img.height - 1);
+    const uint8_t* p = img.pixels.data() + (static_cast<size_t>(y) * static_cast<size_t>(img.width) + static_cast<size_t>(x)) * 3;
+    o[0] = p[0] / 255.0f, o[1] = p[1] / 255.0f, o[2] = p[2] / 255.0f;
+  };
+  const float W = static_cast<float>(img.width) / scale, H = static_cast<float>(img.height) / scale;
+  std::vector<const ImDrawList*> lists;  // the checked window and its children only (other windows' text can lie under the rectangle)
+  if (ImGuiContext* g = ImGui::GetCurrentContext())
+    for (ImGuiWindow* w : g->Windows)
+      if (w->Active && w->RootWindow == root) lists.push_back(w->DrawList);
+  for (const ImDrawList* dl : lists) {
+    for (const ImDrawCmd& cmd : dl->CmdBuffer) {
+      if (cmd.UserCallback || cmd.TexRef.GetTexID() != fontTex) continue;
+      for (unsigned i = cmd.IdxOffset; i + 5 < cmd.IdxOffset + cmd.ElemCount; i += 6) {
+        const unsigned vb = cmd.VtxOffset;
+        const ImDrawVert& a = dl->VtxBuffer[static_cast<int>(vb + dl->IdxBuffer[static_cast<int>(i)])];
+        const ImDrawVert& c = dl->VtxBuffer[static_cast<int>(vb + dl->IdxBuffer[static_cast<int>(i + 2)])];
+        if (a.col != c.col || (a.col >> IM_COL32_A_SHIFT) < 24) continue;
+        const ImVec2 uv((a.uv.x + c.uv.x) * 0.5f, (a.uv.y + c.uv.y) * 0.5f);
+        if (std::fabs(a.uv.x - c.uv.x) < 1e-7f || std::fabs(a.uv.y - c.uv.y) < 1e-7f) continue;  // a solid fill
+        if (std::fabs(uv.x - white.x) < 1e-6f && std::fabs(uv.y - white.y) < 1e-6f) continue;
+        if (uv.x >= lines.x && uv.x <= lines.z && uv.y >= lines.y && uv.y <= lines.w) continue;  // baked anti-aliased lines
+        float x0 = std::max(std::min(a.pos.x, c.pos.x), cmd.ClipRect.x) - origin.x, y0 = std::max(std::min(a.pos.y, c.pos.y), cmd.ClipRect.y) - origin.y;
+        float x1 = std::min(std::max(a.pos.x, c.pos.x), cmd.ClipRect.z) - origin.x, y1 = std::min(std::max(a.pos.y, c.pos.y), cmd.ClipRect.w) - origin.y;
+        if (x1 - x0 < 2.0f || y1 - y0 < 4.0f || x0 < 0 || y0 < 0 || x1 > W || y1 > H) continue;
+        // background: the median luma of 8 points just outside the box
+        std::array<std::array<float, 3>, 6> bg{};  // above and below only: a neighbouring letter can touch the sides
+        const float mx = (x0 + x1) * 0.5f;
+        const float pts[6][2] = {{x0, y0 - 1.5f}, {mx, y0 - 1.5f}, {x1 - 0.5f, y0 - 1.5f}, {x0, y1 + 1.5f}, {mx, y1 + 1.5f}, {x1 - 0.5f, y1 + 1.5f}};
+        for (int k = 0; k < 6; ++k) px(static_cast<int>(pts[k][0] * scale), static_cast<int>(pts[k][1] * scale), bg[static_cast<size_t>(k)].data());
+        std::sort(bg.begin(), bg.end(), [](const auto& p, const auto& q) { return p[0] + p[1] + p[2] < q[0] + q[1] + q[2]; });
+        const float* b = bg[3].data();
+        const ImVec4 t = ImGui::ColorConvertU32ToFloat4(a.col);
+        const float ink[3] = {t.x * t.w + b[0] * (1 - t.w), t.y * t.w + b[1] * (1 - t.w), t.z * t.w + b[2] * (1 - t.w)};
+        const float lb = relLum(b[0], b[1], b[2]), li = relLum(ink[0], ink[1], ink[2]);
+        const float ratio = (std::max(lb, li) + 0.05f) / (std::min(lb, li) + 0.05f);
+        if (ratio >= kContrastLow) continue;
+        // visible? some pixel of the box leans at least halfway from the background toward the ink
+        const float d[3] = {ink[0] - b[0], ink[1] - b[1], ink[2] - b[2]};
+        const float dd2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        if (dd2 > 0.0004f) {
+          float best = 0;
+          for (int y = static_cast<int>(y0 * scale); y < static_cast<int>(y1 * scale); ++y)
+            for (int x = static_cast<int>(x0 * scale); x < static_cast<int>(x1 * scale); ++x) {
+              float q[3];
+              px(x, y, q);
+              best = std::max(best, ((q[0] - b[0]) * d[0] + (q[1] - b[1]) * d[1] + (q[2] - b[2]) * d[2]) / dd2);
+            }
+          if (best < 0.5f) continue;
+        }
+        if (!runs.empty() && runs.back().col == a.col && std::fabs(runs.back().y0 - y0) < 3 && x0 - runs.back().x1 < 8 && x0 >= runs.back().x0 - 1) {
+          TextRun& r = runs.back();
+          r.x1 = std::max(r.x1, x1), r.y1 = std::max(r.y1, y1), r.ratio = std::min(r.ratio, ratio);
+        } else {
+          runs.push_back({x0, y0, x1, y1, ratio, a.col, dl->_OwnerName ? dl->_OwnerName : ""});
+        }
+      }
+    }
+  }
+  return runs;
+}
+
+void lightCheck(int fbW, int fbH, const std::string& state) {
+  if (!run.drawn || run.idx >= run.types.size()) return;
+  const std::string& type = run.types[run.idx];
+  const float scale = ImGui::GetIO().DisplayFramebufferScale.x > 0 ? ImGui::GetIO().DisplayFramebufferScale.x : 1.0f;
+  std::vector<std::pair<ImVec2, ImVec2>> rects{{run.pos, run.size}};
+  std::vector<const ImGuiWindow*> rectWins{ImGui::FindWindowByName("##thumbgen")};
+  if (ImGuiContext* g = ImGui::GetCurrentContext())
+    for (const ImGuiPopupData& pd : g->OpenPopupStack)
+      if (pd.Window && pd.Window->WasActive) rects.push_back({pd.Window->Pos, pd.Window->Size}), rectWins.push_back(pd.Window->RootWindow);
+  ++run.lightStates, ++run.lightTypeStates;
+  bool failed = false, contrastFailed = false;
+  png::Image contrastPic;
+  for (size_t ri = 0; ri < rects.size(); ++ri) {
+    png::Image img;
+    grabRect(fbW, fbH, rects[ri].first, rects[ri].second, img);
+    if (img.pixels.empty()) continue;
+    for (const TextRun& r : lowContrastRuns(img, rects[ri].first, scale, rectWins[ri])) {  // K-457: text contrast
+      if (r.x1 - r.x0 < 8) continue;  // a lone glyph (a bullet, an arrow) is not a caption
+      char line[384];
+      const bool fail = r.ratio < kContrastFail;
+      std::snprintf(line, sizeof line, "%s\t%s%s\t%d\t%d\t%d\t%d\t%.2f\t%08X\t%s\t%.60s\n", type.c_str(), state.c_str(), ri ? " (popup)" : "", static_cast<int>(r.x0),
+                    static_cast<int>(r.y0), static_cast<int>(r.x1 - r.x0), static_cast<int>(r.y1 - r.y0), static_cast<double>(r.ratio), r.col, fail ? "fail" : "low", r.owner);
+      run.contrastTsv += line;
+      if (fail) contrastFailed = true;
+      else ++run.contrastLowRuns;
+      if (run.contrastPics < 4 && (fail || r.ratio < kContrastLow)) {  // the first few states with weak text: a picture, the runs outlined
+        if (contrastPic.pixels.empty()) contrastPic = img;
+        const int X0 = static_cast<int>(r.x0 * scale) - 1, X1 = static_cast<int>(r.x1 * scale) + 1, Y0 = static_cast<int>(r.y0 * scale) - 1, Y1 = static_cast<int>(r.y1 * scale) + 1;
+        for (int x = std::max(0, X0); x < std::min(contrastPic.width, X1); ++x)
+          for (int y : {Y0, Y1})
+            if (y >= 0 && y < contrastPic.height) {
+              uint8_t* q = contrastPic.pixels.data() + (static_cast<size_t>(y) * static_cast<size_t>(contrastPic.width) + static_cast<size_t>(x)) * 3;
+              q[0] = fail ? 255 : 0, q[1] = 0, q[2] = fail ? 220 : 255;
+            }
+      }
+    }
+    if (!contrastPic.pixels.empty() && ri == 0 && contrastFailed) {  // a failing state only
+      ++run.contrastPics;
+      std::error_code ec;
+      fs::create_directories(fs::path(run.auditDir) / "light_contrast", ec);
+      char name[160];
+      std::snprintf(name, sizeof name, "%s_%03d.png", safeName(type).c_str(), run.lightTypeStates);
+      png::writeFile((fs::path(run.auditDir) / "light_contrast" / name).string(), contrastPic);
+      contrastPic = png::Image();
+    }
+    contrastPic = png::Image();
+    for (const DarkRegion& r : darkRegions(img, scale)) {
+      char line[256];
+      std::snprintf(line, sizeof line, "%s\t%s%s\t%d\t%d\t%d\t%d\n", type.c_str(), state.c_str(), ri ? " (popup)" : "", r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+      bool allowed = false;  // inside a listed box of true content (6 px slack)
+      if (auto it = run.lightAllow.find(type); it != run.lightAllow.end() && ri == 0)
+        for (const auto& b : it->second)
+          allowed = allowed || (r.x0 >= b[0] - 6 && r.y0 >= b[1] - 6 && r.x1 <= b[0] + b[2] + 6 && r.y1 <= b[1] + b[3] + 6);
+      if (allowed) {
+        run.lightTsv += std::string(line).insert(std::string(line).size() - 1, "\tallowed");
+        continue;
+      }
+      run.lightTsv += line;
+      if (!failed) {  // the first failing state of an editor: its picture, the region outlined
+        failed = true;
+        if (run.lightTypePics < 6) {  // the first few failing states of an editor
+          ++run.lightTypePics;
+          png::Image m = img;
+          for (const DarkRegion& q : darkRegions(img, scale))
+            for (int t = 0; t < 2; ++t)
+              for (int x = static_cast<int>(static_cast<float>(q.x0) * scale); x < std::min(m.width, static_cast<int>(static_cast<float>(q.x1) * scale)); ++x)
+                for (int y : {static_cast<int>(static_cast<float>(q.y0) * scale) + t, std::min(m.height - 1, static_cast<int>(static_cast<float>(q.y1) * scale)) - t}) {
+                  if (y < 0 || y >= m.height) continue;
+                  uint8_t* px = m.pixels.data() + (static_cast<size_t>(y) * static_cast<size_t>(m.width) + static_cast<size_t>(x)) * 3;
+                  px[0] = 255, px[1] = 0, px[2] = 220;
+                }
+          std::error_code ec;
+          fs::create_directories(fs::path(run.auditDir) / "light_fail", ec);
+          char name[160];
+          std::snprintf(name, sizeof name, "%s_%03d.png", safeName(type).c_str(), run.lightTypeStates);
+          png::writeFile((fs::path(run.auditDir) / "light_fail" / name).string(), m);
+        }
+      }
+    }
+  }
+  if (contrastFailed) {
+    ++run.contrastFailStates;
+    if (!run.contrastTypeFailed) run.contrastTypeFailed = true, run.contrastFailTypes.push_back(type);
+  }
+  if (failed) {
+    ++run.lightFailStates;
+    if (!run.lightTypeFailed) run.lightTypeFailed = true, run.lightFailTypes.push_back(type);
+  }
+}
+
 // Contact sheets (kSheetCols x kSheetRows editors a page) and the TSV.
 void finishAudit() {
   const fs::path dir(run.auditDir);
@@ -546,6 +846,24 @@ void finishAudit() {
     char name[32];
     std::snprintf(name, sizeof name, "sheet_%02zu.png", page);
     png::writeFile((dir / name).string(), sheet);
+  }
+  if (run.light) {  // K-457
+    if (FILE* f = std::fopen((dir / "light_audit.tsv").string().c_str(), "wb")) {
+      std::fwrite(run.lightTsv.data(), 1, run.lightTsv.size(), f);
+      std::fclose(f);
+    }
+    std::string list;
+    for (const std::string& t : run.lightFailTypes) list += " " + t;
+    if (FILE* f = std::fopen((dir / "light_contrast.tsv").string().c_str(), "wb")) {
+      std::fwrite(run.contrastTsv.data(), 1, run.contrastTsv.size(), f);
+      std::fclose(f);
+    }
+    std::string clist;
+    for (const std::string& t : run.contrastFailTypes) clist += " " + t;
+    std::fprintf(stderr, "light contrast: %zu editors with text under 3:1 in %d states (%d runs between 3:1 and 4.5:1):%s\n", run.contrastFailTypes.size(),
+                 run.contrastFailStates, run.contrastLowRuns, clist.c_str());
+    std::fprintf(stderr, "light audit: %zu editors, %d states checked; %zu editors with dark regions in %d states:%s\n", run.types.size(), run.lightStates,
+                 run.lightFailTypes.size(), run.lightFailStates, list.c_str());
   }
   if (FILE* f = std::fopen((dir / "layout_audit.tsv").string().c_str(), "wb")) {
     std::fwrite(run.tsv.data(), 1, run.tsv.size(), f);
@@ -574,7 +892,7 @@ void finishAudit() {
     std::fwrite(s.data(), 1, s.size(), f);
     std::fclose(f);
   }
-  auditIssues() = run.issueCount;
+  auditIssues() = run.light ? static_cast<int>(run.lightFailTypes.size()) : run.issueCount;  // K-457: the light audit fails on dark regions only
   std::fprintf(stderr, "layout audit: %zu editors, %d with issues at width x1, %d issues in all\n", run.types.size(), run.editorsWithIssues,
                run.issueCount);
   std::fprintf(stderr, "alignment audit: %d editors with findings at width x1; findings x1 %d, x1.5 %d, x2 %d\n", run.alignEditors, run.alignCount[0],
@@ -658,8 +976,13 @@ void teardown(App& a) {
 
 bool thumbCapture(App& a, int fbW, int fbH) {
   if (!run.on) return true;
+  if (run.light && ImGui::GetFrameCount() < 120) return true;  // K-457 (see thumbDraw)
   if (run.crawling) {  // --binding-crawl (see crawlStep)
-    if (!run.crawled) return true;
+    if (!run.crawled) {
+      if (run.light && run.crawlStep == 3) lightCheck(fbW, fbH, "click " + std::to_string(run.crawlIdx + 1) + (run.crawlIdx < run.clickRight.size() && run.clickRight[run.crawlIdx] ? " (right)" : "") + " @" +
+                     std::to_string(static_cast<int>(run.clicks[run.crawlIdx].x - run.pos.x)) + "," + std::to_string(static_cast<int>(run.clicks[run.crawlIdx].y - run.pos.y)));  // K-457
+      return true;
+    }
     run.crawling = false;
     writeBindings(run.types[run.idx]);
     teardown(a);
@@ -698,6 +1021,11 @@ bool thumbCapture(App& a, int fbW, int fbH) {
     run.alignCount[run.factor] += static_cast<int>(r.findings.size());
     if (run.factor == 0 && !r.findings.empty()) ++run.alignEditors;
     if (run.factor == 0 && !run.crawl) writeBindings(type);
+    if (run.light && run.factor == 0) {  // K-457: the editor as it opens
+      run.lightTypeFailed = false, run.contrastTypeFailed = false, run.contrastPics = 0, run.lightTypeStates = 0, run.lightTypePics = 0;
+      ++run.lightEditors;
+      lightCheck(fbW, fbH, "first page");
+    }
     if (run.factor == 0) {
       if (!r.issues.empty()) ++run.editorsWithIssues;
       png::Image img;
@@ -711,7 +1039,7 @@ bool thumbCapture(App& a, int fbW, int fbH) {
         }
       }
     }
-    if (++run.factor < 3) {
+    if (!run.light && ++run.factor < 3) {  // K-457: the light audit stays at width x1
       run.phase = 1;  // same plugin, next width
       return true;
     }

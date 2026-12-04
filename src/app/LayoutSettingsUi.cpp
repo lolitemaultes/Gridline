@@ -3,6 +3,7 @@
 // list (a right-click on an empty bit of a bar); every change here is the same data those edit.
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -428,6 +429,13 @@ void layoutsSettingsPage(App& a, float fieldW) {
     for (int k = 0; k < layout::kLayoutCount; ++k) names[k] = layout::displayName(static_cast<Preset>(k));
     ui::Segmented("##layoutpick", names, layout::kLayoutCount, &gLayout, 90, ImGui::GetFrameHeight());
     ImGui::SameLine(0, theme::kS3);
+    if (layout::isBeta(static_cast<Preset>(gLayout))) {  // the layout picked is still being finished
+      const ImVec2 bp = ImGui::GetCursorScreenPos();
+      const float bh = 16.0f, bw = ui::BetaBadgeWidth(bh);
+      ui::BetaBadge(ImGui::GetWindowDrawList(), ImVec2(bp.x, std::round(bp.y + (ImGui::GetFrameHeight() - bh) * 0.5f)), bh);
+      ImGui::Dummy(ImVec2(bw, ImGui::GetFrameHeight()));
+      ImGui::SameLine(0, theme::kS3);
+    }
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(theme::vec(theme::pal().textFaint), "%s", tr("Applies to this layout and its workspaces; nothing here goes into a project."));
   }

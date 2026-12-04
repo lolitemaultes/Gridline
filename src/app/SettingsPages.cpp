@@ -31,6 +31,7 @@
 #include "ScriptUi.h"
 #include "Theme.h"
 #include "SuiteUi.h"
+#include "TrackReceiptUi.h"
 #include "UpdateUi.h"
 #include "UrlImportUi.h"
 #include "Widgets.h"
@@ -61,7 +62,7 @@ void generalSettingsPage(App& a, float fieldW) {
   if (st.getBool("general.launcher")) ui::Label("WITHOUT THE WELCOME SCREEN");
   {
     static const char* modes[] = {"template", "empty", "last"};
-    static const char* names[] = {"Open the default template", "Start with an empty project", "Reopen the last project"};
+    static const char* names[] = {i18n::N_("Open the default template"), i18n::N_("Start with an empty project"), i18n::N_("Reopen the last project")};
     std::string cur = st.getString("general.startup");
     if (ui::OptionsAsMenus()) {  // K-112b checkpoint 35: a pop-up menu in the Smooth layout
       const char* labels[3];
@@ -104,17 +105,31 @@ void generalSettingsPage(App& a, float fieldW) {
   label("Display language");
   {
     auto langs = i18n::available(langDir(a));
-    std::string cur = st.getString("general.language");
+    const std::string cur = i18n::language();
     std::string name = cur;
     for (const auto& l : langs)
       if (l.code == cur) name = l.name;
     if (ui::BeginCombo("##lang", name.c_str(), fieldW)) {
-      for (const auto& l : langs)
+      for (const auto& l : langs) {
+        if (!i18n::offered(l) && l.code != cur) continue;  // K-88: catalogues under 90% are listed as coming
         if (ImGui::Selectable((l.name + "##" + l.code).c_str(), l.code == cur))
           ui::confirmLanguage(a, l.code);  // J-77: applied at once, Keep / Revert in both languages
+      }
       ImGui::EndCombo();
     }
     ui::Hint("Translations are catalogues in assets/i18n (gettext .po or JSON); Pseudo shows which texts are translatable and where they clip");
+
+    // K-88: catalogues still being translated (under 90% of the interface) are not offered yet.
+    std::string coming;
+    for (const auto& l : langs)
+      if (!i18n::offered(l)) coming += (coming.empty() ? "" : ", ") + l.name;
+    if (!coming.empty()) {
+      label("Coming");
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextColored(theme::vec(pal().textDim), "%s", coming.c_str());
+      ui::Hint("These translations are under way; each is offered once it covers 90% of the interface");
+    }
+
   }
   ImGui::PushTextWrapPos(0);
   ImGui::TextColored(theme::vec(pal().textFaint), "%s",
@@ -137,11 +152,11 @@ void generalSettingsPage(App& a, float fieldW) {
       }
       ui::Hint(hint);
     };
-    static const char* const listen[] = {"Automatic", "On", "Off"};
+    static const char* const listen[] = {i18n::N_("Automatic"), i18n::N_("On"), i18n::N_("Off")};
     label("Controller");
     choice("input.gamepad", "##gamepad", listen,
            "Automatic: in Steam Deck Game mode, and as soon as a controller button is pressed. Its buttons are listed on the Shortcuts page");
-    static const char* const dock[] = {"Automatic", "Always docked", "Floating"};
+    static const char* const dock[] = {i18n::N_("Automatic"), i18n::N_("Always docked"), i18n::N_("Floating")};
     label("Plugin windows");
     choice("input.dockPlugins", "##dockplugins", dock,
            "Automatic: built-in plugin windows open as tabs beside the main view in Game mode, which shows one window");
@@ -154,6 +169,7 @@ void generalSettingsPage(App& a, float fieldW) {
   }
   ui::EndSection();
   updui::settingsSection(a);  // J-89: automatic update check, beta versions, Check now
+  receiptui::settingsSection(a);  // the Track Receipt's song page lookups
 }
 
 // -------------------------------------------------------------------- Files ----
@@ -551,6 +567,7 @@ void backupRestorePanel(App& a, float fieldW) {
     Song s;
     std::string err;
     if (loadProject(list[static_cast<size_t>(pick)], s, &err)) {
+      a.backupBeforeRiskyEdit();  // K-472 V0
       a.engine.stopToStart();
       a.doc.editSong("restore backup", [&s](Song& x) { x = s; });
       a.notify("Restored " + fs::path(list[static_cast<size_t>(pick)]).filename().string());

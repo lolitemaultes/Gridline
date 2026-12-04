@@ -141,6 +141,136 @@ bool parseProgram(const std::string& text, DwProgram& p) {
 
 }  // namespace dw
 
+namespace {
+
+using namespace dw;
+
+// ---- factory presets (original programs). They play only Gridline's built-in drum sounds (builtin:*,
+// rendered by its own drum synths), so they never depend on a user's files. The sustained tones loop one
+// cycle of the built-in toms' settled tail (cycle boundaries measured on the rendered sounds at 44.1 kHz):
+// low tom 25237..25695 (96.3 Hz, root G2 +31 cents), high tom 19368..19639 (162.7 Hz, root E3 +22 cents).
+constexpr int kLowTomLoop[2] = {25237, 25695}, kHighTomLoop[2] = {19368, 19639};
+
+DwZone toneZone(const char* name, const char* path, const int* loop, int root, int fine) {
+  DwZone z;
+  z.name = name, z.path = path;
+  z.root = root, z.fine = fine;
+  z.loopMode = 2, z.loopStart = loop[0], z.loopEnd = loop[1], z.sampleStart = loop[0];
+  z.send[0] = z.send[1] = z.send[2] = 0.f;
+  return z;
+}
+
+DwZone hitZone(const char* name, const char* sound, int key, float gain, float delay, float reverb) {
+  DwZone z;
+  z.name = name, z.path = std::string("builtin:") + sound;
+  z.root = z.lo = z.hi = key;
+  z.loopMode = 1;  // one-shot: the hit plays out after the note ends
+  z.gain = gain;
+  z.send[0] = delay, z.send[1] = 0.f, z.send[2] = reverb;
+  z.amp[3] = 0.25f;  // the release a choke (mute group) uses
+  return z;
+}
+
+void slot(DwZone& z, int k, int src, int dst, float amt) { z.slot[k] = {src, dst, amt}; }
+
+PluginInfo::Preset preset(const DwProgram& p, std::vector<std::pair<int, float>> knobs) {
+  return PluginInfo::Preset{p.name, std::move(knobs), formatProgram(p)};
+}
+
+// A slow pad: a looped low-tom sine body panned by its own LFO, plus breathy air (the open hat bounced
+// through a key-tracked band-pass a fifth plus an octave up, swept by program LFO 1), into chorus and plate.
+PluginInfo::Preset harborPad() {
+  DwProgram p;
+  p.name = "Harbor Glass Pad";
+  p.choOn = p.revOn = true;
+  p.plfo[0].wave = 2;  // triangle
+  DwZone body = toneZone("Body", "builtin:tomlo", kLowTomLoop, 43, 31);
+  body.gain = 4.f;
+  body.amp[0] = 0.45f, body.amp[1] = 0.5f, body.amp[2] = 0.85f, body.amp[3] = 0.5f;
+  body.send[1] = 0.75f, body.send[2] = 0.65f;
+  body.lfo[0].rate = 0.2f;              // 0.8 Hz
+  slot(body, 3, 11, 3, 0.8f);           // zone LFO 1 > pan
+  DwZone air;
+  air.name = "Air", air.path = "builtin:openhat";
+  air.keytrack = 0;  // the noise plays at its own speed; the filter follows the key
+  air.loopMode = 4, air.loopStart = 2000, air.loopEnd = 14000, air.sampleStart = 2000;  // bounce: a slow swell
+  air.gain = 9.f;
+  air.f[0] = {3, 10.f / 127.f, 0.85f, 0.f};  // band pass at the key + 19 semitones (with key > F1 cutoff)
+  air.amp[0] = 0.55f, air.amp[1] = 0.5f, air.amp[2] = 0.8f, air.amp[3] = 0.55f;
+  air.send[1] = 0.5f, air.send[2] = 0.8f;
+  slot(air, 3, 1, 7, 1.f);     // key > F1 cutoff (one semitone per key)
+  slot(air, 4, 5, 7, 0.7f);    // program LFO 1 > F1 cutoff (about +-8 semitones)
+  slot(air, 5, 16, 7, 0.8f);   // Mod value 1 > F1 cutoff: a brightness macro
+  p.zones = {body, air};
+  return preset(p, {{DwLfo1Rate, 0.15f}, {DwChoDelay, 0.3f}, {DwChoDepth, 0.6f}, {DwChoRate, 0.2f}, {DwChoFb, 0.2f}, {DwRevRoom, 0.7f},
+                    {DwRevDamp, 0.55f}, {DwRevDiffusion, 0.8f}, {DwRevDecay, 0.6f}});
+}
+
+// A legato bass: the low tom from its last droop into the looped cycle (sustained loop), a bit-reduced grit
+// that mod envelope 1 fades out, automatic glide between overlapping notes, then drive A.
+PluginInfo::Preset rubberBass() {
+  DwProgram p;
+  p.name = "Rubber Legato Bass";
+  p.playMode = 2, p.glideAuto = true, p.driveOn[0] = true;
+  DwZone z = toneZone("Bass", "builtin:tomlo", kLowTomLoop, 43, 31);
+  z.loopMode = 3, z.sampleStart = 15020;  // starts 105 Hz and settles onto the note
+  z.gain = 3.f;
+  z.amp[0] = 0.f, z.amp[1] = 0.45f, z.amp[2] = 0.8f, z.amp[3] = 0.22f;
+  z.fxOn[2] = true, z.fxA[2] = 0.6f, z.fxB[2] = 0.15f;  // bit reducer (256 levels), 15 % mix
+  z.menv[0][0] = 0.f, z.menv[0][1] = 0.4f, z.menv[0][2] = 0.f, z.menv[0][3] = 0.3f;
+  slot(z, 3, 9, 22, 0.8f);  // mod env 1 > bit reducer mix
+  p.zones = {z};
+  return preset(p, {{DwGlide, 0.32f}, {DwDriveA, 0.55f}});
+}
+
+// A kit on the octave from C4: kick, rim, snare (two takes in round robin), clap, closed hat, low tom, open
+// hat (choked by the closed hat), high tom. Rim, snares and clap echo ping-pong; hats vary in brightness.
+PluginInfo::Preset echoKit() {
+  DwProgram p;
+  p.name = "Echo Room Kit";
+  p.delayOn = p.pingPong = p.revOn = true;
+  DwZone kick = hitZone("Kick", "kick", 60, 1.f, 0.f, 0.2f);
+  DwZone rim = hitZone("Rim", "rim", 61, 1.2f, 0.7f, 0.5f);
+  DwZone snA = hitZone("Snare A", "snare", 62, 0.9f, 0.55f, 0.6f), snB = snA;
+  snA.trigGroup = snB.trigGroup = 1;
+  snB.name = "Snare B", snB.fine = 60;
+  snB.f[0] = {2, 0.35f, 0.3f, 0.f};  // high pass near 180 Hz: a thinner second take
+  DwZone clap = hitZone("Clap", "clap", 63, 1.f, 0.75f, 0.65f);
+  DwZone hat = hitZone("Closed hat", "hat", 64, 4.f, 0.f, 0.3f), open = hitZone("Open hat", "openhat", 66, 3.f, 0.2f, 0.4f);
+  hat.muteGroup = open.muteGroup = 1;
+  for (DwZone* h : {&hat, &open}) {
+    h->f[0] = {1, 0.75f, 0.3f, 0.f};  // low pass near 3.4 kHz
+    slot(*h, 3, 15, 7, 0.75f);        // random > F1 cutoff: up to +16 semitones per hit
+  }
+  DwZone lo = hitZone("Low tom", "tomlo", 65, 1.f, 0.25f, 0.45f), hi = hitZone("High tom", "tomhi", 67, 1.f, 0.25f, 0.45f);
+  p.zones = {kick, rim, snA, snB, clap, hat, lo, open, hi};
+  p.trig[1].type = 1;  // round robin
+  return preset(p, {{DwDelayTime, 0.5f}, {DwDelayFb, 0.4f}, {DwDelayHighCut, 0.6f}, {DwRevRoom, 0.35f}, {DwRevDecay, 0.3f}});
+}
+
+// A mono lead: the looped high-tom sine ring-modulated by a carrier that follows the key (a bell-like
+// timbre), delayed vibrato from zone LFO 2, a tempo-synced pan from program LFO 2, into delay and plate.
+PluginInfo::Preset orbitLead() {
+  DwProgram p;
+  p.name = "Orbit Bell Lead";
+  p.playMode = 1, p.glideAuto = true, p.hq = true;
+  p.delayOn = p.revOn = true;
+  p.plfo[1].sync = true;
+  DwZone z = toneZone("Bell", "builtin:tomhi", kHighTomLoop, 52, 22);
+  z.gain = 4.f;
+  z.amp[0] = 0.12f, z.amp[1] = 0.55f, z.amp[2] = 0.45f, z.amp[3] = 0.45f;
+  z.fxOn[0] = true, z.fxA[0] = 0.f, z.fxB[0] = 0.45f;  // ring modulator, 45 % mix
+  z.lfo[1].attack = 0.45f;                             // the vibrato fades in over about 0.4 s
+  z.slot[2].amt = 0.6f;                                // zone LFO 2 > pitch: about +-19 cents
+  slot(z, 3, 1, 17, 1.f);                              // key > ring carrier (1.68 x the note)
+  slot(z, 4, 6, 3, 0.8f);                              // program LFO 2 > pan
+  z.send[0] = 0.7f, z.send[2] = 0.55f;
+  p.zones = {z};
+  return preset(p, {{DwGlide, 0.25f}, {DwLfo2Rate, 0.25f}, {DwDelayTime, 0.75f}, {DwDelayFb, 0.45f}, {DwRevRoom, 0.5f}, {DwRevDecay, 0.45f}});
+}
+
+}  // namespace
+
 PluginInfo waveProgramInfo() {
   using namespace dw;
   auto pct = [](const char* n, double d) { return ParamDesc{n, "", 0, 1, d, ParamKind::Continuous, ParamScale::Linear, {}}; };
@@ -158,7 +288,9 @@ PluginInfo waveProgramInfo() {
   q[DwModVal4] = pct("Mod value 4", 0);
   q[DwDriveA] = pct("Drive A", 0), q[DwDriveB] = pct("Drive B", 0);
   PluginInfo p{"gl.waveprogram", "Folio", "Sampler", PluginKind::Generator, std::move(q), false, {}};
-  p.editorWidth = 700;
+  p.presets = {harborPad(), rubberBass(), echoKit(), orbitLead()};
+  p.editorWidth = 980;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   return p;
 }
 

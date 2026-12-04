@@ -1,12 +1,12 @@
 // Gridline — "platter" pack: Platter editor internals shared by its parts.
 //   platter_ui.cpp        frame: the controller question, the top bar, the
 //                         mapping drawer, shared helpers, the waveform bands
-//   platter_deck_ui.cpp   the waveform panel (both decks) and a deck: header,
-//                         pitch fader, platter, sync / key / modes, transport,
-//                         hot cue pads, loops
-//   platter_mixer_ui.cpp  the mixer between the decks: trim, EQ with kills,
-//                         filter, channel faders with meters, master, assign,
-//                         crossfader (curve, cut, reverse), sync source
+//   platter_console_ui.cpp  the console layout on one design grid: the top
+//                         strip, the waveforms, the decks (header, tempo fader,
+//                         platter, sync / key / modes, motor dials, CUE / PLAY,
+//                         pads, loops), the mixer or channel strip, the picker
+//   platter_deck_ui.cpp   parts drawn at screen coordinates: the waveform lanes,
+//                         the phase meter, CUE / PLAY, the hot cue pads
 //   platter_tick_ui.cpp   per frame for every setup, open or not: controller
 //                         values into parameters (and automation), cues the
 //                         decks set, recorded takes into the project, LEDs
@@ -104,16 +104,10 @@ ImVec2 panel(ImDrawList* dl, App& a, ImVec2 p0, ImVec2 p1, const char* title, co
 bool button(const char* id, ImVec2 p0, ImVec2 size, const char* text, bool on, const char* hint, int icon = -1, bool primary = false);
 // Pills (segmented choice).
 bool pills(App& a, const char* id, ImVec2 p0, float w, float h, const char* const* labels, int count, int& cur, const char* const* hints = nullptr);
-bool paramPills(App& a, const PluginTarget& t, int param, ImVec2 p0, float w, float h, const char* const* labels, int count,
-                const char* const* hints = nullptr);
 // A padlock (open when `open`), centred.
 void padlock(ImDrawList* dl, ImVec2 c, float size, ImU32 col, bool open);
 // Small caps label.
 void caps(ImDrawList* dl, App& a, ImVec2 p, ImU32 col, const char* s);
-// Small caps label centred on a row of height h at y0 (the baseline of pills and buttons there).
-void capsRow(ImDrawList* dl, App& a, float x, float y0, float h, ImU32 col, const char* s);
-// Top of caption text centred on a row of height h at y0 (the font buttons use).
-float captionY(float y0, float h);
 
 // ---- parameters
 double param(App& a, const PluginTarget& t, int k);
@@ -129,6 +123,22 @@ Generator* deckGen(App& a, const PluginTarget& t);
 // (frameNs), so the time the editor takes to draw up to them is not heard as unevenness.
 void send(App& a, const PluginTarget& t, int deck, uint8_t kind, uint8_t control = 0, double v = 0, double w = 0, int64_t ns = 0);
 int64_t frameNs();
+// Every pointer place ImGui took in this frame, in order (a hand on the record follows each one, not
+// just the frame's last: read once a frame, the hand's travel per control period beats between one
+// and two frames and the record warbles). Each has the time it is taken to have come, spread evenly
+// over the time since the last frame; `delay` (s) is that time: the moves are heard that much later
+// so they keep their spacing. They are sent stamped with the frame (`now`) and heard wait[k] s after
+// it (the deck places the frame's stamp within its own block, so a late audio block cannot bunch
+// them up or hold them back). No move this frame: the pointer where it is, now.
+struct FramePointer {
+  static constexpr int kMax = 16;
+  int n = 0;
+  ImVec2 p[kMax];
+  double wait[kMax] = {};
+  int64_t now = 0;
+  double delay = 0;
+};
+FramePointer framePointer();
 void press(App& a, const PluginTarget& t, int deck, int control, bool down);
 void openLoadDialog(App& a, const PluginTarget& t, int deck);
 // Puts `path` on deck `deck` (deck A: the first line of the data).
@@ -137,22 +147,39 @@ std::string mappingDir(App& a);
 bool deckReady(const Ed& e, int d);
 // Dev hook (GRIDLINE_PLATTER_TRACE): prints where a control is ("platter: rect <name> x0 y0 x1 y1") when it moves.
 void traceRect(const char* name, ImVec2 p0, ImVec2 p1);
+// Dev hooks for the end-to-end platter test (GRIDLINE_PLATTER_HAND / _TAPE, platter_devhand_ui.cpp):
+// called once a frame with deck `d`'s platter centre, radius and the turns its record is drawn at.
+void devHand(App& a, const PluginTarget& t, Ed& e, int d, ImVec2 c, float R, double drawnTurns);
 
 // ---- parts
-void drawSetup(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1);
 void drawDrawer(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, const LiveView& lv);
-// J-158: how far the editor gives way to a short window, 0 (natural size) .. 1 (most compact):
-// shorter waveform lanes, platter body and pads row (the mixer follows the deck's height). Set
-// before anything is measured or drawn this frame.
-void setSqueeze(float f);
-float squeeze();
-// The waveform panel (both decks' lanes and the phase meter); its height for a layout.
-float wavesHeight(bool two);
-void drawWaves(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, float W, const LiveView* lv);
-// One deck in [p0, p1]; `mirror` puts its pitch fader on the right (deck B).
-void drawDeck(App& a, const PluginTarget& t, Ed& e, int d, ImVec2 p0, ImVec2 p1, const LiveView& lv, bool mirror);
-float deckPanelHeight();
-// The mixer in [p0, p1] (two channels, or deck A's only).
-void drawMixer(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, const LiveView* lv, const MixView& mv, bool two);
+double srcRateOf(const DeckModel& m);
+// The waveform lane of an empty or analysing deck (load and import buttons).
+void drawEmptyLane(App& a, const PluginTarget& t, Ed& e, int d, ImVec2 p0, ImVec2 p1);
+// The whole track (click to jump) and the scrolling waveform (drag to scratch, scroll to zoom).
+void drawOverview(App& a, const PluginTarget& t, Ed& e, int d, ImVec2 p0, ImVec2 p1, const LiveView& lv);
+void drawWave(App& a, const PluginTarget& t, Ed& e, int d, ImVec2 p0, ImVec2 p1, const LiveView& lv);
+// Each deck's bar as cells and the phase offset between the decks.
+void drawPhase(App& a, Ed& e, ImVec2 p0, ImVec2 p1, const LiveView* lv);
+// CUE or PLAY (press and release go to the deck as the control).
+void roundButton(App& a, const PluginTarget& t, int d, const char* id, ImVec2 c, float r, const char* label, int control, bool lit, ImU32 hue,
+                 const char* hint);
+// Cell k of an n-column grid over [x0, x1] at whole pixels (the pads and the loop row under them).
+void gridCell(float x0, float x1, int n, float gap, int k, float& c0, float& c1);
+// The eight hot cue pads in [p0, p1] (J-204: every press sends its release).
+void drawPads(App& a, const PluginTarget& t, Ed& e, int d, ImVec2 p0, ImVec2 p1, const LiveView& lv, float gap = 6.0f);
+// The console: the top strip, then the decks and the mixer (or the controller picker), at
+// `width`. `avail`: the height the window has for it (J-158: the waveforms give way first; 0: no
+// limit). Returns the console's screen rect; the J-160 drop targets come back in `dropA` / `dropB`
+// (lane, panel).
+struct ConsoleRects {
+  ImVec2 p0, p1;
+  ImVec2 dropA[2][2], dropB[2][2];
+  int dropsA = 0, dropsB = 0;
+};
+ConsoleRects drawConsole(App& a, const PluginTarget& t, Ed& e, float width, float avail, const LiveView* lv, const MixView& mv);
+// The console's design height for a layout and a squeeze (0 natural .. 1 most compact).
+float consoleHeight(bool two, bool picker, float squeeze);
+inline constexpr float kConsoleW = 1240;
 
 }  // namespace gl::packs::platter::pv

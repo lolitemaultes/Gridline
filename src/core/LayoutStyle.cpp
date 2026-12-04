@@ -8,9 +8,11 @@ namespace {
 
 Style studio() { return Style{}; }  // the defaults are Studio's own values
 
-// Live: a flat control bar under its own menu row, inset rounded panels on a backdrop with gaps,
-// small fields and rows, open-arc knobs, line-capped faders, flat buttons, twin meters,
-// track headers on the right.
+// Live (Clips): a control bar under its own menu row, inset rounded panels on a backdrop with gaps,
+// small rows, open-arc knobs, line-capped faders, twin meters, track headers on the right.
+// K-452 (the user's pick C, 2026-11-29): Studio's controls and colours inside Clips' inset bands: Studio's
+// buttons, fields, padding, corners, label size and menus; the bands (margins, gaps, their rounding) and the
+// row density stay Clips'.
 Style live() {
   Style s;
   s.preset = Preset::Live;
@@ -23,8 +25,6 @@ Style live() {
   s.outerMargin = 8;
   s.panelGap = 6;
   s.panelRounding = 6;
-  s.menuRounding = 0;  // menus: square corners, flat rows
-  s.menuHeadings = false;  // sections split by lines only, no title row
   s.tabRounding = 4;
   s.listRowH = 19;
   s.trackRowH = 56;
@@ -32,50 +32,30 @@ Style live() {
   s.mixerStripW = 76;
   s.rowSpacing = 4;
   s.itemSpacingX = 6;
-  s.fieldPadX = 6;
-  s.fieldPadY = 3;
-  s.frameRounding = 2;
-  s.labelPx = 11;
   s.knob = KnobKind::OpenArc;
   s.fader = FaderKind::LineCap;
-  s.button = ButtonKind::Flat;
   s.meter = MeterKind::Twin;
-  s.field = FieldKind::FillSlider;
   s.trackHeaders = HeaderSide::Right;
   return s;
 }
 
-// Logic: one control bar of pills and a centred display under the menu row, hairline separators,
-// card-shaped inspector and panes with segmented title tabs, small-ring knobs, round-capped faders,
-// pill buttons, scaled meters, no status bar.
+// Logic (Smooth): one control bar and a centred display under the menu row, the inspector and panes
+// with segmented title tabs.
+// K-452 (the user's pick A, 2026-11-29): Studio's styling all the way: Studio's panels, gaps, corners,
+// outlines, fields, padding, label size, controls and status bar. The arrangement of the panes, the
+// inspector, the row density and the layout's own words stay Smooth's.
 Style logic() {
   Style s;
   s.preset = Preset::Logic;
   s.menus = MenuPlace::OwnRow;
   s.menuRowH = 24;
-  s.controlBarH = 64;
-  s.statusBarH = 0;
-  s.panels = PanelShape::Card;
+  s.controlBarH = 48;  // K-452: Studio's bar height (its 36 px groups with Studio's 6 px above and below)
+  // (K-452, the user's pick: Studio's status bar along the foot; Smooth had none)
   s.tabs = TabKind::Segmented;
-  s.outerMargin = 0;
-  s.panelGap = 1;
-  s.panelRounding = 8;
-  s.tabRounding = 6;
   s.listRowH = 20;
   s.trackRowH = 44;
   s.inspectorRowH = 22;
   s.mixerStripW = 96;
-  s.rowSpacing = 5;
-  s.itemSpacingX = 8;
-  s.fieldPadX = 8;
-  s.fieldPadY = 4;
-  s.frameRounding = 6;
-  s.labelPx = 12;
-  s.knob = KnobKind::SmallRing;
-  s.fader = FaderKind::RoundCap;
-  s.button = ButtonKind::Pill;
-  s.meter = MeterKind::Scaled;
-  s.field = FieldKind::Studio;
   return s;
 }
 

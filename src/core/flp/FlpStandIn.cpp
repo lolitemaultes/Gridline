@@ -12,6 +12,8 @@
 #include "../../engine/Slicing.h"
 #include "../../engine/TimeGateSlots.h"
 #include "../../packs/tideline/tideline.h"
+#include "../../packs/autox/autox.h"
+#include "../../packs/spectral/spectral.h"
 #include "../../packs/dynamics/dynamics.h"
 #include "../../packs/modulation/modulation.h"
 #include "../../packs/samplers/dwave.h"
@@ -69,6 +71,7 @@ StandInPolicy standInPolicy(const std::string& type) {
     mapped("gl.tideline", "Gross Beat");
     mapped("gl.drawneq", "Fruity Parametric EQ 2");
     mapped("gl.analyzer", "Wave Candy");
+    mapped("gl.autox", "Pitcher");
     mapped("gl.bussend", "Fruity Send");
     // Instruments with a close FL instrument.
     mapped("gl.keys", "FL Keys");
@@ -350,6 +353,62 @@ Mapping mapAnalyzer(const PluginState&) {
   m.state = defaultPluginState("gl.scope");
   put(m.state, ut::ScEngine, 1);
   m.note = "display only (does not change the sound)";
+  m.ok = true;
+  return m;
+}
+
+// gl.autox → Pitcher (the pitch corrector's reference engine): key and scale as the corrected
+// notes, retune speed through Pitcher's glide law, the voice range as its lowest pitch.
+Mapping mapAutox(const PluginState& g) {
+  namespace ax = gl::packs::autox;
+  namespace sp = gl::packs::spectral;
+  Mapping m;
+  m.state = defaultPluginState("gl.pitcher");
+  PluginState& s = m.state;
+  put(s, sp::PcModel, 1);
+  // Retune speed (ms) → correction speed: the glide time constant is (3x³ + 0.001) / 8.82 s,
+  // x = 1 - speed; 1 ms (hard tune) is instant.
+  const double ms = clampd(prm(g, ax::AxSpeed, 25), 1, 400);
+  double speed = 1.0;
+  if (ms > 1.5) {
+    const double x = std::cbrt(std::max(0.0, (8.82 * ms / 1000.0 - 0.001) / 3.0));
+    speed = clampd(1.0 - x, 0, 1);
+  }
+  put(s, sp::PcCorrSpeed, speed);
+  put(s, sp::PcSpeed, clampd(ms, 1, 500));
+  put(s, sp::PcAmount, 1);
+  // The corrected notes: the key and scale, then the per-note states (pass through = that key bypassed).
+  const int key = iprm(g, ax::AxKey);
+  const uint16_t pcs = ax::scalePitchClasses(key, iprm(g, ax::AxScale));
+  int notes = 0;
+  for (int k = 0; k < 12; ++k) {
+    const int st = ax::effectiveNoteState(iprm(g, ax::AxNote0 + k), pcs, k);
+    const bool on = st != ax::NsOff;
+    put(s, sp::PcNote0 + k, on ? 1 : 0);
+    put(s, sp::PcKeyBypass0 + k, st == ax::NsPass ? 1 : 0);
+    notes += on;
+  }
+  put(s, sp::PcBypassAll, notes == 0 ? 1 : 0);
+  put(s, sp::PcScale, sp::kScaleCount - 1);  // custom: the notes above
+  put(s, sp::PcKey, clampd(key, 0, 11));
+  put(s, sp::PcFine, clampd(prm(g, ax::AxFine), -100, 100));
+  put(s, sp::PcReference, clampd(prm(g, ax::AxReference, 440), 415, 466));
+  // Formants: kept only by the Studio engine, which also shifts them by Throat.
+  const bool studio = iprm(g, ax::AxEngine) == ax::EnStudio;
+  put(s, sp::PcPreserve, studio && iprm(g, ax::AxKeepFormants, 1) != 0 ? 1 : 0);
+  put(s, sp::PcFormant, studio ? clampd(prm(g, ax::AxThroat), -12, 12) : 0.0);
+  // Voice range → the lowest pitch Pitcher listens for (the nearest one at or below it).
+  const int voice = std::clamp(iprm(g, ax::AxVoice, ax::VcAltoTenor), 0, ax::VcCount - 1);
+  int range = 5;
+  for (int i = 0; i < 6; ++i)
+    if (sp::kPcRangeHz[i] <= ax::kVoiceLo[voice] + 1e-9) { range = i; break; }
+  put(s, sp::PcRange6, range);
+  put(s, sp::PcMidiTargets, iprm(g, ax::AxMidiTargets) != 0 ? 1 : 0);
+  put(s, sp::PcMidiOctaves, iprm(g, ax::AxMidiOctave) != 0 ? 1 : 0);
+  put(s, sp::PcMidiPort, clampd(prm(g, ax::AxMidiPort, -1), -1, 255));
+  put(s, sp::PcHarmonize, 0);
+  m.note = "key, scale, retune speed, fine tune, A4, formants and MIDI targets carried; Humanize, Flex, vibrato, Transpose, "
+           "Hold, Mix and Output not carried";
   m.ok = true;
   return m;
 }
@@ -962,6 +1021,7 @@ bool applyStandIns(Song& song, const ExportOptions& eo, const StandInOptions& o,
       else if (ty == "gl.tideline") m = mapTideline(p);
       else if (ty == "gl.drawneq") m = mapCurveEq(p);
       else if (ty == "gl.analyzer") m = mapAnalyzer(p);
+      else if (ty == "gl.autox") m = mapAutox(p);
       else if (ty == "gl.bussend") {
         // The bus's return track: a Fruity Send to it over a sidechain-only route.
         const int bus = iprm(p, 0);

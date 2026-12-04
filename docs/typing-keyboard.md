@@ -27,9 +27,17 @@ typing keyboard's own Keyboard layout choice: a layout you chose there carries o
 - **-** and **=** lower and raise the velocity. Keypad **/** and **\*** do the same.
 - **\\** turns chord mode on and off, **'** picks the next chord.
 
-Holding a key never repeats it: holding an octave key moves the octave once. A note you hold keeps
-sounding while you click between Gridline's windows, and stops when you switch to another
+Holding a key never repeats it: holding an octave key moves the octave once, and a held note key
+plays one note, also where the system sends the key's auto-repeat as a release and a new press
+(remote desktop and screen sharing apps, virtual machines, key remapping tools and some keyboards'
+own software). This holds in every layout, the piano roll, the Tracker's pattern editor and its
+Instrument screens; in the Tracker's edit mode a held key still types on down the rows. A note you
+hold keeps sounding while you click between Gridline's windows, and stops when you switch to another
 application.
+
+After a click inside an installed plugin's own window (to pick a preset, for example), the note keys
+still play the instrument while the typing keyboard is on. Typing in the plugin's own text fields
+still reaches them.
 
 ## One octave
 

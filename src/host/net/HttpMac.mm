@@ -8,6 +8,7 @@
 #include <string>
 #include "Http.h"
 #include "../ui/ObjcClass.h"
+#include "../ui/QuietWindows.h"
 
 namespace gl::http {
 
@@ -163,7 +164,8 @@ id newSinkDelegate(Sink* s) {
 
 namespace gl::http {
 
-update::HttpResult getConditional(const std::string& url, const std::string& etag, int timeoutSeconds) {
+namespace {
+update::HttpResult getOnce(const std::string& url, const std::string& etag, int timeoutSeconds, bool api) {
   update::HttpResult r;
   if (!detail::httpsOnly(url)) {
     r.error = "not an https:// address";
@@ -176,7 +178,7 @@ update::HttpResult getConditional(const std::string& url, const std::string& eta
       r.error = "invalid address";
       return r;
     }
-    NSURLSession* session = makeSession(timeoutSeconds, timeoutSeconds, true);
+    NSURLSession* session = makeSession(timeoutSeconds, timeoutSeconds, api);
     NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:u];
     if (!etag.empty()) [req setValue:ns(etag) forHTTPHeaderField:@"If-None-Match"];
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
@@ -194,6 +196,8 @@ update::HttpResult getConditional(const std::string& url, const std::string& eta
                                                   out->status = static_cast<int>(h.statusCode);
                                                   NSString* tag = [h valueForHTTPHeaderField:@"ETag"];
                                                   if (tag.UTF8String) out->etag = tag.UTF8String;
+                                                  NSString* wait = [h valueForHTTPHeaderField:@"Retry-After"];
+                                                  if (wait.UTF8String) out->retryAfter = detail::retryAfterSeconds(wait.UTF8String);
                                                 }
                                                 if (data.length) out->body.assign(static_cast<const char*>(data.bytes), data.length);
                                               }
@@ -212,6 +216,13 @@ update::HttpResult getConditional(const std::string& url, const std::string& eta
   }
   return r;
 }
+}  // namespace
+
+update::HttpResult getConditional(const std::string& url, const std::string& etag, int timeoutSeconds) {
+  return getOnce(url, etag, timeoutSeconds, true);
+}
+
+update::HttpResult getPage(const std::string& url, int timeoutSeconds) { return getOnce(url, std::string(), timeoutSeconds, false); }
 
 update::HttpResult get(const std::string& url, int timeoutSeconds) { return getConditional(url, std::string(), timeoutSeconds); }
 
@@ -362,11 +373,27 @@ std::string downloadsFolder() {
 }
 
 bool reveal(const std::string& path) {
+  if (quiet::on()) {
+    detail::recordQuietReveal(path);
+    return true;
+  }
   @autoreleasepool {
     NSURL* u = [NSURL fileURLWithPath:ns(path)];
     if (!u) return false;
     [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[ u ]];
     return true;
+  }
+}
+
+bool openFolder(const std::string& folder) {
+  if (quiet::on()) {
+    detail::recordQuietReveal(folder);
+    return true;
+  }
+  @autoreleasepool {
+    NSURL* u = [NSURL fileURLWithPath:ns(folder) isDirectory:YES];
+    if (!u) return false;
+    return [[NSWorkspace sharedWorkspace] openURL:u] == YES;
   }
 }
 

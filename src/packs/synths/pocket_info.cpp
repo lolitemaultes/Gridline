@@ -45,7 +45,8 @@ PluginInfo pocketSynthInfo() {
                         {PkLfoAmount, 0.65f}, {PkLfoRate, 0.55f}, {PkChorus, 1.f}})},
   };
   PluginInfo p{"gl.pocketsynth", "Pocket Synth", "Synth", PluginKind::Generator, std::move(q), false, std::move(presets)};
-  p.editorWidth = 760;
+  p.editorWidth = 1080;
+  p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   return p;
 }
 

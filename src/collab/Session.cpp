@@ -182,6 +182,7 @@ void copyRest(Song& t, const Song& c) {
   t.channelGroups = c.channelGroups;
   t.patternGroups = c.patternGroups;
   t.live = c.live;
+  t.perform = c.perform;  // K-100: the Pads view's crossfader, its curve and the performance macros (shared as any fader)
   t.keptSends = c.keptSends;  // K-112c checkpoint 57 (N56-01): Clips' kept sends are song data
   t.arrangements = c.arrangements;
   t.currentArrangement = c.currentArrangement;
@@ -196,8 +197,13 @@ void copyRest(Song& t, const Song& c) {
   t.smooth.controls = c.smooth.controls;  // K-112D D6 (R12-03): Smooth's Smart Control mappings (not its Library pane)
   t.trackReceipt = c.trackReceipt;  // K-322: the Track Receipt's typed fields (were missing: they stayed on one computer)
   t.flExportGridline = c.flExportGridline;  // K-314 B-01: how Gridline plugins go into FL exports
+  t.strictXm = c.strictXm;                  // K-433 (GitHub #81): Strict .xm compatibility mode
+  t.xmChannels = c.xmChannels;
   t.workspaceCopy = c.workspaceCopy;        // K-314 B-01: View > Workspaces > Keep a copy in the project
   t.rackAutoLanes = c.rackAutoLanes;  // the rack's song and mixer automation lanes kept across patterns
+  t.historyCheckpoints = c.historyCheckpoints;  // K-98: named project checkpoints
+  t.ara = c.ara;  // K-91: ARA documents (their archives travel as plugin states: araToReplica)
+  t.harmony = c.harmony;  // K-102: key and chord tracks (id-keyed items: merged item by item, field by field)
 }
 
 Song restOf(const Song& c) {
@@ -291,7 +297,7 @@ void settleTracksShownHere(Document& doc, const Song* shadow, bool ownStep) {
       if (what == Share) {
         x.tracks[i].shownHere = false;
       } else if (what == Clear) {
-        x.tracks[i] = PlaylistTrack{};
+        trackmodes::resetTrack(x.tracks[i]);
       } else {
         moving.insert(static_cast<int>(i));
       }
@@ -1242,6 +1248,7 @@ bool Session::diffIncremental(std::vector<Op>& ops, std::string* bad) {
     rest = songToJson(restOf(cur), false);
     for (const char* l : kLists) rest.object.erase(l);
     maskSessionJson(rest);
+    araToReplica(rest);  // K-91
   }
   const size_t opsFrom = ops.size();
   for (const auto& [path, j] : work) {
@@ -1280,6 +1287,7 @@ Json Session::localSongJson(FullStates* fullStates) {
   refsToReplica(j);
   maskSessionJson(j);  // solo, record arm, plugin listen / hold toggles ... stay on this computer
   songPluginsToReplica(j, fullStates);
+  araToReplica(j);  // K-91
   return j;
 }
 
@@ -1321,6 +1329,7 @@ void Session::refsToReplica(Json& song) {
 }
 
 void Session::refsToLocal(Json& song) const {
+  araToLocal(song);  // K-91
   forEachPluginJson(song, [&](Json& plug) {
     if (isHostedType(plug.text("type"))) {  // k078-collabplug
       pluginToLocal(plug);
@@ -1340,7 +1349,9 @@ void Session::refsToLocal(Json& song) const {
 
 void Session::flushLocal() {
   if (!attached_ || stopped_) return;
-  if (doc_.revision() == lastRev_) return;
+  // (c080-clips-rdel: an undo group that ended after its edits were sent changes no revision; its
+  // step still has to get what it sent)
+  if (doc_.revision() == lastRev_ && (unfiledOps_.empty() || doc_.groupDepth() > 0)) return;
   if (!ready_ || previewing_) {
     lastRev_ = doc_.revision();
     return;
@@ -1380,6 +1391,10 @@ void Session::flushLocal() {
       if (!st->madeAtMs) st->madeAtMs = wallNowMs();
     }
   localShadow_ = std::move(localNow);
+  // c080-clips-rdel: what was sent while an undo group was open is filed on the step it made (first:
+  // its writes came before these); a group that ended making no step leaves nothing to file.
+  if (changed && !unfiledOps_.empty()) recordStep(unfiledOps_, unfiledBefore_);
+  if (changed || doc_.groupDepth() == 0) unfiledOps_.clear(), unfiledBefore_.clear();
   if (!ops.empty()) {
     if (gesture_)
       for (const auto& op : ops) gestureObjects_.insert(objectOf(op.path));
@@ -1389,8 +1404,10 @@ void Session::flushLocal() {
 }
 
 bool Session::makeLocalBatch(std::vector<Op> ops, bool undoable, bool record) {
-  (void)undoable;
   if (ops.empty()) return true;
+  // c080-clips-rdel: an undoable local change made inside a still open undo group: kept until the
+  // group's step exists (flushLocal files it there), so undoing that step takes it back too.
+  const bool hold = !record && undoable && doc_.groupDepth() > 0;
   Batch b;
   b.site = me_;
   b.seq = mySeq_ + 1;
@@ -1398,7 +1415,7 @@ bool Session::makeLocalBatch(std::vector<Op> ops, bool undoable, bool record) {
   b.deps[me_] = mySeq_;
   b.name = cleanName(cfg_.profile.name);
   std::vector<Json> before;
-  if (record) {
+  if (record || hold) {
     before.reserve(ops.size());
     for (const auto& op : ops)
       before.push_back(op.kind == OpKind::Del || op.kind == OpKind::Ins ? replica_.materialize(op.path) : Json());
@@ -1406,7 +1423,12 @@ bool Session::makeLocalBatch(std::vector<Op> ops, bool undoable, bool record) {
   b.ops = std::move(ops);
   b.signWith(cfg_.identity);
   if (!tryApply(b, true)) return false;
-  if (record) recordStep(b.ops, before);
+  if (record) {
+    recordStep(b.ops, before);
+  } else if (hold) {
+    unfiledOps_.insert(unfiledOps_.end(), b.ops.begin(), b.ops.end());
+    unfiledBefore_.insert(unfiledBefore_.end(), before.begin(), before.end());
+  }
   broadcastBatch(batches_[me_][b.seq], 0);
   return true;
 }
@@ -2901,6 +2923,8 @@ void Session::receive(SiteId from, int stream, const std::string& wire) {
     }
     p.busyKind = u32("bk") & 0xFF;  // K-254: a render to audio in progress (older peers send none)
     if (p.busyKind) p.busyId = u32("bi");
+    p.scribeObj = u32("so");  // K-84 phase 6: the Scribe editor's selection (older peers send none)
+    if (p.scribeObj) p.scribeSel = m.head.text("ss").substr(0, 1024);
     pv.presence = p;
     pv.presenceAt = now_;
   } else if (type == "prof") {
@@ -3032,6 +3056,10 @@ void Session::sendPresence(double now) {
     m.head.object["bk"] = Json::makeNumber(localPresence_.busyKind);
     m.head.object["bi"] = Json::makeNumber(localPresence_.busyId);
   }
+  if (localPresence_.scribeObj) {  // K-84 phase 6: the Scribe editor's selection (older peers ignore it)
+    m.head.object["so"] = Json::makeNumber(localPresence_.scribeObj);
+    m.head.object["ss"] = Json::makeString(localPresence_.scribeSel);
+  }
   for (auto& [s, pv] : peers_)
     if (pv.connected) send(s, kStreamUnreliable, m);
 }
@@ -3047,6 +3075,8 @@ void Session::frame(double now) {
     const bool due = doc_.pushCount() != lastPush_ || lastFlush_ < 0 || now - lastFlush_ >= kGestureFlushSec || gestureEnded ||
                      !gesture_;
     if (due) flushLocal();
+  } else if (!unfiledOps_.empty() && doc_.groupDepth() == 0) {
+    flushLocal();  // c080-clips-rdel: the group ended (its step is made, the song unchanged): file what it sent
   }
   if (gestureEnded) gestureObjects_.clear();
   wasGesture_ = gesture_;

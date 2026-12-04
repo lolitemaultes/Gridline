@@ -18,6 +18,7 @@ namespace j31 {
 // ---- windows and per-frame work (from drawDialogs) ----
 void drawWindows(App& a);
 void openChordEditor(App& a);
+void openChordEditorOnLane(App& a, Tick from);  // K-102: the tool on the song's chord lane from that bar
 void closeChordEditor(App& a);  // K-112 (dev): keeps the changes, as its close button
 
 // ---- main menu ----

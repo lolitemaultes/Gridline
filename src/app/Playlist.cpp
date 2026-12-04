@@ -27,6 +27,7 @@
 #include "../../third_party/imgui/imgui_internal.h"  // GetActiveID (K-112: the audio clip name field)
 #include "../core/Arrangements.h"
 #include "../core/Automation.h"
+#include "../core/MarkerChips.h"
 #include "../core/ClipGain.h"
 #include "../core/ClipMultiEdit.h"
 #include "../core/ClipRate.h"
@@ -93,19 +94,22 @@
 #include "PatternAutoUi.h"
 #include "RecordRowsUi.h"
 #include "MeterUi.h"
+#include "HarmonyUi.h"
 #include "../core/Meter.h"
 #include "../core/TrackPlus.h"
 #include "TrackPlusUi.h"
 #include "DragLog.h"
+#include "../packs/scribe/scribe_ui.h"
+#include "NoteRefs.h"
 
 namespace gl {
 
 using theme::pal;
 
 namespace {
-// A clip's title face: regular in Live, as the refs' arrangement clips (019, 141, 093); bold elsewhere.
+// A clip's title face: bold, as Studio's (c080-clips-arr: Clips' arrangement too; it was regular there).
 ImFont* clipTitleFont(App& a) {
-  ImFont* f = livelook::active(a) ? a.fontRegular : a.fontBold;
+  ImFont* f = a.fontBold;
   return f ? f : ImGui::GetFont();
 }
 }  // namespace
@@ -456,7 +460,6 @@ struct PatCurveHit {
   std::vector<std::pair<int, ImVec2>> sample;  // (clip index, point on its curve)
 };
 // K-112c (Live): a clip's content drawn dark on its full-colour body.
-ImU32 liveClipInk(ImU32 base, bool muted) { return theme::withAlpha(theme::mix(base, IM_COL32(16, 18, 22, 255), muted ? 0.55f : 0.72f), 0.95f); }
 
 ImU32 patternCurveColor(const AutomationClip& c, size_t k, ImU32 body) {
   return theme::mix(theme::rgb(patautoui::curveRgb(c, k)), theme::contrastText(body), 0.22f);
@@ -602,7 +605,8 @@ void drawWaveformFrom(ImDrawList* dl, const Song& s, const Channel& ch, const Cl
 void drawWaveform(ImDrawList* dl, const Song& s, const Channel& ch, const Clip& c, const TempoMap& tm, ImVec2 a, ImVec2 b, float clipX0,
                   float pxPerTick, float visX0, float visX1, ImU32 col, const FadeGeom* xf = nullptr) {
   // J-30: never waits for a decode (drawn once ready). K-85: the sound the channel's sample page makes.
-  const ClipSource src = clipSourceIfReady(ch);
+  // K-84: with the clip's Scribe take (its note edits) once that is rendered.
+  const ClipSource src = clipSourceIfReady(ch, c);
   const SamplePtr& smp = src.sample;
   if (smp && smp->frames() >= 2) {
     drawWaveformFrom(dl, s, ch, c, tm, a, b, clipX0, pxPerTick, visX0, visX1, col, xf, livetake::samplePeaks(smp), smp->frames(), smp->sampleRate,
@@ -1061,6 +1065,9 @@ static void audioArrangementMenu(App& a, ObjectId id) {
   ui::Hint("The Audio clip window: every setting of the clip and its sample, its waveform, warp markers and audio edits (also a double-click)");
   // K-252: Send to Loupe (J-7; R01-12: the Smooth layout edits audio in its lower pane).
   if (cliprenderui::sendToLoupeItem(a, id)) return;
+  if (packs::scribe::clipMenuItems(a, id)) return;  // K-84: Edit notes, Note edits
+  c = a.doc.song().clip(id);
+  if (!c) return;
   if (ImGui::MenuItem(i18n::tr("Channel settings"))) a.settingsChannel = c->source;
   ImGui::Separator();
   if (clipOwnRows(a, id)) return;  // mute, loop, reset loop start
@@ -1988,8 +1995,9 @@ void newAudioTrackFor(App& a, const std::vector<std::string>& files, Tick at) {
 void devPlaylistRowsAsk() { gDevRowsAsked = true; }
 namespace { std::string gDevMenu; }
 void devMenuOpen(const std::string& id) { gDevMenu = id; }
-// K-112b: the Tracks layout's references draw lower rows (125, 216, 195); the others keep 46.
-float playlistDefaultTrackHeight(bool tracksLayout) { return tracksLayout ? 36.0f : 46.0f; }
+// K-112b: the Tracks layout's rows had their own height; the others keep 46. c080 (Smooth redesign A):
+// calmer 44 px rows, with room around the header's controls and for the regions' name band.
+float playlistDefaultTrackHeight(bool tracksLayout) { return tracksLayout ? 44.0f : 46.0f; }
 bool devMenuTake(const char* id) {
   if (gDevMenu.empty() || gDevMenu != id) return false;
   gDevMenu.clear();
@@ -2298,8 +2306,10 @@ void drawPlaylist(App& a) {
           smArrW = level < 4 ? wantArrW : std::min(wantArrW, 96.0f);
           const float group = 2 * (fh + 16) + 4 + 12 + (gTb.snapLabel ? snapLblW + 4 : 0.0f) + fh + 4 + gTb.snapW + 4 + gTb.dragW;
           const float zoom = gTb.sliders ? 2 * (14 + 64.0f) + 10 : fh * 2 + 2;
-          gTb.groupX = rightX - zoom - 12 - fh - 12 - group;  // the group, the pads button, the zoom
-          return gTb.groupX >= arrStartX + smArrW + 12.0f;
+          gTb.groupX = rightX - zoom - 12 - group;  // the group, the zoom (c080-pads-polish: the main view's button is on the control bar)
+          // K-452: the arrangement picker gives up its spare width (down to 88 px) before the zoom sliders and
+          // the labels go: with Studio's padding and gaps the full picker left no room for them at 1440 px.
+          return gTb.groupX >= arrStartX + std::min(smArrW, 88.0f) + 12.0f;
         };
         int level = 0;
         while (!plan(level) && level < 4) {  // (the last level is planned too, fitting or not)
@@ -2565,12 +2575,8 @@ void drawPlaylist(App& a) {
         const char* k = keys::label(c);
         return std::string(i18n::tr(t)) + (k ? std::string(" (") + k + ")" : std::string());
       };
-      if (zx - fh - 12 > barX + 8) {  // the pads grid beside the tracks
-        ImGui::SetCursorScreenPos(ImVec2(zx - fh - 12, ImGui::GetCursorScreenPos().y));
-        if (ui::IconButton("##plgrid", ui::Icon::Rack, a.showLivePads, fh, hintWithKeyPl("Pads beside the tracks", "view.toggleMain").c_str()))
-          layoutui::toggleMainView(a);
-        ImGui::SameLine(0, 8);
-      }
+      // (c080-pads-polish: the main view's button is on the control bar, as in Clips)
+      if (zx - 4 > barX + 8) ImGui::SetCursorScreenPos(ImVec2(zx - 4, ImGui::GetCursorScreenPos().y));
       if (sliders) {
         // f: where the value sits in its range (0..1); a drag or a click sets it.
         auto zslider = [&](const char* id, bool vertical, float f, const char* hint) -> float {
@@ -2694,7 +2700,7 @@ void drawPlaylist(App& a) {
     {  // three filter tabs (J-38): one segmented control in the ruler band, so
        // the list starts level with the first track and the corner's divider runs on
       ImDrawList* pdl = ImGui::GetWindowDrawList();
-      const float bandH = 14.0f + 26.0f + meterui::laneHeight(a.doc.song()) - theme::kS1;  // the ruler band (rulerH below) minus the child padding
+      const float bandH = 14.0f + 26.0f + meterui::laneHeight(a.doc.song()) + harmonyui::laneHeight(a, a.doc.song()) - theme::kS1;  // the ruler band (rulerH below) minus the child padding
       const ImVec2 q0 = ImGui::GetCursorScreenPos();
       const float w = ImGui::GetContentRegionAvail().x, th = 22.0f, ty = std::round(q0.y + (bandH - th) * 0.5f) - 1;
       const float tw = std::floor((w - 4) / 3.0f);
@@ -2943,15 +2949,18 @@ void drawPlaylist(App& a) {
                                : vbarW + (st.wideHeaders ? std::clamp(avail.x * 0.2f, 150.0f, 230.0f) : std::clamp(avail.x * 0.13f, 96.0f, 150.0f));
   // K-179: a thin meter lane on top of the ruler while the song has meter changes.
   const float laneH = meterui::laneHeight(s);
+  // K-102: the song's chord lane under the ruler (and under Smooth's markers lane), shown once the song has a chord.
+  const float chordH = harmonyui::laneHeight(a, s);
   // K-112c (round 20): Live's ruler stacks three rows, as every ref's arrangement ruler (280, 093,
   // 010, 018): the bar numbers, the loop brace, then the locators (kLiveNumH, kLiveBraceH, the rest).
   constexpr float kLiveNumH = 14.0f, kLiveBraceH = 11.0f;
   const float markLaneH = lg && a.settings.getBool("ui.logicGlobalTracks") ? 24.0f : 0.0f;  // C8: 24 px  // R01-15: G hides it  // K-112b: the markers lane under the bar numbers (Logic)
-  const float rulerH = hbarH + (liveLook ? 40.0f : 26.0f) + laneH + markLaneH;  // cp54: Smooth's ruler one 26 px tier (C7's two were 34; the lower one stood empty)
+  const float rulerH = hbarH + (liveLook ? 40.0f : 26.0f) + laneH + markLaneH + chordH;  // cp54: Smooth's ruler one 26 px tier (C7's two were 34; the lower one stood empty)
   const float rLaneY = origin.y + hbarH;  // meter lane top
   const float rY = rLaneY + laneH;        // ruler top (bar numbers, markers)
   const float fullX1 = origin.x + avail.x, timeRulerH = liveLook ? livelook::kTimeRulerH : 0.0f;
   const ImVec2 gMin(liveLook ? origin.x : origin.x + headW, origin.y + rulerH), gMax(liveLook ? fullX1 - headW : fullX1, origin.y + avail.y - timeRulerH);
+  const float rFoot = gMin.y - chordH;  // K-102: the ruler's foot (the chord lane runs from here to the grid)
   const float headX0 = liveLook ? gMax.x : origin.x + vbarW;  // the header column
   const float headX1 = liveLook ? fullX1 - vbarW : gMin.x;
   const float vbarX0 = liveLook ? headX1 : origin.x;            // the vertical scroller
@@ -2976,7 +2985,12 @@ void drawPlaylist(App& a) {
       if (lanes[i]) folded[i] = 1;
   }
   if (liveLook) {  // N53-04: no row for an empty track another layout left between tracks in use
-    const std::vector<char> gaps = trackmodes::gapTracks(s, nTracks);
+    // c080-clips-rdel: the rows stay as they were while a right-drag delete sweeps: a track the sweep
+    // empties would close its row and slide the next track's clips under the pointer (deleted too).
+    static std::vector<char> sweepGaps;
+    std::vector<char> gaps = trackmodes::gapTracks(s, nTracks);
+    if (cg.kind == ClipGesture::Erase && sweepGaps.size() == gaps.size()) gaps = sweepGaps;
+    else sweepGaps = gaps;
     for (size_t i = 0; i < gaps.size(); ++i)
       if (gaps[i]) folded[i] = 1;
   }
@@ -3656,19 +3670,29 @@ void drawPlaylist(App& a) {
     // more opaque title bar with the name, a crisp rim; selected clips get a lit
     // rim. Over the empty grid the composite matches the J-13 palette (body ~58 %
     // towards the well, title bar ~8 %).
-    // K-112c: in Live, as the refs draw an arrangement clip, the body is the track's colour itself (a
-    // muted clip dimmed), its notes, waveform and curves drawn dark on it.
-    const float bodyA = liveLook ? (muted ? 0.70f : 0.94f) : muted ? 0.60f : 0.74f, headA = muted ? 0.80f : 0.90f;
+    // c080-clips-arr: Clips' arrangement draws its clips as Studio's (it filled the body with the colour
+    // itself, the notes and waveform dark on it, so its clips read as another program's).
+    const float bodyA = muted ? 0.60f : 0.74f, headA = muted ? 0.80f : 0.90f;
     const ImU32 headSolid = theme::mix(base, P.well, muted ? 0.56f : 0.0f);  // title text contrast
-    // Logic look: regions fill the lane in the track colour itself, their content in a light tint
-    // of it. K-112b (second pass): the name sits on the same colour, with no deeper strip or line
-    // under it, as 216, 125 and 195 all draw regions.
-    const ImU32 body = lg ? (muted ? theme::mix(base, P.well, 0.7f) : sel ? theme::mix(base, IM_COL32(255, 255, 255, 255), 0.2f) : base)
-                          : theme::withAlpha(theme::mix(base, P.well, liveLook ? (muted ? 0.56f : 0.0f) : muted ? 0.75f : 0.43f), bodyA);
-    const ImU32 head = lg ? body : theme::withAlpha(headSolid, headA);
-    // D4: Smooth's regions have no dark outline; a selected one is lighter with a light inner line.
-    const ImU32 rim = lg ? (sel ? IM_COL32(255, 255, 255, 140) : theme::withAlpha(base, 0.0f)) : sel ? P.hot : theme::mix(base, P.ink, muted ? 0.7f : 0.45f);
-    const float clipR = lg ? 4.0f : theme::kRadiusSm, clipInY = 1.0f;
+    // c080 (Smooth redesign A): a region is soft: its body a tint of the track colour toward the lane
+    // (a step lighter when selected), its name on a band of the colour itself, rounded, with a hairline
+    // rim of the colour (the text colour when selected). A muted region keeps one dimmed colour.
+    ImU32 lgBody = 0, lgHead = 0, lgRim = 0;
+    if (lg) {
+      if (muted) {
+        lgBody = lgHead = theme::mix(base, P.well, 0.7f);
+        lgRim = theme::withAlpha(base, 0.0f);
+      } else {
+        lgBody = theme::mix(base, P.well, P.dark ? 0.62f : 0.66f);
+        if (sel) lgBody = theme::mix(lgBody, P.text, 0.10f);
+        lgHead = base;
+        lgRim = sel ? theme::withAlpha(P.text, 0.8f) : theme::withAlpha(base, 0.55f);
+      }
+    }
+    const ImU32 body = lg ? lgBody : theme::withAlpha(theme::mix(base, P.well, muted ? 0.75f : 0.43f), bodyA);
+    const ImU32 head = lg ? lgHead : theme::withAlpha(headSolid, headA);
+    const ImU32 rim = lg ? lgRim : sel ? P.hot : theme::mix(base, P.ink, muted ? 0.7f : 0.45f);
+    const float clipR = lg ? 6.0f : theme::kRadiusSm, clipInY = 1.0f;
     // K-276: the clip box from the snapped time edges, 1 px in on every side (PixelGrid.h): touching
     // clips are always the same distance apart, and a tiny clip keeps one pixel without covering the next.
     // K-112b: the Logic layout's regions keep their clipInY rows above and below.
@@ -3763,14 +3787,9 @@ void drawPlaylist(App& a) {
     }
     // Clip content (notes, waveform, curve): lighter than the colour on dark
     // slate, darker than it on the light variant's pastel bodies.
-    const ImU32 ink = liveLook        ? liveClipInk(base, muted)
-                      : lg && !muted && c.kind == ClipKind::Audio
-                          // Coordinator item: the Tracks layout's audio waveforms read clearly, as the reference's
-                          // (a dark wave on a light region, a light one on a dark region); the pale tint was faint.
-                          // D8 (checkpoint 49): a filled wave in a light tint of the region's colour, as 296 and 063.
-                          // (on the yellow family, where the name is dark, a darker shade instead).
-                          ? theme::withAlpha(smoothDarkName(base) ? theme::mix(base, IM_COL32(0, 0, 0, 255), 0.4f) : theme::mix(base, IM_COL32(255, 255, 255, 255), 0.55f), 0.92f)
-                      : lg && !muted ? IM_COL32(255, 255, 255, 217)  // D3: notes 85 % white
+    // c080 (Smooth redesign A): on the tinted body, notes, waveforms and curves are drawn in the track
+    // colour itself, a step toward the text (lighter in Dark, deeper in Light), not white.
+    const ImU32 ink = lg && !muted ? theme::withAlpha(P.dark ? theme::mix(base, P.text, 0.30f) : theme::mix(base, P.ink, 0.22f), 0.95f)
                                      : theme::clipInk(base, muted);  // K-177: follows the theme (white text pushes it)
     // J-118: this clip's share of a crossfade blend with `p` at x (by the levels playing there).
     auto xfWeight = [&](const DrawnClip& p, float x) {
@@ -4422,7 +4441,7 @@ void drawPlaylist(App& a) {
         lc.track = tr;
         lc.start = v.span.start;
         lc.length = v.span.length;
-        const ImU32 ink = liveLook ? liveClipInk(base, muted) : theme::clipInk(base, muted);  // K-177: follows the theme (white text pushes it)
+        const ImU32 ink = theme::clipInk(base, muted);  // K-177: follows the theme (white text pushes it)
         drawWaveformFrom(dl, s, liveCh, lc, tempoMap, b0, b1, x0, st.pxPerTick, gMin.x, gMax.x, ink, nullptr, *v.peaks,
                          static_cast<size_t>(v.fileFrames), v.sampleRate, nullptr);
       }
@@ -4899,13 +4918,13 @@ void drawPlaylist(App& a) {
   // Ruler: bar numbers, beat ticks, markers, song end marker, playhead cap.
   dl->AddRectFilled(origin, ImVec2(fullX1, gMin.y), P.dark ? P.field : P.surface950);
   dl->AddLine(ImVec2(origin.x, gMin.y - 1), ImVec2(fullX1, gMin.y - 1), P.dark ? P.ink : P.lineStrong);
-  const float rulerBot = gMin.y - markLaneH;  // the markers lane (Logic) sits under the bar numbers
+  const float rulerBot = rFoot - markLaneH;  // the markers lane (Logic) sits under the bar numbers
   // C7 (checkpoint 48): Smooth's ruler in two tiers, as the reference's: bar numbers with beat ticks
   // above, the cycle and locator band below.
   // cp54 (polish): Smooth's ruler is one tier now (the lower band stood empty once the cycle moved
   // into the number row, R13-10): the numbers on top, the ticks, playhead tab and Project End on its foot.
   const float tierY = lg ? rulerBot : rY + 2;
-  dl->PushClipRect(ImVec2(gMin.x, rY), ImVec2(gMax.x, gMin.y), true);
+  dl->PushClipRect(ImVec2(gMin.x, rY), ImVec2(gMax.x, rFoot), true);
   int hoverMarker = -1;
   float cycX0 = 1e9f, cycX1 = -1e9f;  // R13-10: the lit cycle area across the bar numbers (their ink turns dark)
   {
@@ -4995,8 +5014,9 @@ void drawPlaylist(App& a) {
         float x = std::round(xOf(t));
         bool major = (t - viewO) % labelGrid == 0;
         float len = major ? 10.0f : (t - viewO) % beatT == 0 ? 6.0f : 3.0f;
-        if (liveLook && major)  // K-112c: the refs' numbered tick stands at the number's left, from the ruler's top
-          vline(xOf(t), rY + 4, rY + kLiveNumH - 1, P.textFaint);
+        if (liveLook)  // K-112c: the numbered tick at the number's left, from the ruler's top; c080-clips-arr: in
+                       // Studio's ruler roles, the beats and finer steps short ticks on the number row's foot, as Studio's
+          vline(xOf(t), major ? rY + 4 : rY + kLiveNumH - 1 - (len >= 6.0f ? 4.0f : 2.0f), rY + kLiveNumH - 1, major ? P.lineStrong : P.line);
         else if (lg && major)
           vline(xOf(t), rY + 3, tierY, P.lineStrong);
         else if (lg)  // C7: beat ticks 4 px, finer ones 2 px, standing on the tier line
@@ -5018,8 +5038,8 @@ void drawPlaylist(App& a) {
       timeline::forEachLine(mm, std::max<Tick>(0, tickAt(gMin.x)), tickAt(gMax.x) + 1, visGrid, [&](Tick t, int k) {
         const bool major = std::binary_search(majors.begin(), majors.end(), t);
         const float len = major ? 10.0f : k >= timeline::kLineBeat ? 6.0f : 3.0f;
-        if (liveLook && major)
-          vline(xOf(t), rY + 4, rY + kLiveNumH - 1, P.textFaint);
+        if (liveLook)  // (as above)
+          vline(xOf(t), major ? rY + 4 : rY + kLiveNumH - 1 - (len >= 6.0f ? 4.0f : 2.0f), rY + kLiveNumH - 1, major ? P.lineStrong : P.line);
         else if (lg && major)
           vline(xOf(t), rY + 3, tierY, P.lineStrong);
         else if (lg)  // C7: beat ticks 4 px, finer ones 2 px, standing on the tier line
@@ -5044,22 +5064,32 @@ void drawPlaylist(App& a) {
     }
     const int loopMk = ops::songLoopMarker(s);  // J-85: the active song loop marker (lit glyph)
     // Markers: a flag with the name (time signature markers show the meter).
+    // c080-hype-bugs: the chips are laid out together first (markerchips::layout): markers at the same
+    // place sit side by side (sections before keys) and a name with no room before the next place is cut
+    // with an ellipsis, the whole names in a tooltip. Before, a key marker and a section marker on the
+    // same bar were drawn over each other ("Chorus r").
+    static std::vector<markerchips::Item> chipItems;
+    static std::vector<size_t> chipMarker;
+    static std::vector<std::string> chipLabel;
+    chipItems.clear(), chipMarker.clear(), chipLabel.clear();
     for (size_t i = 0; i < s.markers.size(); ++i) {
       const Marker& mk = s.markers[i];
       // K-179: a meter-only marker shows in the meter lane; one with a name or an action keeps its chip.
       if (mk.isMeter() && mk.name.empty() && mk.action == MarkerAction::None) continue;
       const bool dragged = cg.kind == ClipGesture::MarkerDrag && cg.marker == static_cast<int>(i) && cg.moved;
       float x = std::round(xOf(dragged ? cg.markerTo : mk.pos));
-      if (x < gMin.x - 200 || x > gMax.x) continue;
+      if (x < gMin.x - 2000 || x > gMax.x) continue;
       const bool songLoop = mk.action == MarkerAction::SongLoop;
       std::string lbl = mk.name;
       if (lbl.empty()) lbl = "\xE2\x80\xA2";  // bullet for unnamed markers
       static const char* const acts[] = {"", i18n::N_("marker loop"), i18n::N_("skip"), i18n::N_("pause"), i18n::N_("stop"), ""};
       if (mk.action != MarkerAction::None && !songLoop) lbl += std::string("  \xC2\xB7 ") + i18n::tr(acts[static_cast<int>(mk.action)]);
-      const bool locTri = liveLook && !songLoop;  // K-112c: Live's locator: an outlined triangle before the name
-      const float glyph = songLoop ? 14.0f : locTri ? 9.0f : 0.0f;  // J-85: the loop glyph before the name
-      float tw = a.fontRegular->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, lbl.c_str()).x + glyph;
-      ImVec2 f0(x, liveLook ? rY + kLiveNumH + kLiveBraceH + 1 : rY + 13), f1(x + tw + 8, gMin.y - 2);
+      const float glyph = songLoop ? 14.0f : 0.0f;  // J-85: the loop glyph before the name
+      const float tw = a.fontRegular->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, lbl.c_str()).x + glyph;
+      markerchips::Item it;
+      it.x = x;
+      it.want = lg ? tw + 12 : tw + 8;
+      it.order = mk.isKey() ? 1 : 0;
       if (lg) {  // K-112b: a chip in the markers lane, reaching toward the next marker (two bars at most)
         float nextX = 1e9f;
         for (const Marker& o : s.markers)
@@ -5067,42 +5097,72 @@ void drawPlaylist(App& a) {
         // C8 (checkpoint 48): a band from the marker to the next one (the last to the Project End), as
         // the reference's Marker track draws them.
         if (nextX > 1e8f) nextX = std::round(xOf(std::max(mk.pos + barT, logicplug::projectEnd(a))));
-        const float want = nextX - x - 1;
-        f0 = ImVec2(x, gMin.y - markLaneH + 2);
-        f1 = ImVec2(x + std::max(tw + 12, want), gMin.y - 2);
+        it.extendTo = nextX - 1;
       }
-      bool hov = hovered && io.MousePos.x >= f0.x && io.MousePos.x < f1.x && io.MousePos.y >= (lg ? f0.y - 3 : rY) && io.MousePos.y < gMin.y;
-      if (hov) hoverMarker = static_cast<int>(i);
+      chipItems.push_back(it);
+      chipMarker.push_back(i);
+      chipLabel.push_back(std::move(lbl));
+    }
+    const std::vector<markerchips::Chip> chips = markerchips::layout(chipItems, 22.0f, 2.0f, 1e9f);
+    int hoverGroup = -1;
+    for (size_t ci = 0; ci < chips.size(); ++ci) {
+      const markerchips::Chip& chip = chips[ci];
+      if (!chip.shown || chip.x1 < gMin.x - 1) continue;
+      const size_t i = chipMarker[ci];
+      const Marker& mk = s.markers[i];
+      const bool dragged = cg.kind == ClipGesture::MarkerDrag && cg.marker == static_cast<int>(i) && cg.moved;
+      const float x = chip.x0;
+      const bool songLoop = mk.action == MarkerAction::SongLoop;
+      const std::string& lbl = chipLabel[ci];
+      // c080-clips-arr: Clips' markers are Studio's chips (a tick at the left edge, the right corners round) in
+      // Clips' marker row; they were square chips with an outlined triangle.
+      const float glyph = songLoop ? 14.0f : 0.0f;  // J-85: the loop glyph before the name
+      ImVec2 f0(x, liveLook ? rY + kLiveNumH + kLiveBraceH + 1 : rY + 13), f1(chip.x1, rFoot - 2);
+      if (lg) {
+        f0 = ImVec2(x, rFoot - markLaneH + 2);
+        f1 = ImVec2(chip.x1, rFoot - 2);
+      }
+      bool hov = hovered && io.MousePos.x >= f0.x && io.MousePos.x < f1.x && io.MousePos.y >= (lg ? f0.y - 3 : rY) && io.MousePos.y < rFoot;
+      if (hov) hoverMarker = static_cast<int>(i), hoverGroup = chip.group;
       const bool live = songLoop && static_cast<int>(i) == loopMk;
       const ImU32 ink = live ? P.hot : mk.timeSigNum > 0 ? P.textDim : P.text;
       if (lg) dl->AddRectFilled(f0, f1, dragged ? theme::mix(P.surface700, P.text, 0.14f) : hov ? theme::mix(P.surface700, P.text, 0.08f) : P.surface700, 2.0f);  // K-112b: the quiet hover
-      else dl->AddRectFilled(f0, f1, hov || dragged ? P.surface600 : P.surface700, liveLook ? 0.0f : 2.0f, ImDrawFlags_RoundCornersRight);
+      else dl->AddRectFilled(f0, f1, hov || dragged ? P.surface600 : P.surface700, 2.0f, ImDrawFlags_RoundCornersRight);
       // J-139: the marker's tick is the chip's own left edge, only as tall as the chip, in a quiet
       // role colour (the loop marker keeps its lit colour, softer when it is not the active one).
       const ImU32 tick = songLoop ? theme::withAlpha(P.hot, live ? 0.85f : 0.45f)
                                   : theme::withAlpha(mk.timeSigNum > 0 ? P.textFaint : P.textDim, hov || dragged ? 0.8f : 0.55f);
-      if (locTri) {
-        const float cy = std::round((f0.y + f1.y) * 0.5f) + 0.5f, h = std::floor((f1.y - f0.y) * 0.5f) - 1.0f;
-        dl->AddTriangle(ImVec2(x + 1.5f, cy - h), ImVec2(x + 1.5f + h * 1.2f, cy), ImVec2(x + 1.5f, cy + h), mk.timeSigNum > 0 ? P.textFaint : P.text);
-      } else if (lg && !songLoop) {
+      if (lg && !songLoop) {
         dl->AddRectFilled(ImVec2(x, f0.y), ImVec2(x + 1, f1.y), theme::withAlpha(P.text, 0.7f));  // C8: a 1 px light start line
       } else {
         dl->AddRectFilled(ImVec2(x, f0.y), ImVec2(x + 2, f1.y), tick);
       }
       if (songLoop) ui::drawIconBox(dl, ui::Icon::Loop, ImVec2(x + 4 + glyph * 0.5f, (f0.y + f1.y) * 0.5f), 12.0f, live ? P.hot : P.textDim);
       ImFont* mf = mk.timeSigNum > 0 ? a.fontMono : a.fontRegular;  // K-112c (round 20): centred on the chip in Live
-      dl->AddText(mf, theme::kFontLabel, ImVec2(x + 4 + glyph, liveLook ? theme::textTop(mf, theme::kFontLabel, f0.y, f1.y - f0.y) : lg ? std::round(f0.y + (f1.y - f0.y - theme::kFontLabel) * 0.5f) - 1 : f0.y), live ? P.text : ink,
-                  lbl.c_str());
+      // c080-hype-bugs: the name within its chip (cut with an ellipsis when the chip is narrower than it)
+      theme::textEllipsis(dl, mf, theme::kFontLabel,
+                          ImVec2(x + 4 + glyph, liveLook ? theme::textTop(mf, theme::kFontLabel, f0.y, f1.y - f0.y) : lg ? std::round(f0.y + (f1.y - f0.y - theme::kFontLabel) * 0.5f) - 1 : f0.y),
+                          std::max(1.0f, f1.x - x - 4 - glyph - (lg ? 4.0f : 2.0f)), live ? P.text : ink, lbl.c_str());
       if (ImU32 fc = 0; const float fl = collabui::hasFlash(a) ? collabui::flash(a, collabchat::markerFlashKey(mk.pos), &fc) : 0.0f) {
-        dl->AddRectFilled(f0, f1, theme::withAlpha(fc, 0.30f * fl), liveLook ? 0.0f : 2.0f);
-        dl->AddRect(f0, f1, theme::withAlpha(fc, 0.95f * fl), liveLook ? 0.0f : 2.0f, 0, 2.0f);
+        dl->AddRectFilled(f0, f1, theme::withAlpha(fc, 0.30f * fl), 2.0f);
+        dl->AddRect(f0, f1, theme::withAlpha(fc, 0.95f * fl), 2.0f, 0, 2.0f);
         dl->AddLine(ImVec2(x, f1.y), ImVec2(x, gMax.y), theme::withAlpha(fc, 0.65f * fl), 2.0f);
+      }
+    }
+    if (hoverGroup >= 0 && cg.kind != ClipGesture::MarkerDrag) {  // c080-hype-bugs: a cut or crowded place names every marker there
+      bool crowded = false;
+      for (const markerchips::Chip& c : chips) crowded = crowded || (c.group == hoverGroup && (c.cut || !c.shown || c.groupSize > 1));
+      if (crowded) {
+        std::string tip;
+        for (size_t ci = 0; ci < chips.size(); ++ci)
+          if (chips[ci].group == hoverGroup) tip += (tip.empty() ? "" : "\n") + chipLabel[ci];
+        ImGui::SetTooltip("%s", tip.c_str());
       }
     }
     if (viewO == 0 && s.live.areaEnd > 0) {
       float lx = std::round(xOf(s.live.areaEnd));
       if (lx > gMin.x - 60 && lx < gMax.x + 60) {
-        dl->AddLine(ImVec2(lx, rY + 2), ImVec2(lx, gMin.y - 1), P.lineStrong, 2.0f);
+        dl->AddLine(ImVec2(lx, rY + 2), ImVec2(lx, rFoot - 1), P.lineStrong, 2.0f);
         dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(lx - 34, liveLook ? rY + kLiveNumH + kLiveBraceH + 1 : rY + 13), liveMode ? P.text : P.textFaint, "LIVE");
       }
     }
@@ -5158,6 +5218,10 @@ void drawPlaylist(App& a) {
   // K-179: the meter lane (its own pointer handling, menu and editor; Delete there removes a change, not clips).
   const bool inMeterLane =
       laneH > 0 && meterui::lane(a, dl, mm, ImVec2(gMin.x, rLaneY), ImVec2(gMax.x, rY), gMin.x - st.scrollX, st.pxPerTick, hovered);
+  // K-102: the chord lane (its own pointer, menus and keys; a click there leaves the clips alone).
+  const bool inChordLane = chordH > 0 && harmonyui::lane(a, dl, ImVec2(gMin.x, rFoot), ImVec2(gMax.x, gMin.y), gMin.x - st.scrollX, st.pxPerTick,
+                                                         hovered, static_cast<Tick>(snapG));
+  if (inChordLane && harmonyui::tookClick()) st.selected.clear();
 
   // Track headers (FL layout): name top left, "..." handle bottom left (drag:
   // reorder, click: track menu), round switch bottom right (mute; right-click:
@@ -5452,14 +5516,16 @@ void drawPlaylist(App& a) {
       const ImU32 faceL = selHead ? (P.dark ? P.surface700 : P.surface600) : hovHead || headLit(tr) ? liftL : restL;
       dl->AddRectFilled(r0, r1, faceL);
       dl->AddLine(ImVec2(r0.x, r1.y - 0.5f), ImVec2(r1.x, r1.y - 0.5f), P.dark ? P.ink : P.line);
-      {  // ref 254: the number column (the track's number, white on its colour)
-        dl->AddRectFilled(r0, ImVec2(r0.x + kHeadNumW, r1.y - 1), lgColoured ? (selHead ? theme::mix(lgCol, P.text, 0.12f) : lgCol) : P.surface700);
+      {  // c080 (Smooth redesign A): the number column is calm: a slim bar of the track's colour at the
+         // row's left edge and the number in the faint text colour beside it (it was a filled colour cell).
+        constexpr float kColourBarW = 4.0f;
+        dl->AddRectFilled(r0, ImVec2(r0.x + kColourBarW, r1.y - 1), lgColoured ? (selHead ? theme::mix(lgCol, P.text, 0.12f) : lgCol) : P.textFaint);
         char num[16];
         std::snprintf(num, sizeof num, "%d", rowNum[static_cast<size_t>(tr)]);
         const float fsz = theme::kFontLabel;
         const ImVec2 tsz = ImGui::GetFont()->CalcTextSizeA(fsz, FLT_MAX, 0.0f, num);
-        dl->AddText(ImGui::GetFont(), fsz, ImVec2(std::round(r0.x + (kHeadNumW - tsz.x) * 0.5f), std::round(y + (th - tsz.y) * 0.5f)),
-                    IM_COL32(255, 255, 255, 235), num);
+        dl->AddText(ImGui::GetFont(), fsz, ImVec2(std::round(r0.x + kColourBarW * 0.5f + (kHeadNumW - tsz.x) * 0.5f), std::round(y + (th - tsz.y) * 0.5f)),
+                    selHead ? P.textDim : P.textFaint, num);
       }
       if (headLit(tr)) dl->AddRect(r0, ImVec2(r1.x, r1.y - 1), theme::withAlpha(P.hot, 0.7f), 0, 0, 1.5f);
       const float cyMid = std::round(y + th * 0.5f);
@@ -5651,7 +5717,7 @@ void drawPlaylist(App& a) {
             dl->PathStroke(theme::mix(P.surface800, P.ink, 0.45f), 0, 2.0f);
             if (std::fabs(norm - 0.5f) > 0.004f) {
               dl->PathArcTo(kc, kr + 1.5f, std::min(av, amid), std::max(av, amid), 16);
-              dl->PathStroke(theme::rgb(0x3A8EE6), 0, 2.0f);
+              dl->PathStroke(P.accent, 0, 2.0f);  // Smooth audit: Studio's accent (it was Smooth's old fixed blue)
             }
             // R10-06: the reference's knob: a dark cap with a soft top light and a light rim, and a
             // light value tick from the rim inwards (it was a flat light-grey disc).
@@ -5676,17 +5742,19 @@ void drawPlaylist(App& a) {
           const float pr = std::round(bh * 0.5f);
           const ImVec2 pc(nx + pr, cy);
           const bool pHot = hovHead && std::hypot(io.MousePos.x - pc.x, io.MousePos.y - pc.y) <= pr + 1;
-          dl->AddCircleFilled(pc, pr, on ? theme::rgb(0x2F7EDB) : pHot ? P.surface600 : theme::mix(P.surface800, P.ink, 0.25f), 24);
-          if (!on) dl->AddCircle(pc, pr, P.line, 24);
-          ui::drawIcon(dl, ui::Icon::Power, pc, pr * 1.25f, on ? pal().paper : pHot ? P.text : P.textDim);
+          // K-452: Studio's lit glyph (it was a blue disc): on, a tinted face and a lit power glyph.
+          dl->AddCircleFilled(pc, pr, on ? theme::mix(pHot ? P.surface700 : P.surface800, P.hot, P.dark ? 0.10f : 0.14f) : pHot ? P.surface700 : P.surface800, 24);
+          dl->AddCircle(pc, pr, P.dark ? theme::withAlpha(P.ink, 0.5f) : P.line, 24);
+          ui::drawIcon(dl, ui::Icon::Power, pc, pr * 1.25f, ui::IconInk(pHot, on));
           if (pHot) headPower = tr, anyHot = true;
           nx += pr * 2 + gap;
         } else if (showPower) {
           nx += std::round(bh * 0.5f) * 2 + gap;  // R09-06: the column stays, so the names line up
         }
         if (showMS) {  // C4: one pill, mute lit blue and solo lit yellow, as the reference's
-          button("M", t.muted, theme::rgb(0x3A9BE0), mHot, ImDrawFlags_RoundCornersLeft, false);
-          button("S", soloed, theme::rgb(0xE2BE3C), sHot, ImDrawFlags_RoundCornersRight);
+          // K-452: theme roles (they were a fixed blue and yellow): solo lit as Studio's strips, mute in the mute role
+          button("M", t.muted, theme::rgb(theme::role::kMute), mHot, ImDrawFlags_RoundCornersLeft, false);
+          button("S", soloed, P.hot, sHot, ImDrawFlags_RoundCornersRight);
         }
         // R10-03: R and I in one pill on every audio and instrument track, as 194 draws them (R in red
         // type, lit red when armed; I lit amber when the input is monitored). An audio track's are its
@@ -6041,7 +6109,7 @@ void drawPlaylist(App& a) {
   dl->AddRectFilled(ImVec2(liveLook ? headX0 : origin.x, origin.y), ImVec2(liveLook ? fullX1 : gMin.x, gMin.y), P.dark ? P.field : P.surface950);
   dl->AddLine(ImVec2(liveLook ? headX0 : origin.x, gMin.y - 1), ImVec2(liveLook ? fullX1 : gMin.x, gMin.y - 1), P.dark ? P.ink : P.lineStrong);
   if (markLaneH > 0) {  // Logic: the markers lane's name under the corner's buttons
-    const float laneY = gMin.y - markLaneH;
+    const float laneY = rFoot - markLaneH;
     dl->AddLine(ImVec2(origin.x, laneY), ImVec2(gMax.x, laneY), P.line);
     // C8: "Marker", in the label size, and a + at the header's right that adds one at the playhead.
     dl->AddText(a.fontRegular, theme::kFontLabel + 1, ImVec2(origin.x + 10, std::round(laneY + (markLaneH - theme::kFontLabel - 1) * 0.5f) - 1), P.textDim,
@@ -6058,6 +6126,7 @@ void drawPlaylist(App& a) {
       }
     }
   }
+  if (chordH > 0) harmonyui::header(a, dl, ImVec2(headX0, rFoot), ImVec2(headX1, gMin.y), hovered);  // K-102
   struct CornerBtn {
     int id;
     ImVec2 c;
@@ -6071,7 +6140,7 @@ void drawPlaylist(App& a) {
   // K-112c (Live): the column is titled "Tracks" and the cells sit on its right, in one row.
   const float cr = headX1 - 4, cl = liveLook ? cr - 5 * bw - groupGap - 2 : headX0 + 4;  // usable span
   const bool oneRow = liveLook || cr - cl >= 7 * bw + 2 * groupGap;
-  const float ry1 = lg ? std::round(rY + 13.0f)  /* cp54: centred on the 26 px ruler */ : oneRow ? std::round(rY + (gMin.y - rY) * 0.5f) : origin.y + 10.5f, ry2 = oneRow || lg ? ry1 : origin.y + 29.5f;
+  const float ry1 = lg ? std::round(rY + 13.0f)  /* cp54: centred on the 26 px ruler */ : oneRow ? std::round(rY + (rFoot - rY) * 0.5f) : origin.y + 10.5f, ry2 = oneRow || lg ? ry1 : origin.y + 29.5f;
   const float x0 = cl + bw * 0.5f, xR = cr - bw * 0.5f;
   const float tx = oneRow ? x0 + 3 * bw + groupGap : x0;                // tracks group
   // K-112b (checkpoint 24): the Tracks layout puts the track buttons first, on faces of their own (add
@@ -6259,7 +6328,7 @@ void drawPlaylist(App& a) {
   // ---------------- interaction ----------------
   const ImVec2 m = io.MousePos;
   const bool inGrid = m.x >= gMin.x && m.x < gMax.x && m.y >= gMin.y && m.y < gMax.y;
-  const bool inRuler = m.y >= rY && m.y < gMin.y && m.x >= gMin.x && m.x < gMax.x;
+  const bool inRuler = m.y >= rY && m.y < rFoot && m.x >= gMin.x && m.x < gMax.x;
   const bool inHead = m.x >= headX0 && m.x < headX1 && m.y >= gMin.y;
   const Clip* hc = hoverClip != kNoId ? s.clip(hoverClip) : nullptr;
   const bool hoverAuto = hc && hc->kind == ClipKind::Automation && hoverBody;
@@ -6329,20 +6398,19 @@ void drawPlaylist(App& a) {
       a.setHint(where + "   " + i18n::tr("(drag: loop the region, its content repeats as far as you drag \xC2\xB7 the lower half of the edge resizes)"));
     else if (hc && lg && clipTool == Tool::Draw)  // R01-01 / R01-03: the Tracks layout's own gestures
       a.setHint(where + "   " + i18n::tr("(drag: move \xC2\xB7 lower corners: resize \xC2\xB7 upper half of the right edge: loop \xC2\xB7 upper corners of an audio region: fade \xC2\xB7 Alt+drag: copy \xC2\xB7 Shift+click: add to the selection \xC2\xB7 double-click: open in the editor \xC2\xB7 right-click: region menu)"));
-    else if (hc && hoverZone == clipheader::Zone::Name)  // J-142
-      a.setHint(where + "   " + (livelook::active(a) ? i18n::tr("(right-click: clip menu)")  // N46-07
-                                                       : i18n::tr("(right-click the name: clip menu \xC2\xB7 right-click elsewhere on the clip: delete)")));
+    else if (hc && hoverZone == clipheader::Zone::Name)  // J-142 (c080-clips-rdel: Clips as Studio)
+      a.setHint(where + "   " + i18n::tr("(right-click the name: clip menu \xC2\xB7 right-click elsewhere on the clip: delete)"));
     else if (hc && liveLook && hoverZone == clipheader::Zone::Body && !onEdge && st.tool != Tool::Draw)  // N47-08
-      a.setHint(where + "   " + i18n::tr("(click: insert marker here \xC2\xB7 drag: move \xC2\xB7 Shift+drag: copy \xC2\xB7 Alt+drag: select time \xC2\xB7 edges: resize \xC2\xB7 right-click: clip menu)"));
+      a.setHint(where + "   " + i18n::tr("(click: insert marker here \xC2\xB7 drag: move \xC2\xB7 Shift+drag: copy \xC2\xB7 Alt+drag: select time \xC2\xB7 edges: resize \xC2\xB7 right-click or right-drag: delete \xC2\xB7 the name or its arrow: clip menu)"));
     else if (hc && liveLook && clipTool == Tool::Draw && !onEdge)  // N47-08: the title bar
-      a.setHint(where + "   " + i18n::tr("(drag: move \xC2\xB7 Shift+drag: copy \xC2\xB7 edges: resize \xC2\xB7 double-click: open in the clip band \xC2\xB7 right-click: clip menu)"));
+      a.setHint(where + "   " + i18n::tr("(drag: move \xC2\xB7 Shift+drag: copy \xC2\xB7 edges: resize \xC2\xB7 double-click: open in the clip band \xC2\xB7 right-click or right-drag: delete \xC2\xB7 the name or its arrow: clip menu)"));
     else if (hc && clipTool == Tool::Draw && onEdge)  // K-114
       a.setHint(where + "   " + loopEdgeHint(*hc, hoverEdge, loopMod, st.stretchResize));
     else if (hc && clipTool == Tool::Draw)
       a.setHint(where + std::string("   (drag: move · edges: resize / trim") + (hc->kind == ClipKind::Audio ? (st.stretchResize ? " (stretching)" : "") : "") +
                 " · " + kLoopKey + "+drag an edge: loop · Shift+drag: copy · Ctrl+Shift+drag: slip content · Esc / right-click while dragging: cancel · double-click: " +
                 (hc->kind == ClipKind::Audio ? "channel settings" : hc->kind == ClipKind::Automation ? "edit" : "open") +
-                (livelook::active(a) ? " · right-click: clip menu)" : " · right-click: delete)"));  // N46-07: Clips' right-click opens the menu
+                " · right-click: delete)");  // c080-clips-rdel: Clips deletes on a right-click too (N46-07 opened the menu)
     else
       a.setHint(where + "   (wheel: scroll · Shift+wheel: horizontal · Ctrl+wheel: zoom · Alt+wheel: track height)");
   } else if (hovered && inRuler) {
@@ -6813,6 +6881,49 @@ void drawPlaylist(App& a) {
     }
   }
   if (lClick && inGrid) st.trackSel.clear();  // GitHub #46: a click among the clips ends the header selection
+  // c080: a clip moved onto a notes page goes back and becomes a reference there (as Q-3's cancel below).
+  if (cg.kind == ClipGesture::Move && cg.moved && cg.anchor != kNoId && noteref::overPage(io.MousePos)) {
+    const notetext::Ref ref = noteref::clipRef(a, cg.anchor);
+    if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+      noteref::hoverCarry(ref);
+    } else {
+      if (cg.grouped) a.doc.cancelGroup();
+      st.selected = cg.selBefore;
+      clipAnim.clear();
+      cg = ClipGesture{};
+      cg.cancelled = true;
+      noteref::carry(ref);
+    }
+  }
+  // An audio clip moved out of the playlist onto the channel rack goes back where it was and becomes
+  // a drop on the rack (a Sampler channel with its sound): the selected audio clips go with it.
+  if (cg.kind == ClipGesture::Move && cg.moved && cg.anchor != kNoId && ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+      browserui::overRackArea(io.MousePos)) {
+    const Clip* ac = a.doc.song().clip(cg.anchor);
+    if (ac && ac->kind == ClipKind::Audio) {
+      // The clips moved (copies made by Shift go away again: the originals they were made from).
+      std::vector<ObjectId> carry(cg.copied ? cg.selBefore.begin() : st.selected.begin(), cg.copied ? cg.selBefore.end() : st.selected.end());
+      carry.push_back(cg.anchor);
+      if (cg.grouped) a.doc.cancelGroup();
+      st.selected = cg.selBefore;
+      clipAnim.clear();
+      cg = ClipGesture{};
+      cg.cancelled = true;
+      carry.erase(std::unique(carry.begin(), carry.end()), carry.end());
+      browserui::carryClips(a, carry);  // (only the audio clips that still exist)
+    }
+  }
+  // c080: a marker dragged from the ruler onto a notes page stays where it is and becomes a reference there.
+  if (cg.kind == ClipGesture::MarkerDrag && cg.moved && cg.marker >= 0 && noteref::overPage(io.MousePos)) {
+    const notetext::Ref ref = noteref::markerRef(a, cg.marker);
+    if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+      noteref::hoverCarry(ref);
+    } else {
+      cg = ClipGesture{};
+      cg.cancelled = true;
+      noteref::carry(ref);
+    }
+  }
   // Q-3: Esc or a right-click during a clip drag (move, Shift+drag copies,
   // resize, trim, slip) cancels it: the clips go back, the copies go away,
   // the selection is restored and nothing is recorded.
@@ -6959,6 +7070,14 @@ void drawPlaylist(App& a) {
         hd.cancelled = true;
         rClick = false;
         a.setHint(i18n::tr("Move cancelled"));
+      }
+      if (hd.active && !hd.cancelled && noteref::overPage(m)) {  // c080: onto a notes page: a reference, no move
+        if (down) {
+          noteref::hoverCarry(noteref::trackRef(a, hd.track));
+        } else {
+          noteref::carry(noteref::trackRef(a, hd.track));
+          hd.cancelled = true;
+        }
       }
       if (down && hd.active && !hd.cancelled) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
@@ -7552,6 +7671,10 @@ void drawPlaylist(App& a) {
     rClick = false;
   }
   if (inGrid && (lClick || rClick) && hoverMenuGlyph != kNoId) {  // the clip's title glyph: clip menu
+    if (const Clip* gc = liveLook ? s.clip(hoverMenuGlyph) : nullptr) {  // Clips: selected, as the name box's right-click (below)
+      if (!st.selected.count(gc->id)) st.selected = {gc->id};
+      if (gc->kind == ClipKind::Pattern && gc->pattern != a.curPattern) a.selectPattern(gc->pattern);
+    }
     menuClip = hoverMenuGlyph;
     ImGui::OpenPopup("##clipmenu");
     lClick = rClick = false;
@@ -7715,9 +7838,10 @@ void drawPlaylist(App& a) {
         lgBgTick = std::max<Tick>(0, timeline::snapTick(mm, std::max<Tick>(0, tickAt(m.x)), std::max<Tick>(1, s.barTicks()), Snap::Line));
         ImGui::OpenPopup("##lgbgmenu");
       }
-    } else if (inGrid && rClick && hc && (liveLook || clipheader::opensMenu(hoverZone))) {
-      // C44-01: in Clips a right-click (a Control-click on a Mac) anywhere on a clip opens its menu and
-      // never deletes: a Control-held press on a clip used to start the right-drag delete.
+    } else if (inGrid && rClick && hc && clipheader::opensMenu(hoverZone)) {
+      // c080-clips-rdel (user): Clips works as Studio here: a right-click on the clip's name box opens its
+      // menu (the menu arrow opens it on any click, above); anywhere else on the clip a right-click or a
+      // right-drag deletes (below). (C44-01 had Clips open the menu on a right-click anywhere on a clip.)
       if (liveLook && !st.selected.count(hoverClip)) st.selected = {hoverClip};
       // N48-19 (checkpoint 49): the clip band follows the right-clicked clip, as a click's selection does.
       if (liveLook && hc->kind == ClipKind::Pattern && hc->pattern != a.curPattern) a.selectPattern(hc->pattern);
@@ -7727,8 +7851,8 @@ void drawPlaylist(App& a) {
       st.zoomRequest /= 1.5f;
     } else if (inGrid && rClick && st.tool == Tool::Warp && hc && plwarp::hovered(hc->id)) {
       plwarp::removeHovered(a, *hc);  // K-85: a right-click on a warp marker removes it
-    } else if (inGrid && rClick && !liveLook) {
-      cg.kind = ClipGesture::Erase;  // right-drag deletes with every editing tool (like FL; not in Clips, C44-01)
+    } else if (inGrid && rClick) {
+      cg.kind = ClipGesture::Erase;  // right-drag deletes with every editing tool (like FL; Clips too, c080-clips-rdel)
       group("delete clips");
     } else if (inGrid && lClick && lg && st.tool == Tool::Select && inMarquee) {
       // R01-18: a Pointer click inside the marquee cuts its range out as regions of their own
@@ -9413,7 +9537,7 @@ void drawPlaylist(App& a) {
   }
 
   // ---------------- shortcuts ----------------
-  if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !io.WantTextInput) {
+  if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !io.WantTextInput && !harmonyui::handleKeys(a)) {
     if (keys::pressed("playlist.delete") && st.pickerFocus && st.pickerOpen && !st.pickerSel.empty()) {
       // J-82: Delete in the picker deletes the selected sources (asks when the arrangement uses them).
       requestDeleteSources(a, pickerKind(st.pickerTab), std::vector<ObjectId>(st.pickerSel.begin(), st.pickerSel.end()));

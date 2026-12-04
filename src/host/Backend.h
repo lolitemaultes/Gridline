@@ -121,6 +121,10 @@ struct Transport {
   bool changed = false;  // playing / position jumped since the previous block
   bool offline = false;  // rendering faster than real time (export)
   int64_t systemNanos = 0;  // monotonic clock at the block start
+  // K-91: the song position in seconds along the song's tempo map (formats with a seconds timeline:
+  // CLAP song_pos_seconds). < 0: unknown, derived from projectQn at `tempo` as before. ARA renderers
+  // get it exactly, so a plugin that places regions in song seconds stays right under tempo changes.
+  double projectSeconds = -1;
 };
 
 // MIDI / note output of a plugin (arpeggiators, chord generators, MIDI
@@ -194,6 +198,10 @@ class Editor {
   // External editors: top-left based global frame of the editor's own
   // window (the host docks its control bar under it). False when unknown.
   virtual bool windowFrame(int& x, int& y, int& w, int& h) const { (void)x, (void)y, (void)w, (void)h; return false; }
+  // 0.7.9 E3: External editors (sandbox): lock-free shared-memory in-use flag so an idle open
+  // sandboxed window lets the host rest without adding wake delay when active.
+  // Returns: -1 = unknown (treat as always in use), 0 = idle (may rest), 1 = active (focused or pointer over).
+  virtual int externalInUse() const { return -1; }
   // External editors: where to open the window (top-left based global
   // position; set by the host before attach). kNoPlace: centred.
   static constexpr int kNoPlace = -1000000;
@@ -270,6 +278,14 @@ class Backend {
   // (RestartFlag). The adapter suspends processing around this call.
   virtual void restart(int32_t flags) { (void)flags; }
   virtual int latency() const = 0;
+  // GitHub #92: the latency the plugin reports right now, asked of it (latency() is what it reported
+  // when it was last activated, which compensation uses). They differ when its latency changed and
+  // the change was not (yet) announced: restart(kRestartLatency) takes it. -1: the format (or the
+  // sandbox, which answers from the plugin's process) cannot ask between activations.
+  virtual int latencyNow() { return -1; }
+  // GitHub #92: the tail the plugin reports right now (a state can change it after activation); the
+  // activation's value where the format cannot ask between activations.
+  virtual int tailNow() { return tailSamples(); }
   virtual int tailSamples() const { return 0; }
   // Plugin state as PluginState::data ("<prefix>:<base64…>"; see each format).
   virtual bool getState(std::string& data) = 0;
@@ -353,6 +369,19 @@ class Backend {
   virtual std::string diagnostics() const { return {}; }
   // K-437: how the instance's process is kept off the internet (sandbox/NetBlock.h NetGuard; 0: it is not).
   virtual int networkGuard() const { return 0; }
+  // ---- K-91: ARA 2 (UI thread; host/ara/AraHost.h) ----
+  // The plugin's ARA factory (a const ARA::ARAFactory*), nullptr when the plugin has no ARA support.
+  virtual const void* araFactory() { return nullptr; }
+  // Binds the instance to an ARA document controller (an ARA::ARADocumentControllerRef) with the given
+  // ARA::ARAPlugInInstanceRoleFlags, before prepare(), state or editor calls; at most once per instance.
+  // Returns the plugin's const ARA::ARAPlugInExtensionInstance*, nullptr when it refused.
+  virtual const void* araBind(const void* documentController, uint32_t knownRoles, uint32_t assignedRoles) {
+    (void)documentController, (void)knownRoles, (void)assignedRoles;
+    return nullptr;
+  }
+  // Stops processing and deactivates until the next prepare() (an ARA playback renderer changes its
+  // regions only while inactive). The caller keeps the audio thread away meanwhile.
+  virtual void suspendProcessing() {}
   // Notified (UI thread) when the instance is destroyed while an editor shows it.
   std::function<void()> onGoingAway;
 

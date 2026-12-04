@@ -18,6 +18,7 @@
 #include "Theme.h"
 #include "TrackerEditors.h"
 #include "Widgets.h"
+#include "Windows.h"
 #include "../../third_party/imgui/imgui.h"
 
 namespace gl {
@@ -117,15 +118,15 @@ void drawBar(pluginbar::Bar& w, host::HostedInstance* hi) {
     ui::drawIconFit(dl, ui::Icon::Left, ImVec2(c.x - 4, c.y - 5), ImVec2(c.x + 3, c.y + 5), np > 0 ? K.text : K.faint);
   }
   R(lay::kBarPreset, p0, p1);
-  if (barButton("##preset", B.items[lay::kBarPreset], 0) && np > 0) ImGui::OpenPopup("##presets");
-  ui::Hint("The plugin's own programs and preset library");
+  if (barButton("##preset", B.items[lay::kBarPreset], 0) && hi) ImGui::OpenPopup("##presets");
+  ui::Hint("The plugin's own programs, preset library, and preset files");
   boxAt(dl, p0, p1, K.lcd, ImGui::IsItemHovered() ? K.btnOn : K.edge);
   {
-    std::string pname = cur >= 0 && cur < np ? hostedui::presetName(hi, cur) : (np > 0 ? std::string("Presets") : std::string("No presets"));
+    std::string pname = cur >= 0 && cur < np ? hostedui::presetName(hi, cur) : (np > 0 ? std::string("Presets") : std::string("Presets"));
     const float maxW = p1.x - p0.x - 12;
     const char* fitted = theme::fitText(pname.c_str(), maxW);
     ImVec2 ts = fm->CalcTextSizeA(11.0f, 1e9f, 0, fitted);
-    dl->AddText(fm, 11.0f, ImVec2(p0.x + 6, std::round((p0.y + p1.y - ts.y) * 0.5f)), np > 0 ? K.lcdText : K.faint, fitted);
+    dl->AddText(fm, 11.0f, ImVec2(p0.x + 6, std::round((p0.y + p1.y - ts.y) * 0.5f)), np > 0 ? K.lcdText : K.dim, fitted);
   }
   R(lay::kBarNext, p0, p1);
   if (barButton("##next", B.items[lay::kBarNext], 0) && np > 0) hostedui::selectPreset(a, t, hi, cur < 0 ? 0 : (cur + 1) % np);
@@ -149,6 +150,9 @@ void drawBar(pluginbar::Bar& w, host::HostedInstance* hi) {
       const int idx = hi->programCount() + static_cast<int>(k);
       if (ImGui::Selectable((lib[k].name + "##l" + std::to_string(k)).c_str(), idx == cur)) hostedui::selectPreset(a, t, hi, idx);
     }
+    if (np > 0) ImGui::Separator();
+    if (ImGui::MenuItem(i18n::tr("Load preset from file..."))) loadPresetDialog(a, t.owner, t.slot);
+    if (ImGui::MenuItem(i18n::tr("Save preset to file..."))) savePresetDialog(a, t.owner, t.slot);
     ImGui::EndPopup();
   }
 
@@ -433,7 +437,9 @@ void routePluginWindows(App& a) {
   if (a.fxEditor.first != kNoId) route(PluginTarget{a.fxEditor.first, a.fxEditor.second});
 }
 
-bool pluginWindowShown(App& a, const PluginTarget& t) { return hostedEditorOpen(t) || panelShowing(a, t); }
+bool pluginWindowShown(App& a, const PluginTarget& t) {
+  return (hostedEditorOpen(t) && !hostedui::isChainEmbedded(t)) || panelShowing(a, t);
+}
 
 bool hostedui::showsInterfaceInside(App& a, const PluginTarget& t) {
   if (!panelShowing(a, t) || panelRequested().count(Key{&a, t.key()})) return false;
@@ -508,8 +514,9 @@ std::vector<std::pair<ObjectId, int>> openPluginWindowList(App& a) {
     chanId = ch != kNoId && a.doc.song().channel(ch) ? ch : kNoId;
   }
   const std::pair<ObjectId, int> chan{chanId, -1};
-  for (const PluginTarget& t : openHostedEditorTargets())  // installed plugins' own windows
-    if (t.node == 0 && std::make_pair(t.owner, t.slot) != chan && std::make_pair(t.owner, t.slot) != a.fxEditor) add(t.owner, t.slot);
+  for (const PluginTarget& t : openHostedEditorTargets())  // installed plugins' own windows (never inline Device chain embeds)
+    if (t.node == 0 && !hostedui::isChainEmbedded(t) && std::make_pair(t.owner, t.slot) != chan && std::make_pair(t.owner, t.slot) != a.fxEditor)
+      add(t.owner, t.slot);
   add(chan.first, -1);
   add(a.fxEditor.first, a.fxEditor.second);
   return v;
@@ -548,6 +555,9 @@ void reopenPluginWindowList(App& a, const std::vector<std::pair<ObjectId, int>>&
 }
 
 void togglePluginWindow(App& a, const PluginTarget& t) {
+  // K-404 part 2: single-editor guarantee — if the plugin is currently embedded inline inside
+  // Studio's Device chain, detach the inline view first and open its floating/standalone window.
+  if (hostedui::isChainEmbedded(t)) hostedui::detachChainEmbed(t, "opening its own window");
   if (hostedEditorOpen(t) && hostedEditorHidden(t)) {  // K-112: set aside: it comes back
     setHostedEditorHidden(t, false, kHideAny);
     return;

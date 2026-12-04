@@ -31,7 +31,11 @@ struct Suite {
   const char* id;      // "gridline"
   const char* name;    // "Gridline Suite": bundle file name and host folder name
   const char* bundleId;  // macOS bundle identifier stem ("org.gridline.GridlineSuite")
+  const char* vendor = "Gridline";  // K-308: consistent product vendor across all formats
+  const char* brand = nullptr;      // K-308: product brand (defaults to name)
 };
+
+inline constexpr const char* kVendor = "Gridline";
 
 // Every suite (the bundles the build makes).
 const std::vector<Suite>& suites();
@@ -42,6 +46,10 @@ struct Member {
   std::string type;                  // gl.<name>
   std::string name;                  // display name in hosts
   std::string suite;                 // suite id
+  std::string brand;                 // K-308: suite product brand ("Gridline Suite" / "Gridline Suite Mini")
+  std::string category;              // K-308: catalogue category
+  std::string version;               // K-308: product version string
+  std::string vendor;                // K-308: "Gridline"
   bool instrument = false;           // generator (notes in) / effect (audio in)
   bool sidechain = false;            // effect with a sidechain input bus
   bool midiInput = false;            // effect that also takes notes (PluginInfo::midiInput)

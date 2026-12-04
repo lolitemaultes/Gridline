@@ -87,9 +87,14 @@ class App:
         cfg = os.path.join(self.work, "cfg")
         os.makedirs(os.path.join(cfg, "gridline"))
         os.makedirs(os.path.join(cfg, "home"))
+        values = {"ui.layoutChosen": True, "ui.layout": layout, "keys.profile": layout, "ui.menuStyle": layout}
+        if layout == "live":
+            # c080-clips-c: the drags below are placed on the Clips layout these checks were written for: the
+            # browser open and a 236 px detail band (a person's saved Clips layout, kept as it was saved).
+            values.update({"ui.layoutVersion.live.shell": 3, "layout.live.state": json.dumps(
+                {"shown": ["live.browser"], "region": {"live.device": 236, "live.clip": 236}}, separators=(",", ":"))})
         with open(os.path.join(cfg, "gridline", "settings.json"), "w") as f:
-            json.dump({"format": "gridline-settings", "values": {"ui.layoutChosen": True, "ui.layout": layout, "keys.profile": layout,
-                                                                 "ui.menuStyle": layout}}, f)
+            json.dump({"format": "gridline-settings", "values": values}, f)
         self.live = os.path.join(self.work, "live.txt")
         start = os.path.join(self.work, "start.txt")
         with open(start, "w") as f:
@@ -340,34 +345,35 @@ def clip_drag(a, what, x0, y0, dx, dy, clip, want, stream, prep=None):
 
 # ---------------------------------------------------------------- Smooth
 # At 1440 x 900 (logical px), the demo song in Smooth: Graphite Mallet's region "Motif Opening" (clip 161, track
-# 8, bar 1) at y 447; its piano roll in the lower pane: bar 1 at x 686, 94 px a bar, 14 px a row, D#5 (75) at
-# y 674, G#4 (68) at y 772. Note (432, 68) is 528 ticks long, its body x 787..910.
+# 8, bar 1) at y 491 (c080: 44 px rows); its piano roll in the lower pane (c080: the window's full width): bar 1 at
+# x 255, 143.3 px a bar, 14 px a row, D#5 (75) at y 665, G#4 (68) at y 764. Note (432, 68) is 528 ticks long, its
+# body x 416..613.
 def check_smooth():
     a = App("smooth_%g%s" % (SCALE, "f" if FIXED else ""), "logic", DEMO)
     try:
         for st in STREAMS[:2] + STREAMS[3:4] + [FOCUS]:
-            clip_drag(a, "Smooth tracks area: a region 3 tracks down and 4 bars on", 850, 447, 264, 108, 161, (10, 4 * BAR), st)
-        a.dclick(850, 447)  # the region's piano roll in the lower pane
+            clip_drag(a, "Smooth tracks area: a region 3 tracks down and 4 bars on", 859, 491, 264, 132, 161, (10, 4 * BAR), st)
+        a.dclick(859, 491)  # the region's piano roll in the lower pane
         hint = a.ask("hint", r"hint frame")
         for st in STREAMS + [FOCUS]:
-            note_drag(a, "Smooth piano roll, Pointer: a note 7 rows up and 3 bars on", 845, 772, 282, -98, {(432, 68): (432 + 3 * BAR, 75)}, st)
+            note_drag(a, "Smooth piano roll, Pointer: a note 7 rows up and 3 bars on", 474, 764, 430, -98, {(432, 68): (432 + 3 * BAR, 75)}, st)
 
         def two():
-            a.click(845, 772)  # the note, then Shift+click the one at (336, 75): both selected
+            a.click(474, 764)  # the note, then Shift+click the one at (336, 75): both selected
             a.send("mod shift 1")
-            a.click(775, 674)
+            a.click(387, 665)
             a.send("mod shift 0")
             a.frames(3)
         for st in STREAMS[:2] + STREAMS[3:4]:
-            note_drag(a, "Smooth piano roll, Pointer: two selected notes 7 rows up and 3 bars on", 845, 772, 282, -98,
+            note_drag(a, "Smooth piano roll, Pointer: two selected notes 7 rows up and 3 bars on", 474, 764, 430, -98,
                       {(432, 68): (432 + 3 * BAR, 75), (336, 75): (336 + 3 * BAR, 82)}, st, prep=two)
         for st in STREAMS[:1] + STREAMS[3:4]:
-            note_resize(a, "Smooth piano roll, Pointer: a note's right end 2 bars on", 906, 772, 188, (432, 68), 528 + 2 * BAR - 96, st)
+            note_resize(a, "Smooth piano roll, Pointer: a note's right end 2 bars on", 609, 764, 287, (432, 68), 528 + 2 * BAR - 96, st)
         # The Draw tool, which moved notes already (its drag is the one Studio's piano roll has)
-        a.click(925, 539)
-        a.click(958, 567)
+        a.click(493, 553)
+        a.click(523, 580)
         for st in STREAMS[:1] + STREAMS[3:4]:
-            note_drag(a, "Smooth piano roll, Draw: a note 7 rows up and 3 bars on", 845, 772, 282, -98, {(432, 68): (432 + 3 * BAR, 75)}, st)
+            note_drag(a, "Smooth piano roll, Draw: a note 7 rows up and 3 bars on", 474, 764, 430, -98, {(432, 68): (432 + 3 * BAR, 75)}, st)
         if "Motif Opening" not in hint and "Bar" not in hint:
             print("note: hint after opening: " + hint.strip()[-200:])
     finally:
@@ -387,7 +393,7 @@ def check_clips():
             clip_drag(a, "Clips Arrangement: a MIDI clip by its title bar 3 tracks up and 4 bars on", 400, 465, 260, -138, 161, (4, 4 * BAR), st)
             clip_drag(a, "Clips Arrangement: a MIDI clip by its body 3 tracks up and 4 bars on", 400, 488, 260, -138, 161, (4, 4 * BAR), st)
         a.dclick(400, 480)  # its notes in the clip band
-        a.drag(870, 637, 0, -257, STREAMS[0])  # the band taller
+        a.drag(870, 628, 0, -248, STREAMS[0])  # the band taller (c080-clips-c: by its divider, just over the band's top at 630)
         a.drag(712, 412, 388, 0, STREAMS[0])  # the editor's time zoomed out
         for st in STREAMS + [FOCUS]:
             note_drag(a, "Clips notes editor: a note 7 rows down and 3 bars on", 720, 525, 262, 98, {(432, 68): (432 + 3 * BAR, 61)}, st)
@@ -440,16 +446,27 @@ def check_audio():
                       (5, BAR + 4 * BAR), st)
     finally:
         a.quit()
-    # The demo song's clip grid: a MIDI clip made in Drums' second slot (double-click), dragged 3 slots down and
-    # 3 tracks on (96 px a track, 20 px a slot).
+    # The demo song's clip grid: a MIDI clip made in an empty slot of Drums (double-click), dragged 3 slots down
+    # and 3 tracks on. c080-clips-c: the slots where the grid draws them (its tiles have a size setting).
     a = App("grid_%g%s" % (SCALE, "f" if FIXED else ""), "live", DEMO)
     try:
-        a.dclick(360, 137)
+        a.send("layout hide live.browser")  # (the drawer closed: the demo's returns and Main leave room for 5 tracks)
+        a.frames(10)
+        a.ask("livegrid", r"livegrid (?:free|scene) x")
+        a.frames(4)
+        t = a.text()[a.text().rfind("livegrid cols"):]
+        full = {(int(m.group(1)), int(m.group(2))) for m in re.finditer(r"  slot (\d+) (\d+) x [-0-9.]+ y [-0-9.]+ clip ([1-9]\d*)", t)}
+        tx = {int(m.group(1)): float(m.group(2)) for m in re.finditer(r'livegrid title (\d+) "[^"]*" ([-0-9.]+) ', t)}
+        ry = {int(m.group(1)): float(m.group(2)) - a.yoff for m in re.finditer(r"livegrid row (\d+) y ([-0-9.]+)", t)}
+        k0 = min(k for k in ry if k + 3 in ry and (0, k) not in full and (3, k + 3) not in full)
+        x0, y0 = tx[0] + 20, ry[k0]
+        dx, dy = tx[3] - tx[0], ry[k0 + 3] - ry[k0]
+        a.dclick(x0, y0)
         clips, _, _ = a.dump()
         made = max(clips)
         start0 = clips[made][1]
         for st in STREAMS[:2] + STREAMS[3:4]:
-            clip_drag(a, "Clips clip grid: a clip 3 slots down and 3 tracks on", 360, 137, 290, 60, made, (3, start0 + 3 * 4 * BAR), st)
+            clip_drag(a, "Clips clip grid: a clip 3 slots down and 3 tracks on", x0, y0, dx, dy, made, (3, start0 + 3 * 4 * BAR), st)
     finally:
         a.quit()
 
@@ -470,7 +487,7 @@ def loops_over(a, what, lo, hi, record=False):
     """Plays (Space, or Record) and samples the position until it has wrapped back twice (up to 60 s: the dummy
     audio driver's clock runs slower on a busy machine): once inside the range it stays in [lo, hi]."""
     if record:
-        a.click(547, 56, settle=20)  # Smooth's Record button
+        a.click(*a.at("rec"), settle=20)  # Smooth's Record button, where the bar draws it
     else:
         a.key("space")
     t0 = time.time()
@@ -491,28 +508,28 @@ def loops_over(a, what, lo, hi, record=False):
 
 
 def check_loop():
-    # Smooth: the ruler of the tracks area at y 140, bar 1 at x 764, 65.75 px a bar.
-    bx = lambda b: 764 + (b - 1) * 65.75  # noqa: E731
+    # Smooth: the ruler of the tracks area at y 128, bar 1 at x 773, 65.75 px a bar (K-452: Studio's margins and bar).
+    bx = lambda b: 773 + (b - 1) * 65.75  # noqa: E731
     a = App("loop_smooth_%g%s" % (SCALE, "f" if FIXED else ""), "logic", DEMO)
     try:
         st = STREAMS[0]
-        a.drag(bx(2) + 3, 140, bx(9) - bx(2), 0, st)
+        a.drag(bx(2) + 3, 128, bx(9) - bx(2), 0, st)
         want_cycle(a, label("Smooth: a cycle area dragged out in the ruler from bar 2 to bar 9", st), (1, BAR, 8 * BAR))
-        a.drag(bx(9), 140, bx(10) - bx(9), 0, STREAMS[3])
+        a.drag(bx(9), 128, bx(10) - bx(9), 0, STREAMS[3])
         want_cycle(a, label("Smooth: its right edge dragged a bar on", STREAMS[3]), (1, BAR, 9 * BAR))
-        a.drag(bx(2), 140, -(bx(2) - bx(1)), 0, STREAMS[1])
+        a.drag(bx(2), 128, -(bx(2) - bx(1)), 0, STREAMS[1])
         want_cycle(a, label("Smooth: its left edge dragged a bar back", STREAMS[1]), (1, 0, 9 * BAR))
-        a.drag(bx(5) + 20, 140, bx(7) - bx(5), 0, st)
+        a.drag(bx(5) + 20, 128, bx(7) - bx(5), 0, st)
         want_cycle(a, label("Smooth: the area dragged 2 bars on", st), (1, 2 * BAR, 11 * BAR))
-        a.click(bx(5) + 20, 140)
+        a.click(bx(5) + 20, 128)
         want_cycle(a, "Smooth: a click on the area turns Cycle off (the range kept)", (0, 2 * BAR, 11 * BAR))
-        a.click(bx(5) + 20, 140)
+        a.click(bx(5) + 20, 128)
         want_cycle(a, "Smooth: a click on it again turns Cycle on", (1, 2 * BAR, 11 * BAR))
     finally:
         a.quit()
     a = App("loop_smooth_play_%g%s" % (SCALE, "f" if FIXED else ""), "logic", DEMO)
     try:
-        a.drag(bx(2) + 3, 140, bx(4) - bx(2), 0, STREAMS[0])
+        a.drag(bx(2) + 3, 128, bx(4) - bx(2), 0, STREAMS[0])
         want_cycle(a, "Smooth: a cycle area of bars 2 and 3", (1, BAR, 3 * BAR))
         loops_over(a, "Smooth: song playback", BAR, 3 * BAR)
         loops_over(a, "Smooth: recording", BAR, 3 * BAR, record=True)
@@ -610,8 +627,8 @@ def check_menubar():
     try:
         for st in streams:
             idle()
-            clip_drag(a, "Smooth menu bar, from the long idle: a region 3 tracks down and 4 bars on", 850, 447, 264, 108, 161, (10, 4 * BAR), st)
-        a.dclick(850, 447)
+            clip_drag(a, "Smooth menu bar, from the long idle: a region 3 tracks down and 4 bars on", 850, 491, 264, 132, 161, (10, 4 * BAR), st)
+        a.dclick(850, 491)  # c080: 44 px rows
         nx, ny, ppt, row = note_at(a, 432, 68, 240)
         for st in streams:
             idle()

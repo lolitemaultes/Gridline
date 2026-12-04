@@ -719,9 +719,12 @@ void header(App& a, float w) {
   const bool bus = busOf(a, track) != kNoId;
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const ImVec2 p = ImGui::GetCursorScreenPos();
-  // K-112D (audit H2): the pane's name centred on top, then the sound's picture (about 56 px) and its
-  // patch name (248, 264).
-  const float h = 104;
+  // c080 (Smooth redesign A): the pane's name centred on top, then the sound as one 34 px row (its icon
+  // and name) on the inspector's second row (its Track card), 8 px above the search field. It was a
+  // large picture tile (104 px in all), which took the room from the list.
+  constexpr float kHeadRowH = 34.0f, kHeadGap = 8.0f;
+  const float rowTop = std::round(ImGui::GetWindowPos().y + layoutparts::kPaneHeadTop + layoutparts::kPaneHeadH);
+  const float h = std::max(0.0f, rowTop + kHeadRowH + kHeadGap - p.y);
   ImGui::Dummy(ImVec2(w, h));
   const float cx = std::round(p.x + w * 0.5f);
   {
@@ -768,13 +771,16 @@ void header(App& a, float w) {
   const bool kit = !c && !busTitle.empty() && !bus;
   const int ic = c && c->icon > 0 ? c->icon
                                   : trackicons::guess(c ? c->name : busTitle, c ? "Synth" : kit ? "Drums" : bus ? "Bus" : "Audio");
-  const ImVec2 b0(cx - 28, p.y + 22), b1(cx + 28, p.y + 78);
-  dl->AddRectFilled(b0, b1, theme::mix(P.surface800, P.text, 0.07f), 10.0f);
-  if (ic > 0) trackicons::draw(dl, ic, ImVec2(cx, p.y + 50), 38, c ? theme::mix(theme::content(c->color), P.text, 0.30f) : P.textDim);
+  // The row: a quiet face the list's width, the icon on the navigation rows' icon column (14 px in) and
+  // the name on their name column (26 px in), in the inspector headings' font and size.
+  const ImVec2 b0(p.x, rowTop), b1(p.x + w, rowTop + kHeadRowH);
+  dl->AddRectFilled(b0, b1, P.dark ? P.surface800 : P.surface700, 7.0f);
+  const float cy = std::round(rowTop + kHeadRowH * 0.5f);
+  if (ic > 0) trackicons::draw(dl, ic, ImVec2(p.x + 14, cy), 18, c ? theme::mix(theme::content(c->color), P.text, 0.30f) : P.textDim);
   const char* title = c ? c->name.c_str() : !busTitle.empty() ? busTitle.c_str() : track >= 0 && track < static_cast<int>(s.tracks.size()) ? i18n::tr("No instrument") : "";
-  const float fs = theme::kFontBody - 1;  // audit X6: a name at 13 px
-  const float tw = std::min(a.fontBold->CalcTextSizeA(fs, 1e9f, 0, title).x, w - 12);
-  theme::textEllipsis(dl, a.fontBold, fs, ImVec2(std::round(cx - tw * 0.5f), p.y + 84), w - 12, P.text, title);
+  const float fs = ImGui::GetFontSize();
+  theme::textEllipsis(dl, a.fontBold, fs, ImVec2(p.x + 30, std::round(cy - fs * 0.5f) - 1), w - 38, P.text, title);
+  if (ImGui::IsMouseHoveringRect(b0, b1) && ImGui::IsWindowHovered() && a.fontBold->CalcTextSizeA(fs, 1e9f, 0, title).x > w - 38) a.setHint(title);
 }
 
 // A navigation row: an icon and a name, the chosen one on a rounded fill.
@@ -1040,15 +1046,16 @@ void draw(App& a) {
         }
         const bool loaded = it.effect ? fxLoaded && *fxLoaded == it.type : isLoaded(cur, it);
         const bool sel = i == (doSelect >= 0 ? doSelect : selRow);
-        // Alternate rows a shade apart, the loaded patch on the selection fill (111, 252); the selected
-        // row (the one heard) outlined, on a lighter fill when it is not the loaded one.
-        if (i % 2 == 1) ld->AddRectFilled(p, ImVec2(p.x + rw, p.y + rh), theme::withAlpha(P.ink, 0.10f));
-        if (loaded) ld->AddRectFilled(p, ImVec2(p.x + rw, p.y + rh), theme::withAlpha(P.accent, 0.38f), 4.0f);
-        else if (sel) ld->AddRectFilled(p, ImVec2(p.x + rw, p.y + rh), theme::withAlpha(P.accent, 0.16f), 4.0f);
-        else if (hov) ld->AddRectFilled(p, ImVec2(p.x + rw, p.y + rh), theme::withAlpha(P.text, 0.06f), 4.0f);
-        if (sel) {
-          ld->AddRect(ImVec2(p.x + 0.5f, p.y + 0.5f), ImVec2(p.x + rw - 0.5f, p.y + rh - 0.5f), theme::withAlpha(P.accent, 0.70f), 4.0f);
+        // K-452: Studio's browser rows: no bands; the loaded patch on Studio's selection (a lit tint and a
+        // lit edge at the left), the row heard (selected, not loaded) and the row under the pointer a quiet
+        // face. (Rows alternated in shades and the loaded one was a blue fill.)
+        if (loaded) {
+          ld->AddRectFilled(p, ImVec2(p.x + rw, p.y + rh), theme::withAlpha(P.hot, 0.16f), theme::kRadiusSm);
+        } else if (sel || hov) {
+          ld->AddRectFilled(p, ImVec2(p.x + rw, p.y + rh), sel ? P.surface700 : P.surface800, theme::kRadiusSm);
         }
+        if (loaded) ld->AddRectFilled(p, ImVec2(p.x + 2, p.y + rh), P.hot);
+        if (sel && !loaded) ld->AddRect(ImVec2(p.x + 0.5f, p.y + 0.5f), ImVec2(p.x + rw - 0.5f, p.y + rh - 0.5f), theme::withAlpha(P.hot, 0.55f), theme::kRadiusSm);
         // R09 (visual gap 10): each row's badge by its kind of sound, as 111 tells its kinds apart by the
         // badge's colour and glyph (every patch had the same green one).
         kindBadge(ld, it, ImVec2(p.x + 13, p.y + rh * 0.5f));

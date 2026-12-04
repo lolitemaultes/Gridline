@@ -47,6 +47,7 @@ struct Skin {
   ImU32 accent2 = 0;               // secondary curve / alternate LED colour
   // Reference-form kit roles (κ3): raised group panels, knob pointer, rounded caption plates.
   ImU32 raised = 0, pointer = 0, labelBg = 0;
+  bool themedLight = false;  // K-457: already mapped onto the Light theme (themed() leaves it alone)
   // Builds the derived roles from the reference panel's colour properties.
   static Skin make(uint32_t panel, uint32_t rail, uint32_t fill, uint32_t fillPressed, uint32_t cap, uint32_t text);
   // Reference-family builder: panel, section well, wheel rail, value fill,
@@ -60,6 +61,54 @@ struct Skin {
   ImU32 valueTextC() const;
   ImU32 accent2C() const;
 };
+
+// ---- K-457 the skins in the Light theme (PluginSkinLight.cpp) ---------------
+// True while the faces being drawn are light (the Light theme).
+bool lightFaces();
+// K-457: the smallest caption any plugin skin draws, in both themes: 9 pt in the app's text unit
+// (logical points, the unit of theme::kFont*; the UI scale multiplies it at render time).
+inline float minCaption(float px) { return px < 9.0f ? 9.0f : px; }
+// The skin as drawn now: unchanged in Dark; in Light every surface, text, field,
+// display and line role is the theme's and the lit colours are deepened to read
+// on light faces. Every skin:: primitive draws with themed(k), so editors that
+// draw with their own colours call it once on their palette too.
+Skin themed(const Skin& k);
+// Single colours by role (unchanged in Dark): for editors that paint their own parts.
+namespace light {
+ImU32 panel();    // the editor's background
+ImU32 card();     // a section / card on it
+ImU32 face();     // a raised face (buttons, cells)
+ImU32 field();    // recessed displays, LCDs, graphs, meter wells
+ImU32 line();     // hairline borders
+ImU32 text();
+ImU32 textDim();
+ImU32 grid(float strength);                        // display grid line, strength 0..1 toward the text colour
+ImU32 accent(ImU32 c, float minContrast = 3.0f);  // a lit colour, deepened to minContrast on the cards
+ImU32 ink(ImU32 c);                                // a text colour (light neutral -> theme text, coloured -> deepened)
+ImU32 surface(ImU32 c);                            // a literal surface colour mapped by its depth
+// `dark` in Dark, `light` in Light: an editor's own colour next to the theme role that replaces it.
+ImU32 pick(ImU32 dark, ImU32 light);
+// A raw colour of a dark-faced editor in Light, by what it is: dark neutrals become the theme's
+// surfaces (the darkest the recessed field), light neutrals become ink, dark tints become tinted
+// cards and lit colours are deepened. Identity in Dark. For editors drawn from literal colours.
+ImU32 role(ImU32 c);
+// The editor's text pass (Light only), for the glyphs from vertex `vtxFrom` of `dl`:
+// - a light neutral (a dark theme's dark ink taken through role(), invisible on light faces) gets
+//   the theme's dim ink;
+// - any other ink is deepened until it reads on the darkest card: 3.2:1 for faint text (the
+//   theme's faint role, or faded), 4.5:1 for the rest; coloured ink keeps its hue.
+// Pure white (text on a lit fill) and pictures keep theirs.
+void inkPass(ImDrawList* dl, int vtxFrom = 0, ImU32 base = 0);  // base: the fill under it all (0: the darkest card)
+ImU32 textInk(ImU32 c);  // one glyph colour of that pass
+ImU32 inkOn(ImU32 ink, ImU32 fill);  // then on the fill under it: kept when it reads (4.5:1, faint 3.2:1), else the theme's ink or white
+// The pass over everything an editor draws: inkPassBegin() marks the current window's draw list
+// (-1 in Dark: nothing to do); inkPassEnd() runs inkPass from that mark, and over every child
+// window of it drawn this frame.
+int inkPassBegin();
+void inkPassEnd(int from);
+}  // namespace light
+// hex() through light::role(): an editor's literal colour that follows the theme (identity in Dark).
+inline ImU32 lhex(uint32_t rrggbb, float alpha = 1.0f) { return light::role(hex(rrggbb, alpha)); }
 
 // Maps reference-form coordinates onto the screen: p = o + v * s.
 struct Form {
@@ -321,6 +370,11 @@ struct MeterLook {
   ImU32 high = hex(0xE5484D);
   float rangeDb = 60;
 };
+// K-457: the looks above in the Light theme (unchanged in Dark).
+WheelLook themed(const WheelLook& w);
+DigiLook themed(const DigiLook& d);
+TabLook themed(const TabLook& t);
+MeterLook themed(const MeterLook& m);
 enum BevelStyle { BevelPlain = 0, BevelRounded, BevelRoundedBottom, BevelRoundedTop };
 
 // Wheel face in a WheelLook (n = normalized value).

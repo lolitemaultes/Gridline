@@ -20,6 +20,11 @@ where it comes from and whether it was changed.
 | `libjuice/` | libjuice 1.7.4 | MPL-2.0 | collaboration: ICE, STUN, TURN (J-111) |
 | `libplum/` | libplum 0.6.0 | MPL-2.0 | collaboration: router port mapping (J-111) |
 | `monocypher/` | Monocypher 4.0.2 | BSD-2-Clause or CC0-1.0 | collaboration: encryption, signatures (J-111) |
+| `ara/` | Celemony ARA SDK 2.3.0 (ARA_API, ARA_Library, ARA_Examples' test plug-in) | Apache-2.0 | ARA 2 hosting of audio clips (K-91); the test plug-in is built for the tests only |
+
+Apache-2.0 (the ARA SDK) is compatible with the GPL-3.0 (one-way, into GPL-3.0 works). The SDK's files are
+unmodified and keep their licence headers; `ara/` holds the SDK's LICENSE.txt files and the examples'
+NOTICE.txt, as the Apache License asks.
 
 MPL-2.0 (libjuice, libplum) is compatible with the GPL-3.0 through MPL-2.0 section 3.3; neither
 library carries an "Incompatible With Secondary Licenses" notice. Their source files are unmodified
@@ -31,13 +36,33 @@ Not vendored, but credited: the layout of Serum 1 `.fxp` / VST2 chunks that Plas
 (`src/packs/plasma/plasma_serum_dsp.cpp`: parameter order, modulation source ids, menu orders)
 follows the format notes of serum2vital (https://github.com/btesser/serum2vital, GPL-3.0).
 
-Not vendored, but credited: Platter's scratch model (`src/packs/platter/platter_dsp.cpp`: the
-hand's speed estimated from the timing of the jog wheel's ticks and the mouse's moves, after
-Mixxx's alpha-beta filter on the tick rate, whose filter values each controller mapping uses for
-the record's tracker; the mouse's throw and release; the ramp back to the motor; the level curve
-at low speeds) follows the approach of Mixxx (https://github.com/mixxxdj/mixxx,
-GPL-2.0-or-later), studied from its scratch controllers, its wheel filter and its engine's rate
-ramping. No Mixxx source is included; the code is Gridline's own.
+## Mixxx (Platter's controller jog wheel)
+
+| | |
+|---|---|
+| Project | Mixxx, Digital DJ'ing software: https://mixxx.org, https://github.com/mixxxdj/mixxx |
+| Version | 2.4.2 (tag `2.4.2`) |
+| Licence | GPL-2.0-or-later, used under the GPL-3.0 (the full text is in `LICENSE`) |
+| Copyright | Copyright (C) 2001-2024 Mixxx Development Team |
+| Gridline files | `src/packs/platter/platter_mixxx_scratch.h`, `src/packs/platter/platter_mixxx_scratch_dsp.cpp` |
+
+Platter's controller jog wheel (a DDJ-200 or any MIDI wheel bound to the jog and touch controls)
+scratches with code ported from Mixxx 2.4.2, modified for Gridline (one deck per object, no Qt
+timers or allocation on the audio thread, state hooks for performance capture). It is derived from:
+
+- `src/util/alphabetafilter.h` (AlphaBetaFilter, itself a C++ version of xwax's `pitch.h`,
+  Copyright (C) 2010 Mark Hills)
+- `src/util/rotary.h`, `src/util/rotary.cpp` (the jog control's moving average)
+- `src/controllers/scripting/legacy/controllerscriptinterfacelegacy.cpp` (scratchEnable,
+  scratchTick, scratchProcess, scratchDisable and the 1 ms scratch timer)
+- `src/engine/controls/ratecontrol.cpp` (getJogFactor, the scratch and jog part of calculateSpeed)
+- `src/engine/bufferscalers/enginebufferscalelinear.cpp` (the rate ramp across an audio buffer)
+- `res/controllers/Pioneer-DDJ-200-scripts.js` (the DDJ-200 mapping's touch, scratch and jog
+  handlers and their filter values)
+
+Both files carry Mixxx's copyright and licence notice. The rest of Platter's scratching (the
+mouse's scratch loop, the throw, the motor, the level curve) follows Mixxx's approach but is
+Gridline's own code.
 
 Not vendored, but included as data: the period table that tracker modules use for pitch
 (`src/core/TrackerTables.cpp`, 96 values) is taken from ft2-clone

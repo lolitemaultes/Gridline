@@ -130,10 +130,11 @@ PluginInfo twinString() {
       {"Muted bass", {{TsLevel, 0.6f}, {TsTranspose, 2.f}, {TsHiCut, 0.4f}, {TsHiDec, 0.1f}, {TsS1Decay, 0.6f}, {TsS1Damp, 0.75f},
                       {TsS1DampOfs, 0.05f}, {TsSaturation, 0.2f}, {TsAmpR, 0.1f}}},
   };
-  q[TsEngine] = ch("Engine", {"Waveguide (J-22)", "Reference"}, 1);
+  q[TsEngine] = ch("Engine", {"Waveguide", "Reference"}, 1);
   for (auto& pr : p.presets) pr.values.push_back({TsEngine, 0.f});  // voiced for the waveguide engine
   p.legacyModelParam = TsEngine;
-  p.editorWidth = 900;
+  p.editorWidth = 1240;
+  p.ownTitleBand = true;
   return p;
 }
 
@@ -154,7 +155,8 @@ PluginInfo plucker() {
       {"Staccato", {{PkDecay, 150.f}, {PkColor, 80.f}, {PkGate, 1.f}}},
       {"Long bell", {{PkDecay, 250.f}, {PkColor, 96.f}, {PkNormalize, 0.f}}},
   };
-  p.editorWidth = 420;
+  p.editorWidth = 520;
+  p.ownTitleBand = true;
   return p;
 }
 
@@ -194,7 +196,8 @@ PluginInfo stepBass() {
   };
   p.midiOutput = true;  // K-438: the sequence goes out on the channel's MIDI output port
   p.sequencerParams = {SbSeqOn};
-  p.editorWidth = 760;
+  p.editorWidth = 920;
+  p.ownTitleBand = true;
   return p;
 }
 

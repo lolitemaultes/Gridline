@@ -62,6 +62,7 @@ void knobItems(App& a, ParamId pid);                            // knob menu (te
 std::string positionText(App& a, double tick);  // song position in the chosen time format
 void timeFormatMenu(App& a);                    // right-click on the song position
 void stopMenuItems(App& a);                     // right-click on the stop button
+bool returnsToSeek(const App& a);               // GitHub #92: Stop goes back to the set position (this layout's choice)
 void stopPressed(App& a);                       // the stop button (remember seek time; J-109: twice = panic)
 void stopButtonPressed(App& a);                 // the button itself: pressed while stopped, also back to the beginning
 void tracksStop(App& a);                        // R02-11: the Tracks layout: stop in place; stopped: to the start (or the cycle's)

@@ -176,7 +176,10 @@ inline void testVfx() {
                .b);
     gl::packs::modulation::NoteScriptProgram prog;
     gl::packs::modulation::compileNoteScript(r.m.state.data, prog);
-    expect(r.ok && !r.m.exact && prog.error.empty() && !prog.pitch.empty(), "script: choice / gauss / knob D approximated");
+    expect(r.ok && !r.m.exact && prog.error.empty() && prog.v2, "script: choice / gauss approximated, knob D makes it a Note Script 2 script");
+    expect(r.m.state.data.find("* 12") != std::string::npos && r.m.state.data.find("d * 12") != std::string::npos && near(param(r, mod::NsD), 1.0),
+           "script: knob D maps to knob d (its value and the formula)");
+    expect(r.m.param && r.m.param(2) == mod::NsD, "script: knob D automation reaches knob d");
     Run s;
     decode(s, "VFX Script",
            scriptState("[Script]\r\nSource=x\r\n[Parameters]\r\nFormulas: note out :=note if velocity else 0\r\n"

@@ -234,7 +234,11 @@ void progressWindow() {
     const double f = fk ? fk->frac : job.progress.load();
     progui::Line(fk ? (fk->text + ".flp").c_str() : fs::path(job.path).filename().string().c_str(), w, theme::pal().textDim);
     progui::Line(i18n::tr("Rendering Gridline instruments to samples"), w, ImGui::GetColorU32(ImGuiCol_Text));
+    // Smooth audit (L6): the fill in the accent, as the render dialog's bar (the style's histogram colour is
+    // the text colour: a near-black slab in Light)
+    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, theme::vec(theme::pal().accent));
     ImGui::ProgressBar(static_cast<float>(f), ImVec2(w - bw - theme::kS2, 0), progui::PercentText(f).c_str());
+    ImGui::PopStyleColor();
     ImGui::SameLine(0, theme::kS2);
     if ((ui::TextButton("Cancel", false, bw, "Stop the export") || ::gl::keys::escapePressed()) && !fk) job.cancel = true;
     ImGui::EndPopup();

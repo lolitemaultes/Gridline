@@ -23,9 +23,11 @@ set(ENV{GRIDLINE_CACHE_DIR} "${OUT}/cache")
 set(ENV{GRIDLINE_SELTMANN_TRACE} "1")
 file(WRITE "${OUT}/cfg/gridline/settings.json" "{\"format\": \"gridline-settings\", \"values\": {\"ui.layoutChosen\": true}}\n")
 
+# (2400 x 960: Seltmann's window stretches to the full height since it fills its room (cleanup 2), so the
+# playlist track is taken beside it, where a wide screen leaves the playlist's lanes in view)
 function(run tag frames script)
   file(WRITE "${OUT}/${tag}.txt" "${script}")
-  execute_process(COMMAND "${APP}" --hidden --no-ui-sounds --plugin gl.seltmann --size 1440x960 --frames ${frames}
+  execute_process(COMMAND "${APP}" --hidden --no-ui-sounds --plugin gl.seltmann --size 2400x960 --frames ${frames}
                           --screenshot "${OUT}/${tag}.ppm" --dev-input "${OUT}/${tag}.txt"
                   RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 240)
   file(WRITE "${OUT}/${tag}.out" "${out}\n${err}")
@@ -53,24 +55,28 @@ string(REGEX MATCH "sdlat frame 24: selloop at ([0-9]+),([0-9]+)" _ "${out}")
 set(lx "${CMAKE_MATCH_1}")
 set(ly "${CMAKE_MATCH_2}")
 check("the LOOP chip is shown (${lx} ${ly})" lx MATCHES "[0-9]")
-# A playlist row below the Seltmann window (channelsettings), its lane a little right of the grid's start.
-string(REGEX MATCH "window \"channelsettings\" pos [0-9.]+,([0-9.]+) size [0-9.]+x([0-9.]+)" _ "${out}")
-set(wy "${CMAKE_MATCH_1}")
-set(wh "${CMAKE_MATCH_2}")
+# A playlist row beside the Seltmann window (channelsettings): its lane just right of the window, where the wide
+# screen shows the playlist between the window and the mixer.
+string(REGEX MATCH "window \"channelsettings\" pos ([0-9.]+),([0-9.]+) size ([0-9.]+)x([0-9.]+)" _ "${out}")
+set(wx "${CMAKE_MATCH_1}")
+set(wy "${CMAKE_MATCH_2}")
+set(ww "${CMAKE_MATCH_3}")
+string(REGEX REPLACE "\\..*" "" wx "${wx}")
 string(REGEX REPLACE "\\..*" "" wy "${wy}")
-string(REGEX REPLACE "\\..*" "" wh "${wh}")
-math(EXPR below "${wy} + ${wh} + 30")
+string(REGEX REPLACE "\\..*" "" ww "${ww}")
+math(EXPR top "${wy} + 100")
 string(REGEX MATCHALL "plrow [0-9]+ \"[^\"]*\" [0-9]+ [0-9]+ top [0-9]+ h [0-9]+ lane [0-9]+ bus [0-9]+ grid [0-9]+ [0-9]+ [0-9]+" rows "${out}")
 set(track -1)
 foreach(r ${rows})
   string(REGEX MATCH "plrow ([0-9]+) \"[^\"]*\" [0-9]+ ([0-9]+) top [0-9]+ h [0-9]+ lane [0-9]+ bus [0-9]+ grid ([0-9]+) [0-9]+ ([0-9]+)" _ "${r}")
-  if(track LESS 0 AND CMAKE_MATCH_2 GREATER below AND CMAKE_MATCH_2 LESS CMAKE_MATCH_4)
+  math(EXPR lane "${wx} + ${ww} + 60")
+  if(track LESS 0 AND CMAKE_MATCH_2 GREATER top AND CMAKE_MATCH_2 LESS CMAKE_MATCH_4)
     set(track "${CMAKE_MATCH_1}")
     set(ty "${CMAKE_MATCH_2}")
-    math(EXPR tx "${CMAKE_MATCH_3} + 250")
+    set(tx "${lane}")
   endif()
 endforeach()
-check("a playlist track shows below the editor (track ${track} at ${tx} ${ty})" track GREATER -1)
+check("a playlist track shows beside the editor (track ${track} at ${tx} ${ty})" track GREATER -1)
 
 # ---- 1. the drag
 math(EXPR mx "(${lx} + ${tx}) / 2")

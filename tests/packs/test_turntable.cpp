@@ -143,7 +143,7 @@ void testCatalogue() {
       expect(fx->params[static_cast<size_t>(k)].name == findPlugin("gl.turntable")->params[static_cast<size_t>(k)].name, "the deck's 14 controls on the same indices");
     expect(fx->params[sp::TxTimecode].name == "Timecode" && fx->params[sp::TxEmpty].name == "Empty deck", "the kept state after them");
     expect(fx->presets.size() >= 2 && fx->presets.size() <= 6, "effect: 2 to 6 factory presets");
-    expect(fx->editorWidth == 470, "effect editor width: the reference panel at 1.9 times its size");
+    expect(fx->editorWidth == 880 && fx->ownTitleBand, "effect editor: the cards editor (880 px) with its own title band");
     expect(packs::createEffect("gl.turntablefx") != nullptr, "the effect is created");
     expect(sp::turntableTelemetry(packs::createEffect("gl.turntablefx").get()) != nullptr, "telemetry of the effect");
   }
@@ -154,7 +154,7 @@ void testCatalogue() {
   expect(info->params.size() == static_cast<size_t>(sp::TtCount), "parameter count");
   expect(info->presets.size() >= 2 && info->presets.size() <= 6, "2 to 6 factory presets");
   expect(info->name == "Turntable (old)", "shown as Turntable (old) in old projects");
-  expect(info->editorWidth == 470, "editor width: the reference panel at 1.9 times its size");
+  expect(info->editorWidth == 880 && info->ownTitleBand, "editor: the cards editor (880 px) with its own title band");
   const PluginInfo* old = findPlugin("gl.scratcher");
   expect(old && old->kind == PluginKind::Effect && old->hidden && old->name == "Turntable FX (old)", "the old effect keeps its type, hidden, shown as Turntable FX (old)");
   const PluginInfo* platter = findPlugin("gl.platter");

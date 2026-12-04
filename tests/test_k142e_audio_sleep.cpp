@@ -39,14 +39,22 @@ thread_local bool gAudioNoAlloc = false;
 std::atomic<uint64_t> gAudioAllocs{0};
 }  // namespace
 
-void* operator new(std::size_t sz) {
+// The replaced operators allocate with malloc and release with free, a matched pair. They are kept
+// out of line so the compiler pairs each `operator new` with an `operator delete` call at the call
+// site (GCC otherwise inlines the delete and reports free() on a pointer from operator new).
+#if defined(_MSC_VER)
+#define GL_ALLOC_FN __declspec(noinline)
+#else
+#define GL_ALLOC_FN __attribute__((noinline))
+#endif
+GL_ALLOC_FN void* operator new(std::size_t sz) {
   if (gAudioNoAlloc) gAudioAllocs.fetch_add(1, std::memory_order_relaxed);
   void* p = std::malloc(sz ? sz : 1);
   if (!p) throw std::bad_alloc();
   return p;
 }
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+GL_ALLOC_FN void operator delete(void* p) noexcept { std::free(p); }
+GL_ALLOC_FN void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 using namespace gl;
 
@@ -103,6 +111,20 @@ Song growChannels(Song s, size_t target) {
     ++k;
   }
   return s;
+}
+
+// What reading the steady clock costs here (us): next to nothing on a real machine; a virtual
+// machine's emulated timer (NetBSD under KVM reads the ACPI timer) takes microseconds a read.
+double clockReadUs() {
+  double best = 1e9;
+  for (int round = 0; round < 5; ++round) {
+    constexpr int kReads = 2000;
+    const auto t0 = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point last{};
+    for (int i = 0; i < kReads; ++i) last = std::chrono::steady_clock::now();
+    best = std::min(best, std::chrono::duration<double, std::micro>(last - t0).count() / kReads);
+  }
+  return best;
 }
 
 // 1. Idle demo & large 200-channel project enter O(1) deep sleep with zero worker wakeups and exact RestCounters.
@@ -166,8 +188,12 @@ void deepSleepEntryAndScaling() {
     CHECK(hallDelta == 4 * kBlocks);  // 4 gl.hall slots in the demo
     CHECK(peakOf(L, R) == 0.0);
   }
-  // Both 23-ch and 200-ch deep sleep are O(1): well under 10 us/block even on a busy machine.
-  CHECK(demoUs < 10.0 && largeUs < 10.0);
+  // Both 23-ch and 200-ch deep sleep are O(1): well under 10 us/block even on a busy machine, besides
+  // the clock: the engine reads it twice a block (its CPU meter), which is the machine's cost.
+  const double clockUs = clockReadUs();
+  const double bound = 10.0 + 2.0 * clockUs;
+  std::printf("deep sleep: a clock read costs %.3f us here; bound %.2f us/block\n", clockUs, bound);
+  CHECK(demoUs < bound && largeUs < bound);
 }
 
 // 2. Instant sample-accurate wakeup on every wake source (noteOn, MIDI, Play, preview, param edit, editorOpen, input tap, count-in).

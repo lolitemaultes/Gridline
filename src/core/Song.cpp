@@ -311,8 +311,8 @@ const ModLink* findLfoLink(const Song& song, ObjectId lfo, ObjectId owner, uint3
 
 bool isControllerSource(const Song& song, ObjectId owner, int slot) {
   if (slot == kSongLfoSlot) return song.lfo(owner) != nullptr;  // K-247: a board LFO
-  if (slot == kLayerMacroSlot)  // K-169: a layer's macros; K-245: every channel's and mixer track's
-    return owner != kSongId && (song.channel(owner) != nullptr || song.mixerTrack(owner) != nullptr);
+  if (slot == kLayerMacroSlot)  // K-169: a layer's macros; K-245: every channel's and mixer track's; K-100: the song's performance macros
+    return owner == kSongId || song.channel(owner) != nullptr || song.mixerTrack(owner) != nullptr;
   const PluginState* ps = nullptr;
   if (slot < 0) {
     if (const Channel* c = song.channel(owner)) ps = &c->plugin;
@@ -354,13 +354,169 @@ double applyModCurve(ModCurve c, double x) {
       if (std::fabs(x - 0.5) < z * 0.5) return 0.5;
       return x < 0.5 ? x / (1.0 - z) : 0.5 + (x - 0.5 - z * 0.5) / (1.0 - z);
     }
+    case ModCurve::Exp:
+    case ModCurve::SCurve:
+    case ModCurve::Drawn: return applyModCurve(c, x, kCurveDefaultSteps, kCurveDefaultBend, nullptr, 0, nullptr);
     default: return x;
   }
 }
 
+namespace {
+// (e^(k x) - 1) / (e^k - 1): k > 0 rises late, k < 0 early, k near 0 a straight line. Exactly 0 at 0
+// and 1 at 1.
+double expBend(double x, double k) {
+  if (std::fabs(k) < 1e-6) return x;
+  return std::expm1(k * x) / std::expm1(k);
+}
+constexpr double kBendRange = 8.0;  // a bend of 1: e^8, a strong curve that still moves at its slow end
+double clampUnit(double x) { return x < 0 ? 0 : (x > 1 ? 1 : x); }
+}  // namespace
+
+double drawnCurveAt(const LfoPoint* pts, int n, double x) {
+  x = clampUnit(x);
+  if (!pts || n <= 0) return x;
+  if (x <= pts[0].x) return pts[0].y;
+  if (x >= pts[n - 1].x) return pts[n - 1].y;
+  int k = 0;  // the last point at or before x
+  while (k + 2 < n && pts[k + 1].x <= x) ++k;
+  const LfoPoint& a = pts[k];
+  const LfoPoint& b = pts[k + 1];
+  const double span = static_cast<double>(b.x) - a.x;
+  double t = span > 1e-9 ? (x - a.x) / span : 0.0;
+  t = t < 0 ? 0 : (t > 1 ? 1 : t);
+  if (a.kind == kLfoPointStep) return a.y;
+  if (a.kind == kLfoPointSmooth) {
+    t = 0.5 - 0.5 * std::cos(t * 3.141592653589793);  // flat at both points, as on the LFO board
+  } else {
+    const double c = a.curve;  // the LFO board's bend of a line
+    if (c > 0) t = std::pow(t, 1.0 + c * 4.0);
+    else if (c < 0) t = 1.0 - std::pow(1.0 - t, 1.0 - c * 4.0);
+  }
+  return a.y + (static_cast<double>(b.y) - a.y) * t;
+}
+
+void normalizeCurveShape(CurveShape& s) {
+  s.steps = std::clamp(s.steps, kCurveMinSteps, kCurveMaxSteps);
+  s.bend = s.bend == s.bend ? std::clamp(s.bend, -1.0f, 1.0f) : kCurveDefaultBend;
+  if (s.points.empty()) return;
+  for (auto& p : s.points) {
+    auto fix = [](float v, float lo, float hi, float def) { return v == v ? std::clamp(v, lo, hi) : def; };
+    p.x = fix(p.x, 0.0f, 1.0f, 0.0f);
+    p.y = fix(p.y, 0.0f, 1.0f, 0.0f);
+    p.curve = fix(p.curve, -1.0f, 1.0f, 0.0f);
+    if (p.kind > kLfoPointStep) p.kind = kLfoPointCurve;
+  }
+  std::stable_sort(s.points.begin(), s.points.end(), [](const LfoPoint& a, const LfoPoint& b) { return a.x < b.x; });
+  std::vector<LfoPoint> out;  // one point per place (the later one wins)
+  out.reserve(s.points.size());
+  for (const auto& p : s.points) {
+    if (!out.empty() && std::fabs(out.back().x - p.x) < 1e-5f) out.back() = p;
+    else out.push_back(p);
+  }
+  if (out.size() > static_cast<size_t>(kCurveMaxPoints)) {  // evenly thinned, the first and last kept
+    std::vector<LfoPoint> thin;
+    const size_t n = out.size();
+    for (int i = 0; i < kCurveMaxPoints; ++i)
+      thin.push_back(out[static_cast<size_t>(std::lround(static_cast<double>(i) * static_cast<double>(n - 1) / (kCurveMaxPoints - 1)))]);
+    out = std::move(thin);
+  }
+  s.points = std::move(out);
+}
+
+void buildCurveTable(const std::vector<LfoPoint>& points, CurveTable& out) {
+  CurveShape s;
+  s.points = points;
+  normalizeCurveShape(s);
+  const LfoPoint* p = s.points.empty() ? nullptr : s.points.data();
+  const int n = static_cast<int>(s.points.size());
+  for (int i = 0; i <= kCurveTableSize; ++i)
+    out[static_cast<size_t>(i)] = static_cast<float>(drawnCurveAt(p, n, static_cast<double>(i) / kCurveTableSize));
+}
+
+double curveTableAt(const CurveTable& t, double x) {
+  const double pos = clampUnit(x) * kCurveTableSize;
+  const int i = static_cast<int>(pos);
+  if (i >= kCurveTableSize) return t[static_cast<size_t>(kCurveTableSize)];
+  const double f = pos - i;
+  return t[static_cast<size_t>(i)] + (static_cast<double>(t[static_cast<size_t>(i) + 1]) - t[static_cast<size_t>(i)]) * f;
+}
+
+double applyModCurve(ModCurve c, double x, int steps, float bend, const LfoPoint* points, int pointCount, const CurveTable* table) {
+  switch (c) {
+    case ModCurve::Steps: {
+      // N even values: floor(x * N) / (N - 1) (N = 8 is the curve from before, to the bit).
+      x = clampUnit(x);
+      const int n = std::clamp(steps, kCurveMinSteps, kCurveMaxSteps);
+      return std::min(1.0, std::floor(x * static_cast<double>(n)) / static_cast<double>(n - 1));
+    }
+    case ModCurve::Exp: {
+      x = clampUnit(x);
+      const double b = bend == bend ? std::clamp(static_cast<double>(bend), -1.0, 1.0) : 0.0;
+      return clampUnit(expBend(x, b * kBendRange));
+    }
+    case ModCurve::SCurve: {
+      // Two halves of the exponential, mirrored about the middle: a positive bend is flat at the ends
+      // and steep in the middle, a negative one the other way round.
+      x = clampUnit(x);
+      const double k = (bend == bend ? std::clamp(static_cast<double>(bend), -1.0, 1.0) : 0.0) * kBendRange;
+      return clampUnit(x < 0.5 ? 0.5 * expBend(2.0 * x, k) : 1.0 - 0.5 * expBend(2.0 * (1.0 - x), k));
+    }
+    case ModCurve::Drawn:
+      if (table) return clampUnit(curveTableAt(*table, x));
+      return clampUnit(drawnCurveAt(points, pointCount, x));
+    default: return applyModCurve(c, x);
+  }
+}
+
+double applyModCurve(ModCurve c, double x, const CurveShape& s, const CurveTable* table) {
+  return applyModCurve(c, x, s.steps, s.bend, s.points.empty() ? nullptr : s.points.data(), static_cast<int>(s.points.size()), table);
+}
+
+std::vector<LfoPoint> curvePointsFrom(ModCurve c, const CurveShape& shape) {
+  auto line = [](std::initializer_list<std::pair<float, float>> v, uint8_t kind = kLfoPointCurve) {
+    std::vector<LfoPoint> out;
+    for (const auto& p : v) out.push_back({p.first, p.second, 0.0f, kind});
+    return out;
+  };
+  switch (c) {
+    case ModCurve::Linear:
+    case ModCurve::Formula: return line({{0.0f, 0.0f}, {1.0f, 1.0f}});
+    case ModCurve::Inverted: return line({{0.0f, 1.0f}, {1.0f, 0.0f}});
+    case ModCurve::Switch: return line({{0.0f, 0.0f}, {0.5f, 1.0f}}, kLfoPointStep);
+    case ModCurve::FirstHalf: return line({{0.0f, 0.0f}, {0.5f, 1.0f}});
+    case ModCurve::LastHalf: return line({{0.0f, 0.0f}, {0.5f, 0.0f}, {1.0f, 1.0f}});
+    case ModCurve::DeadZone: return line({{0.0f, 0.0f}, {0.45f, 0.5f}, {0.55f, 0.5f}, {1.0f, 1.0f}});
+    case ModCurve::Steps: {
+      const int n = std::clamp(shape.steps, kCurveMinSteps, kCurveMaxSteps);
+      std::vector<LfoPoint> out;
+      for (int k = 0; k < n; ++k)
+        out.push_back({static_cast<float>(k) / static_cast<float>(n), static_cast<float>(k) / static_cast<float>(n - 1), 0.0f, kLfoPointStep});
+      return out;
+    }
+    case ModCurve::Drawn: {
+      if (!shape.points.empty()) return shape.points;
+      return line({{0.0f, 0.0f}, {1.0f, 1.0f}});
+    }
+    default: {  // Fast and slow rise, Exponential, S curve: 13 points along it, joined by lines
+      std::vector<LfoPoint> out;
+      for (int i = 0; i <= 12; ++i) {
+        const float x = static_cast<float>(i) / 12.0f;
+        out.push_back({x, static_cast<float>(applyModCurve(c, x, shape)), 0.0f, kLfoPointCurve});
+      }
+      return out;
+    }
+  }
+}
+
+std::string modCurveLabel(ModCurve c, const CurveShape& shape) {
+  if (c == ModCurve::Steps) return "Steps (" + std::to_string(std::clamp(shape.steps, kCurveMinSteps, kCurveMaxSteps)) + ")";
+  return modCurveName(c);
+}
+
 const char* modCurveName(ModCurve c) {
-  static const char* names[] = {"Linear", "Inverted", "Fast rise", "Slow rise", "Switch", "8 steps",
-                                "First half", "Second half", "Centre dead zone", "Formula"};
+  static const char* names[] = {"Linear", "Inverted", "Fast rise", "Slow rise", "Switch", "Steps", "First half", "Second half",
+                                "Centre dead zone", "Formula", "Exponential", "S curve", "Drawn"};
+  static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(ModCurve::Count), "a name for every curve");
   int i = static_cast<int>(c);
   return i >= 0 && i < static_cast<int>(ModCurve::Count) ? names[i] : "?";
 }

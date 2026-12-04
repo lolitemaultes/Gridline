@@ -13,7 +13,10 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <filesystem>
 #include "../../src/core/PluginInfo.h"
+#include "../../src/core/Project.h"
+#include "../../src/core/Song.h"
 #include "../../src/engine/Effects.h"
 #include "../../src/packs/chater/chater.h"
 #include "../Check.h"
@@ -907,6 +910,39 @@ int main() {
     render(a, in, in, ra);
     render(b, in, in, rb);
     expect(ra.L == rb.L && ra.R == rb.R, "the engine plays an old state exactly as its migrated form");
+  }
+
+  // ---- c080: old states through a project, bit for bit (the new editor changes no parameter)
+  {
+    std::vector<float> v1 = initState().params;
+    v1[ch::PVersion] = 1;
+    v1[1] = 0.55f, v1[5] = 0.3f;
+    PluginState v1St = initState();
+    v1St.params = v1;
+    PluginState shortSt = initState();
+    shortSt.params.resize(12);  // a state from before the later parameters
+    for (const PluginState& old : {v1St, shortSt}) {
+      PluginState direct = old;
+      normalizePluginState(direct);
+      Song s = makeEmptySong();
+      ensureMixer(s, 2);
+      s.mixer[1].slots[0].plugin = old;
+      const std::string path = (std::filesystem::temp_directory_path() / "gridline_test_chater_old.glp").string();
+      std::string err;
+      Song back;
+      const bool ok = saveProject(path, s, &err) && loadProject(path, back, &err) && back.mixer.size() > 1;
+      std::filesystem::remove(path);
+      PluginState loaded = ok ? back.mixer[1].slots[0].plugin : PluginState{};
+      normalizePluginState(loaded);
+      bool same = ok && loaded.params.size() == direct.params.size();
+      for (size_t k = 0; same && k < direct.params.size(); ++k) same = std::memcmp(&loaded.params[k], &direct.params[k], sizeof(float)) == 0;
+      expect(same, "an old state loads from a project with bit-identical parameters");
+      const auto in = drums(48000 * 2, 48000, 120);
+      Render ra, rb;
+      render(direct, in, in, ra);
+      render(loaded, in, in, rb);
+      expect(same && ra.L == rb.L && ra.R == rb.R, "and plays bit-identical to the state it was saved from");
+    }
   }
 
   // ---- hiss and crackle stay quiet and stop when the music does

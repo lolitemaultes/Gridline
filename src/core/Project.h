@@ -55,6 +55,10 @@ void channelFromJson(const Json& jc, Channel& c, const Song& s);
 // back (fields clamped; false: a kind this version does not know). LFO presets use the same object.
 Json lfoToJson(const SongLfo& l);
 bool lfoFromJson(const Json& jl, SongLfo& l);
+// 0.7.9: a mapping curve's settings in a link object ("curveSteps", "curveBend", "curvePoints"), each
+// only when not the default (an older link writes and reads as before); read back clamped.
+void curveShapeToJson(const CurveShape& c, Json& o);
+void curveShapeFromJson(const Json& o, CurveShape& c);
 Json channelToJson(const Channel& c);  // the project document's channel object (K-169: layer presets)
 bool patternFromJson(const Json& jp, Pattern& p, const Song& s);
 int clipFromJson(const Json& jc, Clip& c, const Song& s);
@@ -77,6 +81,10 @@ void mixerTrackFromJson(const Json& j, MixerTrack& m);
 // Writes `text` to `path` atomically (temp file + rename). Nothing is left
 // behind on failure, and an existing read-only file is not replaced.
 bool writeFileAtomic(const std::string& path, const std::string& text, std::string* err = nullptr);
+// K-472 V0: writeFileAtomic that also forces the bytes to the disk before the rename and syncs the
+// folder after it (projects, backups, the recovery copy): after a power cut the file is either the
+// old one or the new one, never empty or cut short. A failed write leaves the old file untouched.
+bool writeFileSynced(const std::string& path, const std::string& text, std::string* err = nullptr);
 // J-78: why writing `path` failed (errno), in words the user can act on:
 // "cannot write Song.flp: no permission to write in /x (read-only folder or
 // disk). Choose another folder."

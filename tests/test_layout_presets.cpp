@@ -79,6 +79,10 @@ void testLayoutFiles() {
   expect(std::string(layout::displayName(Preset::Studio)) == "Studio" && std::string(layout::displayName(Preset::Live)) == "Clips" &&
              std::string(layout::displayName(Preset::Logic)) == "Smooth",
          "display names");
+  // Clips and Smooth are still being finished: the interface tags them Beta; Studio and Tracker are not.
+  expect(layout::isBeta(Preset::Live) && layout::isBeta(Preset::Logic) && !layout::isBeta(Preset::Studio) && !layout::isBeta(Preset::Tracker),
+         "Beta: Clips and Smooth only");
+  expect(std::string(layout::betaTag()) == "Beta" && layout::betaHint() && *layout::betaHint(), "Beta: the tag and its tooltip");
 }
 
 void testNormalise() {

@@ -299,6 +299,7 @@ Json presetToJson(const Song& s, ObjectId layer, std::vector<std::string>* leftO
     if (ml.curve != ModCurve::Linear) o.object["curve"] = Json::makeNumber(static_cast<int>(ml.curve));
     if (!ml.formula.empty()) o.object["formula"] = Json::makeString(ml.formula);
     if (ml.smoothMs != 0) o.object["smoothMs"] = Json::makeNumber(ml.smoothMs);
+    curveShapeToJson(ml.curveShape, o);  // 0.7.9
     if (!ml.enabled) {
       Json f;
       f.type = Json::Type::Bool;
@@ -412,6 +413,7 @@ ObjectId loadPreset(Document& d, const Json& preset, int at, std::string* err) {
         ml.curve = static_cast<ModCurve>(jsonInt<int>(std::clamp(o.num("curve", 0), 0.0, static_cast<double>(static_cast<int>(ModCurve::Count) - 1))));
         ml.formula = o.text("formula");
         ml.smoothMs = static_cast<float>(std::clamp(o.num("smoothMs", 0), 0.0, 10000.0));
+        curveShapeFromJson(o, ml.curveShape);  // 0.7.9
         if (const Json* en = o.find("enabled"); en && en->is(Json::Type::Bool)) ml.enabled = en->boolean;
         if (!describeParam(s, {ml.owner, ml.index}) || findModLink(s, ml.owner, ml.index)) continue;
         s.modLinks.push_back(std::move(ml));

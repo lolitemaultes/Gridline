@@ -37,11 +37,15 @@ struct Aux;
 namespace gl::packs::plasma::ui {
 
 constexpr float kW = 1280, kH = 800;
+// The title band (icon, name, the editor's own global controls) above the editor's form, in form units.
+// 0: no band yet. Every place in the editor (top bar, Stage cards, play bar, overlays) is relative to the
+// form's top, which drawEditor puts kBandH under the editor's top, so a band moves the editor as a whole.
+inline float kBandH = 0;
 // The full-width views sit right under the top bar (the panels' columns use kColY..kColB).
-constexpr float kTopH = 46.2f, kRailY = 46.2f, kRailB = 46.2f, kStageHeadY = 50, kStageY = 84, kStageB = 759.1f;  // the design: a 52 px top bar, a 46 px play bar
+constexpr float kTopH = 48.0f, kRailY = 48.0f, kRailB = 48.0f, kStageHeadY = 52.0f, kStageY = 86.0f, kStageB = 752.0f;  // 48 px top bar, 48 px play bar (Stage Dusk Grid)
 // The full-width views' width: kW on the tabs, 1000 in the Patch view (its inspector at the right).
 inline float kStageW = 1000;
-constexpr float kDockX = 1000, kDockW = 280, kPlayY = 759.1f;
+constexpr float kDockX = 1000, kDockW = 280, kPlayY = 752.0f;
 // overlays (Library, Table editor, Phrases): x 0..kW, y kPageY..kStripY
 constexpr float kPageY = kRailB, kStripY = kPlayY;
 
@@ -80,6 +84,7 @@ struct Pal {
   ImU32 capTop, capBot, rail, pointer, keyWhite, keyBlack, keyDown, boxEdge;
   ImU32 accentText, modText;  // J-202: the accent / mod colours as text (4.5:1 on the surfaces they sit on)
   ImU32 hot, knob;             // lit marks (orange), the value ring of dials and bars
+  ImU32 chrome, cardTop, cardBot, btnTop, btnBot, onBg, hotText, paper, title;  // Dusk Grid roles
   ImU32 fam[FamCount], famText[FamCount];  // modulation families (graphics, text)
 };
 const Pal& pal();
@@ -88,6 +93,7 @@ const skin::Skin& skin();
 // Editor state per instance (view, selections). Never saved.
 struct Ui {
   int view = VLayer, back = VLayer;  // the view, and where Esc / Close return from an overlay
+  int hdrPage = -1;                  // B2: the page the plugin header's tabs last showed (a change there is a click)
   int layer = 0;                     // Layer view: 0..2
   int envTab = 0;
   int lfoTab = 0;
@@ -107,6 +113,10 @@ struct Ui {
   bool full = false;      // Full: every control of each column in place; Simple folds the details
   bool fullSet = false;   // full taken from the setting (once per editor)
   int src = 0;            // Sources column: 0..2 Layer 1-3, 3 Root, 4 Texture
+  int stageSrc = 0;       // Stage Grid All-settings selected source: 0..2 Layer 1-3, 3 Root, 4 Texture
+  int lastStageLayer = 0; // tracks external u.layer changes (e.g. reach driver, shortcuts)
+  int selMod = 0;         // Stage Grid movement dock highlight: 0 LFO 1, 1 LFO 2, 2 Env 2
+  bool wt2d[kOscs] = {};  // Stage Grid: false = 3D (default), true = 2D
   float colScroll[4] = {}, colContent[4] = {};  // the columns' scroll offsets and content heights (last frame)
   std::vector<unsigned> secOpen;  // Simple: sections opened to their details
   std::vector<unsigned> blockClosed, blockMore;  // blocks folded / showing their details
@@ -392,16 +402,35 @@ std::string layerSourceName(const Ctx& c, int o);
 bool layerHasTable(const Ctx& c, int o);
 void layerPicture(Ctx& c, int o, float x, float y, float w, float h);
 void tableDepthAt(Ctx& c, int o, float x, float y, float w, float h);  // layer o's table in depth (no well)
+void drawLayerCycle(Ctx& c, int o, float x, float y, float w, float h, ImU32 col, bool withRaw, bool withFill);
+void drawLayerTable3D(Ctx& c, int o, float x, float y, float w, float h, bool compact);
+void drawLayerFrameMap(Ctx& c, int o, float x, float y, float w, float h);
+void drawLayerSample(Ctx& c, int o, float x, float y, float w, float h, bool marks);
+int tableFramesCount(const Ctx& c, int o);
+bool layerUsesTable(const Ctx& c, int o);
+float layerLivePos(const Ctx& c, int o);
 float rootWaveAt(int shape, float t);
 Curve lfoShapePublic(const Ctx& c, int l);
-// ---- blocks (plasma_blocks_ui.cpp): the Synth tab's bodies in Simple, in a body rect
-void layerBlockBody(Ctx& c, int o, float x, float y, float w, float h);
-void rootBlockBody(Ctx& c, float x, float y, float w, float h);
-void textureBlockBody(Ctx& c, float x, float y, float w, float h);
-void filterBlockBody(Ctx& c, int f, float x, float y, float w, float h);
-void envBlockBodyDesign(Ctx& c, int e, float x, float y, float w, float h, int nx);
-void lfoBlockBodyDesign(Ctx& c, int l, float x, float y, float w, float h);
-void macroBlockBodyDesign(Ctx& c, int first, float x, float y, float w, float h);
+// ---- Stage Grid (11 — Stage, on the Dusk grid; plasma_blocks_ui.cpp)
+constexpr float sgPx(float designPx) { return designPx / kTypeScale; }
+void drawStageGrid(Ctx& c);
+void sgCard(const Ctx& c, float x, float y, float w, float h, bool selected = false);
+void sgWell(const Ctx& c, float x, float y, float w, float h, float r = 3.0f);
+void sgFieldBox(const Ctx& c, float x, float y, float w, float h, bool hov = false, float r = 3.0f);
+void sgRaised(const Ctx& c, float x, float y, float w, float h, bool hov = false, bool act = false, float r = 3.0f);
+void sgOnBox(const Ctx& c, float x, float y, float w, float h, float r = 3.0f);
+void sgGrooveH(const Ctx& c, float x, float y, float w);
+void sgGrooveV(const Ctx& c, float x, float y, float h);
+bool sgPower(Ctx& c, int k, float x, float y, float sz = 16.0f);
+int sgSeg(Ctx& c, const char* id, float x, float y, float w, float h, const std::vector<const char*>& labels, int cur, float designPx = 11.0f);
+bool sgVField(Ctx& c, int k, float x, float y, float w, float h, const char* label, bool dim = false, bool showFill = false, const char* override = nullptr);
+bool sgCField(Ctx& c, int k, float x, float y, float w, float h, const char* label);
+bool sgChoiceField(Ctx& c, int k, float x, float y, float w, float h, const char* label, bool hotVal = false, const char* override = nullptr,
+                   const std::function<void()>& customMenu = {});
+bool sgKnob(Ctx& c, int k, float cx, float topY, float size, float cellW, const char* label, bool bipolar = false, bool dim = false, bool sel = false,
+            bool showVal = true);
+// Simple (the Stage) or Full (All settings): the view and the remembered setting, together (as the Setup page sets it).
+void setFullView(Ctx& c, bool full);
 void fxTypeGlyphPublic(Ctx& c, int type, float x, float y, float w, float h, ImU32 col);
 bool addFxAt(Ctx& c, int type, int rack, int beforeSlot);
 const char* fxName(int type);  // an effect type's display name (untranslated)  // false when every effect place is in use
@@ -573,9 +602,10 @@ bool valueBox(Ctx& c, int k, float x, float y, float w, float h, const char* lab
 bool choiceBox(Ctx& c, int k, float x, float y, float w, float h, bool arrows = false, const char* override = nullptr,
                const std::vector<std::string>* names = nullptr);
 // Free drop-down: shows `shown`, calls items() inside the open popup.
-// `placeholder`: `shown` is an empty-state text (set in the faint tone).
+// `placeholder`: `shown` is an empty-state text (set in the faint tone). `px`: the text size for text()
+// (0: sized from the field's height, as the older pages set it).
 bool dropField(Ctx& c, const char* id, float x, float y, float w, float h, const char* shown, const std::function<void()>& items,
-               bool arrows = false, int* step = nullptr, bool placeholder = false);
+               bool arrows = false, int* step = nullptr, bool placeholder = false, float px = 0);
 // Integer stepper "value ^v".
 bool stepper(Ctx& c, int k, float x, float y, float w, float h, const char* override = nullptr);
 bool stepperFree(Ctx& c, const char* id, int& v, int lo, int hi, float x, float y, float w, float h, const char* shown = nullptr);
@@ -712,6 +742,16 @@ std::string morphDisplayName(int mode);
 
 // ---- views (plasma_*_ui.cpp)
 void topBar(Ctx& c);
+// B2: the parts of the top bar the plugin header shows (on a form scaled to its row): the sound picker
+// (soundPickerW wide from x0, returns its end), Plasma's own switches (kOwnSwitchesW wide), the page tabs.
+void topSync(Ctx& c);
+float soundPickerW(const Ctx& c);
+float soundPicker(Ctx& c, float x0);
+constexpr float kOwnSwitchesW = 286.f;
+void ownSwitches(Ctx& c, float x0);
+extern const char* const kTabNames[TabCount];
+extern const char* const kTabTips[TabCount];
+void pickTab(Ctx& c, int i);
 
 void playBar(Ctx& c);
 // The keyboard drawer (plasma_drawer_ui.cpp); true while one of its controls is held.
@@ -753,11 +793,12 @@ void filterCurve(Ctx& c, int f, float x, float y, float w, float h, bool interac
 
 // Keyboard preview (channel instruments), at velocity vel (0..1).
 void previewKey(Ctx& c, int key, bool on, float vel = 0.8f);
-// The one Open path for preset files: Plasma presets, Serum 2 (.SerumPreset)
-// and Serum 1 (.fxp) presets, detected by content. What Serum presets only
-// approximate stays with the sound (the info mark next to the preset name).
+// The one Open path for preset files: Plasma presets, Serum 2 (.SerumPreset),
+// Serum 1 (.fxp), and Vital (.vital / .vitalbank) presets, detected by content.
 void openPresetDialog(Ctx& c);
+void importPresetDialog(Ctx& c);
 bool openPreset(Ctx& c, const std::string& path);
+bool openPresetEntry(Ctx& c, const std::string& path, const std::string& archiveEntry);
 // Report text of the current sound's Serum origin ("" when none).
 std::string openReportText(const Model& m);
 // Edits the current state outside a frame (file dialogs): fn changes the

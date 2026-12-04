@@ -35,6 +35,13 @@ struct Target {
 
 // At startup: `automated` runs (screenshots, scripts, --hidden) never touch the network.
 void start(bool automated);
+// Behind the splash screen: checks yt-dlp and ffmpeg (Gridline's own copies) once a day and updates
+// them in the background; never waited for. Off with Settings > General > Check for updates or
+// Settings > Files > Keep yt-dlp and FFmpeg up to date, --no-update-check (`disabled`),
+// GRIDLINE_NO_UPDATE_CHECK / CI, and in `automated` runs (except with the offline stand-in,
+// GRIDLINE_URLIMPORT_FAKE_NET, without those two variables). True when a check started. MediaTools.h, docs/updates.md.
+bool startupUpdate(App& a, bool automated, bool disabled);
+bool toolsUpdateRunning();
 void open(App& a);                       // File > Import > Import from URL (playlist / browser)
 void openFor(App& a, Target target);     // K-408: open targeting a specific plugin / slot
 // K-408: complete audit list of every audio-loading native plugin type.
@@ -58,7 +65,7 @@ void settingsSection(App& a);     // Settings > Files: IMPORT FROM URL
 void clipSourceInfo(App& a, const std::string& audioPath);  // clip / plugin properties: where the audio came from
 std::string importedDir(const App& a);  // "<project>/Imported" (unsaved: the config folder's)
 void shutdown();                  // at exit: running tools are stopped
-// Dev scripts (--dev-input): "urlimport open | forplugin <ch> [sub] | newsampler | has <ch> <text> | clipboard <text> | paste | url <text> | fetch |
+// Dev scripts (--dev-input): "urlimport open | forplugin <ch> [sub] | newsampler | has <ch> <text> | audiopath <ch> | clipboard <text> | paste | url <text> | fetch |
 // import | cancel | close | placement clip|browser|plugin | playlist first|all | trim <from> <to> | state".
 void devCommand(App& a, const std::vector<std::string>& args);
 

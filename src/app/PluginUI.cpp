@@ -1,4 +1,5 @@
 #include <cstdlib>
+#include "BraidUi.h"
 #include "Look.h"
 #include "../core/I18n.h"
 #include "HostedUi.h"
@@ -42,6 +43,7 @@
 #include "TypeInMenu.h"
 #include "UrlImportUi.h"
 #include "Widgets.h"
+#include "icons/Wordmark.h"
 
 namespace gl {
 
@@ -51,6 +53,10 @@ namespace fs = std::filesystem;
 bool drawCustomEditor(App& a, const PluginTarget& t, float width);  // PluginEditors.cpp
 
 const PluginState* PluginTarget::state(const Song& s) const {
+  if (noteFx >= 0) {  // round 22: a note processor of a channel
+    const Channel* c = s.channel(owner);
+    return c && static_cast<size_t>(noteFx) < c->noteFx.size() ? &c->noteFx[static_cast<size_t>(noteFx)] : nullptr;
+  }
   if (node) {  // K-7: a module in a Junction (read from the Junction's data while that changes)
     const PluginState* host = PluginTarget{owner, slot}.state(s);
     if (!host) return nullptr;
@@ -109,6 +115,10 @@ void setPluginState(App& a, const PluginTarget& t, const PluginState& st0, const
     if (!cur) return;
     PluginState ns = *cur;
     if (packs::modulation::junctionSetNodeState(ns, t.node, st0)) setPluginState(a, host, ns, label, mergeKey);
+    return;
+  }
+  if (t.noteFx >= 0) {  // round 22: a note processor (its own undo step and collab edit)
+    a.doc.setNoteFxState(t.owner, t.noteFx, st0, label, mergeKey);
     return;
   }
   PluginState st = st0;
@@ -336,17 +346,216 @@ uint32_t brandRole(BrandFamily f) {
 
 }  // namespace pui
 
+// ---- B2 header parts registry, pages, layout records --------------------------------------------------
+namespace {
+std::map<std::string, pui::HeaderPartsFn>& partsRegistry() {
+  static auto* m = new std::map<std::string, pui::HeaderPartsFn>;  // (filled by static objects: never destroyed)
+  return *m;
+}
+struct PartsCache {
+  int frame = -1;
+  bool has = false;
+  pui::HeaderParts parts;
+};
+std::map<uint64_t, PartsCache> gPartsCache;
+std::map<uint64_t, int> gPages;
+std::map<uint64_t, pui::HeaderLayout> gLayouts;
+std::map<uint64_t, float> gHeaderH;  // per target: the header's height this frame
+int gHeaderHFrame = -1;
+int gBodyDepth = 0;         // inside drawPluginBody
+float gBandCrop = 0;        // design px the next editor canvas leaves out at its top
+// Band editors: whether the band carries controls of its own at its right (learned from the band helpers).
+std::map<std::string, float> gBandRight;
+
+// The B2 metrics (logical px; the interface scale applies on top).
+constexpr float kCtl = 22.0f;       // every control's height
+constexpr float kRowH = 30.0f;      // the header row
+constexpr float kStripH = 36.0f;    // the strip under it
+constexpr float kSep = 17.0f;       // between groups: 8, a 1 px separator, 8
+constexpr float kSepH = 16.0f;      // the separator's height
+constexpr float kBoxMax = 170.0f, kBoxMin = 96.0f;
+constexpr float kCompareW = 26 + 2 + 26 + 2 + 22;
+constexpr float kMixW = 23;          // the mix knob (radius 11, plus its ring's edge)
+constexpr float kMarkH = 24.0f;      // the wordmark's height
+
+}  // namespace
+
+namespace pui {
+HeaderPartsReg::HeaderPartsReg(const char* type, HeaderPartsFn fn) { partsRegistry()[type] = fn; }
+
+const HeaderParts* headerParts(App& a, const PluginTarget& t) {
+  const PluginState* st = t.state(a.doc.song());
+  if (!st) return nullptr;
+  const auto it = partsRegistry().find(st->type);
+  if (it == partsRegistry().end() || !it->second) return nullptr;
+  PartsCache& c = gPartsCache[t.key()];
+  if (c.frame != ImGui::GetFrameCount()) {
+    c.frame = ImGui::GetFrameCount();
+    c.parts = it->second(a, t);
+    c.has = true;
+  }
+  return c.has ? &c.parts : nullptr;
+}
+
+int& editorPage(const PluginTarget& t) { return gPages[t.key()]; }
+
+bool pageTabs(App& a, const char* id, const std::string& type, const std::vector<const char*>& labels, int& idx,
+              const std::vector<const char*>& hints, const std::function<bool(int)>& dot, float maxW) {
+  (void)a;
+  const auto& P = pal();
+  constexpr float h = 26.0f, fpt = 13.0f;
+  float pad = 12.0f, gap = 8.0f;
+  const ImU32 m = icons::wordmark::markColour(type);
+  const ImU32 family = m ? theme::lit(m) : P.hot;
+  bool changed = false;
+  ImGui::PushID(id);
+  ImGui::PushFont(nullptr, fpt);
+  if (maxW > 0) {  // too wide: closer, then one list
+    auto total = [&](float pd, float gp) {
+      float w = 0;
+      for (const char* l : labels) w += std::ceil(ui::TextSizeExact(i18n::tr(l)).x + pd * 2) + gp;
+      return w - gp;
+    };
+    if (total(pad, gap) > maxW) pad = 6.0f, gap = 2.0f;
+    if (total(pad, gap) > maxW && !labels.empty()) {
+      const int n = static_cast<int>(labels.size());
+      idx = std::clamp(idx, 0, n - 1);
+      ImGui::SetNextItemWidth(std::min(maxW, 180.0f));
+      if (ImGui::BeginCombo("##pagelist", i18n::tr(labels[static_cast<size_t>(idx)]))) {
+        for (int i = 0; i < n; ++i) {
+          std::string item = i18n::tr(labels[static_cast<size_t>(i)]);
+          if (dot && dot(i)) item += "  \xe2\x80\xa2";
+          if (ImGui::Selectable((item + "##" + std::to_string(i)).c_str(), idx == i) && idx != i) idx = i, changed = true;
+        }
+        ImGui::EndCombo();
+      }
+      ImGui::PopFont();
+      ImGui::PopID();
+      return changed;
+    }
+  }
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  ImVec2 at = ImGui::GetCursorScreenPos();
+  for (int i = 0; i < static_cast<int>(labels.size()); ++i) {
+    const char* lbl = i18n::tr(labels[static_cast<size_t>(i)]);
+    const float tw = ui::TextSizeExact(lbl).x, bw = std::ceil(tw + pad * 2);
+    ImGui::PushID(i);
+    ImGui::SetCursorScreenPos(at);
+    if (ImGui::InvisibleButton(lbl, ImVec2(bw, h)) && idx != i) idx = i, changed = true;
+    const bool hov = ImGui::IsItemHovered(), on = idx == i;
+    if (hov && static_cast<size_t>(i) < hints.size() && hints[static_cast<size_t>(i)]) ui::Hint(hints[static_cast<size_t>(i)]);
+    if (on) dl->AddRectFilled(at, ImVec2(at.x + bw, at.y + h), theme::withAlpha(P.paper, P.dark ? 0.05f : 0.45f), theme::kRadius);
+    else if (hov) dl->AddRectFilled(at, ImVec2(at.x + bw, at.y + h), theme::withAlpha(P.paper, P.dark ? 0.03f : 0.25f), theme::kRadius);
+    const float ty = theme::textTop(ImGui::GetFont(), fpt, at.y, h);
+    dl->AddText(ImVec2(std::round(at.x + pad), ty), on ? P.text : (hov ? P.text : P.textDim), lbl);
+    if (on) dl->AddRectFilled(ImVec2(at.x + pad * 0.5f, at.y + h - 2), ImVec2(at.x + bw - pad * 0.5f, at.y + h), family, 1.0f);
+    if (dot && dot(i)) dl->AddCircleFilled(ImVec2(at.x + bw - 6, at.y + 7), 2.5f, family, 10);
+    ImGui::PopID();
+    at.x += bw + gap;
+  }
+  ImGui::PopFont();
+  ImGui::PopID();
+  return changed;
+}
+
+float choiceSwitchWidth(const PluginInfo& info, int param, const char* caption) {
+  if (param < 0 || param >= static_cast<int>(info.params.size())) return 0;
+  const ParamDesc& d = info.params[static_cast<size_t>(param)];
+  const float pad = ImGui::GetStyle().FramePadding.x;
+  float seg = 0;
+  for (const auto& c : d.choices) seg = std::max(seg, ImGui::CalcTextSize(i18n::tr(c.c_str())).x + pad * 2);
+  const float cap = caption && *caption ? ImGui::CalcTextSize(i18n::tr(caption)).x + 8 : 0.0f;
+  if (d.choices.size() > 3) return std::ceil(cap + std::min(180.0f, seg + 24));  // a list: one box
+  return std::ceil(cap + seg * static_cast<float>(d.choices.size()) + 4);
+}
+
+void choiceSwitch(App& a, const PluginTarget& t, int param, const char* caption, const char* hint) {
+  const PluginInfo* info = t.info(a.doc.song());
+  if (!info || param < 0 || param >= static_cast<int>(info->params.size())) return;
+  const ParamDesc& d = info->params[static_cast<size_t>(param)];
+  const ImVec2 at = ImGui::GetCursorScreenPos();
+  float x = at.x;
+  if (caption && *caption) {
+    const char* c = i18n::tr(caption);
+    ImGui::GetWindowDrawList()->AddText(ImVec2(x, theme::textTop(ImGui::GetFont(), ImGui::GetFontSize(), at.y, kCtl)), pal().textDim, c);
+    x += ImGui::CalcTextSize(c).x + 8;
+  }
+  std::vector<const char*> labels;
+  for (const auto& c : d.choices) labels.push_back(c.c_str());
+  const double v = paramValue(a, t, param);
+  int idx = std::clamp(static_cast<int>(std::lround(v)), 0, std::max(0, static_cast<int>(labels.size()) - 1));
+  ImGui::PushID(param);
+  if (labels.size() > 3) {  // a list: one box (as the preset box), centred on the row like it
+    float seg = 0;
+    for (const char* l : labels) seg = std::max(seg, ImGui::CalcTextSize(i18n::tr(l)).x + ImGui::GetStyle().FramePadding.x * 2);
+    ImGui::SetCursorScreenPos(ImVec2(x, std::round(at.y + (kCtl - ImGui::GetFrameHeight()) * 0.5f)));
+    if (ui::BeginCombo("##hsw", labels.empty() ? "" : i18n::tr(labels[static_cast<size_t>(idx)]), std::min(180.0f, seg + 24))) {
+      for (int i = 0; i < static_cast<int>(labels.size()); ++i)
+        if (ImGui::Selectable(i18n::tr(labels[static_cast<size_t>(i)]), i == idx) && i != idx) setParamValue(a, t, param, i);
+      ImGui::EndCombo();
+    }
+  } else {
+    ImGui::SetCursorScreenPos(ImVec2(x, at.y));
+    if (ui::Segmented("##hsw", labels.data(), static_cast<int>(labels.size()), &idx, 0, kCtl)) setParamValue(a, t, param, idx);
+  }
+  ImGui::PopID();
+  const ImVec2 r0(x, at.y), r1 = ImGui::GetItemRectMax();
+  if (hint && ImGui::IsMouseHoveringRect(at, ImVec2(r1.x, at.y + kCtl))) ui::Hint(hint);
+  paramContextMenu(a, t.pid(param), r0, ImVec2(r1.x, at.y + kCtl));
+  // (dev points: a segmented switch is found at its first segment, as dusk::segSwitch's, so a test's click there
+  // picks another value than the default; the context menu above still covers the whole switch)
+  if (labels.size() > 1 && labels.size() <= 3)
+    devItemHere(t.pid(param), r0, ImVec2(r0.x + (r1.x - r0.x) / static_cast<float>(labels.size()), at.y + kCtl));
+}
+
+float headerHeight(const PluginTarget& t) {
+  if (gHeaderHFrame != ImGui::GetFrameCount()) return 0;
+  const auto it = gHeaderH.find(t.key());
+  return it == gHeaderH.end() ? 0.0f : it->second;
+}
+
+const HeaderLayout* headerLayout(const PluginTarget& t) {
+  const auto it = gLayouts.find(t.key());
+  return it == gLayouts.end() ? nullptr : &it->second;
+}
+
+void devPrintHeaderLayouts(int frame) {
+  for (const auto& [key, L] : gLayouts) {
+    if (L.frame < frame - 1) continue;
+    std::printf("hdrlayout frame %d: key %llu type %s fold %d strip %d row %.1f-%.1f strip %.1f items", frame, static_cast<unsigned long long>(key),
+                L.type.c_str(), L.fold, L.strip ? 1 : 0, static_cast<double>(L.rowY0), static_cast<double>(L.rowY1), static_cast<double>(L.stripY1));
+    for (const auto& [name, r] : L.items)
+      std::printf(" %s %.1f,%.1f-%.1f,%.1f", name.c_str(), static_cast<double>(r.x), static_cast<double>(r.y), static_cast<double>(r.z),
+                  static_cast<double>(r.w));
+    std::printf("\n");
+  }
+  std::fflush(stdout);
+}
+
+bool headerDrawn(const PluginTarget& t) {
+  const auto it = gLayouts.find(t.key());
+  return it != gLayouts.end() && it->second.frame == ImGui::GetFrameCount();
+}
+
+bool hostShowsName() { return gBodyDepth > 0; }
+
+float takeBandCrop() { return std::exchange(gBandCrop, 0.0f); }
+
+void noteBand(const char* type, float rightSlotW) {
+  if (type) gBandRight[type] = rightSlotW;
+}
+}  // namespace pui
+
 float pluginHeaderWidth(App& a, const PluginInfo& info) {
-  constexpr float kAB = 26 + 2 + 26 + 2 + 22;  // A, B and copy (the effects' bypass and mix are not in a channel window)
-  if (info.ownPresetBar) return kAB;
-  // the wordmark (24 px tall, as wordmark(a, type, 18) draws it) or the name, then the preset row
-  float mark = pui::wordmarkSize(info.type, std::min(std::max(ImGui::GetFrameHeight(), 22.0f), 24.0f)).x;
+  // The B2 row at its narrowest before A / B / copy fold away: menu, wordmark, the preset group with its
+  // box at 96 px, the compare group.
+  float mark = pui::wordmarkSize(info.type, kMarkH).x;
   if (mark <= 0) {
     ImGui::PushFont(a.fontBold, 15.0f);
     mark = ImGui::CalcTextSize(info.name.c_str()).x;
     ImGui::PopFont();
   }
-  return std::ceil(mark + 14 + 22 + 2 + 170 + 2 + 22 + 2 + 22 + 12 + kAB);
+  return std::ceil(kCtl + 8 + mark + kSep + 22 + 2 + kBoxMin + 2 + 22 + 2 + 22 + kSep + kCompareW);
 }
 
 bool pluginHeaderTwoRows(App& a) {
@@ -407,151 +616,383 @@ std::string stepPluginPreset(App& a, const PluginTarget& t, int by) {
   return h.presetName.empty() ? std::string("Default") : h.presetName;
 }
 
+// The target whose header showed its name this frame (drawPluginHeader runs before the editor body).
+namespace {
+uint64_t gNamedKey = 0;
+int gNamedFrame = -1;
+void headerNamed(const PluginTarget& t) {
+  gNamedKey = t.key();
+  gNamedFrame = ImGui::GetFrameCount();
+}
+}  // namespace
+bool headerShowedName(const PluginTarget& t) { return gNamedFrame == ImGui::GetFrameCount() && gNamedKey == t.key(); }
+
 void drawPluginHeader(App& a, const PluginTarget& t, bool rule) {
+  PluginHeaderOptions o;
+  o.rule = rule;
+  drawPluginHeader(a, t, o);
+}
+
+// B2 for a plugin this computer does not have (a missing third-party plugin, a built-in plugin this
+// version does not offer): menu | its name and format ... window items. No presets or compare (its
+// settings are kept untouched until it is there again).
+static void drawPlaceholderHeader(App& a, const PluginTarget& t, const PluginState& st, const PluginHeaderOptions& o) {
+  const auto& P = pal();
+  std::string name, fmt;
+  if (isHostedType(st.type)) hostedHeaderName(st, name, fmt);
+  else name = st.type;
+  ImGui::PushID(static_cast<int>(t.key()));
+  const float rowTop = ImGui::GetCursorScreenPos().y, x0 = ImGui::GetCursorScreenPos().x;
+  const float right = x0 + std::max(120.0f, o.width > 0 ? o.width : ImGui::GetContentRegionAvail().x);
+  const float cy = std::round(rowTop + kRowH * 0.5f);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  pui::HeaderLayout& L = gLayouts[t.key()];
+  L = pui::HeaderLayout{};
+  L.type = st.type;
+  L.frame = ImGui::GetFrameCount();
+  L.rowY0 = rowTop, L.rowY1 = rowTop + kRowH;
+  auto rec = [&](const char* nm) {
+    L.items.emplace_back(nm, ImVec4(ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y, ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y));
+  };
+  float x = x0;
+  if (o.menu) {
+    ImGui::SetCursorScreenPos(ImVec2(x, cy - kCtl * 0.5f));
+    if (ui::IconButton("##hdrmenu", ui::Icon::Menu, ImGui::IsPopupOpen("##hdrmenupop"), kCtl, o.menuHint, theme::rgb(theme::role::kMenu),
+                       theme::rgb(theme::role::kMenu, 0.85f)))
+      ImGui::OpenPopup("##hdrmenupop");
+    rec("menu");
+    if (ImGui::BeginPopup("##hdrmenupop")) {
+      o.menu();
+      if (o.pageCount > 0 && o.page) {
+        ImGui::Separator();
+        for (int i = 0; i < o.pageCount; ++i)
+          if (ImGui::MenuItem(i18n::tr(o.pages[i]), nullptr, *o.page == i)) *o.page = i;
+      }
+      ImGui::EndPopup();
+    }
+    x += kCtl + 8;
+  }
+  float pagesW = 0, seg = 0;
+  if (o.pageCount > 0) {
+    const float pad = ImGui::GetStyle().FramePadding.x;
+    for (int i = 0; i < o.pageCount; ++i) seg = std::max(seg, std::ceil(ImGui::CalcTextSize(i18n::tr(o.pages[i])).x + pad * 2 + 4));
+    pagesW = seg * static_cast<float>(o.pageCount) + 4;
+  }
+  ImGui::PushFont(a.fontBold, 15.0f);
+  const float nw = ImGui::CalcTextSize(name.c_str()).x;
+  ImGui::PopFont();
+  const float room = std::max(24.0f, right - pagesW - 12 - x);
+  ImGui::SetCursorScreenPos(ImVec2(x, cy - kMarkH * 0.5f));
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  ImGui::InvisibleButton((name + "##wordmark").c_str(), ImVec2(std::min(room, std::ceil(nw + (fmt.empty() ? 0.0f : 40.0f))), kMarkH));
+  ui::Hint(name);
+  rec("wordmark");
+  dl->PushClipRect(p, ImVec2(p.x + room, p.y + kMarkH), true);
+  ImGui::PushFont(a.fontBold, 15.0f);
+  dl->AddText(ImVec2(p.x, theme::textTop(ImGui::GetFont(), 15.0f, p.y, kMarkH)), P.text, name.c_str());
+  ImGui::PopFont();
+  if (!fmt.empty()) {
+    ImGui::PushFont(nullptr, theme::kFontCaption);
+    dl->AddText(ImVec2(p.x + nw + 6, theme::textTop(ImGui::GetFont(), theme::kFontCaption, p.y, kMarkH)), P.textDim, fmt.c_str());
+    ImGui::PopFont();
+  }
+  dl->PopClipRect();
+  headerNamed(t);
+  if (o.pageCount > 0 && o.page) {
+    ImGui::SetCursorScreenPos(ImVec2(right - pagesW, cy - kCtl * 0.5f));
+    int pg = std::clamp(*o.page, 0, o.pageCount - 1);
+    if (ui::Segmented("##winpages", o.pages, o.pageCount, &pg, seg, kCtl, o.pageHints)) *o.page = pg;
+    rec("pages");
+  }
+  ImGui::PopID();
+  const float y = rowTop + kRowH;
+  ImGui::SetCursorScreenPos(ImVec2(x0, y));
+  if (o.rule) {
+    dl->AddLine(ImVec2(x0, std::round(y) + 0.5f), ImVec2(right, std::round(y) + 0.5f), P.line);
+    ImGui::Dummy(ImVec2(0, 6));
+  }
+  if (gHeaderHFrame != ImGui::GetFrameCount()) gHeaderH.clear(), gHeaderHFrame = ImGui::GetFrameCount();
+  gHeaderH[t.key()] = ImGui::GetCursorScreenPos().y - rowTop;
+}
+
+void drawPluginHeader(App& a, const PluginTarget& t, const PluginHeaderOptions& o) {
   const Song& s = a.doc.song();
   const PluginState* st = t.state(s);
   const PluginInfo* info = t.info(s);
-  if (!st || !info) return;
+  if (!st || st->type.empty()) return;
+  if (!info) {
+    drawPlaceholderHeader(a, t, *st, o);
+    return;
+  }
   const auto& P = pal();
   HeaderState& h = headerFor(t, st->type, st);
   h.sig = stateSig(*st);
+  const pui::HeaderParts* parts = pui::headerParts(a, t);
   ImGui::PushID(static_cast<int>(t.key()));
 
   // Combined preset list: factory, then the preset library (your presets at
-  // the top level, then folders such as "FL Studio/<plugin>/…").
+  // the top level, then folders such as "FL Studio/<plugin>/...").
   size_t factoryCount = 0;
   const std::vector<std::string> names = headerPresetNames(a, *info, factoryCount);
   const auto& lib = cachedPresets(a, info->type, false);
-  const bool menuOpening = ImGui::IsPopupOpen("##preset");
   auto apply = [&](int idx) { applyHeaderPreset(a, t, h, idx); };
-  (void)menuOpening;
   if (h.devPick >= 0) apply(std::exchange(h.devPick, -1));
 
-  const bool own = info->ownPresetBar;  // K-164: the editor shows its name, presets and save itself
+  const bool ownPresets = parts && parts->presetGroup;  // Plasma: its own sound picker in the preset slot
   int drewMark = 0, drewPicker = 0;  // K-164: what this header drew, for GL_HEADER_REPORT
-  // K-112b: the Logic layout's header has two rows: the power switch (effects) and the preset box
-  // above; stepping through presets, compare, copy and undo below. The window title names the plugin.
+  // K-112b: the Smooth layout's header has two rows: this row, then compare, copy and paste, undo, view
+  // and link (a per-user setting folds the second row away).
   const bool twoRows = layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic);
-  const MixerTrack* fxOwner = t.isChannel() ? nullptr : s.mixerTrack(t.owner);
-  auto powerSwitch = [&] {
-    if (!fxOwner) return;
-    const bool en = fxOwner->slots[static_cast<size_t>(t.slot)].enabled;
-    if (ui::IconButton("power", ui::Icon::Power, en, 22, en ? "On (click: bypass this effect)" : "Bypassed (click: turn on)")) {
-      const int k = t.slot;
-      a.doc.editMixerTrack(t.owner, en ? "bypass effect" : "enable effect",
-                           [k](MixerTrack& mt) { mt.slots[static_cast<size_t>(k)].enabled = !mt.slots[static_cast<size_t>(k)].enabled; });
-    }
-    ImGui::SameLine(0, 8);
-  };
-  auto stepButtons = [&] {
-    if (ui::IconButton("prev", ui::Icon::Left, false, 22, "Previous preset") && !names.empty())
-      apply(h.presetIndex <= 0 ? static_cast<int>(names.size()) - 1 : h.presetIndex - 1);
-    ImGui::SameLine(0, 2);
-    if (ui::IconButton("next", ui::Icon::Right, false, 22, "Next preset") && !names.empty())
-      apply(h.presetIndex + 1 >= static_cast<int>(names.size()) ? 0 : h.presetIndex + 1);
-  };
-  if (twoRows) powerSwitch();
-  if (!own) {
-  if (!twoRows) {
-  ++drewMark;
-  if (!pui::wordmark(a, info->type, 18.0f)) {  // J-130: every built-in plugin shows its wordmark; hosted plugins their name
-    const float frameH = ImGui::GetFrameHeight();
-    ImGui::PushFont(a.fontBold, 15.0f);
-    // K-286: the name on the row's middle (the preset box's), not hanging from its top
-    if (ImGuiWindow* w = ImGui::GetCurrentWindow()) {
-      w->DC.CurrLineSize.y = std::max(w->DC.CurrLineSize.y, frameH);
-      w->DC.CurrLineTextBaseOffset = std::max(w->DC.CurrLineTextBaseOffset, std::floor((frameH - ImGui::GetTextLineHeight()) * 0.5f));
-    }
-    ImGui::TextUnformatted(info->name.c_str());
-    ImGui::PopFont();
-  }
-  ImGui::SameLine(0, 14);
-  if (ui::IconButton("prev", ui::Icon::Left, false, 22, "Previous preset") && !names.empty())
-    apply(h.presetIndex <= 0 ? static_cast<int>(names.size()) - 1 : h.presetIndex - 1);
-  ImGui::SameLine(0, 2);
-  }
-  std::string label = h.presetName.empty() ? "Default" : h.presetName;
-  // K-147: in a narrow editor the preset box gives up width first, so the row (next, save, A/B,
-  // copy: about 150 px after it) stays inside the window.
-  const float presetW = twoRows ? std::clamp(std::floor(ImGui::GetContentRegionAvail().x - 40.0f), 120.0f, 240.0f)
-                                : std::clamp(std::floor(ImGui::GetContentRegionAvail().x - 150.0f), 96.0f, 170.0f);
-  ++drewPicker;
-  if (ui::BeginCombo("##preset", label.c_str(), presetW)) {
-    static char search[96] = "";
-    if (ImGui::IsWindowAppearing()) {
-      cachedPresets(a, info->type, true);  // pick up presets saved or imported meanwhile
-      search[0] = 0;
-      ImGui::SetKeyboardFocusHere();
-    }
-    ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##psearch", i18n::tr("Search presets"), search, sizeof search);
-    std::string q = search;
-    for (char& ch : q) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    auto selectable = [&](int i, const std::string& text) {
-      if (ImGui::Selectable((text + "##p" + std::to_string(i)).c_str(), i == h.presetIndex)) apply(i);
-    };
-    if (!q.empty()) {  // flat, filtered
-      int shown = 0;
-      for (size_t i = 0; i < names.size() && shown < 400; ++i) {
-        std::string l = names[i];
-        for (char& ch : l) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        if (l.find(q) == std::string::npos) continue;
-        selectable(static_cast<int>(i), names[i]);
-        ++shown;
-      }
-      if (!shown) ImGui::TextDisabled("%s", i18n::tr("No presets match"));
-    } else {
-      if (ImGui::Selectable(i18n::tr("Default"), h.presetName.empty())) {
-        PluginState ns = defaultPluginState(info->type);
-        ns.data = st->data;
-        setPluginState(a, t, ns, "reset plugin");
-        h.presetIndex = -1;
-        h.presetName.clear();
-      }
-      if (factoryCount) ImGui::SeparatorText(i18n::tr("Factory"));
-      for (size_t i = 0; i < factoryCount; ++i) selectable(static_cast<int>(i), names[i]);
-      PresetNode root;
-      for (size_t k = 0; k < lib.size(); ++k) {
-        PresetNode* n = &root;
-        std::string f = lib[k].folder;
-        size_t st0 = 0;
-        while (!f.empty() && st0 <= f.size()) {
-          size_t e = f.find('/', st0);
-          n = &n->kids[f.substr(st0, e == std::string::npos ? std::string::npos : e - st0)];
-          if (e == std::string::npos) break;
-          st0 = e + 1;
-        }
-        n->items.push_back(static_cast<int>(factoryCount + k));
-      }
-      if (!root.items.empty() || !root.kids.empty()) ImGui::SeparatorText(i18n::tr("Library"));
-      std::function<void(const PresetNode&)> tree = [&](const PresetNode& n) {
-        for (const auto& [name, kid] : n.kids)
-          if (ImGui::BeginMenu(name.c_str())) {
-            tree(kid);
-            ImGui::EndMenu();
-          }
-        for (int i : n.items) selectable(i, lib[static_cast<size_t>(i) - factoryCount].name);
-      };
-      tree(root);
-    }
-    ImGui::EndCombo();
-  }
-  ui::Hint("Presets: factory sounds, your saved presets and imported libraries (type to search)");
-  ImGui::SameLine(0, 2);
-  if (!twoRows) {
-    if (ui::IconButton("next", ui::Icon::Right, false, 22, "Next preset") && !names.empty())
-      apply(h.presetIndex + 1 >= static_cast<int>(names.size()) ? 0 : h.presetIndex + 1);
-    ImGui::SameLine(0, 2);
-  }
-  if (ui::IconButton("save", ui::Icon::Save, false, 22, "Save as a user preset")) ImGui::OpenPopup("##savepreset");
-  }
-  // K-112b: the second row folds away (a per-user setting); the mix knob then sits on the first row.
   const bool row2 = twoRows && !a.settings.getBool("ui.logicPluginHeaderCompact");
-  if (twoRows) {
-    ImGui::SameLine(0, 6);
-    if (ui::IconButton("hdrfold", row2 ? ui::Icon::Up : ui::Icon::Down, false, 22,
-                       row2 ? "Hide the second header row (presets, compare, copy, undo, view, link)" : "Show the second header row"))
-      a.settings.set("ui.logicPluginHeaderCompact", row2);
+  const MixerTrack* fxOwner = t.isChannel() || t.noteFx >= 0 ? nullptr : s.mixerTrack(t.owner);
+  const bool fxItems = o.effectItems && fxOwner && t.node == 0;
+  const bool hosted = isHostedType(info->type);
+
+  // ---- widths (logical px) ----
+  const float frameH = ImGui::GetFrameHeight();
+  const float rowTop = ImGui::GetCursorScreenPos().y, x0 = ImGui::GetCursorScreenPos().x;
+  float avail = std::max(120.0f, o.width > 0 ? o.width : ImGui::GetContentRegionAvail().x);
+  float right = std::floor(x0 + avail);  // (whole px: the right-aligned items never cross the edge by rounding)
+  const float menuW = o.menu ? kCtl : 0.0f;
+  const bool hasMark = !hosted && pui::wordmarkSize(info->type, kMarkH).x > 0;
+  float markFull = hasMark ? pui::wordmarkSize(info->type, kMarkH).x : 0.0f, markIcon = hasMark ? kMarkH : 0.0f;
+  std::string hostedName, fmt;
+  if (hosted) hostedHeaderName(*st, hostedName, fmt);
+  const std::string& shownName = hosted ? hostedName : info->name;
+  float nameW = 0;
+  if (!hasMark) {  // a hosted plugin: its name as plain text, then its format
+    ImGui::PushFont(a.fontBold, 15.0f);
+    nameW = ImGui::CalcTextSize(shownName.c_str()).x;
+    ImGui::PopFont();
+    markFull = nameW;
+    if (!fmt.empty()) {
+      ImGui::PushFont(nullptr, theme::kFontCaption);
+      markFull += 6 + ImGui::CalcTextSize(fmt.c_str()).x;
+      ImGui::PopFont();
+    }
+    markFull = std::ceil(markFull);
+    markIcon = std::min(markFull, 96.0f);  // (the name cut short: a hosted plugin has no icon)
+  }
+  const float swW = parts && parts->switches ? std::ceil(parts->switchesW) : 0.0f;
+  const bool hasPages = parts && !parts->pages.empty() && o.stripTabs;
+  const float onW = std::ceil(std::max(ui::TextButtonWidth("On"), ui::TextButtonWidth("Bypassed")));
+  float pageSeg = 0;
+  if (o.pageCount > 0) {
+    const float pad = ImGui::GetStyle().FramePadding.x;
+    for (int i = 0; i < o.pageCount; ++i) pageSeg = std::max(pageSeg, std::ceil(ImGui::CalcTextSize(i18n::tr(o.pages[i])).x + pad * 2 + 4));
+  }
+  const float pagesW = o.pageCount > 0 ? pageSeg * static_cast<float>(o.pageCount) + 4 : 0.0f;
+  float winW = pagesW + (o.windowItems ? o.windowItemsW + (pagesW > 0 ? 6 : 0) : 0.0f);
+  if (fxItems) winW += (winW > 0 ? 6 : 0) + (twoRows ? kCtl : onW) + 6 + kMixW;
+  const float foldBtnW = twoRows ? 6 + kCtl : 0.0f;  // Smooth: the second row's fold button after save
+  auto presetGroupW = [&](float bx) { return ownPresets ? parts->presetW : 22 + 2 + bx + 2 + 22 + 2 + 22 + foldBtnW; };
+  auto need = [&](float bx, bool swOn, bool abOn, bool full) {
+    float w = (menuW > 0 ? menuW + 8 : 0) + (full ? markFull : markIcon) + kSep + presetGroupW(bx);
+    if (abOn) w += kSep + kCompareW;
+    w += 12 + 1;  // the least flexible space (+1: controls that round up by a pixel never reach the edge)
+    if (swOn && swW > 0) w += swW;
+    if (winW > 0) w += (swOn && swW > 0 ? kSep : 0) + winW;
+    return w;
+  };
+  // ---- the fold steps (B2), one at a time until the row fits ----
+  const bool abPossible = !twoRows;  // (Smooth: compare is on its second row)
+  float box = kBoxMax;
+  bool swRow = true, abRow = abPossible, fullMark = true;
+  int fold = 0;
+  bool widened = false;  // (the row needs more than the window gives: it asks for 2 px of room more)
+  auto boxFor = [&](bool swOn, bool abOn, bool full) { return std::clamp(std::floor(kBoxMax - (need(kBoxMax, swOn, abOn, full) - avail)), kBoxMin, kBoxMax); };
+  if (need(kBoxMax, true, abRow, true) > avail) {
+    fold = 1;
+    box = boxFor(true, abRow, true);
+    if (need(box, true, abRow, true) > avail && swW > 0) fold = 2, swRow = false, box = boxFor(false, abRow, true);
+    if (need(box, swRow, abRow, true) > avail && abRow) fold = 3, abRow = false, box = boxFor(swRow, false, true);
+    if (need(box, swRow, abRow, true) > avail) fold = 4, fullMark = false, box = boxFor(swRow, abRow, false);
+    // The menu, the preset group and the window items never fold: a window narrower than they need is
+    // widened to them (the row takes that width; the window holds its rows' width from the next frame).
+    if (const float least = std::ceil(need(box, swRow, abRow, false)); least > avail) avail = least, right = std::floor(x0 + avail), widened = true;
+  }
+  const bool strip = hasPages || (swW > 0 && !swRow);
+
+  pui::HeaderLayout& L = gLayouts[t.key()];
+  L = pui::HeaderLayout{};
+  L.type = info->type;
+  L.fold = fold;
+  L.strip = strip;
+  L.frame = ImGui::GetFrameCount();
+  L.rowY0 = rowTop;
+  L.rowY1 = rowTop + kRowH;
+  auto rec = [&](const char* name) {
+    const ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
+    L.items.emplace_back(name, ImVec4(r0.x, r0.y, r1.x, r1.y));
+  };
+  const float cy = std::round(rowTop + kRowH * 0.5f);
+  auto place = [&](float px, float itemH) { ImGui::SetCursorScreenPos(ImVec2(std::round(px), std::round(cy - itemH * 0.5f))); };
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  auto separator = [&](float px) {  // the 1 px line in the middle of a 17 px gap
+    const float sx = std::round(px + 8) + 0.5f;
+    dl->AddLine(ImVec2(sx, cy - kSepH * 0.5f), ImVec2(sx, cy + kSepH * 0.5f), P.surface600, 1.0f);
+  };
+  float x = x0;
+
+  // ---- menu ----
+  if (o.menu) {
+    place(x, kCtl);
+    const bool open = ImGui::IsPopupOpen("##hdrmenupop");
+    if (ui::IconButton("##hdrmenu", ui::Icon::Menu, open, kCtl, o.menuHint, theme::rgb(theme::role::kMenu), theme::rgb(theme::role::kMenu, 0.85f)))
+      ImGui::OpenPopup("##hdrmenupop");
+    rec("menu");
+    if (ImGui::BeginPopup("##hdrmenupop")) {
+      o.menu();
+      if (!abRow && abPossible) {  // B2 fold step 3: compare lives here
+        ImGui::Separator();
+        if (ImGui::MenuItem(h.onB ? i18n::tr("Compare: switch to A") : i18n::tr("Compare: switch to B"))) pui::compareFlip(a, t);
+        if (ImGui::MenuItem(i18n::tr("Compare: copy to the other side"))) h.spare = *st;
+      }
+      if (o.pageCount > 0 && o.page) {  // the window's page switch, from the menu too
+        ImGui::Separator();
+        for (int i = 0; i < o.pageCount; ++i)
+          if (ImGui::MenuItem(i18n::tr(o.pages[i]), nullptr, *o.page == i)) *o.page = i;
+      }
+      if (parts && parts->menuItems) parts->menuItems(a, t);
+      ImGui::EndPopup();
+    }
+    x += menuW + 8;
+  }
+
+  // ---- wordmark (hosted: the name and its format) ----
+  {
+    ++drewMark;
+    const float mw = fullMark ? markFull : markIcon;
+    place(x, kMarkH);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const std::string name = hosted ? shownName : pluginDisplayName(info->type);
+    ImGui::InvisibleButton((name + "##wordmark").c_str(), ImVec2(std::max(1.0f, mw), kMarkH));  // the name stays the item's label
+    if (ImGui::IsItemHovered()) {
+      const std::string tag = hosted ? std::string() : pluginTagline(info->type);
+      ui::Hint(tag.empty() ? name : name + "  \xC2\xB7  " + tag);  // the one-line description, on hover
+    }
+    rec("wordmark");
+    if (hasMark) {
+      if (!fullMark) dl->PushClipRect(p, ImVec2(p.x + markIcon, p.y + kMarkH), true);
+      pui::wordmarkAt(dl, info->type, p, kMarkH);
+      if (!fullMark) dl->PopClipRect();
+    } else {
+      dl->PushClipRect(p, ImVec2(p.x + mw, p.y + kMarkH), true);
+      ImGui::PushFont(a.fontBold, 15.0f);
+      dl->AddText(ImVec2(p.x, theme::textTop(ImGui::GetFont(), 15.0f, p.y, kMarkH)), P.text, shownName.c_str());
+      ImGui::PopFont();
+      if (!fmt.empty()) {
+        ImGui::PushFont(nullptr, theme::kFontCaption);
+        dl->AddText(ImVec2(p.x + nameW + 6, theme::textTop(ImGui::GetFont(), theme::kFontCaption, p.y, kMarkH)), P.textDim, fmt.c_str());
+        ImGui::PopFont();
+      }
+      dl->PopClipRect();
+    }
+    headerNamed(t);  // the header showed the plugin's name (headerShowedName)
+    x += mw;
+  }
+
+  // ---- preset group ----
+  separator(x);
+  x += kSep;
+  if (ownPresets) {
+    place(x, kCtl);
+    ImGui::BeginGroup();
+    parts->presetGroup(a, t);
+    ImGui::EndGroup();
+    rec("presets");
+    ++drewPicker;
+    x += parts->presetW;
+  } else {
+    place(x, kCtl);
+    if (ui::IconButton("prev", ui::Icon::Left, false, kCtl, "Previous preset") && !names.empty())
+      apply(h.presetIndex <= 0 ? static_cast<int>(names.size()) - 1 : h.presetIndex - 1);
+    rec("prev");
+    x += kCtl + 2;
+    std::string label = h.presetName.empty() ? "Default" : h.presetName;
+    place(x, frameH);
+    ++drewPicker;
+    if (ui::BeginCombo("##preset", label.c_str(), box)) {
+      static char search[96] = "";
+      if (ImGui::IsWindowAppearing()) {
+        cachedPresets(a, info->type, true);  // pick up presets saved or imported meanwhile
+        search[0] = 0;
+        ImGui::SetKeyboardFocusHere();
+      }
+      ImGui::SetNextItemWidth(-1);
+      ImGui::InputTextWithHint("##psearch", i18n::tr("Search presets"), search, sizeof search);
+      std::string q = search;
+      for (char& ch : q) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+      auto selectable = [&](int i, const std::string& text) {
+        if (ImGui::Selectable((text + "##p" + std::to_string(i)).c_str(), i == h.presetIndex)) apply(i);
+      };
+      if (!q.empty()) {  // flat, filtered
+        int shown = 0;
+        for (size_t i = 0; i < names.size() && shown < 400; ++i) {
+          std::string l = names[i];
+          for (char& ch : l) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+          if (l.find(q) == std::string::npos) continue;
+          selectable(static_cast<int>(i), names[i]);
+          ++shown;
+        }
+        if (!shown) ImGui::TextDisabled("%s", i18n::tr("No presets match"));
+      } else {
+        if (ImGui::Selectable(i18n::tr("Default"), h.presetName.empty())) {
+          PluginState ns = defaultPluginState(info->type);
+          ns.data = st->data;
+          setPluginState(a, t, ns, "reset plugin");
+          h.presetIndex = -1;
+          h.presetName.clear();
+        }
+        if (factoryCount) ImGui::SeparatorText(i18n::tr("Factory"));
+        for (size_t i = 0; i < factoryCount; ++i) selectable(static_cast<int>(i), names[i]);
+        PresetNode root;
+        for (size_t k = 0; k < lib.size(); ++k) {
+          PresetNode* n = &root;
+          std::string f = lib[k].folder;
+          size_t st0 = 0;
+          while (!f.empty() && st0 <= f.size()) {
+            size_t e = f.find('/', st0);
+            n = &n->kids[f.substr(st0, e == std::string::npos ? std::string::npos : e - st0)];
+            if (e == std::string::npos) break;
+            st0 = e + 1;
+          }
+          n->items.push_back(static_cast<int>(factoryCount + k));
+        }
+        if (!root.items.empty() || !root.kids.empty()) ImGui::SeparatorText(i18n::tr("Library"));
+        std::function<void(const PresetNode&)> tree = [&](const PresetNode& n) {
+          for (const auto& [nm, kid] : n.kids)
+            if (ImGui::BeginMenu(nm.c_str())) {
+              tree(kid);
+              ImGui::EndMenu();
+            }
+          for (int i : n.items) selectable(i, lib[static_cast<size_t>(i) - factoryCount].name);
+        };
+        tree(root);
+      }
+      ImGui::EndCombo();
+    }
+    ui::Hint("Presets: factory sounds, your saved presets and imported libraries (type to search)");
+    rec("preset");
+    x += box + 2;
+    place(x, kCtl);
+    if (ui::IconButton("next", ui::Icon::Right, false, kCtl, "Next preset") && !names.empty())
+      apply(h.presetIndex + 1 >= static_cast<int>(names.size()) ? 0 : h.presetIndex + 1);
+    rec("next");
+    x += kCtl + 2;
+    place(x, kCtl);
+    if (ui::IconButton("save", ui::Icon::Save, false, kCtl, "Save as a user preset")) ImGui::OpenPopup("##savepreset");
+    rec("save");
+    x += kCtl;
+    if (twoRows) {  // Smooth: folds its second row away (a per-user setting)
+      x += 6;
+      place(x, kCtl);
+      if (ui::IconButton("hdrfold", row2 ? ui::Icon::Up : ui::Icon::Down, false, kCtl,
+                         row2 ? "Hide the second header row (compare, copy, undo, view, link)" : "Show the second header row"))
+        a.settings.set("ui.logicPluginHeaderCompact", row2);
+      rec("fold");
+      x += kCtl;
+    }
   }
   if (ImGui::BeginPopup("##savepreset")) {
     static char buf[96];
@@ -575,96 +1016,208 @@ void drawPluginHeader(App& a, const PluginTarget& t, bool rule) {
     ImGui::TextDisabled("%s", i18n::tr("Enter to save"));
     ImGui::EndPopup();
   }
-
   if (static const bool rep = std::getenv("GL_HEADER_REPORT") != nullptr; rep) {  // K-164: tests check one header only
     static std::string last;
     if (last != info->type) last = info->type, std::fprintf(stderr, "PLUGIN_HEADER %s wordmark %d picker %d\n", info->type.c_str(), drewMark, drewPicker);
   }
-  // A/B compare.
-  if (row2) {  // the second row
-    if (!own) {
-      stepButtons();
-      ImGui::SameLine(0, 12);
-    }
-  } else if (!own && !twoRows) ImGui::SameLine(0, 12);
+
+  // ---- compare group ----
   if (h.spare.type != st->type) h.spare = *st;
-  if (twoRows && !row2) {
-    // folded: only the first row
-  } else if (twoRows) {  // compare with the saved project, copy and paste, undo, view, link
+  if (abRow) {
+    separator(x);
+    x += kSep;
+    place(x, frameH);
+    if (ui::TextButton("A", !h.onB, 26, "Compare: state A") && h.onB) {
+      PluginState cur = *st;
+      setPluginState(a, t, h.spare, "compare A/B");
+      h.spare = cur;
+      h.onB = false;
+    }
+    rec("A");
+    x += 28;
+    place(x, frameH);
+    if (ui::TextButton("B", h.onB, 26, "Compare: state B") && !h.onB) {
+      PluginState cur = *st;
+      setPluginState(a, t, h.spare, "compare A/B");
+      h.spare = cur;
+      h.onB = true;
+    }
+    rec("B");
+    x += 28;
+    place(x, kCtl);
+    if (ui::IconButton("copyab", ui::Icon::Clone, false, kCtl, "Copy the current state to the other compare slot")) h.spare = *st;
+    rec("copy");
+    x += kCtl;
+  }
+
+  // ---- right end: the window items, then the plugin's own switches before them ----
+  float rx = right;
+  if (winW > 0) {
+    float wx = right - winW;
+    if (o.pageCount > 0 && o.page) {
+      place(wx, kCtl);
+      int pg = std::clamp(*o.page, 0, o.pageCount - 1);
+      if (ui::Segmented("##winpages", o.pages, o.pageCount, &pg, pageSeg, kCtl, o.pageHints)) *o.page = pg;
+      rec("pages");
+      wx += pagesW + 6;
+    }
+    if (o.windowItems) {
+      place(wx, kCtl);
+      ImGui::BeginGroup();
+      o.windowItems(kCtl);
+      ImGui::EndGroup();
+      rec("window");
+      wx += o.windowItemsW + 6;
+    }
+    if (fxItems) {
+      const bool en = fxOwner->slots[static_cast<size_t>(t.slot)].enabled;
+      auto toggle = [&] {
+        const int k = t.slot;
+        a.doc.editMixerTrack(t.owner, en ? "bypass effect" : "enable effect",
+                             [k](MixerTrack& mt) { mt.slots[static_cast<size_t>(k)].enabled = !mt.slots[static_cast<size_t>(k)].enabled; });
+      };
+      if (twoRows) {  // Smooth: its power switch
+        place(wx, kCtl);
+        if (ui::IconButton("power", ui::Icon::Power, en, kCtl, en ? "On (click: bypass this effect)" : "Bypassed (click: turn on)")) toggle();
+      } else {
+        place(wx, frameH);
+        if (ui::TextButton(en ? "On" : "Bypassed", en, onW, "Bypass this effect")) toggle();
+      }
+      rec("on");
+      // K-216: the mix knob on the row's centre line, flush with the window's right edge, never above the
+      // row (where the window's top edge would cut its ring)
+      place(right - kMixW, kCtl);
+      ui::ParamKnob("mix", slotMixParam(t.owner, t.slot), 11.0f);
+      rec("mix");
+      pui::devHeaderMix() = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), right, ImGui::GetFrameCount()};
+    }
+    rx = right - winW;
+  }
+  if (swW > 0 && swRow) {
+    if (winW > 0) {
+      separator(rx - kSep);
+      rx -= kSep;
+    }
+    place(rx - swW, kCtl);
+    ImGui::PushID("##hdrsw");
+    ImGui::BeginGroup();
+    parts->switches(a, t);
+    ImGui::EndGroup();
+    ImGui::PopID();
+    rec("switches");
+  }
+  browserui::pluginWindowDropTarget(a, t);  // presets / samples from the browser (J-16)
+  float y = rowTop + kRowH;
+
+  // ---- Smooth's second row: compare with the saved project, copy and paste, undo, view, link ----
+  if (row2) {
+    ImGui::SetCursorScreenPos(ImVec2(x0, y + std::round((kRowH - kCtl) * 0.5f)));
     logicplug::compareButton(a, t);
     ImGui::SameLine(0, 6);
     logicplug::copyPasteButtons(a, t);
     ImGui::SameLine(0, 12);
-    if (ui::IconButton("undo", ui::Icon::Undo, false, 22, "Undo")) a.doc.undo();
+    if (ui::IconButton("undo", ui::Icon::Undo, false, kCtl, "Undo")) a.doc.undo();
     ImGui::SameLine(0, 2);
-    if (ui::IconButton("redo", ui::Icon::Redo, false, 22, "Redo")) a.doc.redo();
+    if (ui::IconButton("redo", ui::Icon::Redo, false, kCtl, "Redo")) a.doc.redo();
     ImGui::SameLine(0, 12);
     logicplug::viewButton(a, t);
     ImGui::SameLine(0, 6);
     logicplug::linkButton(a);
-  } else {
-  if (ui::TextButton("A", !h.onB, 26, "Compare: state A") && h.onB) {
-    PluginState cur = *st;
-    setPluginState(a, t, h.spare, "compare A/B");
-    h.spare = cur;
-    h.onB = false;
-  }
-  ImGui::SameLine(0, 2);
-  if (ui::TextButton("B", h.onB, 26, "Compare: state B") && !h.onB) {
-    PluginState cur = *st;
-    setPluginState(a, t, h.spare, "compare A/B");
-    h.spare = cur;
-    h.onB = true;
-  }
-  ImGui::SameLine(0, 2);
-  if (ui::IconButton("copyab", ui::Icon::Clone, false, 22, "Copy the current state to the other compare slot")) h.spare = *st;
+    y += kRowH;
   }
 
-  // Effects: bypass + mix on the right.
-  // the bypass button; the mix knob (radius 11, plus 1 px: its ring's anti-aliased edge stays off the window's edge)
-  constexpr float kBypassW = 76, kMixW = 23;
-  if (twoRows && fxOwner) {  // the mix knob at the second row's end (the power switch is above)
-    // K-286: flush with the window's right edge (the rows' and the editor's), on its own row too
-    // when the second row has no room for it
-    const float right = ImGui::GetWindowContentRegionMax().x;
-    const float lastX = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX();
-    if (lastX + 12 <= right - kMixW) ImGui::SameLine(right - kMixW);
-    else ImGui::SetCursorPosX(right - kMixW);
-    const float y = ImGui::GetCursorPosY();
-    ImGui::SetCursorPosY(y + std::max(0.0f, (ImGui::GetFrameHeight() - 22.0f) * 0.5f));
-    ui::ParamKnob("mix", slotMixParam(t.owner, t.slot), 11.0f);
-    pui::devHeaderMix() = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), ImGui::GetWindowPos().x + right - ImGui::GetScrollX(), ImGui::GetFrameCount()};
-  } else if (!t.isChannel()) {
-    const MixerTrack* m = s.mixerTrack(t.owner);
-    bool en = m && m->slots[static_cast<size_t>(t.slot)].enabled;
-    float right = ImGui::GetWindowContentRegionMax().x;
-    // Narrow windows: wrap bypass + mix onto their own row instead of overlapping A/B.
-    // K-286: the pair ends flush with the window's right edge (the editor's), not 24 px short of it.
-    constexpr float kPairW = kBypassW + 6 + kMixW;
-    float lastX = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX();
-    if (lastX + 12 <= right - kPairW) ImGui::SameLine(right - kPairW);
-    else ImGui::SetCursorPosX(right - kPairW);
-    if (ui::TextButton(en ? "On" : "Bypassed", en, kBypassW, "Bypass this effect")) {
-      int k = t.slot;
-      a.doc.editMixerTrack(t.owner, en ? "bypass effect" : "enable effect",
-                           [k](MixerTrack& mt) { mt.slots[static_cast<size_t>(k)].enabled = !mt.slots[static_cast<size_t>(k)].enabled; });
+  // ---- the strip: page tabs left, the switches that did not fit the row right ----
+  if (strip) {
+    const float sy = y;
+    if (hasPages) {
+      ImGui::SetCursorScreenPos(ImVec2(x0, std::round(sy + (kStripH - 26.0f) * 0.5f)));
+      int& pg = pui::editorPage(t);
+      pg = std::clamp(pg, 0, static_cast<int>(parts->pages.size()) - 1);
+      std::function<bool(int)> dot;
+      if (parts->pageDot) dot = [&](int k) { return parts->pageDot(a, t, k); };
+      const float tabsMax = avail - (swW > 0 && !swRow ? swW + kSep : 0.0f);  // (left of the strip's switches)
+      ImGui::BeginGroup();  // (the record spans every tab)
+      pui::pageTabs(a, "##hdrpages", info->type, parts->pages, pg, parts->pageHints, dot, tabsMax);
+      ImGui::EndGroup();
+      rec("tabs");
     }
-    ImGui::SameLine(0, 6);
-    // K-216: the mix knob sits on the button's middle, never above the row (where the window's
-    // top edge would cut its ring)
-    const float y = ImGui::GetCursorPosY();
-    ImGui::SetCursorPosY(y + std::max(0.0f, (ImGui::GetFrameHeight() - 22.0f) * 0.5f));
-    ui::ParamKnob("mix", slotMixParam(t.owner, t.slot), 11.0f);
-    pui::devHeaderMix() = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), ImGui::GetWindowPos().x + right - ImGui::GetScrollX(), ImGui::GetFrameCount()};
+    if (swW > 0 && !swRow) {
+      ImGui::SetCursorScreenPos(ImVec2(std::round(right - swW), std::round(sy + (kStripH - kCtl) * 0.5f)));
+      ImGui::PushID("##hdrsw");
+      ImGui::BeginGroup();
+      parts->switches(a, t);
+      ImGui::EndGroup();
+      ImGui::PopID();
+      rec("switches");
+    }
+    y += kStripH;
+    L.stripY1 = y;
   }
-  browserui::pluginWindowDropTarget(a, t);  // presets / samples from the browser (J-16)
   ImGui::PopID();
-  if (!rule) return;
-  ImGui::Dummy(ImVec2(0, 2));
-  ImVec2 p = ImGui::GetCursorScreenPos();
-  ImGui::GetWindowDrawList()->AddLine(p, ImVec2(p.x + ImGui::GetContentRegionAvail().x, p.y), P.line);
-  ImGui::Dummy(ImVec2(0, 6));
+  if (widened) {
+    ImGui::SetCursorScreenPos(ImVec2(right, rowTop));
+    ImGui::Dummy(ImVec2(2, 1));
+  }
+  ImGui::SetCursorScreenPos(ImVec2(x0, y));
+  ImGui::Dummy(ImVec2(0, 0));
+  ImGui::SetCursorScreenPos(ImVec2(x0, y));
+  if (o.rule) {
+    dl->AddLine(ImVec2(x0, std::round(y) + 0.5f), ImVec2(right, std::round(y) + 0.5f), P.line);
+    ImGui::Dummy(ImVec2(0, 6));
+  }
+  if (gHeaderHFrame != ImGui::GetFrameCount()) gHeaderH.clear(), gHeaderHFrame = ImGui::GetFrameCount();
+  gHeaderH[t.key()] = ImGui::GetCursorScreenPos().y - rowTop;
+  if (static const bool chk = std::getenv("GL_HEADER_CHECK") != nullptr; chk) {  // tests: the B2 rules, once per type and width
+    static std::map<std::string, int> seen;
+    const int key = static_cast<int>(avail) * 8 + fold;
+    if (auto it = seen.find(info->type); it == seen.end() || it->second != key) {
+      seen[info->type] = key;
+      const std::string err = pui::checkHeaderLayout(L, x0, right);
+      std::fprintf(stderr, "B2CHECK %s width %d fold %d strip %d %s\n", info->type.c_str(), static_cast<int>(avail), fold, strip ? 1 : 0,
+                   err.empty() ? "ok" : ("FAIL " + err).c_str());
+    }
+  }
 }
+
+namespace pui {
+std::string checkHeaderLayout(const HeaderLayout& L, float left, float right) {
+  auto rank = [](const std::string& n) {
+    if (n == "menu") return 0;
+    if (n == "wordmark") return 1;
+    if (n == "prev" || n == "preset" || n == "next" || n == "save" || n == "presets" || n == "fold") return 2;
+    if (n == "A" || n == "B" || n == "copy") return 3;
+    if (n == "switches") return 4;
+    return 5;  // the window items: pages, window, on, mix
+  };
+  using Item = std::pair<std::string, ImVec4>;
+  int marks = 0;
+  const float cy = (L.rowY0 + L.rowY1) * 0.5f;
+  std::vector<const Item*> row, strip;
+  for (const Item& it : L.items) {
+    if (it.first == "wordmark") ++marks;
+    const ImVec4& r = it.second;
+    if (r.x < left - 0.5f || r.z > right + 0.5f) return it.first + " clipped";
+    if (r.y >= L.rowY1 - 0.5f) {
+      strip.push_back(&it);
+      continue;
+    }
+    if (std::fabs((r.y + r.w) * 0.5f - cy) > 1.5f) return it.first + " off the centre line";
+    row.push_back(&it);
+  }
+  if (marks != 1) return "wordmark drawn " + std::to_string(marks) + " times";
+  std::sort(row.begin(), row.end(), [](const Item* p, const Item* q) { return p->second.x < q->second.x; });
+  for (size_t i = 1; i < row.size(); ++i) {
+    if (row[i]->second.x < row[i - 1]->second.z - 0.5f) return row[i - 1]->first + " overlaps " + row[i]->first;
+    if (rank(row[i]->first) < rank(row[i - 1]->first)) return row[i]->first + " after " + row[i - 1]->first;
+  }
+  for (size_t i = 0; i < strip.size(); ++i)
+    for (size_t j = i + 1; j < strip.size(); ++j) {
+      const ImVec4 &p = strip[i]->second, &q = strip[j]->second;
+      if (p.x < q.z - 0.5f && q.x < p.z - 0.5f && p.y < q.w - 0.5f && q.y < p.w - 0.5f) return strip[i]->first + " overlaps " + strip[j]->first;
+    }
+  return {};
+}
+}  // namespace pui
 
 // --------------------------------------------------------------- building blocks
 
@@ -934,6 +1487,7 @@ void paramMenu(App& a, ParamId pid, const ParamDesc& d, bool* wantType) {
   ImGui::Separator();
   automationMenuItems(a, pid);  // J-5: create / edit automation, edit events, record
   ImGui::Separator();
+  if (braidui::frontPanelMenuItem(a, pid)) ImGui::Separator();  // K-405: the chain's Front panel
   // GitHub #60: internal controllers, as on every other knob (0.7.8: the Modulate submenu, every source)
   if (packs::modulation::drawLinkMenu(a, pid)) ImGui::Separator();
   remoteLinkMenuItems(a, pid);  // MIDI remote control (MidiUi.cpp)
@@ -946,6 +1500,25 @@ struct Track {
 std::map<uint64_t, pui::DevItem>& devItems() {
   static std::map<uint64_t, pui::DevItem> m;
   return m;
+}
+// Whether the current window is (inside) the open plugin's editor window.
+bool inPluginEditorWindow() {
+  const ImGuiWindow* w = ImGui::GetCurrentWindow();
+  const ImGuiWindow* root = w ? w->RootWindow : nullptr;
+  if (!root) return false;
+  for (const char* name : {"###channelsettings", "###fxeditor"})
+    if (root == ImGui::FindWindowByName(name)) return true;
+  return false;
+}
+// Records pid's control for "atparam": a copy drawn outside the editor window does not replace
+// the editor window's own control drawn this frame or the last one.
+void putDevItem(uint64_t key, ImVec2 r0, ImVec2 r1) {
+  const int frame = ImGui::GetFrameCount();
+  const bool editor = inPluginEditorWindow();
+  pui::DevItem& di = devItems()[key];
+  if (!editor && di.editor && di.frame >= frame - 1) return;
+  const ImGuiWindow* w = ImGui::GetCurrentWindow();
+  di = {r0.x, r0.y, r1.x, r1.y, frame, editor, w ? static_cast<unsigned>(w->ID) : 0u};
 }
 std::map<uint32_t, pui::DevTrack>& devTracks() {
   static std::map<uint32_t, pui::DevTrack> m;
@@ -985,8 +1558,7 @@ bool dragParam(App& a, ParamId pid, const ParamDesc& d, double& val, float pixel
   // the user's value.
   if (double live = 0; ui::LiveParamValue(item, pid, live)) val = std::clamp(live, std::min(d.min, d.max), std::max(d.min, d.max));
   {
-    pui::DevItem& di = devItems()[pid.packed()];
-    di = {r0.x, r0.y, r1.x, r1.y, ImGui::GetFrameCount()};
+    putDevItem(pid.packed(), r0, r1);
     char key[32];
     std::snprintf(key, sizeof key, "p%u.%u", static_cast<unsigned>(pid.owner), static_cast<unsigned>(pid.index));
     ui::devKnobRecord("param", key, d, val, r0, r1, 0, pid);  // K-148 (the value as the frame starts: K-446, as drawn)
@@ -1131,7 +1703,7 @@ void drawDial(ImDrawList* dl, ImVec2 c, float r, double norm, bool bipolar, bool
     kp.pointer = k->pointer ? k->pointer : skin::lighten(k->text, 0.25f);
     mark = k->fill;
   } else {
-    kp.rail = P.surface900, kp.fill = hov || act ? P.accent : P.paper, kp.cap = P.surface700, kp.pointer = P.text;
+    kp.rail = P.dark ? P.surface900 : theme::mix(P.textFaint, P.surface600, 0.12f), kp.fill = hov || act ? P.accent : (P.dark ? P.paper : P.knobFill), kp.cap = P.surface700, kp.pointer = P.text;
   }
   skin::knobFace(dl, c, r, kp);
   if (linked || learning) dl->AddCircleFilled(ImVec2(c.x + r * 0.8f, c.y - r * 0.8f), 2.5f, learning ? P.danger : mark);
@@ -1196,6 +1768,19 @@ void magnetTicksTrack(ImDrawList* dl, ImVec2 lo, ImVec2 hi, float half, const st
 bool dragParamItem(App& a, ParamId pid, const ParamDesc& d, double& val, float pixels, bool horizontal) {
   return dragParam(a, pid, d, val, pixels, horizontal);
 }
+void paramMenuItem(App& a, ParamId pid, const ParamDesc& d) {
+  bool wantType = false;
+  if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##pmenu");
+  if (ImGui::BeginPopup("##pmenu")) {
+    paramMenu(a, pid, d, &wantType);
+    ImGui::EndPopup();
+  }
+  if (wantType) ImGui::OpenPopup("##type");
+  ui::ParamTypePopup(pid, d);
+}
+void paramMenuItem(App& a, ParamId pid) {
+  if (auto d = describeParam(a.doc.song(), pid)) paramMenuItem(a, pid, *d);
+}
 bool dragParamTrack(App& a, ParamId pid, const ParamDesc& d, double& val, float trackStart, float trackLen, bool horizontal) {
   const Track tr{trackStart, trackLen};
   audit::nextKind(align::kSlider);  // J-128
@@ -1234,7 +1819,7 @@ bool devPoints(const std::string& name, DevPoints& out) {
   return true;
 }
 void devItemHere(ParamId pid) { devItemHere(pid, ImGui::GetItemRectMin(), ImGui::GetItemRectMax()); }
-void devItemHere(ParamId pid, ImVec2 r0, ImVec2 r1) { devItems()[pid.packed()] = {r0.x, r0.y, r1.x, r1.y, ImGui::GetFrameCount()}; }
+void devItemHere(ParamId pid, ImVec2 r0, ImVec2 r1) { putDevItem(pid.packed(), r0, r1); }
 
 void paramContextMenu(App& a, ParamId pid, ImVec2 r0, ImVec2 r1) {
   const auto d = describeParam(a.doc.song(), pid);
@@ -1260,6 +1845,31 @@ void paramContextMenu(App& a, ParamId pid, ImVec2 r0, ImVec2 r1) {
   ImGui::GetCurrentContext()->LastItemData = last;
 }
 void paramContextMenu(App& a, ParamId pid) { paramContextMenu(a, pid, ImGui::GetItemRectMin(), ImGui::GetItemRectMax()); }
+bool devReveal(const DevItem& it, ImVec2 screen) {
+  ImGuiWindow* w = it.window ? ImGui::FindWindowByID(static_cast<ImGuiID>(it.window)) : nullptr;
+  // Inside a zoomed editor's region (the "##edzoom" child and the windows in it) rectangles are in the
+  // editor's own layout coordinates; outside it, on the screen.
+  ImVec2 at((it.x0 + it.x1) * 0.5f, (it.y0 + it.y1) * 0.5f);
+  bool layout = false;
+  for (const ImGuiWindow* c = w; c; c = c->ParentWindow)
+    if (std::strstr(c->Name, "##edzoom")) layout = true;
+  for (; w; w = (w->Flags & ImGuiWindowFlags_ChildWindow) ? w->ParentWindow : nullptr) {
+    if (!layout) at = screen;
+    const ImRect clip = w->InnerClipRect;
+    bool scrolled = false;
+    if (w->ScrollMax.y > 0 && (at.y < clip.Min.y || at.y > clip.Max.y)) {
+      ImGui::SetScrollY(w, std::clamp(w->Scroll.y + at.y - (clip.Min.y + clip.Max.y) * 0.5f, 0.0f, w->ScrollMax.y));
+      scrolled = true;
+    }
+    if (w->ScrollMax.x > 0 && (at.x < clip.Min.x || at.x > clip.Max.x)) {
+      ImGui::SetScrollX(w, std::clamp(w->Scroll.x + at.x - (clip.Min.x + clip.Max.x) * 0.5f, 0.0f, w->ScrollMax.x));
+      scrolled = true;
+    }
+    if (scrolled) return true;
+    if (std::strstr(w->Name, "##edzoom")) layout = false;  // its parent is on the screen
+  }
+  return false;
+}
 bool devItem(ParamId pid, DevItem& out) {
   auto it = devItems().find(pid.packed());
   if (it == devItems().end()) return false;
@@ -1302,7 +1912,7 @@ bool knobImpl(App& a, const PluginTarget& t, int param, const char* label, float
     ImGui::PushFont(a.fontMono, 10.5f);
     ImVec2 ts = ui::TextSizeExact(vs.c_str());
     float y = p.y + radius * 2 + 3;
-    dl->AddText(ImVec2(p.x + (cell - ts.x) * 0.5f, y), act ? pal().paper : pal().text, vs.c_str());
+    dl->AddText(ImVec2(p.x + (cell - ts.x) * 0.5f, y), act ? (pal().dark ? pal().paper : pal().ink) : pal().text, vs.c_str());
     ImGui::PopFont();
     const char* lbl = label ? label : d->name.c_str();
     ImGui::PushFont(nullptr, 12.0f);
@@ -1416,7 +2026,7 @@ bool hslider(App& a, const PluginTarget& t, int param, const char* label, float 
   dl->AddRectFilled(ImVec2(std::min(x0, xv), p.y + h - 3), ImVec2(std::max(x0, xv) + 1, p.y + h - 1), P.accent, 1);
   dl->AddRectFilled(ImVec2(p.x, p.y), ImVec2(std::max(p.x + 4, xv), p.y + h - 3), theme::withAlpha(P.text, act ? 0.10f : 0.06f), 4,
                     ImDrawFlags_RoundCornersLeft);
-  dl->AddLine(ImVec2(xv, p.y + 3), ImVec2(xv, p.y + h - 1), P.paper, 2);
+  dl->AddLine(ImVec2(xv, p.y + 3), ImVec2(xv, p.y + h - 1), P.dark ? P.paper : P.text, 2);
   ImGui::PushFont(nullptr, 12.0f);
   dl->AddText(ImVec2(p.x + 7, p.y + 4), P.textDim, label ? label : d->name.c_str());
   ImGui::PopFont();
@@ -1458,7 +2068,7 @@ bool vslider(App& a, const PluginTarget& t, int param, const char* label, ImVec2
   dl->AddRectFilled(ImVec2(cx - 2, std::min(y0, yv)), ImVec2(cx + 2, std::max(y0, yv)), P.accent, 2);
   if (bip) dl->AddLine(ImVec2(p.x + 2, y0), ImVec2(p.x + size.x - 2, y0), P.lineStrong);
   float yc = p.y + (1.0f - n) * travel;
-  dl->AddRectFilled(ImVec2(p.x + 1, yc), ImVec2(p.x + size.x - 1, yc + capH), act ? P.paper : hov ? P.text : P.textDim, 3);
+  dl->AddRectFilled(ImVec2(p.x + 1, yc), ImVec2(p.x + size.x - 1, yc + capH), act ? (P.dark ? P.paper : P.ink) : hov ? P.text : P.textDim, 3);
   dl->AddLine(ImVec2(p.x + 4, yc + capH * 0.5f), ImVec2(p.x + size.x - 4, yc + capH * 0.5f), P.surface900, 2);
   }
   if (label) {
@@ -1557,7 +2167,9 @@ bool segmented(App& a, const PluginTarget& t, int param, float width, const char
     const char* lbl = labels ? labels[i] : d->choices[static_cast<size_t>(i)].c_str();
     ImVec2 ts = ui::TextSizeExact(lbl);
     dl->PushClipRect(q, ImVec2(q.x + cw, q.y + h), true);
-    ImU32 onText = sk ? skin::lighten(sk->select, 0.4f) : styled ? P.hot : P.ink;
+    ImU32 onText = sk ? (P.dark ? skin::lighten(sk->select, 0.4f) : (sk->selectText ? sk->selectText : theme::mix(sk->select, P.ink, 0.30f)))
+                      : styled ? P.hot
+                               : (P.dark ? P.ink : P.paper);
     dl->AddText(ImVec2(q.x + std::max(3.0f, (cw - ts.x) * 0.5f), q.y + (h - ts.y) * 0.5f), on ? onText : hov ? P.text : P.textDim, lbl);
     dl->PopClipRect();
     if (hov) a.setHint(d->name + ": " + d->choices[static_cast<size_t>(i)]);
@@ -1752,7 +2364,7 @@ void historyDraw(ImDrawList* dl, ImVec2 p0, ImVec2 p1, uint64_t key, float lo, f
   const HistoryBuf& h = it->second;
   const int L = HistoryBuf::kLen;
   float w = p1.x - p0.x, ht = p1.y - p0.y;
-  ImU32 cols[4] = {P.paper, theme::withAlpha(P.text, 0.45f), P.danger, P.accent};
+  ImU32 cols[4] = {P.dark ? P.paper : P.text, theme::withAlpha(P.text, 0.45f), P.danger, P.accent};
   ImVec2 pts[HistoryBuf::kLen];
   for (int lane = 0; lane < 4; ++lane) {
     if (!h.used[lane]) continue;
@@ -1796,8 +2408,20 @@ void drawPluginBody(App& a, const PluginTarget& t, float width) {
     urlimportui::noteFocusedPlugin(t);
   const bool native = info && !isHostedType(info->type);  // K-311: Gridline's own editors
   if (native) typein::begin(a);
+  const int inkFrom = native ? skin::light::inkPassBegin() : -1;  // K-457: Light text pass over the editor
+  // B2: the host's header (or the device card) names the plugin, so a title band draws no name; a band
+  // that carries nothing else is left out of the editor's canvas (the first one it begins).
+  ++gBodyDepth;
+  gBandCrop = 0;
+  if (native) {
+    const auto it = gBandRight.find(info->type);
+    if (it != gBandRight.end() && it->second <= 0) gBandCrop = 40.0f;
+  }
   drawPluginBodyIn(a, t, width);
+  gBandCrop = 0;
+  --gBodyDepth;
   if (native) typein::end(a);  // the type-in menu of every control that has none of its own
+  if (inkFrom >= 0) skin::light::inkPassEnd(inkFrom);
   edzoomui::markBodyEnd();  // ... to here
 }
 
@@ -1809,6 +2433,13 @@ static void drawPluginBodyIn(App& a, const PluginTarget& t, float width) {
     if (st && isHostedType(st->type)) {
       skin::resetFrames();  // Q-7: panels of this editor only
       drawHostedEditor(a, t, width);
+    } else if (st && !st->type.empty()) {
+      // A built-in plugin this version does not offer (a newer or a development build saved it): a
+      // placeholder, its saved settings kept untouched so a version that has it opens it again.
+      ImGui::TextColored(theme::vec(pal().textDim), "%s", st->type.c_str());
+      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(120.0f, width - 16.0f));
+      ImGui::TextWrapped("%s", i18n::tr("This plugin is not available in this version of Gridline. Its settings are kept in the project."));
+      ImGui::PopTextWrapPos();
     }
     return;
   }

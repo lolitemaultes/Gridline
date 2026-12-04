@@ -4,10 +4,20 @@
 #include <cmath>
 #include <cstdio>
 #include <deque>
+#include <map>
 
 namespace gl::packs::modulation::sk {
 
 namespace {
+
+// K-457: a factory skin as drawn now: itself in Dark, the theme's roles in Light (one copy per skin).
+const skin::Skin& live(const skin::Skin& d) {
+  if (!skin::lightFaces()) return d;
+  static std::map<const skin::Skin*, skin::Skin> lit;
+  skin::Skin& r = lit[&d];
+  r = skin::themed(d);
+  return r;
+}
 
 struct Bound {
   ParamId pid;
@@ -50,7 +60,7 @@ skin::Skin ctl(uint32_t fill) {
 
 const skin::Skin& controller() {
   static const skin::Skin k = ctl(0xFFA830);
-  return k;
+  return live(k);
 }
 const skin::Skin& controllerLfo() {
   static const skin::Skin k = [] {
@@ -58,7 +68,7 @@ const skin::Skin& controllerLfo() {
     s.fillPressed = skin::hex(0xE6FF31);
     return s;
   }();
-  return k;
+  return live(k);
 }
 const skin::Skin& formula() {
   static const skin::Skin k = [] {
@@ -70,7 +80,7 @@ const skin::Skin& formula() {
     s.accent2 = skin::hex(0x68C7CC);
     return s;
   }();
-  return k;
+  return live(k);
 }
 const skin::Skin& xyPad() {
   static const skin::Skin k = [] {
@@ -87,7 +97,7 @@ const skin::Skin& xyPad() {
     s.accent2 = skin::hex(0xB0EDB3);
     return s;
   }();
-  return k;
+  return live(k);
 }
 const skin::Skin& xyzPad() {
   static const skin::Skin k = [] {
@@ -101,7 +111,7 @@ const skin::Skin& xyzPad() {
     s.accent2 = skin::hex(0x49B5F5);
     return s;
   }();
-  return k;
+  return live(k);
 }
 const skin::Skin& voltage() {
   static const skin::Skin k = [] {
@@ -117,7 +127,7 @@ const skin::Skin& voltage() {
     s.graphBg = skin::hex(0x262B2F);
     return s;
   }();
-  return k;
+  return live(k);
 }
 const skin::Skin& send() {
   static const skin::Skin k = [] {
@@ -129,7 +139,7 @@ const skin::Skin& send() {
     s.select = skin::hex(0xFFEAAA);
     return s;
   }();
-  return k;
+  return live(k);
 }
 const skin::Skin& surface() {
   static const skin::Skin k = [] {
@@ -139,7 +149,7 @@ const skin::Skin& surface() {
     s.select = skin::hex(0x87F279);
     return s;
   }();
-  return k;
+  return live(k);
 }
 const skin::Skin& patcher() {
   static const skin::Skin k = [] {
@@ -153,12 +163,12 @@ const skin::Skin& patcher() {
     s.accent2 = skin::hex(0x26A9FF);
     return s;
   }();
-  return k;
+  return live(k);
 }
 const skin::Skin& noteFx(uint32_t fill) {
   static std::deque<std::pair<uint32_t, skin::Skin>> cache;
   for (const auto& c : cache)
-    if (c.first == fill) return c.second;
+    if (c.first == fill) return live(c.second);
   skin::Skin s = skin::Skin::fl(0x3F484D, 0x363C40, 0x2A3236, fill, 0x40474D, 0xBFC8CD);
   s.panelLo = skin::hex(0x21272B);
   s.lcdBg = skin::hex(0x262B2F);
@@ -171,7 +181,7 @@ const skin::Skin& noteFx(uint32_t fill) {
   s.pillBg = skin::hex(0x273035);
   s.textDim = skin::hex(0x9FA8AD);
   cache.emplace_back(fill, s);
-  return cache.back().second;
+  return live(cache.back().second);
 }
 
 bool wheel(const EditTarget& e, int param, ImVec2 tl, float size, const skin::Skin& k, int flags, ImU32 fill) {

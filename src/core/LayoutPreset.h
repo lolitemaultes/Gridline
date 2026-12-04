@@ -41,6 +41,12 @@ Preset fromId(const std::string& text);
 const char* displayName(Preset p);
 // One line describing the arrangement (chooser cards and settings).
 const char* blurb(Preset p);
+// Clips and Smooth are still being finished: the interface marks them with a small Beta tag
+// (ui::BetaBadge) wherever a layout is chosen or shown, so people know they can try them.
+// Local interface only: nothing about it is saved in a project or sent to collaborators.
+bool isBeta(Preset p);
+const char* betaTag();   // "Beta" (i18n::N_ marked)
+const char* betaHint();  // the badge's tooltip (i18n::N_ marked)
 // K-112: whether the layout may be shown: every preset (Tracker too, since 2026-11-16).
 bool available(Preset p, const Settings& s);
 // K-112: whether ui.layoutDev counts: only in a development build (GRIDLINE_DEV_LAYOUTS); a release
