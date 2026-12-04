@@ -28,7 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <dirent.h>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <utility>
@@ -1071,12 +1071,10 @@ int main() {
   if (const char* dir = std::getenv("AUTOX_LISTEN_ANALYZE")) {
     if (!outDir) return 2;
     std::vector<std::string> names;
-    if (DIR* dd = opendir(dir)) {
-      while (dirent* e = readdir(dd)) {
-        const std::string n = e->d_name;
-        if (n.size() > 4 && n.compare(n.size() - 4, 4, ".wav") == 0) names.push_back(n);
-      }
-      closedir(dd);
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+      const std::string n = e.path().filename().string();
+      if (n.size() > 4 && n.compare(n.size() - 4, 4, ".wav") == 0) names.push_back(n);
     }
     std::sort(names.begin(), names.end());
     const char* only = std::getenv("AUTOX_LISTEN_ONLY");

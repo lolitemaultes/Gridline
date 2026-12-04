@@ -11,7 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <dirent.h>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -822,12 +822,10 @@ int main() {
   // ================================================================ real vocals (SCRIBE_VOCALS=<folder>)
   if (const char* dir = std::getenv("SCRIBE_VOCALS")) {
     std::vector<std::string> names;
-    if (DIR* dd = opendir(dir)) {
-      while (dirent* e = readdir(dd)) {
-        std::string n = e->d_name;
-        if (n.size() > 4 && n.substr(n.size() - 4) == ".wav") names.push_back(n);
-      }
-      closedir(dd);
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+      const std::string n = e.path().filename().string();
+      if (n.size() > 4 && n.substr(n.size() - 4) == ".wav") names.push_back(n);
     }
     std::sort(names.begin(), names.end());
     std::printf("| clip | notes | fallback | null (copy) | null grain path dB | incr == full | hard tune med/p95 ct | +3 st med ct | clicks | render x RT |\n");

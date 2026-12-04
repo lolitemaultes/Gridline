@@ -33,6 +33,12 @@
 #include "engine/Sample.h"
 #include "packs/Packs.h"
 #include "packs/platter/platter.h"
+#ifdef _WIN32
+namespace {
+[[maybe_unused]] int setenv(const char* n, const char* v, int) { return _putenv_s(n, v); }
+[[maybe_unused]] int unsetenv(const char* n) { return _putenv_s(n, ""); }
+}  // namespace
+#endif
 
 using namespace gl;
 namespace pl = gl::packs::platter;

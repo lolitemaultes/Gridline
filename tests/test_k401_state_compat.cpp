@@ -5,6 +5,7 @@
 // default) and the parameter table (name, range, default, kind, scale, number of choices). This
 // test loads each state the way a project load does and checks every value survives, and that
 // the parameter tables (ids, order, ranges, defaults) are still the same.
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <sstream>
@@ -38,13 +39,16 @@ int main(int argc, char** argv) {
     expect(info != nullptr, (type + ": still registered").c_str());
     if (!info) continue;
     // Parameter table: same count, names, ranges, defaults, kinds, scales, choice counts.
+    // (A default worked out with the maths library can differ in its last bit on another libc: the
+    // stored value is compared to 1e-9 of it; saved values below stay bit for bit.)
+    auto closeDef = [](double a, double b) { return a == b || std::fabs(a - b) <= 1e-9 * std::max(std::fabs(a), std::fabs(b)); };
     bool sameTable = table->array.size() == info->params.size();
     std::string firstDiff;
     for (size_t i = 0; sameTable && i < table->array.size(); ++i) {
       const auto& row = table->array[i].array;
       const ParamDesc& d = info->params[i];
       const bool same = row.size() == 7 && row[0].str == d.name && row[1].number == d.min && row[2].number == d.max &&
-                        row[3].number == d.def && static_cast<int>(row[4].number) == static_cast<int>(d.kind) &&
+                        closeDef(row[3].number, d.def) && static_cast<int>(row[4].number) == static_cast<int>(d.kind) &&
                         static_cast<int>(row[5].number) == static_cast<int>(d.scale) &&
                         static_cast<size_t>(row[6].number) == d.choices.size();
       if (!same) sameTable = false, firstDiff = " (first difference at parameter " + std::to_string(i) + ")";

@@ -1687,6 +1687,7 @@ target_include_directories(gridline_tests_k102_read PRIVATE src tests)
 target_compile_options(gridline_tests_k102_read PRIVATE ${GL_WARN})
 add_test(NAME k102_read COMMAND gridline_tests_k102_read WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_tests_properties(k102_read PROPERTIES TIMEOUT 600)
+if(GRIDLINE_GUI_TESTS)  # the real app's window: only where the GUI tests run
 add_test(NAME k102_tools_app COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k102_tools_app
                                      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/k102_tools_app.cmake)
 set_tests_properties(k102_tools_app PROPERTIES TIMEOUT 900 LABELS gui)
@@ -1696,6 +1697,7 @@ set_tests_properties(k102_collab_app PROPERTIES TIMEOUT 600 LABELS gui)
 add_test(NAME k102_lane_app COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k102_lane_app
                                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/k102_lane_app.cmake)
 set_tests_properties(k102_lane_app PROPERTIES TIMEOUT 900 LABELS gui)
+endif()
 # c080-hype-bugs: marker chips at one place, the song's key, the load meter's first reading (unit), and the
 # Clips key box, the Tracker's chord column and the dummy driver's CPU readout in the real app.
 add_executable(gridline_tests_c080_hype_bugs tests/test_c080_hype_bugs.cpp)
@@ -1703,9 +1705,11 @@ target_link_libraries(gridline_tests_c080_hype_bugs PRIVATE gridline_core)
 target_include_directories(gridline_tests_c080_hype_bugs PRIVATE src tests)
 target_compile_options(gridline_tests_c080_hype_bugs PRIVATE ${GL_WARN})
 add_test(NAME c080_hype_bugs COMMAND gridline_tests_c080_hype_bugs WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+if(GRIDLINE_GUI_TESTS)
 add_test(NAME c080_hype_bugs_app COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DSRC=${CMAKE_CURRENT_SOURCE_DIR}
                                         -DOUT=${CMAKE_BINARY_DIR}/c080_hype_bugs_app -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/c080_hype_bugs_app.cmake)
 set_tests_properties(c080_hype_bugs_app PROPERTIES TIMEOUT 900 LABELS gui)
+endif()
 
 if(GL_ARA_TESTPLUG_ON)
 add_executable(gridline_tests_k91_ara tests/test_k91_ara.cpp)
@@ -3240,7 +3244,8 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
        ${CMAKE_SOURCE_DIR}/src/app/GamepadSdl.cpp  # K-199: game controllers through SDL
        ${CMAKE_SOURCE_DIR}/src/app/AraWindowSdl.cpp  # K-91: the ARA plug-ins' SDL windows
        ${CMAKE_SOURCE_DIR}/src/app/CpuReport.cpp  # K-142: --cpu-report reads the program's SDL window
-       ${CMAKE_SOURCE_DIR}/src/app/EndlessDragSdl.cpp)  # GitHub #93: the endless drag's SDL pointer calls
+       ${CMAKE_SOURCE_DIR}/src/app/EndlessDragSdl.cpp  # GitHub #93: the endless drag's SDL pointer calls
+       ${CMAKE_SOURCE_DIR}/src/app/LinuxGestures.cpp)  # the Linux pinch gestures read the program's SDL window
   add_library(gridline_ui OBJECT ${GRIDLINE_APP_SRC})
   target_link_libraries(gridline_ui PRIVATE gridline_core imgui_core rtmidi gridline_sdl_headers)
   gridline_wait_for_sdl_headers(gridline_ui)
@@ -3266,7 +3271,7 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
   target_compile_options(gridline_tests_app_icon PRIVATE ${GL_WARN})
   add_test(NAME k14_app_icon COMMAND gridline_tests_app_icon WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
   add_executable(gridline-app src/app/main.cpp src/app/PluginWindow.cpp src/app/Viewports.cpp src/app/LiveResize.cpp src/app/GlRecovery.cpp src/app/VideoDriver.cpp src/app/OpenDocuments.cpp src/app/WindowActivate.cpp src/app/GamepadSdl.cpp src/app/AraWindowSdl.cpp src/app/CpuReport.cpp src/app/EndlessDragSdl.cpp $<TARGET_OBJECTS:gridline_ui> ${GRIDLINE_ICON_OBJS}
-                              src/app/AppIcon.cpp $<TARGET_OBJECTS:gridline_appicon>)
+                              src/app/AppIcon.cpp src/app/LinuxGestures.cpp $<TARGET_OBJECTS:gridline_appicon>)
   target_link_libraries(gridline-app PRIVATE gridline_core imgui rtmidi)
   if(GL_EXECINFO_LIB)
     target_link_libraries(gridline-app PRIVATE ${GL_EXECINFO_LIB})  # backtrace() for the drag log lives in libexecinfo on the BSDs

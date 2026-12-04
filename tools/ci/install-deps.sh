@@ -25,7 +25,7 @@ case "${1:?platform}" in
     # ended after 15 minutes so apt_retry starts over.
     printf 'Acquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Retries "5";\n' > /etc/apt/apt.conf.d/99gridline-timeouts 2> /dev/null || true
     apt-get update -q -o Acquire::Retries=3 || true
-    apt_retry timeout 900 apt-get install -y -q -o Acquire::Retries=3 --no-install-recommends build-essential cmake ninja-build pkg-config git ca-certificates \
+    apt_retry timeout 900 apt-get install -y -q -o Acquire::Retries=3 --no-install-recommends build-essential curl cmake ninja-build pkg-config git ca-certificates \
       libsdl2-dev libgl-dev libx11-dev libasound2-dev libjack-jackd2-dev libgl1-mesa-dri xvfb xauth x11-utils desktop-file-utils file python3
     # Debian 11's CMake (3.18) builds Gridline, but the app tests read JSON with CMake 3.19 or later:
     # there Kitware's official CMake goes to /usr/local (checked against its SHA-256).
@@ -50,16 +50,16 @@ case "${1:?platform}" in
       alsa-lib-devel mesa-dri-drivers xorg-x11-server-Xvfb xorg-x11-xauth which file python3 rpm-build
     ;;
   pacman)
-    pacman -Syu --noconfirm --needed base-devel cmake ninja pkgconf git sdl2 mesa libx11 alsa-lib \
+    pacman -Syu --noconfirm --needed base-devel curl cmake ninja pkgconf git sdl2 mesa libx11 alsa-lib \
       xorg-server-xvfb xorg-xauth python
     ;;
   zypper)
     zypper --non-interactive refresh
-    zypper --non-interactive install -y gcc-c++ cmake ninja pkgconf git SDL2-devel Mesa-libGL-devel libX11-devel \
+    zypper --non-interactive install -y gcc-c++ curl cmake ninja pkgconf git SDL2-devel Mesa-libGL-devel libX11-devel \
       alsa-devel Mesa-dri xvfb-run xauth which file python3 rpm-build gzip tar
     ;;
   apk)
-    apk add --no-cache build-base cmake samurai pkgconf git sdl2-dev mesa-dev libx11-dev alsa-lib-dev \
+    apk add --no-cache build-base curl cmake samurai pkgconf git sdl2-dev mesa-dev libx11-dev alsa-lib-dev \
       linux-headers xvfb-run xauth mesa-dri-gallium bash python3 file
     ;;
   brew)

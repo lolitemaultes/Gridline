@@ -811,8 +811,19 @@ say() { printf '%s watcher: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >> "$dir
 # The new version must not see the old AppImage's mount.
 unset APPDIR APPIMAGE ARGV0 OWD
 case "${LD_LIBRARY_PATH:-}" in *.mount_*) unset LD_LIBRARY_PATH ;; esac
+# Running: it exists and is not a zombie (ended, not yet reaped: a container's first process or a
+# session manager may never reap it), which kill -0 alone counts as running.
+running() {
+  kill -0 "$1" 2>/dev/null || return 1
+  if [ -r "/proc/$1/stat" ]; then
+    case "$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null)" in Z*) return 1 ;; esac
+  else
+    case "$(ps -o stat= -p "$1" 2>/dev/null)" in Z*) return 1 ;; esac
+  fi
+  return 0
+}
 n=0
-while kill -0 "$pid" 2>/dev/null; do
+while running "$pid"; do
   n=$((n + 1))
   if [ "$n" -gt 1200 ]; then say "Gridline $pid did not quit in 2 minutes; not starting $ver"; exit 1; fi
   sleep 0.1

@@ -27,6 +27,12 @@
 #include "../../src/packs/plasma/plasma.h"
 #include "../../src/packs/plasma/plasma_dsp.h"
 #include "../../src/packs/plasma/plasma_vital.h"
+#ifdef _WIN32
+namespace {
+[[maybe_unused]] int setenv(const char* n, const char* v, int) { return _putenv_s(n, v); }
+[[maybe_unused]] int unsetenv(const char* n) { return _putenv_s(n, ""); }
+}  // namespace
+#endif
 
 namespace pl = gl::packs::plasma;
 namespace fs = std::filesystem;

@@ -158,12 +158,12 @@ Json tableOf(const PluginInfo& info) {
 }
 
 // ---- whole songs: sends, buses and controller links (the routing and the controllers' targets)
-Document baseDoc() {
-  Document d(makeEmptySong());
+// (Filled in place: MSVC will not return a Document by value, its undo groups can only move.)
+void baseDoc(Document& d) {
+  d.reset(makeEmptySong());
   d.setParam(songParam(SongParam::Tempo), 128.0, false);
   d.setPatternLength(d.song().patterns[0].id, 2, 16);
   d.addClip(d.song().patterns[0].id, 0, 0);
-  return d;
 }
 ObjectId leadInto(Document& d, size_t insert) {
   const ObjectId c = d.addChannel("lead", "gl.synth");
@@ -188,7 +188,8 @@ std::vector<SongCase> songCases() {
   std::vector<SongCase> v;
   auto ins = [](Document& d, size_t i) { return d.song().mixer[i].id; };
   {  // Mixer Send, mixer-track numbering, with pan
-    Document d = baseDoc();
+    Document d;
+    baseDoc(d);
     leadInto(d, 1);
     d.setSlotPlugin(ins(d, 1), 0, "gl.send");
     d.setParam(slotParam(ins(d, 1), 0, mod::SnTarget), 3);
@@ -199,7 +200,8 @@ std::vector<SongCase> songCases() {
     v.push_back({"send track numbering", std::move(d)});
   }
   {  // Mixer Send, route numbering (the hosting track's second route), with the route pan matrix
-    Document d = baseDoc();
+    Document d;
+    baseDoc(d);
     leadInto(d, 1);
     d.setSend(ins(d, 1), ins(d, 4), 1.0f);
     d.setSlotPlugin(ins(d, 1), 0, "gl.send");
@@ -210,7 +212,8 @@ std::vector<SongCase> songCases() {
     v.push_back({"send route numbering", std::move(d)});
   }
   {  // Mixer Send targeting no track: only the dry part plays
-    Document d = baseDoc();
+    Document d;
+    baseDoc(d);
     leadInto(d, 2);
     d.setSlotPlugin(ins(d, 2), 0, "gl.send");
     d.setParam(slotParam(ins(d, 2), 0, mod::SnTarget), -1);
@@ -218,7 +221,8 @@ std::vector<SongCase> songCases() {
     v.push_back({"send to none", std::move(d)});
   }
   {  // Bus Send on 1 and 2 to bus 3, Bus Return of bus 3 on 5, a return of another bus on 6
-    Document d = baseDoc();
+    Document d;
+    baseDoc(d);
     leadInto(d, 1);
     const ObjectId c2 = d.addChannel("bass", "gl.synth");
     d.routeChannel(c2, ins(d, 2));
@@ -239,7 +243,8 @@ std::vector<SongCase> songCases() {
   }
   // Controllers on insert 1 driving the lead's mixer track volume (insert 2) and pan through links.
   for (const char* ctl : {"gl.peakctl", "gl.xyctl", "gl.xyzctl", "gl.formulactl", "gl.surface"}) {
-    Document d = baseDoc();
+    Document d;
+    baseDoc(d);
     leadInto(d, 1);
     const ObjectId c3 = d.addChannel("pad", "gl.synth");
     d.routeChannel(c3, ins(d, 2));
@@ -419,7 +424,8 @@ int main(int argc, char** argv) {
   {
     const PluginState fresh = defaultPluginState("gl.send");
     expect(fresh.params[mod::SnTarget] == -1.0f, "gl.send: a new Mixer Send targets no track (not mixer track 1)");
-    Document d = baseDoc();
+    Document d;
+    baseDoc(d);
     leadInto(d, 1);
     const ObjectId i1 = d.song().mixer[1].id;
     expect(d.setSlotPlugin(i1, 0, "gl.send"), "gl.send: placed on insert 1");
@@ -454,7 +460,8 @@ int main(int argc, char** argv) {
     for (size_t p = 0; si && p < si->presets.size(); ++p) none = none && presetState(*si, p).params[mod::SnTarget] == -1.0f;
     expect(none, "gl.send: no factory preset points the send at a track");
     // The target saved in a whole project survives a save and load.
-    Document e = baseDoc();
+    Document e;
+    baseDoc(e);
     leadInto(e, 1);
     const ObjectId e1 = e.song().mixer[1].id;
     e.setSlotPlugin(e1, 0, "gl.send");
