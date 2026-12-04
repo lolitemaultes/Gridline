@@ -539,7 +539,7 @@ void drawSelectedWaveform(App& a, const PluginTarget& t, const dusk::Canvas& cv,
                         smp ? C.text : C.textFaint, shortNm.c_str());
     ImGui::PopFont();
   }
-  char revLbl[16];
+  char revLbl[24];
   std::snprintf(revLbl, sizeof revLbl, "L%d Rev", selL + 1);
   if (selL < kPadLayers) {
     padTogglePill(a, t, cv, padL(pad, selL, LayReverse), 620, 352, 64, 24, revLbl, C.hot, false);
@@ -1011,7 +1011,7 @@ void drawLayerMatrixCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, 
         cv.dl->AddCircleFilled(lc, lr, C.fieldBg, 12);
         cv.dl->AddCircle(lc, lr, C.textFaint, 12, 1.0f);
       }
-      char ln[12];
+      char ln[16];
       std::snprintf(ln, sizeof ln, "L%d", l + 1);
       ImGui::PushFont(a.fontMonoBold, cv.font(9.2f));
       const float ly = theme::textTop(ImGui::GetFont(), cv.font(9.2f), lp0.y, lp1.y - lp0.y);
@@ -1318,7 +1318,7 @@ void editorFpc(App& a, const PluginTarget& t, float width) {
                          theme::withAlpha(pCol, sel ? 0.96f : muted ? 0.24f : nm.empty() ? 0.30f : 0.78f), cv.d(1.2f));
 
     // Pad number (top-left) and mapped note (top-right)
-    char numBuf[8];
+    char numBuf[16];
     std::snprintf(numBuf, sizeof numBuf, "%d", pk + 1);
     ImGui::PushFont(a.fontMono, cv.font(9.0f));
     cv.dl->AddText(cv.p(px + 5, py + 8), sel ? C.hot : C.textFaint, numBuf);
@@ -1346,7 +1346,7 @@ void editorFpc(App& a, const PluginTarget& t, float width) {
       badgeX += bw + 3.0f;
     };
     if (cutGrp > 0) {
-      char cBuf[8];
+      char cBuf[16];
       std::snprintf(cBuf, sizeof cBuf, "C%d", cutGrp);
       drawBadge(cBuf, 19.0f, C.mod);
     }

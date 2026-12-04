@@ -136,7 +136,8 @@ void editorSplitterB21(App& a, const PluginTarget& t, float width) {
   } lines[3];
   for (int k = 0; k < 3; ++k) lines[k] = {pv(st, SpFreq1 + k, 1000), SpFreq1 + k};
   if (ref)
-    std::sort(lines, lines + (nb - 1), [](const Line& x, const Line& y) { return x.hz < y.hz; });
+    for (int i = 1; i < std::clamp(nb - 1, 0, 3); ++i)  // (by frequency; three at most: GCC misreads std::sort here)
+      for (int j = i; j > 0 && lines[j].hz < lines[j - 1].hz; --j) std::swap(lines[j], lines[j - 1]);
   else
     for (int k = 1; k < 3; ++k) lines[k].hz = std::max(lines[k].hz, lines[k - 1].hz * 1.01);
   int sl[3];

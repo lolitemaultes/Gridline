@@ -169,7 +169,7 @@ std::string currentTimestampIso() {
   const std::time_t now = std::time(nullptr);
   std::tm tm{};
   if (!gmtimeSafe(now, tm)) return "1970-01-01T00:00:00Z";
-  char buf[32];
+  char buf[80];
   std::snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02dZ", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
                 tm.tm_hour, tm.tm_min, tm.tm_sec);
   return buf;

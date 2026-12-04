@@ -39,6 +39,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 
 namespace gl::packs::platter::mixxx {
 

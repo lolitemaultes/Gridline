@@ -2367,7 +2367,7 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
       const ImVec2 a0(std::round(p.x + pitch * static_cast<float>(i)) + 1, p.y + 1), a1(std::round(p.x + pitch * static_cast<float>(i + 1)), q.y - 1);
       dl->AddRectFilled(a0, a1, keyCol(note, false), r, ImDrawFlags_RoundCornersBottom);
       if (note % 12 == 0) {  // the octave's name at the foot of its C
-        char nm[8];
+        char nm[16];
         std::snprintf(nm, sizeof nm, "C%d", note / 12 - 1);
         const float fs = std::max(kerf::kMinTextPx, cv.d(8.5f));
         const ImVec2 ts = app().fontMono->CalcTextSizeA(fs, FLT_MAX, 0, nm);

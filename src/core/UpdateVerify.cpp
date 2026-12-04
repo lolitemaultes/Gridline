@@ -324,9 +324,12 @@ std::string signMinisign(const std::array<uint8_t, 32>& seed, const std::array<u
   } else {
     s = ed25519Sign(seed, reinterpret_cast<const uint8_t*>(message.data()), message.size());
   }
-  std::vector<uint8_t> sig = {'E', static_cast<uint8_t>(prehashed ? 'D' : 'd')};
-  sig.insert(sig.end(), keyId.begin(), keyId.end());
-  sig.insert(sig.end(), s.begin(), s.end());
+  std::array<uint8_t, 74> sigBytes{};
+  sigBytes[0] = 'E';
+  sigBytes[1] = static_cast<uint8_t>(prehashed ? 'D' : 'd');
+  std::copy(keyId.begin(), keyId.end(), sigBytes.begin() + 2);
+  std::copy(s.begin(), s.end(), sigBytes.begin() + 10);
+  const std::vector<uint8_t> sig(sigBytes.begin(), sigBytes.end());
   std::vector<uint8_t> both(s.begin(), s.end());
   both.insert(both.end(), trustedComment.begin(), trustedComment.end());
   const std::array<uint8_t, 64> g = ed25519Sign(seed, both.data(), both.size());

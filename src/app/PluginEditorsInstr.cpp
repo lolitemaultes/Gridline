@@ -1112,7 +1112,7 @@ void editorKeys(App& a, const PluginTarget& t, float width) {
         cv.dl->AddRect(a0, a1, C.wellBorder, cv.d(2.0f), ImDrawFlags_RoundCornersBottom, 0.8f);
       }
       if (note % 12 == 0) {
-        char oc[8];
+        char oc[16];
         std::snprintf(oc, sizeof oc, "C%d", note / 12 - 1);
         ImGui::PushFont(a.fontMono, cv.font(9.0f));
         cv.dl->AddText(ImVec2(a0.x + cv.d(3.0f), a1.y - cv.d(11.5f)), isLit ? C.hot : C.textFaint, oc);

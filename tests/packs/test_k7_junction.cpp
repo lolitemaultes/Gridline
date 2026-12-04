@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 #include "../Check.h"
+#include "../RenderPrint.h"
 #include "fl_corpus.h"
 #include "../../src/core/flp/FlpExport.h"
 #include "../../src/core/Document.h"
@@ -1392,6 +1393,8 @@ std::string readFile(const char* path) {
 // a Reverb named "Room" (mix 0.35, its first parameter on the Panel as "Room size"), a snapshot "Bright",
 // hand-placed modules, macro 1 at 0.62 and Output 0.8. The reference hash is that build's render (the
 // engine and the saved format are untouched by the editor change).
+const char* const kJunctionPrint =
+    "-17.91 -17.46 -16.24 -21.41 -42.07 -54.08 -65.28 -76.47 -17.72 -17.46 -15.75 -20.44 -35.80 -45.19 -57.17 -69.16 -200.00 -200.00 -200.00 -200.00 -200.00 -200.00 -200.00 -200.00 -200.00 -200.00 -200.00 -200.00 -200.00 -200.00 -200.00 -200.00";
 void testEditorRedesignOldState() {
   const std::string text = readFile("tests/fixtures/c080_junction_saved.json");
   Json j;
@@ -1417,7 +1420,11 @@ void testEditorRedesignOldState() {
   const AudioBuffer a = render(instrumentDoc(st));
   char h[32];
   std::snprintf(h, sizeof h, "%016llx", static_cast<unsigned long long>(fnv(a.data)));
-  expect(a.data.size() == 220502 && std::string(h) == "1b76b5f25e468747", (std::string("old Junction state: renders the reference samples (") + h + ")").c_str());
+  // The print as the reference machine renders it (RenderPrint.h), for machines whose last bits differ.
+  const std::string pr = test::renderPrint(a.data, {});
+  if (std::getenv("GL_RENDER_PRINTS")) std::printf("junction print: \"%s\"\n", pr.c_str());
+  const bool printSame = test::printsClose(kJunctionPrint, pr);
+  expect(a.data.size() == 220502 && (std::string(h) == "1b76b5f25e468747" || printSame), (std::string("old Junction state: renders the reference samples (") + h + ")").c_str());
 }
 
 int main() {

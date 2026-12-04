@@ -20,6 +20,7 @@
 #include "../../src/engine/Generators.h"
 #include "../../src/packs/Packs.h"
 #include "../Check.h"
+#include "../RenderPrint.h"
 #include "../collab/CollabSim.h"
 
 using namespace gl;
@@ -36,7 +37,7 @@ uint64_t fnv(uint64_t h, const void* p, size_t n) {
 uint64_t fnvStr(uint64_t h, const std::string& s) { return fnv(h, s.data(), s.size()); }
 
 // Two notes (one held over the other), 1.5 s at 44.1 kHz in 256-sample blocks: the hash of every sample.
-uint64_t renderHash(const PluginState& st) {
+uint64_t renderHash(const PluginState& st, std::string* print = nullptr) {
   auto g = packs::createGenerator(st.type);
   if (!g) return 0;
   ChannelAux aux;
@@ -45,7 +46,7 @@ uint64_t renderHash(const PluginState& st) {
   ctx.sampleRate = 44100;
   ctx.tempo = 120;
   constexpr int total = 66150, block = 256;
-  std::vector<float> L(block), R(block);
+  std::vector<float> L(block), R(block), allL, allR;
   uint64_t h = 1469598103934665603ull;
   for (int pos = 0; pos < total; pos += block) {
     const int n = std::min(block, total - pos);
@@ -58,7 +59,10 @@ uint64_t renderHash(const PluginState& st) {
     g->process(st, aux, ctx, L.data(), R.data(), n);
     h = fnv(h, L.data(), sizeof(float) * static_cast<size_t>(n));
     h = fnv(h, R.data(), sizeof(float) * static_cast<size_t>(n));
+    allL.insert(allL.end(), L.begin(), L.begin() + n);
+    allR.insert(allR.end(), R.begin(), R.begin() + n);
   }
+  if (print) *print = test::renderPrint(allL, allR);
   return h;
 }
 
@@ -86,6 +90,15 @@ struct Golden {
 const Golden kRender[] = {
 #include "k401_models_b11_golden.inc"
     {"", -2, 0}};
+// The same renders as portable prints (RenderPrint.h), for machines whose last bits differ.
+struct PrintGolden {
+  const char* type;
+  int preset;
+  const char* print;
+};
+const PrintGolden kPrints[] = {
+#include "k401_models_b11_prints.inc"
+    {"", -2, ""}};
 struct ParamGolden {
   const char* type;
   size_t count;
@@ -111,15 +124,20 @@ int main() {
     if (!info) continue;
     for (int i = -1; i < static_cast<int>(info->presets.size()); ++i) {
       const PluginState st = i < 0 ? defaultPluginState(type) : presetState(*info, static_cast<size_t>(i));
-      const uint64_t h = renderHash(st);
+      std::string pr;
+      const uint64_t h = renderHash(st, &pr);
       if (print) std::printf("{\"%s\", %d, 0x%016llxull},\n", type, i, static_cast<unsigned long long>(h));
+      if (std::getenv("GL_RENDER_PRINTS")) std::printf("{\"%s\", %d, \"%s\"},\n", type, i, pr.c_str());
+      bool printSame = false;
+      for (const PrintGolden& p : kPrints)
+        if (std::strcmp(p.type, type) == 0 && p.preset == i) printSame = test::printsClose(p.print, pr);
       bool found = false;
       for (const Golden& g : kRender)
         if (std::strcmp(g.type, type) == 0 && g.preset == i) {
           found = true;
           const std::string what = std::string(type) + (i < 0 ? std::string(" default") : " preset '" + info->presets[static_cast<size_t>(i)].name + "'") +
                                    ": renders bit for bit as before";
-          expect(g.hash == h, what.c_str());
+          expect(g.hash == h || printSame, what.c_str());
         }
       if (!print) expect(found, (std::string(type) + " " + std::to_string(i) + ": has a recorded render").c_str());
     }

@@ -756,6 +756,9 @@ add_executable(gridline_tests_k99_mpe_full tests/test_k99_mpe.cpp)
 target_link_libraries(gridline_tests_k99_mpe_full PRIVATE gridline_core)
 target_include_directories(gridline_tests_k99_mpe_full PRIVATE src tests)
 target_compile_options(gridline_tests_k99_mpe_full PRIVATE ${GL_WARN})
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 11)
+  target_compile_options(gridline_tests_k99_mpe_full PRIVATE -Wno-mismatched-new-delete)  # (its operator new is malloc)
+endif()
 add_test(NAME test_k99_mpe_full COMMAND gridline_tests_k99_mpe_full WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 # k078-linkctl: Link to controller takes the control moved on purpose (noise ignored, latest wins,
 # surface ports, NRPN / RPN, 14-bit CCs, pickup), and decoded links drive their targets.
@@ -1608,6 +1611,10 @@ set_tests_properties(test_k411_semitone_pitch PROPERTIES TIMEOUT 300)
 # (Gridline's own entry over the same document controller, tests/ara/AraTestVst3.cpp, since the SDK's
 # VST3 entry needs Steinberg's public.sdk). Tests only, never installed. API validation is on, reporting
 # through the host's assert hook.
+# (The SDK's example code builds on macOS, Windows and Linux only: on the BSDs it has no byte-order
+# helpers or debugger check, so there the test plug-in and k91_ara are left out; ARA hosting still builds.)
+if(APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+set(GL_ARA_TESTPLUG_ON ON)
 set(GL_ARA_TESTPLUG_SRC
     third_party/ara/examples/TestPlugIn/ARATestAudioSource.cpp third_party/ara/examples/TestPlugIn/ARATestDocumentController.cpp
     third_party/ara/examples/TestPlugIn/ARATestPlaybackRenderer.cpp third_party/ara/examples/TestPlugIn/TestAnalysis.cpp
@@ -1623,6 +1630,15 @@ foreach(t gridline_ara_testplug_clap gridline_ara_testplug_vst3)
   target_compile_definitions(${t} PRIVATE ARA_MAJOR_VERSION=2 ARA_MINOR_VERSION=3 ARA_PATCH_VERSION=0 ARA_BUILD_VERSION=1
                              ARA_VALIDATE_API_CALLS=1 ARA_ENABLE_DEBUG_OUTPUT=1)
   target_compile_options(${t} PRIVATE ${GL_NOWARN})
+  # The example sources use <cstdint> types without including it (newer GCC no longer brings it in
+  # through other headers), and the CLAP entry uses designated initializers (MSVC needs C++20 for
+  # them). Set here, so the vendored SDK stays untouched.
+  if(NOT MSVC)
+    target_compile_options(${t} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include cstdint>")
+  endif()
+  if(MSVC)
+    set_target_properties(${t} PROPERTIES CXX_STANDARD 20)
+  endif()
   set_target_properties(${t} PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden)
   if(UNIX AND NOT APPLE)
     target_link_options(${t} PRIVATE -Wl,-Bsymbolic)
@@ -1656,6 +1672,7 @@ else()
     set_target_properties(gridline_ara_testplug_clap PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${_CFG} ${CMAKE_BINARY_DIR}/test-ara)
   endforeach()
 endif()
+endif()  # GL_ARA_TESTPLUG_ON
 # K-102: the song's harmony (key and chord tracks), chord symbols, file, undo, MIDI, collaboration.
 add_executable(gridline_tests_k102_harmony tests/test_k102_harmony.cpp)
 target_link_libraries(gridline_tests_k102_harmony PRIVATE gridline_core)
@@ -1690,6 +1707,7 @@ add_test(NAME c080_hype_bugs_app COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gr
                                         -DOUT=${CMAKE_BINARY_DIR}/c080_hype_bugs_app -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/c080_hype_bugs_app.cmake)
 set_tests_properties(c080_hype_bugs_app PROPERTIES TIMEOUT 900 LABELS gui)
 
+if(GL_ARA_TESTPLUG_ON)
 add_executable(gridline_tests_k91_ara tests/test_k91_ara.cpp)
 target_link_libraries(gridline_tests_k91_ara PRIVATE gridline_core)
 target_include_directories(gridline_tests_k91_ara PRIVATE src tests)
@@ -1698,6 +1716,7 @@ target_compile_definitions(gridline_tests_k91_ara PRIVATE GRIDLINE_ARA_CLAP="${G
 add_dependencies(gridline_tests_k91_ara gridline_ara_testplug_clap gridline_ara_testplug_vst3)
 add_test(NAME k91_ara COMMAND gridline_tests_k91_ara WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_tests_properties(k91_ara PROPERTIES TIMEOUT 300)
+endif()
 # K-465: ARA 2 against a real installed ARA plug-in (Melodyne 5, VST3 and AU); skips (77) where none is installed.
 add_executable(gridline_tests_k465_ara_real tests/test_k465_ara_real.cpp)
 target_link_libraries(gridline_tests_k465_ara_real PRIVATE gridline_core)
@@ -2351,6 +2370,9 @@ add_executable(gridline_tests_k460 tests/test_k460_curves.cpp)  # 0.7.9: respons
 target_link_libraries(gridline_tests_k460 PRIVATE gridline_core)
 target_include_directories(gridline_tests_k460 PRIVATE tests src)
 target_compile_options(gridline_tests_k460 PRIVATE ${GL_WARN})
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 11)
+  target_compile_options(gridline_tests_k460 PRIVATE -Wno-mismatched-new-delete)  # (its operator new is malloc)
+endif()
 target_compile_definitions(gridline_tests_k460 PRIVATE GL_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME k460_mod_curves COMMAND gridline_tests_k460 WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_tests_properties(k460_mod_curves PROPERTIES TIMEOUT 300)

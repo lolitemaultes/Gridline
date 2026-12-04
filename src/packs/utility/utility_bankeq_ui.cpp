@@ -237,7 +237,8 @@ void editorBankEq(App& a, const PluginTarget& t, float width) {
   }
   // Grid: unity, the +-6 dB gains of the level law (or the pan halves), every third band.
   cv.dl->AddLine(ImVec2(g0.x + 1, vY(1.0)), ImVec2(g1.x - 1, vY(1.0)), cv.c.gridLine, 1.0f);
-  for (double v : target == BtPan ? std::initializer_list<double>{0.5, 1.5} : std::initializer_list<double>{bqValueOfGain(0.5), bqValueOfGain(2.0)})
+  const double gridVals[2] = {target == BtPan ? 0.5 : bqValueOfGain(0.5), target == BtPan ? 1.5 : bqValueOfGain(2.0)};
+  for (double v : gridVals)
     cv.dl->AddLine(ImVec2(g0.x + 1, vY(v)), ImVec2(g1.x - 1, vY(v)), cv.c.gridSub, 1.0f);
   // Bars of the edited bank.
   const int hot = act && ui.band >= 0 ? ui.band : hov ? bandAt(io.MousePos.x) : -1;

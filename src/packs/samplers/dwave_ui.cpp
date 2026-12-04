@@ -444,7 +444,7 @@ void zoneCard(App& a, const dusk::Canvas& cv, const DwZone& z, bool builtin, dou
     }
     if (used.empty()) samplerui::line(cv, 610, 300, 348, "no slot in use", C.textDim, 9.5f);
     else if (used.size() > 4) {
-      char more[32];
+      char more[48];
       std::snprintf(more, sizeof more, "+%zu more (point at a slot)", used.size() - 4);
       duskx::tag(cv, 958, 340 - 12, more, C.textDim, true);
     }

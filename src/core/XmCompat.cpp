@@ -50,7 +50,7 @@ int countEnvPointsInData(const std::string& data, char which) {
   return 0;
 }
 
-int firstNonEmptyPatternRow(const Pattern& p, ObjectId ch, const trk::Grid& g) {
+[[maybe_unused]] int firstNonEmptyPatternRow(const Pattern& p, ObjectId ch, const trk::Grid& g) {
   auto it = p.notes.find(ch);
   if (it != p.notes.end() && !it->second.empty() && g.rowTicks > 0)
     return static_cast<int>(it->second.front().start / g.rowTicks);
@@ -818,7 +818,6 @@ ValidationReport validateSong(const Song& song, int overrideChannelLimit) {
       iss.row = offGridRow;
       addIssue(rep, std::move(iss));
     }
-    (void)firstNonEmptyPatternRow;
   }
 
   // 5. Order list & clips

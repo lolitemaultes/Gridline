@@ -1,7 +1,6 @@
 // Gridline — K-91: the ARA plug-ins' own windows as SDL windows (the program only: the plugin
 // builds link the interface without SDL, so AraUi.cpp reaches these through WindowHooks).
 #include <SDL.h>
-#include <SDL_syswm.h>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -19,6 +18,7 @@
 #endif
 #include "../host/ui/NativeView.h"
 #include "AraUi.h"
+#include "SysWm.h"  // (last: X11's None, Bool, ... macros would replace Gridline's own names)
 
 namespace gl::araui {
 

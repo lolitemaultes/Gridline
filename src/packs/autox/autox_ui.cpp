@@ -753,7 +753,7 @@ void laneKeys(Ctx& c, float x, float y, float w, float h, float m0, float m1) {
     const int pc = vkeys::pcOf(m);
     const float yy = y + h - (static_cast<float>(m) + 0.5f - m0) * lh;
     const int st = noteState(c, pc);
-    char id[16];
+    char id[24];
     std::snprintf(id, sizeof id, "##lane%d", m);
     bool hov = false;
     const bool clicked = hit(c, id, x, yy, w, lh, &hov);

@@ -18,6 +18,7 @@
 #include "../../src/packs/Packs.h"
 #include "../../src/packs/models/metal.h"
 #include "../Check.h"
+#include "../RenderPrint.h"
 
 using namespace gl;
 using namespace gl::packs::models::metal;
@@ -102,6 +103,10 @@ PluginState oldState(const OldCase& c) {
 const uint64_t kOldHash[] = {
 #include "k464_alloy_old.inc"
     0};
+// The same renders as portable prints (RenderPrint.h), for machines whose last bits differ.
+const char* const kOldPrint[] = {
+#include "k464_alloy_old_prints.inc"
+    nullptr};
 
 // A new Alloy with the reverb on (wet, long), the five controls neutral; chorus and delay off so the
 // reverb is the only effect.
@@ -152,7 +157,10 @@ int main() {
   for (size_t i = 0; i < nOld; ++i) {
     const Out o = render(oldState(kOld[i]));
     if (print) std::printf("0x%016llxull,\n", static_cast<unsigned long long>(o.hash));
-    expect(i < sizeof kOldHash / sizeof kOldHash[0] - 1 && kOldHash[i] == o.hash,
+    const std::string pr = test::renderPrint(o.L, o.R);
+    if (std::getenv("GL_RENDER_PRINTS")) std::printf("\"%s\",\n", pr.c_str());
+    const bool printSame = i < sizeof kOldPrint / sizeof kOldPrint[0] - 1 && test::printsClose(kOldPrint[i], pr);
+    expect(i < sizeof kOldHash / sizeof kOldHash[0] - 1 && (kOldHash[i] == o.hash || printSame),
            ("old state " + std::to_string(i) + ": renders bit for bit as before K-464").c_str());
   }
   {

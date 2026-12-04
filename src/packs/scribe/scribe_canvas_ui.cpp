@@ -1012,7 +1012,7 @@ void drawRuler(App& a, CanvasHost& h, View& v, const Map& mp, ImVec2 r0, ImVec2 
     const bool isBar = std::fabs(barNo - std::round(barNo)) < 1e-6;
     if (isBar && static_cast<long long>(std::llround(barNo)) % every == 0) {
       cdl->AddLine(ImVec2(x, r0.y + 6), ImVec2(x, r1.y), P.lineStrong);
-      char b[16];
+      char b[24];
       std::snprintf(b, sizeof b, "%lld", static_cast<long long>(std::llround(barNo)) + 1);
       ImFont* f = a.fontMono ? a.fontMono : ImGui::GetFont();
       const float fs = ImGui::GetFontSize() * 0.82f;

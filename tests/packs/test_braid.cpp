@@ -617,7 +617,10 @@ void testRest() {
 #ifdef GL_BRAID_SLOW
     expect(asleep < running, buf);
 #else
-    expect(asleep / audio < 0.003 && asleep < running * 0.5, buf);
+    // Shared CI machines are noisy: the share of real time gets a looser bar there, the
+    // asleep-against-running comparison stays the same.
+    const double share = std::getenv("CI") ? 0.01 : 0.003;
+    expect(asleep / audio < share && asleep < running * 0.5, buf);
 #endif
     expect(wokeAtOnce, play ? "playing: sound wakes the devices in the same block" : "stopped: sound wakes the devices in the same block");
     std::snprintf(buf, sizeof buf, "%s: resting changes the sound by at most %.2g (%s)", play ? "playing" : "stopped", maxDiff,

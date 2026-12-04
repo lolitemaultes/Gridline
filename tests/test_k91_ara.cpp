@@ -247,7 +247,14 @@ void runFormat(const char* format, const std::string& entry) {
     const auto none = doc->content(ara::Document::Scope::Source, "no-such-source", 10);
     expect(!none.available, label("no content for a source the document does not have"));
   }
-  const auto st = doc->sourceStatus("src-1");
+  // The progress notification can reach the host a few idle calls after the content is ready, so
+  // give a slow machine time before reading it.
+  auto st = doc->sourceStatus("src-1");
+  for (int k = 0; k < 300 && !(st.known && !st.analysing && st.progress == 1.0f); ++k) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    doc->idle();
+    st = doc->sourceStatus("src-1");
+  }
   expect(st.known && !st.analysing && st.progress == 1.0f, label("analysis progress reached completion"));
 
   // ---- archive and restore ----

@@ -298,7 +298,7 @@ float pager(const char* id, uint64_t key, int pages, float x1, float y, float h 
   if (btn("##nx", ImVec2(x1 - bw, y), ImVec2(bw, h), "", false, nullptr, static_cast<int>(ui::Icon::Chevron))) pg = std::min(pages - 1, pg + 1);
   if (btn("##pv", ImVec2(x1 - 2 * bw - 4, y), ImVec2(bw, h), "", false, nullptr, static_cast<int>(ui::Icon::ChevronLeft))) pg = std::max(0, pg - 1);
   ImGui::PopID();
-  char t[24];
+  char t[32];
   std::snprintf(t, sizeof t, "%d / %d", pg + 1, pages);
   const float w = tw(fMono(), 11.5f, t);
   textV(ImGui::GetWindowDrawList(), fMono(), 11.5f, x1 - 2 * bw - 12 - w, y, h, dusk::colors().textDim, t);

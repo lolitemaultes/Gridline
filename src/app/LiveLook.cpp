@@ -7524,7 +7524,7 @@ void drawClipGrid(App& a, const GridExtras* extras) {
             float px = right - used;
             const float py0 = std::round(cyy - ph * 0.5f);
             if (fit < in.size()) {
-              char more[16];
+              char more[32];
               std::snprintf(more, sizeof more, "+%zu", in.size() - fit);
               const float mw = pf->CalcTextSizeA(pfs, FLT_MAX, 0.0f, more).x;
               px -= mw + 6;

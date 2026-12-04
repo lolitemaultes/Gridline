@@ -63,7 +63,7 @@ std::string realVst3() {
   const char* e = std::getenv("GL_ARA_REAL_VST3");
   return e && *e ? e : "/Library/Audio/Plug-Ins/VST3/Melodyne.vst3";
 }
-std::string realAu() {
+[[maybe_unused]] std::string realAu() {
   const char* e = std::getenv("GL_ARA_REAL_AU");
   return e && *e ? e : "aumf/MPLG/CLMY";
 }

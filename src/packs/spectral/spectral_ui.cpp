@@ -802,7 +802,7 @@ void pitchHistoryView(const dusk::Canvas& cv, const PluginState& st, PitchHist& 
     if ((bypass >> pc) & 1) cv.dl->AddRectFilled(ImVec2(gx0, y0), ImVec2(gx1, y1), theme::withAlpha(byCol, C.dark ? 0.12f : 0.14f));
     else if ((targets >> pc) & 1) cv.dl->AddRectFilled(ImVec2(gx0, y0), ImVec2(gx1, y1), theme::withAlpha(C.text, C.dark ? 0.045f : 0.06f));
     cv.dl->AddLine(ImVec2(gx0, y0), ImVec2(gx1, y0), C.gridSub, 1.0f);
-    char b[8];
+    char b[24];
     std::snprintf(b, sizeof b, "%s%d", kNoteNames[pc], n / 12 - 1);
     const ImVec2 ts = ui::TextSizeExact(b);
     if (y1 - y0 >= ts.y - cv.d(1))

@@ -82,7 +82,7 @@ void padTile(App& a, const PluginTarget& t, const Canvas& cv, const PluginState&
   lg::face(cv, p0, p1, pad == sel || act, hov, col);
   if (t.isChannel())
     keylight::drawFlash(cv.dl, p0, p1, cv.c.hot, keylight::flash(a, t.owner, base + pad) * (cv.c.dark ? 1.0f : 0.45f), cv.d(4.0f));
-  char num[8];
+  char num[16];
   std::snprintf(num, sizeof num, "%02d", pad + 1);
   const std::string nl = noteName(base + pad);
   lg::text(cv, app().fontMono, lg::kFValue, x + 8, y + 7, pad == sel ? col : cv.c.textDim, num);

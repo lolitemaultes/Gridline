@@ -145,9 +145,13 @@ inline void hzAxis(const Canvas& cv, float x0, float x1, const std::function<flo
 
 // Value formats.
 inline std::string fmt(const char* f, double v) {
-  char b[48];
-  std::snprintf(b, sizeof b, f, v);
-  return b;
+  char b[64];
+  const int n = std::snprintf(b, sizeof b, f, v);
+  if (n < static_cast<int>(sizeof b)) return n < 0 ? std::string() : std::string(b, static_cast<size_t>(n));
+  std::string s(static_cast<size_t>(n) + 1, '\0');  // (a long text: measured, then written whole)
+  std::snprintf(s.data(), s.size(), f, v);
+  s.resize(static_cast<size_t>(n));
+  return s;
 }
 inline std::string hzText(double v) {
   if (v >= 10000.0) return fmt("%.1f kHz", v / 1000.0);

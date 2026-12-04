@@ -118,7 +118,7 @@ void drawSwarmFan(const dusk::Canvas& cv, const duskx::ExtColors& E, const Plugi
   ImGui::PushFont(app().fontMono, cv.font(9.0f));
   const float botLblY = baseY + cv.d(2.5f);
   const int maxCt = std::max(1, static_cast<int>(std::lround(detune * 60.0f)));
-  char lct[16], rct[16];
+  char lct[24], rct[24];
   std::snprintf(lct, sizeof lct, "L (-%dct)", maxCt);
   std::snprintf(rct, sizeof rct, "R (+%dct)", maxCt);
   cv.dl->AddText(ImVec2(p0.x + padL, botLblY), C.mod, lct);

@@ -18,6 +18,8 @@
 #include <cstdlib>
 #include <memory>
 #include <string>
+#include <thread>
+#include <chrono>
 #include <vector>
 #include "Check.h"
 #include "Hermetic.h"
@@ -334,8 +336,14 @@ void testSandboxShmInUseFlag() {
           const bool ok = ed->attach(nullptr);
           expect(ok, "macOS sandbox editor attached in quiet mode");
           if (ok) {
+            // The helper publishes the flag once its editor is up; a slow machine needs a moment.
             sb->idle();
-            const int st = ed->externalInUse();
+            int st = ed->externalInUse();
+            for (int k = 0; k < 300 && st == -1; ++k) {
+              std::this_thread::sleep_for(std::chrono::milliseconds(10));
+              sb->idle();
+              st = ed->externalInUse();
+            }
             expect(st == 0 || st == 1, "open macOS sandbox editor publishes concrete SHM in-use flag (0=idle or 1=active, never unknown)");
             std::printf("sandbox SHM externalInUse while open (quiet mode) = %d\n", st);
           }

@@ -23,6 +23,12 @@
 #include "host/KeyForward.h"
 #include "host/PluginPrefs.h"
 #include "vst3/Probe.h"
+#ifdef _WIN32
+namespace {
+[[maybe_unused]] int setenv(const char* n, const char* v, int) { return _putenv_s(n, v); }
+[[maybe_unused]] int unsetenv(const char* n) { return _putenv_s(n, ""); }
+}  // namespace
+#endif
 #include "host/vst3/Vst3HostObjects.h"
 #include "host/vst3/Vst3Module.h"
 #include "host/vst3/Vst3Plugin.h"

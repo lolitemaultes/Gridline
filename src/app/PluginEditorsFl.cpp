@@ -522,7 +522,7 @@ void editorFlangerFl(App& a, const PluginTarget& t, float width) {
     }
     dusk::fillUnder(cv.dl, pts, kLN + 1, cy, C.mod, C.dark ? 0.22f : 0.14f, 0.0f, lp0.y + padT);
     dusk::glowPoly(cv.dl, pts, kLN + 1, C.mod, cv.d(1.5f), C.dark);
-    char lfoCap[28];
+    char lfoCap[48];
     const int shPct = static_cast<int>(std::lround(shape * 100.0f));
     if (shPct == 0) std::snprintf(lfoCap, sizeof lfoCap, "LFO MORPH \xC2\xB7 SINE");
     else if (shPct >= 100) std::snprintf(lfoCap, sizeof lfoCap, "LFO MORPH \xC2\xB7 TRI");
@@ -1399,7 +1399,7 @@ void editorFilterFl(App& a, const PluginTarget& t, float width) {
     for (int f : {30, 60, 125, 250, 500, 1000, 2000, 4000, 8000, 16000}) {
       const float gx = fToX(static_cast<double>(f));
       dusk::dashedLine(cv.dl, ImVec2(gx, yTop), ImVec2(gx, yBot), f == 1000 ? C.gridLine : C.gridSub, cv.d(2.0f), cv.d(3.5f));
-      char fl[8];
+      char fl[16];
       if (f >= 1000) std::snprintf(fl, sizeof fl, "%dk", f / 1000);
       else std::snprintf(fl, sizeof fl, "%d", f);
       const ImVec2 fsz = ui::TextSizeExact(fl);
@@ -1408,7 +1408,7 @@ void editorFilterFl(App& a, const PluginTarget& t, float width) {
     for (int db : {12, 0, -12, -24}) {
       const float gy = dbToY(static_cast<double>(db));
       dusk::dashedLine(cv.dl, ImVec2(x0, gy), ImVec2(x0 + pw, gy), db == 0 ? C.gridLine : C.gridSub, cv.d(2.5f), cv.d(3.5f));
-      char dlbl[8];
+      char dlbl[16];
       if (db > 0) std::snprintf(dlbl, sizeof dlbl, "+%d", db);
       else std::snprintf(dlbl, sizeof dlbl, "%d", db);
       const ImVec2 dsz = ui::TextSizeExact(dlbl);
@@ -2590,7 +2590,7 @@ void editorGeqFl(App& a, const PluginTarget& t, float width) {
       const float gy = dbToY(static_cast<double>(db));
       dusk::dashedLine(cv.dl, ImVec2(sp0.x + padL, gy), ImVec2(sp0.x + padL + pw, gy), db == 0 ? C.gridLine : C.gridSub, cv.d(2.0f),
                        cv.d(3.0f));
-      char lb[10];
+      char lb[16];
       if (db > 0) std::snprintf(lb, sizeof lb, "+%d", db);
       else std::snprintf(lb, sizeof lb, "%d", db);
       const ImVec2 ls = ui::TextSizeExact(lb);
@@ -2708,7 +2708,7 @@ void editorGeqFl(App& a, const PluginTarget& t, float width) {
       const float norm = static_cast<float>(db + 18) / 36.0f;
       const float py = cv.p(0, rTop + (1.0f - norm) * rH).y;
       cv.dl->AddLine(ImVec2(cv.p(41, 0).x, py), ImVec2(cv.p(47, 0).x, py), db == 0 ? C.text : C.textFaint, db == 0 ? 1.2f : 0.9f);
-      char tb[8];
+      char tb[16];
       if (db > 0) std::snprintf(tb, sizeof tb, "+%d", db);
       else std::snprintf(tb, sizeof tb, "%d", db);
       const ImVec2 ts = ui::TextSizeExact(tb);
@@ -2784,7 +2784,7 @@ void editorGeqFl(App& a, const PluginTarget& t, float width) {
     }
     for (int db : {6, 0, -6}) {
       const float gy = dbToY(static_cast<double>(db));
-      char lb[8];
+      char lb[16];
       if (db > 0) std::snprintf(lb, sizeof lb, "+%d", db);
       else std::snprintf(lb, sizeof lb, "%d", db);
       const ImVec2 ls = ui::TextSizeExact(lb);
@@ -5809,7 +5809,7 @@ void editorLowLiftFl(App& a, const PluginTarget& t, float width) {
     for (int db : {12, 0, -12, -24}) {
       const float gy = dbToY(static_cast<float>(db));
       cv.dl->AddLine(ImVec2(x0, gy), ImVec2(x0 + pw, gy), db == 0 ? C.gridLine : C.gridSub, 1.0f);
-      char dbLbl[8];
+      char dbLbl[16];
       if (db > 0) std::snprintf(dbLbl, sizeof dbLbl, "+%d", db);
       else std::snprintf(dbLbl, sizeof dbLbl, "%d", db);
       const ImVec2 dsz = ui::TextSizeExact(dbLbl);
@@ -5933,7 +5933,7 @@ void editorLowLiftFl(App& a, const PluginTarget& t, float width) {
     for (int f : {20, 30, 50, 250, 500, 1000, 2000}) {
       const float tx = fToX(static_cast<double>(f));
       if (std::fabs(tx - xXo) < cv.d(18.0f)) continue;
-      char fl[8];
+      char fl[16];
       if (f >= 1000) std::snprintf(fl, sizeof fl, "%dk", f / 1000);
       else std::snprintf(fl, sizeof fl, "%d", f);
       const ImVec2 fsz = ui::TextSizeExact(fl);

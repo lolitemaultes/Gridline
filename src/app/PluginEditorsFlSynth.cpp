@@ -2819,7 +2819,7 @@ void editorPluckFl(App& a, const PluginTarget& t, float width) {
         cv.dl->AddRect(a0, a1, C.wellBorder, cv.d(2.0f), ImDrawFlags_RoundCornersBottom, 0.8f);
       }
       if (note % 12 == 0) {
-        char oc[8];
+        char oc[16];
         std::snprintf(oc, sizeof oc, "C%d", note / 12 - 1);
         ImGui::PushFont(a.fontMono, cv.font(7.8f));
         cv.dl->AddText(ImVec2(a0.x + cv.d(3.0f), a1.y - cv.d(11.0f)), isLit ? C.hot : C.textFaint, oc);
@@ -2965,7 +2965,7 @@ void acidDrawWaveScope(const dusk::Canvas& cv, ImVec2 p0, ImVec2 p1, const Plugi
   cv.dl->AddText(ImVec2(p0.x + padL, p0.y + cv.d(4.0f)), C.textFaint, "POST-DRIVE ACID WAVE");
   ImGui::PopFont();
 
-  char blendBuf[36];
+  char blendBuf[64];
   const int sqPct = static_cast<int>(std::lround(effBlend * 100.0f));
   const int sawPct = 100 - sqPct;
   const char* sqTag = vintage ? "V-SQR" : "SQR";

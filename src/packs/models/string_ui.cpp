@@ -226,7 +226,7 @@ void strumGraph(const dusk::Canvas& cv, const PluginState& st, ImVec2 p0, ImVec2
     const int order = dir == 1 ? n - 1 - i : i;  // the down stroke starts on the lowest string
     const float y = top + rowH * (static_cast<float>(i) + 0.5f);
     const char* nm = kNames[((note % 12) + 12) % 12];
-    char lbl[8];
+    char lbl[24];
     std::snprintf(lbl, sizeof lbl, "%s%d", nm, note / 12 - 1);
     cv.dl->AddText(ImVec2(p0.x + cv.d(8.0f), y - cv.d(5.0f)), C.textDim, lbl);
     const float x = lx + static_cast<float>(order * gap / span) * (rx - lx);

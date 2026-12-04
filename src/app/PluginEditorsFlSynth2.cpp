@@ -175,9 +175,9 @@ std::string fmOpRoleText(int algo, int o) {
   if (carrier) return o == 3 ? "CARR\xC2\xB7""FB" : "CARRIER";
   if (o == 3) {
     // Check targets for OP 4
-    int targets[4], nt = 0;
+    int nt = 0;
     for (int dst = 0; dst < 4; ++dst)
-      if (kFmAlgoMods[algo][dst] & (1 << 3)) targets[nt++] = dst + 1;
+      if (kFmAlgoMods[algo][dst] & (1 << 3)) ++nt;
     if (nt == 3) return "MOD\xC2\xB7""1-3";
     return "MOD\xC2\xB7""FB";
   }

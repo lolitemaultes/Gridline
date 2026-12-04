@@ -296,7 +296,7 @@ void partTile(Ctx& c, int part, float x, float y, float w, float h) {
       if (sp == 0) break;
     }
   }
-  char cnt[16];
+  char cnt[32];
   std::snprintf(cnt, sizeof cnt, "%d of %d", n, of);
   // lines as tall as their text; a two-line name steps down a little (to 80 %) when the tile is short
   const auto lineOf = [&](float px) { return std::max(M(12.6f) * px / T(11.5f), font(c, px) / std::max(1e-3f, c.F.s) * 0.92f); };

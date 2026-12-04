@@ -2068,7 +2068,7 @@ void channelCard(App& a, const MixerTrack& own, const Channel* ch, const MixerTr
     if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##sendmenu");
     const bool hov = ImGui::IsItemHovered();
     if (nSends < 10) {
-      char note[16];
+      char note[32];
       std::snprintf(note, sizeof note, "cardsend%d", nSends);
       devNoteRect(note);
     }

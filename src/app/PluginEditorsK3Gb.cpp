@@ -591,7 +591,7 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
                   on ? (C.dark ? C.textHi : ln) : ln, on ? 0.22f : 0.10f, on ? 0.92f : 0.62f);
 
       // Slot number + name in top band
-      char numBuf[8];
+      char numBuf[16];
       std::snprintf(numBuf, sizeof numBuf, "%d", s + 1);
       ImGui::PushFont(app().fontMono, cv.font(8.2f));
       const float nw = ui::TextSizeExact(numBuf).x;
@@ -844,7 +844,7 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
         cv.dl->AddRectFilled(h0, h1, theme::withAlpha(lime, C.dark ? 0.08f : 0.12f));
         const double sampleBeat = activeBeat >= 0.0 ? std::fmod(activeBeat, static_cast<double>(slotT.len)) : static_cast<double>(slotT.len) * 0.5;
         const double dBt = tg::delayBeats(slotT.eval(sampleBeat));
-        char hl[72], hr[40];
+        char hl[96], hr[40];
         std::snprintf(hl, sizeof hl, "TIME \xC2\xB7 T%d %s", ksT + 1, slotT.name[0] ? slotT.name : "Slot");
         if (dBt < 0.005) std::snprintf(hr, sizeof hr, "LIVE (0.00 beats)");
         else std::snprintf(hr, sizeof hr, "DELAY -%.2f beats", dBt);
@@ -1037,7 +1037,7 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
       const int nMarks = 4;
       for (int i = 0; i <= nMarks; ++i) {
         const float fx = cv.p(gx0 + (gx1 - gx0) * static_cast<float>(i) / static_cast<float>(nMarks), 0).x;
-        char bl[16];
+        char bl[32];
         if (i == nMarks) {
           if (std::fabs(shownLen - 4.0) < 0.01) std::snprintf(bl, sizeof bl, "Bar 2");
           else std::snprintf(bl, sizeof bl, "Beat %g", shownLen + 1.0);
