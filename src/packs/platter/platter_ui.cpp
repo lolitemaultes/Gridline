@@ -742,6 +742,7 @@ void trace(App& a, const PluginTarget& t, Ed& e, const char* state, const LiveVi
   if (std::string(state) == "ready") devsig::reach("platter-ready");
   if (lv[0].playing || lv[1].playing) devsig::reach("platter-playing");
   if (lv[0].capturing || lv[1].capturing) devsig::reach("platter-capturing");
+  if (lv[0].playing && lv[0].speed > 1.01) devsig::reach("platter-nudged");  // deck A sped up for a moment
   // (both decks loaded and their grids analysed: the editor's layout no longer shifts)
   if (e.m.deck[0].file >= 0 && e.m.deck[1].file >= 0 && e.m.deck[0].analysed && e.m.deck[1].analysed) {
     devsig::reach("platter-analysed");

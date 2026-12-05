@@ -137,6 +137,16 @@ def main():
             check(False, "%s: %s" % (name, r["error"]))
             return
         vs, dv, rough = LIMITS[name]
+        # The hand reaches the engine once a frame. The limits on following the reference loop and on
+        # the drawn platter are for 60 frames a second (16.7 ms); with frames further apart (a CI runner
+        # or a laptop on software OpenGL: 100 ms and more) the hand comes in bursts, which the engine
+        # and the reference take up a little differently, and both limits grow with the frame interval.
+        # The other limits (turns, rate steps, smoothness, clicks, creep, the release) never scale.
+        fms = r.get("frame_ms") or 16.7
+        scale = fms / 16.7 if fms > 20.0 else 1.0  # (a 60 Hz machine, 16.6 to 16.8 ms, keeps the limits as they are)
+        if scale > 1.0:
+            print("# %s: frames %.0f ms apart, the reference and drawing limits scaled %.1fx" % (name, r["frame_ms"], scale))
+        vs *= scale
         check(r["vs_model_rms_ms"] < vs, "%s: the record follows the reference loop (rms %.1f ms < %.0f)" % (name, r["vs_model_rms_ms"], vs))
         check(r["turns"] == r["model_turns"], "%s: it turns as often as the reference (%d, %d)" % (name, r["turns"], r["model_turns"]))
         check(r["dv_step_max"] < dv, "%s: no rate steps (largest %.3fx < %.2f)" % (name, r["dv_step_max"], dv))
@@ -146,7 +156,7 @@ def main():
         if r["creep_ms"] is not None:
             check(r["creep_ms"] < 1.0, "%s: a still hand holds the record still (%.2f ms)" % (name, r["creep_ms"]))
         if r["vis_rms_deg"] is not None:
-            check(r["vis_rms_deg"] < 4.0, "%s: the drawn platter stays with the audio (%.2f deg rms)" % (name, r["vis_rms_deg"]))
+            check(r["vis_rms_deg"] < 4.0 * scale, "%s: the drawn platter stays with the audio (%.2f deg rms < %.1f)" % (name, r["vis_rms_deg"], 4.0 * scale))
         after = r["after_release_speed"]
         if after is not None and name != "throw_4x":
             want = 1.0 if hands[name].startswith("play 1") else 0.0

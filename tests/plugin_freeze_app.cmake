@@ -92,6 +92,12 @@ run(echo "10 plugwin scan clap ${CLAP}
 144 plugwin info
 150 quit discard
 " --plugin-window-resize 500x400)
+# (a Wayland session without XWayland (CI's native Weston): plugin interfaces need X11, so none opens
+# and there is nothing here to check; Gridline says so when one is opened)
+if(out MATCHES "video driver: wayland")
+  message(STATUS "SKIP: no X server, plugin interfaces cannot open (Wayland without XWayland)")
+  return()
+endif()
 must(echo "plugwin frame 144: 1 windows\n  plugwin [^\n]* external 0 window 0x[1-9a-f][0-9a-f]* [^\n]* resizable 1" "the resizable interface opens in a window of its own")
 must(echo "testgui set_size [0-9]+x[0-9]+" "the user's resize reaches the plugin")
 count(echo "testgui set_size")
@@ -246,7 +252,13 @@ foreach(mode sandbox plain)
     run(quick-${mode}-${place} "${script}")
     must(quick-${mode}-${place} "plugwin frame ${s2}: 1 windows" "${mode}, ${place}: one window after twelve quick closes and opens")
     mustnot(quick-${mode}-${place} "crashed \\(|could not be opened|stopped responding" "${mode}, ${place}: nothing crashed or refused")
-    idle_below(quick-${mode}-${place} ${s1} 1000 "${mode}, ${place}: no long stall")
+    # (frames apart: a window made and dropped twelve times; on a CI runner's software OpenGL one of
+    # them takes about a second by itself (1031 ms seen, idle 7 ms), so CI allows twice that)
+    set(quick_gap 1000)
+    if(DEFINED ENV{CI})
+      set(quick_gap 2000)
+    endif()
+    idle_below(quick-${mode}-${place} ${s1} 1000 "${mode}, ${place}: no long stall" ${quick_gap})
   endforeach()
 endforeach()
 unset(ENV{GRIDLINE_PLUGIN_WINDOWS})

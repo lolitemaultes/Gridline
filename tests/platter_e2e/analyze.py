@@ -207,6 +207,11 @@ def analyse(d, name, wav=None, csv=None, model_buf=1024):
         if e and (best is None or rms(e) < best[0]):
             best = (rms(e), lat, max(abs(x) for x in e))
     vis = [] if best is None else [best[0]]
+    # the frame interval while held (median, ms): the hand reaches the engine once a frame, so the
+    # precision limits are for 60 frames a second and run.py scales them on a slower machine
+    ft = sorted(to_clock(f[1]) for f in frames if t_grab <= to_clock(f[1]) <= t_rel)
+    gaps = sorted((b - a) / sr * 1000 for a, b in zip(ft, ft[1:]))
+    frame_ms = gaps[len(gaps) // 2] if gaps else None
     # release: speed 150 ms after the release against where it goes
     after = [st_vel[i] for i in range(len(st_t)) if t_rel + 0.12 * sr <= st_t[i] <= t_rel + 0.15 * sr]
     res = {
@@ -220,6 +225,7 @@ def analyse(d, name, wav=None, csv=None, model_buf=1024):
         "creep_ms": creep, "clicks": clicks,
         "vis_rms_deg": best[0] if best else None, "vis_max_deg": best[2] if best else None, "vis_lat_ms": best[1] if best else None,
         "after_release_speed": sum(after) / len(after) if after else None,
+        "frame_ms": frame_ms,
     }
     if csv:
         with open(csv, "w") as fp:

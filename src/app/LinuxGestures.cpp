@@ -362,8 +362,11 @@ NativeState gNative;
 // Wayland protocol interface descriptors (only the opcodes & events we use).
 const GlWlInterface* kNullTypes[8] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
 
+// (each signature must match the protocol exactly: libwayland reads an event's arguments by it, and a
+// mismatch ends the connection ("message too short, object (55), message enter(uoiff)" on KWin), so the
+// main window never shows)
 const GlWlMessage kPinchEvents[3] = {
-    {"begin", "uuo", kNullTypes},
+    {"begin", "uuou", kNullTypes},  // serial, time, surface, fingers
     {"update", "uffff", kNullTypes},
     {"end", "uui", kNullTypes},
 };
@@ -379,7 +382,7 @@ const GlWlMessage kGesturesRequests[3] = {
 const GlWlInterface kGesturesInterface = {"zwp_pointer_gestures_v1", 1, 3, kGesturesRequests, 0, nullptr};
 
 const GlWlMessage kPointerEvents[5] = {
-    {"enter", "uoiff", kNullTypes},
+    {"enter", "uoff", kNullTypes},  // serial, surface, x, y
     {"leave", "uo", kNullTypes},
     {"motion", "uff", kNullTypes},
     {"button", "uuuu", kNullTypes},

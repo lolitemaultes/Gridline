@@ -2747,7 +2747,7 @@ target_link_libraries(gridline_tests_k142_engine PRIVATE gridline_core)
 target_include_directories(gridline_tests_k142_engine PRIVATE tests src)
 target_compile_options(gridline_tests_k142_engine PRIVATE ${GL_WARN})
 add_test(NAME k142_engine_rest COMMAND gridline_tests_k142_engine WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-set_tests_properties(k142_engine_rest PROPERTIES TIMEOUT 900 LABELS k142)
+set_tests_properties(k142_engine_rest PROPERTIES TIMEOUT 1800 LABELS k142)  # (about 725 s on a CI runner)
 # K-142e (0.7.9): true O(1) whole-graph deep sleep, instant sample-accurate wakeup, zero audio-thread allocs.
 add_executable(gridline_tests_k142e_audio_sleep tests/test_k142e_audio_sleep.cpp)
 target_link_libraries(gridline_tests_k142e_audio_sleep PRIVATE gridline_core)
@@ -3932,7 +3932,7 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
     add_test(NAME export_dialog_app
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
                      -DOUT=${CMAKE_BINARY_DIR}/export_dialog_app -P ${CMAKE_SOURCE_DIR}/tests/export_dialog_app.cmake)
-    set_tests_properties(export_dialog_app PROPERTIES TIMEOUT 600)
+    set_tests_properties(export_dialog_app PROPERTIES TIMEOUT 1500)
     add_test(NAME k112_menus
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
                      -DEXPECT=${CMAKE_SOURCE_DIR}/tests/k112 -DOUT=${CMAKE_BINARY_DIR}/k112_menus -P ${CMAKE_SOURCE_DIR}/tests/k112_menus_app.cmake)
@@ -5984,7 +5984,7 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DTESTBIN=$<TARGET_FILE:gridline_test_platter>
                        -DOUT=${CMAKE_BINARY_DIR}/platter_jog_collab_app -P ${CMAKE_SOURCE_DIR}/tests/platter_jog_collab_app.cmake
                WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-      set_tests_properties(platter_jog_collab_app PROPERTIES TIMEOUT 1800)
+      set_tests_properties(platter_jog_collab_app PROPERTIES TIMEOUT 3000)  # (four layouts of up to 600 s each)
     endif()
 
     # J-160: audio dragged onto Platter loads on the deck it is dropped on (A or B, lane or panel).
@@ -6000,7 +6000,7 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DTESTBIN=$<TARGET_FILE:gridline_test_platter>
                      -DOUT=${CMAKE_BINARY_DIR}/platter_perf_flow -P ${CMAKE_SOURCE_DIR}/tests/platter_perf_flow.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-    set_tests_properties(platter_perf_flow PROPERTIES TIMEOUT 300)
+    set_tests_properties(platter_perf_flow PROPERTIES TIMEOUT 600)  # (up to 275 s under Weston on CI)
 
     # J-204: Platter's hot cue pads tapped as fast as the input allows (playing and stopped,
     # alternating pads, Shift, right-click, hot cue keys): every tap lands, nothing sticks.

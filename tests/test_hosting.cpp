@@ -2255,7 +2255,13 @@ void testSandboxIdlePolls() {
     g->prepareHost(st, 48000);
     host::UiUpdate u;
     hi->pumpUi(u);
-    expect(u.readback, "idle polls: the first frame reads the parameters back");
+    // (the first frame asks; on a loaded Windows runner the child's answer can miss that frame's short
+    // wait and arrive with a following frame: frames 16 ms apart, up to 2 s)
+    for (int i = 0; i < 125 && !u.readback; ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(16));
+      hi->pumpUi(u);
+    }
+    expect(u.readback, "idle polls: the first frames read the parameters back");
     // Frames until two in a row make no call (what a poll brings may call the plugin once more:
     // its parameter values read back or handed on); `got` gathers what they brought. The frames
     // are a little apart, as real ones are: a poll's answer that misses its frame's short wait

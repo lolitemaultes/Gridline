@@ -141,7 +141,7 @@ foreach(layout studio live logic tracker)
             "${APP}" --hidden --no-ui-sounds --no-update-check --layout ${layout} --dev-input "${D}/b.txt"
     COMMAND ${CMAKE_COMMAND} -E env GRIDLINE_CONFIG_HOME=${D}/cfgA HOME=${D}/homeA ${ALEXENV}
             "${APP}" --hidden --no-ui-sounds --no-update-check --layout ${layout} --plugin gl.platter --size 1700x1150 --dev-input "${D}/a.txt"
-    RESULTS_VARIABLE rcs OUTPUT_FILE "${D}/run.out" ERROR_FILE "${D}/run.err" TIMEOUT 420)
+    RESULTS_VARIABLE rcs OUTPUT_FILE "${D}/run.out" ERROR_FILE "${D}/run.err" TIMEOUT 600)  # (420 s ran out under Weston on CI)
   message(STATUS "${layout}: exit codes ${rcs}")
   file(READ "${D}/run.out" aout)
   songOf("${D}/a1.json" a1)
@@ -152,7 +152,16 @@ foreach(layout studio live logic tracker)
   songOf("${D}/a4.json" a4)
   songOf("${D}/b4.json" b4)
   # the hand turned the record (the trace shows the deck's speed while it does)
-  if(NOT aout MATCHES "speed [1-9]\\.[0-9]+\\]")
+  # (the record turned by the hand: a speed other than stopped or the deck's own 1x; how fast depends on
+  # the frame rate, since the drag is a few frames long: about 4x on a fast machine, under 1x on CI)
+  string(REGEX MATCHALL "speed -?[0-9]+\\.[0-9]+\\]" speeds "${aout}")
+  set(turned 0)
+  foreach(sp IN LISTS speeds)
+    if(NOT sp MATCHES "^speed -?(0\\.000|1\\.000)\\]$")
+      set(turned 1)
+    endif()
+  endforeach()
+  if(NOT turned)
     message(FATAL_ERROR "FAIL (${layout}): Alex's scratch did not turn the record")
   endif()
   # the click went to the button: the encoding it shows moved on

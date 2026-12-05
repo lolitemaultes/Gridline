@@ -38,6 +38,7 @@ function(run tag frames script)
   if(NOT rc EQUAL 0)
     message(FATAL_ERROR "${tag}: gridline-app failed (${rc}): ${err}")
   endif()
+  file(WRITE "${OUT}/${tag}.out" "${out}")  # (kept, to compare a failed run with a good one)
   set(${tag}_out "${out}" PARENT_SCOPE)
 endfunction()
 
@@ -66,14 +67,18 @@ endmacro()
 # top, clockwise (dir 1) or anti-clockwise (dir -1), two frames each from frame f0.
 set(cos_ 0 500 866 1000 866 500 0 -500 -866 -1000 -866 -500)
 set(sin_ -1000 -866 -500 0 500 866 1000 866 500 0 -500 -866)
-function(circle var f0 cx cy r dir steps)
+function(circle var f0 cx cy r dir steps)  # (ARGV7: the mouse button, 0 when left out)
+  set(btn 0)
+  if(ARGC GREATER 7)
+    set(btn ${ARGV7})
+  endif()
   set(s "")
   set(f ${f0})
   math(EXPR x "${cx}")
   math(EXPR y "${cy} - ${r}")
   string(APPEND s "${f} move ${x} ${y}\n")
   math(EXPR f "${f} + 1")
-  string(APPEND s "${f} down 0\n")
+  string(APPEND s "${f} down ${btn}\n")
   foreach(k RANGE 1 ${steps})
     math(EXPR i "((${k} * ${dir}) % 12 + 12) % 12")
     list(GET cos_ ${i} c)
@@ -84,7 +89,7 @@ function(circle var f0 cx cy r dir steps)
     string(APPEND s "${f} move ${x} ${y}\n")
   endforeach()
   math(EXPR f "${f} + 2")
-  string(APPEND s "${f} up 0\n")
+  string(APPEND s "${f} up ${btn}\n")
   set(${var} "${s}" PARENT_SCOPE)
   set(${var}_end ${f} PARENT_SCOPE)
 endfunction()
@@ -121,20 +126,29 @@ set(last_out "${scratch_out}")
 check("deck A plays" scratch_out MATCHES "A\\[bpm [0-9.]+ playing 1 speed 1\\.0")
 check("the record turned anti-clockwise by the mouse plays backwards" scratch_out MATCHES "A\\[bpm [0-9.]+ playing 1 speed -[0-9]")
 
-# ---- 2. the rim dragged clockwise nudges the speed up for a moment
+# ---- 2. the rim dragged clockwise nudges the speed up for a moment (with the right button: the left one
+# holds the record anywhere on the platter, its edge too, so a left drag is a scratch; it passed through
+# 1.02 on the way up only on a fast machine)
 math(EXPR rRim "${R} - 5")
-circle(rim 24 ${platterA_x} ${platterA_y} ${rRim} 1 6)
+circle(rim 24 ${platterA_x} ${platterA_y} ${rRim} 1 6 1)
 run(rim 120 "${answer}${play}${rim}")
 set(last_out "${rim_out}")
 check("the rim dragged clockwise speeds the deck up for a moment" rim_out MATCHES "playing 1 speed 1\\.(0[2-9]|[1-4])")
 check("... without scratching it (never backwards)" NOT rim_out MATCHES "playing 1 speed -")
 
 # ---- 3. the scroll wheel over the platter nudges too
+# (the pointer is put on the platter again with each tick, and the run waits for the nudge rather than
+# counting frames: on a slow machine (CI under XWayland, a few frames a second) nothing else is checked)
 run(scroll 90 "${answer}${play}24 move ${platterA_x} ${platterA_y}
+26 move ${platterA_x} ${platterA_y}
 26 wheel 3
+27 move ${platterA_x} ${platterA_y}
 27 wheel 3
+28 move ${platterA_x} ${platterA_y}
 28 wheel 3
+29 move ${platterA_x} ${platterA_y}
 29 wheel 3
+30 waitfor platter-nudged 20
 ")
 set(last_out "${scroll_out}")
 check("scrolling over the platter speeds the deck up for a moment" scroll_out MATCHES "playing 1 speed 1\\.(0[1-9]|[1-4])")
@@ -190,7 +204,7 @@ foreach(lay live logic tracker)
   set(last_out "${scratch_${lay}_out}")
   check("${lay}: the record turned anti-clockwise plays backwards" scratch_${lay}_out MATCHES "A\\[bpm [0-9.]+ playing 1 speed -[0-9]")
   math(EXPR rRimL "${RL} - 5")
-  circle(rimL 24 ${platterA_x} ${platterA_y} ${rRimL} 1 6)
+  circle(rimL 24 ${platterA_x} ${platterA_y} ${rRimL} 1 6 1)  # (the right button: see section 2)
   run(rim_${lay} 120 "${answerL}${playL}${rimL}" --layout ${lay})
   set(last_out "${rim_${lay}_out}")
   check("${lay}: the rim nudges the speed up" rim_${lay}_out MATCHES "playing 1 speed 1\\.(0[2-9]|[1-4])")
