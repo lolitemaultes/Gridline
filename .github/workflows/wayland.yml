@@ -70,7 +70,9 @@ jobs:
           # shards 2 to 5: every fourth of the rest (one in two was past the job's limit by 0.7.9). The
           # whole-catalogue audits (label "catalogue") run on the Mac only.
           slow='^(k147_plugin_fit_app|editor_layout_audit|k40_crest_layout_app|k145_live_wave_.*|j103_clean_exit|k48_tap_tempo_app|k38_export_app|k164_plasma_editor|k164_plasma_theme_app)$'
-          if [ "${{ matrix.shard }}" = 1 ]; then sel="-R $slow"; else sel="-E $slow -I $(( ${{ matrix.shard }} - 1 )),,4"; fi
+          # platter_mouse_e2e measures the hand on the record frame by frame: Weston here draws about 9 frames a
+          # second, so it runs (with every limit) in the main CI's Ubuntu test shard instead.
+          if [ "${{ matrix.shard }}" = 1 ]; then sel="-R $slow"; else sel="-E ${slow%)\$}|platter_mouse_e2e)\$ -I $(( ${{ matrix.shard }} - 1 )),,4"; fi
           # Weston in a window of a private Xvfb: its seat has a keyboard and a pointer, as a desktop's has
           # (the headless backend has none). Native mode still hands the tests no DISPLAY.
           COMPOSITOR_LOG_OUT=$PWD/weston.log xvfb-run -a -s "-screen 0 2700x1800x24 -nolisten tcp" env WESTON_BACKEND=x11 \

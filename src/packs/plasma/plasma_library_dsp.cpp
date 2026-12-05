@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -583,15 +584,26 @@ bool isUserPresetExt(const std::string& ext) {
 struct UserLibrary {
   std::mutex mu;
   std::shared_ptr<const UserPresetSnapshot> snap = std::make_shared<UserPresetSnapshot>();
+  // One worker for the whole run, started with the first look: a look only hands it a job (no thread
+  // made or joined on the caller's thread, which on Windows can take milliseconds on a busy machine).
   std::thread worker;
-  std::atomic<bool> busy{false}, cancel{false};
+  std::mutex jobMu;
+  std::condition_variable jobCv;
+  bool hasJob = false, quit = false, jobRescan = false;
+  std::string jobDir;
+  std::atomic<bool> busy{false}, cancel{false}, running{false};
   bool again = false;
   std::string lastDir;
   std::atomic<uint64_t> lastStamp{0};  // the fingerprint of the last published list (the worker compares)
   std::chrono::steady_clock::time_point lastCheck{};
   ~UserLibrary() {
     cancel = true;
-    if (worker.joinable()) worker.join();
+    {
+      std::lock_guard<std::mutex> lk(jobMu);
+      quit = true;
+    }
+    jobCv.notify_all();
+    gl::threads::joinWithin(worker, running);
   }
 };
 UserLibrary& userLib() {
@@ -732,7 +744,7 @@ std::vector<UserPreset> scanUserPresets(const std::string& dir, const std::atomi
 
 void userPresetsScanNow(const std::string& configDir) {
   UserLibrary& u = userLib();
-  if (u.worker.joinable()) u.worker.join();
+  while (u.busy) std::this_thread::sleep_for(std::chrono::milliseconds(1));  // (a look in progress ends first)
   const std::string dir = userPresetDir(configDir);
   const uint64_t stamp = userPresetsStamp(dir);
   auto presets = scanUserPresets(dir, nullptr);
@@ -759,23 +771,45 @@ void userPresetsRefresh(const std::string& configDir, bool force) {
   const bool dirChanged = dir != u.lastDir;
   if (!force && !first && !dirChanged && now - u.lastCheck < std::chrono::milliseconds(800)) return;
   u.lastCheck = now;
-  if (u.worker.joinable()) u.worker.join();  // (finished: busy is false)
   const bool rescan = force || first || dirChanged;
   u.busy = true;
   u.lastDir = dir;
-  u.worker = std::thread([dir, rescan] {
-    gl::threads::setName("gl-plasma-usr");
-    UserLibrary& ul = userLib();
-    const uint64_t stamp = userPresetsStamp(dir);
-    if (!ul.cancel && (rescan || stamp != ul.lastStamp)) {
-      auto presets = scanUserPresets(dir, &ul.cancel);
-      if (!ul.cancel) {
-        ul.lastStamp = stamp;
-        publishUser(dir, std::move(presets), stamp, false);
+  {
+    std::lock_guard<std::mutex> lk(u.jobMu);
+    u.jobDir = dir;
+    u.jobRescan = rescan;
+    u.hasJob = true;
+  }
+  if (!u.worker.joinable()) {
+    u.running = true;
+    u.worker = std::thread([] {
+      gl::threads::setName("gl-plasma-usr");
+      UserLibrary& ul = userLib();
+      for (;;) {
+        std::string jdir;
+        bool jrescan = false;
+        {
+          std::unique_lock<std::mutex> lk(ul.jobMu);
+          ul.jobCv.wait(lk, [&] { return ul.hasJob || ul.quit; });
+          if (ul.quit) break;
+          jdir = ul.jobDir;
+          jrescan = ul.jobRescan;
+          ul.hasJob = false;
+        }
+        const uint64_t stamp = userPresetsStamp(jdir);
+        if (!ul.cancel && (jrescan || stamp != ul.lastStamp)) {
+          auto presets = scanUserPresets(jdir, &ul.cancel);
+          if (!ul.cancel) {
+            ul.lastStamp = stamp;
+            publishUser(jdir, std::move(presets), stamp, false);
+          }
+        }
+        ul.busy = false;
       }
-    }
-    ul.busy = false;
-  });
+      ul.running = false;
+    });
+  }
+  u.jobCv.notify_one();
 }
 
 std::shared_ptr<const UserPresetSnapshot> userPresetsSnapshot() {

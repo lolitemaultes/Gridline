@@ -1,7 +1,7 @@
 # Gridline: Platter's platter under the mouse, driven like a user through the dev input hooks.
 # Runs the app hidden (off-screen, isolated config, SDL's dummy audio driver: nothing shows,
 # nothing sounds) with a Platter channel open and a track on each deck (GRIDLINE_PLATTER_DEMO /
-# _DEMO_B), answers the controller question with "No controller", starts deck A, then:
+# _DEMO_B; 60 s long, so a slow machine never reaches the end), answers the controller question with "No controller", starts deck A, then:
 #   1. drags the record round anti-clockwise: deck A plays backwards while the hand turns it;
 #   2. drags the rim clockwise: the deck speeds up for a moment (a nudge), and still plays;
 #   3. scrolls over the platter: a nudge too, and the editor does not scroll away;
@@ -13,8 +13,8 @@ cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}/cfg")
 file(MAKE_DIRECTORY "${OUT}/home")
-execute_process(COMMAND "${TESTBIN}" writetrack "${OUT}/Deck A 120.wav" 120 RESULT_VARIABLE rc1)
-execute_process(COMMAND "${TESTBIN}" writetrack "${OUT}/Deck B 100.wav" 100 RESULT_VARIABLE rc2)
+execute_process(COMMAND "${TESTBIN}" writetrack "${OUT}/Deck A 120.wav" 120 60 RESULT_VARIABLE rc1)
+execute_process(COMMAND "${TESTBIN}" writetrack "${OUT}/Deck B 100.wav" 100 60 RESULT_VARIABLE rc2)
 if(NOT rc1 EQUAL 0 OR NOT rc2 EQUAL 0)
   message(FATAL_ERROR "FAIL: could not write the test tracks (${rc1} ${rc2})")
 endif()

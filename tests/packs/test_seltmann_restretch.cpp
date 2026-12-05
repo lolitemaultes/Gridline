@@ -305,9 +305,13 @@ void testSpeed() {
     // that lands on a settled tempo).
     const double work = static_cast<double>(o.steps) / static_cast<double>(std::max<int64_t>(1, constantSteps[c.channels]));
     const double maxWork = c.tempo == Tempo::Ramp ? 8.0 * bars : 1.0 * bars;
-    const double maxTime = c.tempo == Tempo::Ramp ? 3.0 * bars : 0.5 * bars + 2;
     expect(work <= maxWork, ("speed: " + name + ": stretch work within its bound").c_str());
-    expect(ratio <= maxTime, ("speed: " + name + ": render time within its bound (generous)").c_str());
+    // The time against the work: each stretch step under a tempo change costs no more than three
+    // quarters of one at the constant tempo (the Mac 0.33x to 0.51x, a slow OpenBSD machine 0.48x to 0.63x). Per
+    // step, a slow or busy machine does not count, while code that made each step slower does.
+    const double perStep = ratio / std::max(1e-9, work);
+    std::printf("# speed %-24s %.2fx the constant tempo's time per stretch step\n", name.c_str(), perStep);
+    expect(perStep <= 0.75, ("speed: " + name + ": render time per stretch step within its bound").c_str());
   }
 }
 

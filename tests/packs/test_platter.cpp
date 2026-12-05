@@ -2165,10 +2165,12 @@ void testSavedBeforeConsole(const std::string& a, const std::string& b) {
 }
 
 int main(int argc, char** argv) {
-  // (platter_flow.cmake) writetrack <path> <bpm>: 12 s of music-like material at that tempo
+  // (platter_flow.cmake) writetrack <path> <bpm> [seconds]: music-like material at that tempo, 12 s
+  // unless told (a slow machine's app run can outlast 12 s of play)
   if (argc > 3 && std::string(argv[1]) == "writetrack") {
     const double bpm = std::atof(argv[3]);
-    const auto n = static_cast<size_t>(12 * kSr);
+    const double secs = argc > 4 ? std::max(1.0, std::atof(argv[4])) : 12.0;
+    const auto n = static_cast<size_t>(secs * kSr);
     AudioBuffer b(2, n);
     for (size_t i = 0; i < n; ++i)
       for (int c = 0; c < 2; ++c) b.data[static_cast<size_t>(c) * n + i] = static_cast<float>(music(static_cast<int64_t>(i), c, bpm));
