@@ -2246,17 +2246,28 @@ void testSandboxIdlePolls() {
     host::UiUpdate u;
     hi->pumpUi(u);
     expect(u.readback, "idle polls: the first frame reads the parameters back");
-    // Frames until one makes no call (what a poll brings may call the plugin once more: its
-    // parameter values read back or handed on); returns the frames that called it.
-    auto settle = [&](host::UiUpdate* first = nullptr) {
-      int calling = 0;
-      for (int i = 0; i < 10; ++i) {
+    // Frames until two in a row make no call (what a poll brings may call the plugin once more:
+    // its parameter values read back or handed on); `got` gathers what they brought. The frames
+    // are a little apart, as real ones are: a poll's answer that misses its frame's short wait
+    // (on Windows the pipe is checked about every 15 ms) is read by a later frame, and a frame that
+    // only reads it makes no call, so one quiet frame alone does not mean it has settled.
+    auto settle = [&](host::UiUpdate* got = nullptr) {
+      int calling = 0, still = 0;
+      for (int i = 0; i < 20 && still < 2; ++i) {
         const unsigned c = sandboxCount(hi, "calls ");
         host::UiUpdate q;
         hi->pumpUi(q);
-        if (i == 0 && first) *first = q;
-        if (sandboxCount(hi, "calls ") == c) break;
-        ++calling;
+        if (got) {
+          got->edits.insert(got->edits.end(), q.edits.begin(), q.edits.end());
+          got->gestureEnd = got->gestureEnd || q.gestureEnd;
+        }
+        if (sandboxCount(hi, "calls ") == c) {
+          ++still;
+          std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        } else {
+          still = 0;
+          ++calling;
+        }
       }
       return calling;
     };
@@ -2281,7 +2292,7 @@ void testSandboxIdlePolls() {
     settle(&u);
     expect(sandboxCount(hi, "idle polls ") > polls, "idle polls: a block makes the next frame poll");
     expect(u.edits.size() == 1 && std::fabs(u.edits[0].value - 64.0f / 127.0f) < 1e-4f && u.gestureEnd,
-           "idle polls: an edit made in the plugin arrives in the frame after its block");
+           "idle polls: an edit made in the plugin arrives with the poll after its block");
     quiet("no block since: no call");
     // Another call (here its state read) makes the next frame poll.
     std::string data;

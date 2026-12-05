@@ -883,10 +883,15 @@ bool Process::start(const std::string& exe, const std::vector<std::string>& args
       SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li);
     }
   }
+  // No system error box for a file that cannot start (not a program, a missing library): with no
+  // window to show it in, it would wait unseen for an answer. The start fails and is reported.
+  DWORD oldMode = 0;
+  const bool modeSet = SetThreadErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, &oldMode) != 0;
   BOOL ok = CreateProcessW(wexe.c_str(), cmd.data(), nullptr, nullptr, TRUE,
                            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | (attrOk ? EXTENDED_STARTUPINFO_PRESENT : 0) |
                                (job ? CREATE_SUSPENDED : 0),
                            nullptr, nullptr, &si.StartupInfo, &pi);
+  if (modeSet) SetThreadErrorMode(oldMode, nullptr);
   if (attrOk) DeleteProcThreadAttributeList(attrs);
   CloseHandle(hin);
   CloseHandle(hout);

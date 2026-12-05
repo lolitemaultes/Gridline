@@ -1,6 +1,7 @@
 // Gridline - automatic updates: how this copy was installed (every kind, on fake systems), what the
 // updater may do for each, the release file it picks, and the small rules around installing
 // (version answers, minimum system, package manager errors, commands). No network, no installs.
+#include <filesystem>
 #include <map>
 #include <set>
 #include <string>
@@ -294,7 +295,9 @@ int main() {
     in.kind = InstallKind::MacApp;
     in.target = "/Applications/Gridline.app";
     auto c = relaunchCommand(in, "/x", {"song.glp"});
-    expect(c == std::vector<std::string>{"/Applications/Gridline.app/Contents/MacOS/gridline-app", "song.glp"}, "relaunch: the swapped app, same arguments");
+    // Joined with this system's separator (a backslash on Windows, where the test also runs).
+    const std::string macExe = (std::filesystem::u8path(in.target) / "Contents" / "MacOS" / "gridline-app").u8string();
+    expect(c == std::vector<std::string>{macExe, "song.glp"}, "relaunch: the swapped app, same arguments");
     in.kind = InstallKind::AppImage;
     in.target = "/home/u/Gridline.AppImage";
     expect(relaunchCommand(in, "/tmp/.mount/usr/bin/gridline-app", {})[0] == "/home/u/Gridline.AppImage", "relaunch: the AppImage file, not its old mount");

@@ -690,6 +690,11 @@ std::vector<std::string> gridlineFileRoots() {
 
 namespace {
 
+// A full path, also one saved on another system: on Windows "/Users/me/x.wav" (a Mac or Linux
+// path) has no drive and is not absolute there, yet it names a place from the top, not one
+// relative to the preset or project.
+bool fullPath(const fs::path& p) { return p.is_absolute() || p.has_root_directory(); }
+
 // `f` inside `root` (both made absolute and normal): the part below it, empty when not inside.
 fs::path below(const fs::path& root, const fs::path& f) {
   auto r = root.begin();
@@ -791,7 +796,7 @@ int bundleStateFiles(PluginState& st, const std::string& folder, const std::stri
 
 std::string relinkGridlineFile(const std::string& path, const std::vector<std::string>& roots) {
   const fs::path p = pathOf(path).lexically_normal();
-  if (p.empty() || !p.is_absolute()) return {};
+  if (p.empty() || !fullPath(p)) return {};
   std::vector<fs::path> parts(p.begin(), p.end());
   std::error_code ec;
   for (const auto& r : roots) {
@@ -841,7 +846,7 @@ int resolveStateFiles(PluginState& st, const std::string& baseDir, const std::ve
     const fs::path f = pathOf(p);
     if (f.empty()) return;
     std::error_code ec;
-    if (f.is_relative()) {
+    if (!fullPath(f)) {
       if (baseDir.empty()) return;
       const fs::path abs = (pathOf(baseDir) / f).lexically_normal();
       if (fs::is_regular_file(abs, ec)) p = abs.u8string(), ++changed;
@@ -857,7 +862,7 @@ int relinkGridlineFiles(Song& song, const std::vector<std::string>& roots) {
   return forEachFileRef(song, [&](std::string& p) {
     const fs::path f = pathOf(p);
     std::error_code ec;
-    if (f.empty() || !f.is_absolute() || remotefs::isRemote(p) || fs::exists(f, ec)) return;
+    if (f.empty() || !fullPath(f) || remotefs::isRemote(p) || fs::exists(f, ec)) return;
     if (std::string moved = relinkGridlineFile(p, roots); !moved.empty()) p = moved;
   });
 }
@@ -1193,7 +1198,7 @@ int resolveRelativePaths(Song& song, const std::string& baseDir) {
     const fs::path rel = pathOf(p);
     if (rel.empty()) return;
     std::error_code ec;
-    if (rel.is_absolute()) {
+    if (fullPath(rel)) {
       // R10-01: a project saved before its "<name> Samples" copies were named relative to it keeps
       // their old absolute place: moved with the project, they are found beside it again.
       const fs::path dir = rel.parent_path().filename();

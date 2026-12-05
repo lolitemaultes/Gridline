@@ -128,7 +128,7 @@ void testSameNamedProjects(const fs::path& root) {
   // An older backup without a key (written before this fix).
   std::string err;
   fs::create_directories(fs::u8path(pol.globalFolder));
-  const std::string legacy = pol.globalFolder + "/Song (backup 2020-01-01 10-00-00).gridline";
+  const std::string legacy = (fs::u8path(pol.globalFolder) / "Song (backup 2020-01-01 10-00-00).gridline").u8string();  // the folder's own separator
   check(saveProject(legacy, songWithTempo(77.0), &err), "an older backup without a key");
 
   const int64_t t0 = 1700000000;

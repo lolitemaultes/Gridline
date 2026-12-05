@@ -289,6 +289,22 @@ std::atomic<int> versionRuns{0};  // each run its own output files (set-up and u
 
 std::string runVersion(const std::vector<std::string>& argv, double seconds) {
   if (argv.empty()) return "";
+#if defined(_WIN32)
+  // A Windows program is a PE image ("MZ" first). A file named .exe that is not one (a broken or
+  // cut-short download) is refused here instead of being handed to the system to start.
+  {
+    std::error_code fec;
+    const fs::path exe = fs::u8path(argv[0]);
+    std::string ext = exe.extension().u8string();
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (ext == ".exe" && fs::is_regular_file(exe, fec)) {
+      std::ifstream f(exe, std::ios::binary);
+      char m[2] = {0, 0};
+      f.read(m, 2);
+      if (!f || m[0] != 'M' || m[1] != 'Z') return "";
+    }
+  }
+#endif
   std::vector<std::string> a = argv;
   a.push_back(argv.back().find("ffmpeg") != std::string::npos ? "-version" : "--version");
   std::error_code ec;

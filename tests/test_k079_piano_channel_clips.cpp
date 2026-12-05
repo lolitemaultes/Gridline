@@ -59,10 +59,13 @@ struct CollabPair {
   void pump() { sim::settle(net, {&a, &b}, clock); }
 };
 
+// A scratch file in this system's temp folder ("/tmp" is not there on Windows).
+std::string tempPath(const char* name) { return (std::filesystem::temp_directory_path() / name).u8string(); }
+
 // Creates a temporary stereo WAV file containing a constant-amplitude sine wave
 // (same on L and R) so clip gain and pan RMS ratios are exact.
 std::string writeSineWav(const std::string& path, int sr = 44100, int frames = 44100) {
-  std::ofstream f(path, std::ios::binary);
+  std::ofstream f(std::filesystem::u8path(path), std::ios::binary);
   const int channels = 2;
   const int bits = 16;
   const uint32_t dataBytes = static_cast<uint32_t>(frames * channels * (bits / 8));
@@ -173,7 +176,7 @@ void testK413ChannelAutoLanes() {
 }
 
 void testK414AudioClipGainPan() {
-  const std::string wav = writeSineWav("/tmp/gl_k079_test_sine.wav");
+  const std::string wav = writeSineWav(tempPath("gl_k079_test_sine.wav"));
   Document doc(makeEmptySong());
   const ObjectId ch = doc.addChannel("gl.sampler", "Audio");
   doc.editChannel(ch, "load sample", [&](Channel& c) {
@@ -281,7 +284,7 @@ void testK422PreviewWhilePlayingSetting() {
   expect(!st.getBool("piano.previewWhilePlaying"), "K-422: piano.previewWhilePlaying defaults to false");
   expect(st.set("piano.previewWhilePlaying", true), "K-422: setting can be toggled on");
   expect(st.getBool("piano.previewWhilePlaying"), "K-422: setting reads back true");
-  const std::string p = "/tmp/gl_k079_settings_k422.json";
+  const std::string p = tempPath("gl_k079_settings_k422.json");
   expect(st.save(p), "K-422: settings save");
   Settings st2;
   expect(st2.load(p), "K-422: settings load");
@@ -329,7 +332,7 @@ void testK423EventLaneSnapGrids() {
   expect(st.set(notelane::gridSettingKey(tools::NoteProp::Fine), 1), "K-423: save Fine grid");
   expect(st.set(notelane::gridSettingKey(tools::NoteProp::Velocity), 2), "K-423: save Velocity grid");
   expect(st.set(notelane::gridSettingKey(tools::NoteProp::Pan), 1), "K-423: save Pan grid");
-  const std::string p = "/tmp/gl_k079_settings_k423.json";
+  const std::string p = tempPath("gl_k079_settings_k423.json");
   expect(st.save(p), "K-423: settings save");
   Settings st2;
   expect(st2.load(p), "K-423: settings reload");

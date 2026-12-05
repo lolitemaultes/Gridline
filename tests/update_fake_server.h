@@ -219,6 +219,10 @@ class Server {
       if (r.dropAfter >= 0 && r.dropTimes > 0 && sent + static_cast<long>(n) > r.dropAfter) {
         n = static_cast<size_t>(std::max(0L, r.dropAfter - sent));
         if (n) sendAll(c, payload.data() + at, n);
+        // A real connection dies after its bytes have flowed for a while. Dropping it the moment
+        // they are written can end the transfer before the client's HTTP layer has handed them
+        // on (macOS's then discards them), and there would be nothing to resume from.
+        sleepMs(300, c);
         break;  // the connection drops
       }
       if (r.stallAfter >= 0 && r.stallTimes > 0 && !stalled && sent + static_cast<long>(n) > r.stallAfter) {

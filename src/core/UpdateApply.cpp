@@ -384,8 +384,19 @@ void clearJournal(const std::string& dir) {
 
 uint64_t fileId(const std::string& path) {
 #if defined(_WIN32)
-  (void)path;
-  return 0;
+  // The NTFS file index: like an inode it stays with the file or folder through a rename, which
+  // is how the next start tells whether a swap cut short had already put the new one in place.
+  // (Returning 0 here made recover() undo a finished swap and drop the old copy kept for rollback.)
+  // Opened without following a link (as lstat), and with backup semantics so folders open too.
+  HANDLE h = ::CreateFileW(P(path).wstring().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return 0;
+  BY_HANDLE_FILE_INFORMATION info{};
+  const bool ok = ::GetFileInformationByHandle(h, &info) != 0;
+  ::CloseHandle(h);
+  if (!ok) return 0;
+  const uint64_t id = (static_cast<uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+  return id;
 #else
   struct stat st{};
   if (::lstat(path.c_str(), &st) != 0) return 0;

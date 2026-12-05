@@ -97,7 +97,7 @@ struct FileOps {
   std::function<bool(const std::string& step)> before = [](const std::string&) { return true; };
   bool atomicExchange = true;  // use the system's exchange call where there is one
 };
-uint64_t fileId(const std::string& path);  // inode (0: none / Windows)
+uint64_t fileId(const std::string& path);  // inode, or the NTFS file index on Windows (0: none)
 bool exchangePaths(const std::string& a, const std::string& b);  // atomic, false when not supported
 
 // ---- checks before anything is downloaded ----

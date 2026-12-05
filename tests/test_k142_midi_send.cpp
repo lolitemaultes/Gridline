@@ -242,7 +242,10 @@ void timing(SyncOut mode, const char* name, size_t expectAtLeast) {
   // a shared test machine (CI set) the 99th percentile may be that much worse, for the senders meet
   // such moments independently; on any other machine the bars are as they were.
   const double noise = median(jitter);
-  const double allowance = std::getenv("CI") ? noise : 0.0;
+  // (Also half the poller's own 99th percentile there: a shared machine's trials can spread from
+  // half a millisecond to six for both senders alike, and their medians then differ by chance.
+  // A sender that is really late, by a clock tick or a missed wake, is still far past it.)
+  const double allowance = std::getenv("CI") ? std::max(noise, 0.5 * std::max(before.p99, 0.5)) : 0.0;
   std::printf("# the slowest 1 %% of plain 0.5 ms sleeps end %.3f ms later than the typical one (allowed on a shared test machine: %.3f ms)\n",
               noise, allowance);
   // at least as close to due as before (a small allowance for a busy test machine; on clock ticks,

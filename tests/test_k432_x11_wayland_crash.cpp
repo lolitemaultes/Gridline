@@ -61,9 +61,11 @@ namespace fs = std::filesystem;
 
 namespace {
 
-int dummyExternalHandler(void*, void*) { return 0; }
-int dummyOurHandler(void*, void*) { return 0; }
-int dummyDefaultHandler(void*, void*) { return 0; }
+// Each returns its own value: three identical bodies may be folded into one function (MSVC's
+// identical code folding does), and the three addresses must differ.
+int dummyExternalHandler(void*, void*) { return 1; }
+int dummyOurHandler(void*, void*) { return 2; }
+int dummyDefaultHandler(void*, void*) { return 3; }
 
 void testErrorPolicyGuardedDisplay() {
   xp::PolicyState st;
