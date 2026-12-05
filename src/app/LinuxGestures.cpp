@@ -389,7 +389,11 @@ const GlWlInterface kPointerInterface = {"wl_pointer", 1, 0, nullptr, 5, kPointe
 
 const GlWlInterface* kGetPointerTypes[1] = {&kPointerInterface};
 const GlWlMessage kSeatRequests[1] = {{"get_pointer", "n", kGetPointerTypes}};
-const GlWlInterface kSeatInterface = {"wl_seat", 1, 1, kSeatRequests, 0, nullptr};
+// (its events must be declared: the compositor sends "capabilities" (event 0, in version 1) as soon as the
+// seat is bound, and an event the interface does not list is a protocol error that ends the connection:
+// "interface 'wl_seat' has no event 0", and no window on mutter or KWin)
+const GlWlMessage kSeatEvents[1] = {{"capabilities", "u", kNullTypes}};
+const GlWlInterface kSeatInterface = {"wl_seat", 1, 1, kSeatRequests, 1, kSeatEvents};
 
 const GlWlMessage kRegistryRequests[1] = {{"bind", "usun", kNullTypes}};
 const GlWlMessage kRegistryEvents[2] = {

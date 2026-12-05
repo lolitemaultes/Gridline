@@ -76,6 +76,11 @@ namespace native = host::native;
 
 namespace {
 
+// Set once the app quits (settleClosingHostedEditors): a container still kept for a busy process is not
+// destroyed after that. Its process answers, or is stopped, as the engine goes, which is after the main
+// window and the display connection are gone (X calls then crashed); leaving takes the windows with it.
+std::atomic<bool> gLateDropsOff{false};
+
 bool gLog = false;
 int gStartPanel = -1;  // dev: settings panel page new windows start with
 float gUiScale = 1.0f;  // K-35: the main window's interface scale, this frame
@@ -550,6 +555,7 @@ struct PluginWindow {
       SDL_Window* sw = win;
       if (gLog || std::getenv("GRIDLINE_DEV_PLUGIN_WINDOWS")) std::fprintf(stderr, "[plugin-window] %s: container kept until its process answers\n", name.c_str());
       backend->whenAnswered([dropContainer, sw, n = name]() {
+        if (gLateDropsOff.load()) return;
         dropContainer();
         if (sw) SDL_DestroyWindow(sw);
         if (std::getenv("GRIDLINE_DEV_PLUGIN_WINDOWS")) std::fprintf(stderr, "[plugin-window] %s: container destroyed after its process answered\n", n.c_str());
@@ -1106,6 +1112,7 @@ void settleClosingHostedEditors() {
     if (w->abandoned) (void)w.release();  // the helper thread may still call back into it
   }
   list.clear();
+  gLateDropsOff.store(true);
 }
 
 // The same failure clicked again renews its message rather than stacking another one.

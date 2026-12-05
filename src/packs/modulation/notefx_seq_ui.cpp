@@ -47,6 +47,7 @@ void stepLane(App& a, const PluginTarget& t, const dusk::Canvas& cv, const EditT
   ImGui::SetCursorScreenPos(w0);
   ImGui::InvisibleButton("##lane", ImVec2(w1.x - w0.x, w1.y - w0.y));
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+  if (hov) ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);  // the wheel steps the bar, the window stays put
   const ImGuiIO& io = ImGui::GetIO();
   const float mx = (io.MousePos.x - cv.o.x) / cv.s, my = (io.MousePos.y - cv.o.y) / cv.s;
   const int hs = std::clamp(static_cast<int>(std::floor((mx - x) / cw)), 0, kSeqSteps - 1);
@@ -224,6 +225,7 @@ void seqEditorB(EditTarget& e) {
       if (ImGui::InvisibleButton("##note", ImVec2(p1.x - p0.x, p1.y - p0.y)))
         a.doc.setParam(pid, (v + (ImGui::GetIO().KeyShift ? 9 : 1)) % 10, false);
       const bool hv = ImGui::IsItemHovered();
+      if (hv) ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
       if (hv && ImGui::GetIO().MouseWheel != 0.0f) a.doc.setParam(pid, std::clamp(v + (ImGui::GetIO().MouseWheel > 0 ? 1 : -1), 0, 9), false);
       pui::devItemHere(pid);
       pui::paramMenuItem(a, pid, *d);

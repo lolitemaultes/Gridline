@@ -3,6 +3,7 @@
 // (timing exact across block sizes), sidechain and sends, patch host.
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 #include "../Check.h"
@@ -34,7 +35,10 @@ double evalExpr(const std::string& text, std::vector<double> vars = {}, std::vec
 // Runs the engine over a document's song for `frames` samples with a block size.
 struct Rig {
   ProgramBuilder builder;
-  AudioEngine eng{44100.0};
+  // (the engine on the heap: it is about 470 KB, and MSVC gives every Rig in main its own stack slot,
+  // which went past the 8 MB stack and crashed the test there)
+  std::unique_ptr<AudioEngine> engine = std::make_unique<AudioEngine>(44100.0);
+  AudioEngine& eng = *engine;
   std::vector<float> L, R;
   explicit Rig(const Song& s, bool play = true, PlayMode mode = PlayMode::Song) {
     eng.setProgram(builder.build(s));

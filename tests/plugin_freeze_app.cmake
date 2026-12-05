@@ -155,14 +155,15 @@ function(busy tag)
   idle_below(${tag} 50 400 "${tag}: no frame waits for the busy plugin")
   must(${tag} "plugwin frame 70: stalls [^\n]*\n  plugwin [^\n]* responding 1 crashed 0" "${tag}: it answers again, still open, not crashed")
   must(${tag} "responding again" "${tag}: a notice says it answers again")
-  # (here, inside the function: the run's output is this function's `out`)
-  if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
-    must(${tag} "plugwin frame 54: drawn [^\n]*not responding" "${tag}: the plugin's panel says it is not responding")
-  endif()
+  # (No check on Gridline's own panel here: a plugin with an interface of its own shows that interface,
+  # in its window or inside Gridline's, so the panel is drawn only while it loads ("plugwin drawn" lists
+  # one "loading"); the notice and the window's "responding 0" above are what the user sees.)
 endfunction()
 busy(busy)
 
-# 3b. Closed while busy: at once, and it opens again afterwards.
+# 3b. Closed while busy: at once, and it opens again afterwards (the wait after the close outlasts the busy
+# spell: 4 s here, 10 s on CI).
+math(EXPR close_rest "${busy_rest} + 1")
 run(busyclose "10 plugwin scan clap ${CLAP}
 14 plugwin pick 1 0 clap:org.gridline.test.gain
 16 waitfor never 2
@@ -170,7 +171,7 @@ run(busyclose "10 plugwin scan clap ${CLAP}
 40 plugwin close
 44 plugwin stalls
 48 plugwin info
-50 waitfor never 4
+50 waitfor never ${close_rest}
 60 plugwin fx 1 0
 62 waitfor never 1
 80 plugwin stalls
@@ -252,7 +253,7 @@ unset(ENV{GRIDLINE_PLUGIN_WINDOWS})
 
 # 7. The busy and the slow interface in the other layouts and the Light theme.
 set(ENV{GRIDLINE_SANDBOX_ALL} "1")
-set(ENV{GRIDLINE_TEST_GUI_BUSY_MS} "4000")
+set(ENV{GRIDLINE_TEST_GUI_BUSY_MS} "${busy_ms}")  # (as section 3: the checks read busy_ms)
 foreach(lay live logic tracker)
   busy(busy-${lay} --layout ${lay})
 endforeach()

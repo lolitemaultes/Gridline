@@ -3661,7 +3661,8 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k462_clip_param_menus_app.py $<TARGET_FILE:gridline-app>
                        ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_SOURCE_DIR}/assets/sounds/classic/startup.wav
                        ${CMAKE_BINARY_DIR}/k462_clip_param_menus)
-      set_tests_properties(k462_clip_param_menus PROPERTIES TIMEOUT 900)
+      # (it took 590 to 870 s on CI's shared Linux machines: 1800 s there)
+      set_tests_properties(k462_clip_param_menus PROPERTIES TIMEOUT 1800)
       # K-467: the Tracker Sampler's plugin window in Studio, Smooth and Clips (the entry rail and two pages): rail
       # rows and page tabs by the pointer; a loop point, an envelope point and a key-map zone dragged are each one
       # undo step and heard; every INVENTORY row is offered; the Tracker layout keeps its classic editor; state

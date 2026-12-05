@@ -540,9 +540,19 @@ void testSandbox() {
   expect(hi->sandboxed() && std::string(hi->backend()->format()) == "CLAP (sandbox)", "instance runs in the sandbox");
   PluginState st = defaultPluginState(kClapSynth);
   g->prepareHost(st, 48000);
+  // (the read-back comes over the sandbox's pipe: on Windows the pipe is checked about every 15 ms, so
+  // the first pump can come before it; up to 2 s)
   host::UiUpdate u;
-  hi->pumpUi(u);
-  expect(u.readback && u.values.size() == 4 && std::fabs(u.values[0] - 0.5f) < 1e-6f, "sandbox: parameters read back");
+  for (int i = 0; i < 400; ++i) {
+    u = host::UiUpdate{};
+    hi->pumpUi(u);
+    if (u.readback) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  expect(u.readback && u.values.size() == 4 && std::fabs(u.values[0] - 0.5f) < 1e-6f,
+         ("sandbox: parameters read back (readback " + std::to_string(u.readback ? 1 : 0) + ", " + std::to_string(u.values.size()) + " values, first " +
+          (u.values.empty() ? std::string("-") : std::to_string(u.values[0])) + ")")
+             .c_str());
   std::vector<float> L, R;
   g->noteOn(1, 69.0, 1.0f, 100);
   g->noteOff(1, 300);

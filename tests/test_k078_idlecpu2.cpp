@@ -166,9 +166,17 @@ void indexPace() {
     ix.start();
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     expect(ix.size() == 0 && ix.done() == 0, "index: held, it does not start");
+    // Nothing is found until the hold ends. (Watched over the whole hold rather than counting the
+    // worker's rests: it runs as a background job, and on a busy Windows machine it may first get a
+    // core only after the hold is over, with nothing left to wait out.)
+    bool quiet = true;
+    while (since(t0) < 0.55) {
+      quiet = quiet && ix.size() == 0 && ix.done() == 0;
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
     ix.waitIdle();
     expect(since(t0) >= 0.55 && ix.done() == static_cast<size_t>(kFiles), "index: it starts when the hold ends and finishes");
-    expect(ix.rests() > 0, "index: the hold was waited out");
+    expect(quiet, ("index: the hold was waited out (" + std::to_string(ix.rests()) + " rests)").c_str());
 #if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     expect(ix.lowPriority(), "index: the worker runs as a background job");
 #endif

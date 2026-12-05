@@ -117,10 +117,15 @@ def main():
         hand = os.path.join(out, name + ".hand")
         with open(hand, "w") as fp:
             fp.write(hands[name])
+        # The script lets go of the pointer ("sdlrel") right after its last click: the hand starts
+        # (and finds where its pointer shows) a set time after the deck is ready, and on a slow machine
+        # a few frames are already that long, so a later "sdlrel" let the script's pointer cover it.
         s = answer
         if hands[name].startswith("play 1"):
-            s += "14 move %d %d\n16 down 0\n17 up 0\n19 waitfor platter-playing 120\n" % play
-        s += "24 sdlrel 0 0\n26 waitfor platter-hand-done 60\n"
+            s += "14 move %d %d\n16 down 0\n17 up 0\n18 sdlrel 0 0\n19 waitfor platter-playing 120\n" % play
+        else:
+            s += "13 sdlrel 0 0\n"
+        s += "26 waitfor platter-hand-done 60\n"
         rc, o = run_app(app, out, name, s, 40, {"GRIDLINE_PLATTER_HAND": hand, "GRIDLINE_PLATTER_TAPE": os.path.join(out, name)})
         check(rc == 0 and "hand done" in o, "%s: the app played the hand through" % name)
         if rc != 0 or "hand done" not in o:

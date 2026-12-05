@@ -631,6 +631,10 @@ inline bool graphPad(App& a, const PluginTarget& t, const char* id, ImVec2 p0, I
   ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)));
   const ImGuiID gid = ImGui::GetItemID();
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+  // The wheel is the pad's while the pointer is on it (claimed every hovered frame: a claim made only when
+  // the wheel turns comes a frame late, and the window scrolls the pad away from under the pointer first).
+  if (hov && pw >= 0) ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
+  if (hov && pwShift >= 0) ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelX);
   if (px >= 0) pui::devItemHere(t.pid(px), p0, p1);
   if (menu && (px >= 0 || py >= 0)) pui::paramMenuItem(a, t.pid(px >= 0 ? px : py));
   if (dev) {

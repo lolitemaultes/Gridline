@@ -622,6 +622,7 @@ void jog(const Canvas& cv, App& a, const PluginTarget& t, Ed& e, int d, float cx
   const float r2 = dx * dx + dy * dy;
   const bool vinyl = on(a, t, deckParam(d, DVinyl));
   const bool hv = ImGui::IsItemHovered();
+  if (hv) ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);  // the wheel nudges: claimed while hovered, so the editor never scrolls first
   // (c080: the left button anywhere on the platter's square holds the record, its edge too, as a
   // turntable's record is grabbed; the right button drags a nudge, as does the left with VINYL off)
   if ((hv && !vinyl && !u.platterDrag) || u.rimDrag) {
@@ -667,7 +668,6 @@ void jog(const Canvas& cv, App& a, const PluginTarget& t, Ed& e, int d, float cx
   // the scroll wheel over the platter: a nudge (the editor does not scroll under it)
   const float wheel = ImGui::GetIO().MouseWheel;
   if (hv && wheel != 0) {
-    ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
     send(a, t, d, CmdNudge, 0, wheel * kScrollNudgeTurns, 0, ns);
   }
   devHand(a, t, e, d, c, R, turns);  // (tests only)

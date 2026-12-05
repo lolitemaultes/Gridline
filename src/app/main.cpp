@@ -5553,7 +5553,17 @@ int main(int argc, char** argv) {
                                           : uiscale::effectiveScale(app.settings.getNumber("ui.scale"), app.settings.getBool("ui.scaleAuto"), autoDpi, 0, 0));
     viewports::setAllowed(app.settings.getBool("ui.detachWindows"));
     ImGui_ImplOpenGL3_NewFrame();
-    ImGui_ImplSDL2_NewFrame();
+    {
+      ImGuiContext& gx = *ImGui::GetCurrentContext();
+      const int queuedBefore = gx.InputEventsQueue.Size;
+      ImGui_ImplSDL2_NewFrame();
+      // A scripted run (--dev-input): the pointer is only where the script or its SDL events put it. The
+      // backend's fallback (the system pointer, when the window has focus but the pointer is not over it:
+      // a hidden window under X11) would move it each frame to wherever the X server's pointer happens to be.
+      if (!devInput.empty() && !xdragui::active())
+        for (int i = gx.InputEventsQueue.Size - 1; i >= queuedBefore; --i)
+          if (gx.InputEventsQueue[i].Type == ImGuiInputEventType_MousePos) gx.InputEventsQueue.erase(gx.InputEventsQueue.Data + i);
+    }
     if (winW > 0 && winH > 0) viewports::beginFrame(uiScale, ImVec2(static_cast<float>(winW) / uiScale, static_cast<float>(winH) / uiScale));
     xdragui::feedPointer();  // J-75: the drag position wins over the backend's pointer fallback
     if (fixedDt > 0) io.DeltaTime = static_cast<float>(fixedDt);

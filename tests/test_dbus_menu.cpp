@@ -92,17 +92,20 @@ void mockBus() {
     dbusmenu::Bus host;
     expect(host.open() && host.requestName("com.canonical.AppMenu.Registrar"), "mock bus: the stand-in host owns the registrar name");
     expect(within(3000, slowest, [&] { host.step(0); return w.hostPresent(); }), "mock bus: the host is seen without asking");
+    // A tree with labels that are not UTF-8 (libdbus would end the program on them unsanitised).
+    // (Served from the start: ids are kept per label path, so the click below finds New at id 2 whichever
+    // of the two posts the worker has served by then. With plain labels first, New moved to id 4 once
+    // this tree was served, and the click on id 2 came back only when it beat that update.)
+    std::vector<Item> bad = {menu("File\xC3", {item("New\xFF\xFEone", "file-new"), item("Open", "file-open")})};
     // GitHub #85: a name on the bus is not a menu on screen. Until the host reads the menus, the
     // app keeps its own menu row.
-    w.post({}, {menu("File", {item("New", "file-new")})}, true, 0);
+    w.post({}, bad, true, 0);
     for (int i = 0; i < 30; ++i) {
       host.step(0);
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     expect(w.hostPresent() && !w.hostShows(), "mock bus: a host that never read the menus does not show them (#85)");
-    // A tree with labels that are not UTF-8 (libdbus would end the program on them unsanitised),
-    // read by the stand-in menu bar, then an item clicked there.
-    std::vector<Item> bad = {menu("File\xC3", {item("New\xFF\xFEone", "file-new"), item("Open", "file-open")})};
+    // The tree read by the stand-in menu bar, then an item clicked there.
     t = Clock::now();
     w.post({}, bad, true, 0);
     slowest = std::max(slowest, msSince(t));
