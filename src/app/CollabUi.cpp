@@ -1389,6 +1389,13 @@ void drawInvite(App& a, Session& s, Hub& hub) {
   } else if (iv->status == Hub::InviteStatus::Preparing) {
     statusLine(std::string(tr("Preparing the invite")) + dots(), P.hot, P.text, true);
     note(tr("Finding this computer's network addresses."));
+    // (it can take a few seconds: it can be called off before the code is there, as after)
+    alignRight(ui::TextButtonWidth("Cancel invite"));
+    if (ui::TextButton("Cancel invite", false, 0, "Stop making this invite")) {
+      hub.cancelInvite(u.inviteId);
+      u.inviteId.clear();
+      u.reinviteFor.clear();
+    }
   } else if (iv->status == Hub::InviteStatus::Connected) {
     statusLine(fmt1(tr("%s joined"), iv->joinerName.empty() ? std::string(tr("Someone")) : iv->joinerName), P.led);
     if (!iv->safety.empty()) {

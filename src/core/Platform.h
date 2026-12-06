@@ -59,6 +59,10 @@ void lowerThisThreadPriorityOnTime();
 // lowest priority of the normal class (Windows background mode is left out: only the thread itself
 // can end it, so a stop could not lift it; see ThreadLift). True when the system took it.
 bool backgroundThisThread();
+// The calling thread back to normal scheduling after backgroundThisThread (macOS, Windows; Linux /
+// BSD: nothing, a nice value is not raised again without a privilege). For a background job that finds
+// its stop already asked for: the stop's lift may have come before the job lowered itself.
+void normalThisThread();
 // A stop that waits for a background job (cancels, then joins it) lifts the job's thread to normal
 // scheduling for the wait: on a busy machine a background thread may otherwise not run again for
 // seconds (Windows runs a starved low priority thread only after about 4 s), so it could not see the

@@ -1411,6 +1411,9 @@ void Index::run(std::vector<std::pair<std::string, bool>> roots) {
   // (Pace, holdFor), so a first run on a large library never takes a core from the music or the
   // interface. A cancelled pass keeps what it found (saved below); the next one goes on from there.
   lowPriority_ = platform::backgroundThisThread();
+  // (on a busy machine the thread may get here only after a stop: its lift came first, and the line
+  // above undid it, so the thread lifts itself; stop() sets cancel_ before it lifts)
+  if (cancel_) platform::normalThisThread();
   const double walkGap = runPace_.walkPerSec > 0 ? 64.0 / runPace_.walkPerSec : 0.0;
   const double fileGap = runPace_.filesPerSec > 0 ? 1.0 / runPace_.filesPerSec : 0.0;
   auto lap = std::chrono::steady_clock::now();

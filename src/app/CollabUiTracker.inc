@@ -1021,6 +1021,15 @@ void tPageInvite(App& a, Session& s, Hub* hub, ImVec2 t0, ImVec2 t1, float pad) 
       col.next(gT.rowH);
     }
     tNote(col, tr("Finding this computer's network addresses."), P.textFaint, 1);
+    // (it can take a few seconds: it can be called off before the code is there, as after)
+    if (col.room(gT.rowH, "invite buttons")) {
+      if (tButtonRight(a, col, "##tinvitecancel", "Cancel invite", "Stop making this invite")) {
+        hub->cancelInvite(u.inviteId);
+        u.inviteId.clear();
+        u.reinviteFor.clear();
+      }
+      col.next(gT.rowH);
+    }
   } else if (iv->status == Hub::InviteStatus::Connected) {
     if (col.room(gT.rowH, "joined")) {
       tLamp(ImVec2(col.x0 + 10, col.y + gT.rowH * 0.5f), P.led);

@@ -7401,6 +7401,10 @@ msgstr ""
 msgid "Still not connected: a router or firewall on one side probably blocks direct connections. Turn off VPNs, allow Gridline through the firewall, and run Test my connection in Settings > Collaboration on both computers."
 msgstr ""
 
+#: src/app/CollabUi.cpp src/app/CollabUiTracker.inc
+msgid "Stop making this invite"
+msgstr ""
+
 #: src/app/CollabUi.cpp
 msgid "Stop preview"
 msgstr ""

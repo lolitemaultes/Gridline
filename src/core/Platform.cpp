@@ -258,6 +258,14 @@ bool backgroundThisThread() {
 #endif
 }
 
+void normalThisThread() {
+#if defined(__APPLE__)
+  pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+#elif defined(_WIN32)
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+#endif
+}
+
 ThreadLift::ThreadLift(std::thread& t) {
   if (!t.joinable()) return;
 #if defined(__APPLE__)

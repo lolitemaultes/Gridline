@@ -5966,7 +5966,7 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DTESTBIN=$<TARGET_FILE:gridline_test_platter>
                      -DOUT=${CMAKE_BINARY_DIR}/platter_jog_app -P ${CMAKE_SOURCE_DIR}/tests/platter_jog_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-    set_tests_properties(platter_jog_app PROPERTIES TIMEOUT 400)
+    set_tests_properties(platter_jog_app PROPERTIES TIMEOUT 900)  # (a slow CI machine: past 400 s; the Zorin laptop 332 s)
     # c080: the mouse on the record end to end, in real time: hand traces at real frame pacing
     # (dropped frames, merged events) through the real interface and audio engine, against the
     # reference scratch loop model (tests/platter_e2e/run.py). GUI test: run it on its own.

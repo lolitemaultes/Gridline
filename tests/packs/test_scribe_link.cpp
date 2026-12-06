@@ -724,7 +724,7 @@ void testRenderUnderLoad() {
   expect(first->sample(0) == first->sample(1), "load: before the render, the program plays the source");
   std::atomic<ChannelAux*> live{first.get()};
   std::atomic<bool> stop{false};
-  std::atomic<long> blocks{0}, slow{0};
+  std::atomic<long> blocks{0}, slow{0}, over{0};
   std::atomic<double> worst{0};
   std::atomic<bool> heardTake{false};
   std::unique_ptr<Generator> g = packs::createGenerator(packs::scribe::kType);
@@ -751,6 +751,7 @@ void testRenderUnderLoad() {
       const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
       if (dt > worst.load()) worst.store(dt);
       if (dt > budget * 0.5) slow.fetch_add(1);
+      if (dt >= budget) over.fetch_add(1);
       if (aux->sample(0) != aux->sample(1)) heardTake.store(true);
       blocks.fetch_add(1);
       at += block;
@@ -778,7 +779,11 @@ void testRenderUnderLoad() {
 #endif
 #endif
 #ifndef GL_SCRIBE_SANITIZED
-  expect(worst.load() < budget, "load: no audio block took longer than its own duration while rendering");
+  // (wall-clock time, as a render holding up the audio thread would cost it: one block over its
+  // duration is the system stopping the thread once (a NetBSD VM: one of 16 at 10 ms); held up by the
+  // render, block after block would be, user decision 0.7.9)
+  std::printf("  blocks at or over their duration: %ld\n", over.load());
+  expect(over.load() <= 1 && worst.load() < 4 * budget, "load: no audio block held up while rendering (at most one over its duration, none past 4x)");
 #endif
 }
 

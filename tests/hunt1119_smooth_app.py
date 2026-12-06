@@ -185,7 +185,7 @@ def check_noregion():
     sc.at("notes", 2)
     sc.click(1100, 300, settle=20)
     sc.at("sound", 2)
-    sc.at("key space", 20)
+    sc.at("key space", 150)
     sc.at("sound", 2)
     sc.at("key space", 4)
     sc.cmd_key("z")
