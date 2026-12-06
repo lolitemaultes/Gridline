@@ -6,7 +6,7 @@
 #   2. drags the rim clockwise: the deck speeds up for a moment (a nudge), and still plays;
 #   3. scrolls over the platter: a nudge too, and the editor does not scroll away;
 #   4. screenshots with the pointer on the rim (its nudge ring lit): Dark and Light, 100% and 200%.
-# The trace lines come from the editor's GRIDLINE_PLATTER_TRACE hook ("platter: state ... speed x",
+# The trace lines come from the editor's GRIDLINE_PLATTER_TRACE hook ("platter: state ... speed x", "platter: peak A x",
 # "platter: rect platterA x0 y0 x1 y1").
 #   cmake -DAPP=<gridline-app> -DTESTBIN=<gridline_test_platter> -DOUT=<dir> -P platter_jog_app.cmake
 cmake_minimum_required(VERSION 3.16)
@@ -128,12 +128,14 @@ check("the record turned anti-clockwise by the mouse plays backwards" scratch_ou
 
 # ---- 2. the rim dragged clockwise nudges the speed up for a moment (with the right button: the left one
 # holds the record anywhere on the platter, its edge too, so a left drag is a scratch; it passed through
-# 1.02 on the way up only on a fast machine)
+# 1.02 on the way up only on a fast machine). The speed is deck A's peak of the last 250 ms ("platter: peak A"):
+# each step of the drag pushes the speed for a few audio buffers, and a frame 100 ms long (CI) samples
+# the speed between two pushes.
 math(EXPR rRim "${R} - 5")
 circle(rim 24 ${platterA_x} ${platterA_y} ${rRim} 1 6 1)
 run(rim 120 "${answer}${play}${rim}")
 set(last_out "${rim_out}")
-check("the rim dragged clockwise speeds the deck up for a moment" rim_out MATCHES "playing 1 speed 1\\.(0[2-9]|[1-4])")
+check("the rim dragged clockwise speeds the deck up for a moment" rim_out MATCHES "platter: peak A 1\\.(0[2-9]|[1-4])")
 check("... without scratching it (never backwards)" NOT rim_out MATCHES "playing 1 speed -")
 
 # ---- 3. the scroll wheel over the platter nudges too
@@ -151,7 +153,7 @@ run(scroll 90 "${answer}${play}24 move ${platterA_x} ${platterA_y}
 30 waitfor platter-nudged 20
 ")
 set(last_out "${scroll_out}")
-check("scrolling over the platter speeds the deck up for a moment" scroll_out MATCHES "playing 1 speed 1\\.(0[1-9]|[1-4])")
+check("scrolling over the platter speeds the deck up for a moment" scroll_out MATCHES "platter: peak A 1\\.(0[1-9]|[1-4])")
 
 # ---- 4. the nudge ring under the pointer: Dark, Light, 100% and 200%
 math(EXPR rimY "${platterA_y} - ${R} + 5")
@@ -207,7 +209,7 @@ foreach(lay live logic tracker)
   circle(rimL 24 ${platterA_x} ${platterA_y} ${rRimL} 1 6 1)  # (the right button: see section 2)
   run(rim_${lay} 120 "${answerL}${playL}${rimL}" --layout ${lay})
   set(last_out "${rim_${lay}_out}")
-  check("${lay}: the rim nudges the speed up" rim_${lay}_out MATCHES "playing 1 speed 1\\.(0[2-9]|[1-4])")
+  check("${lay}: the rim nudges the speed up" rim_${lay}_out MATCHES "platter: peak A 1\\.(0[2-9]|[1-4])")
   math(EXPR rimYL "${platterA_y} - ${RL} + 5")
   run(rim_${lay}_dark 40 "${answerL}24 move ${platterA_x} ${rimYL}\n" --layout ${lay})
   run(rim_${lay}_light 40 "${answerL}24 move ${platterA_x} ${rimYL}\n" --layout ${lay} --light)

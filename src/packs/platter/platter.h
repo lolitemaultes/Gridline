@@ -552,6 +552,7 @@ struct LiveView {
   double pos = 0;           // read position (source frames)
   int64_t posNs = 0;        // when the audio thread published it (hub::nowNs)
   double speed = 0;         // read speed relative to the file's own speed (1 = original)
+  double speedPeak = 0;     // the highest speed of about the last 250 ms (a nudge's push can fall between two frames)
   bool playing = false;     // motor on
   bool touched = false;     // a hand is on the platter (controller or mouse)
   bool slipping = false;

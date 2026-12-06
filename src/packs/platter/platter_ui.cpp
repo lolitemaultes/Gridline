@@ -742,7 +742,7 @@ void trace(App& a, const PluginTarget& t, Ed& e, const char* state, const LiveVi
   if (std::string(state) == "ready") devsig::reach("platter-ready");
   if (lv[0].playing || lv[1].playing) devsig::reach("platter-playing");
   if (lv[0].capturing || lv[1].capturing) devsig::reach("platter-capturing");
-  if (lv[0].playing && lv[0].speed > 1.01) devsig::reach("platter-nudged");  // deck A sped up for a moment
+  if (lv[0].playing && lv[0].speedPeak > 1.01) devsig::reach("platter-nudged");  // deck A sped up for a moment
   // (both decks loaded and their grids analysed: the editor's layout no longer shifts)
   if (e.m.deck[0].file >= 0 && e.m.deck[1].file >= 0 && e.m.deck[0].analysed && e.m.deck[1].analysed) {
     devsig::reach("platter-analysed");
@@ -769,6 +769,16 @@ void trace(App& a, const PluginTarget& t, Ed& e, const char* state, const LiveVi
     if (hb != lastHot) {
       lastHot = hb;
       std::printf("%s\n", hb);
+      std::fflush(stdout);
+    }
+  }
+  {  // deck A's highest speed of the last moment, while it plays (a nudge's push, even between two frames)
+    static std::string lastPeak;
+    char pb[64];
+    std::snprintf(pb, sizeof pb, "platter: peak A %.2f", lv[0].playing ? lv[0].speedPeak : 0.0);
+    if (pb != lastPeak) {
+      lastPeak = pb;
+      std::printf("%s\n", pb);
       std::fflush(stdout);
     }
   }

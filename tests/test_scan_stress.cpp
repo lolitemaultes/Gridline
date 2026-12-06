@@ -23,6 +23,17 @@
 #include <string>
 #include <thread>
 #include <vector>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <time.h>
+#endif
 
 #include "Check.h"
 #include "Hermetic.h"
@@ -42,6 +53,21 @@ namespace {
 std::string gScanner;
 
 double since(Clock::time_point t0) { return std::chrono::duration<double>(Clock::now() - t0).count(); }
+
+// The CPU time this thread has used, in seconds: the work it did, not the time the system kept it
+// waiting (a busy machine launching hundreds of scanner processes stops the reading thread now and then).
+double threadCpu() {
+#if defined(_WIN32)
+  FILETIME c, e, k, u;
+  if (!GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u)) return 0;
+  auto sec = [](const FILETIME& t) { return static_cast<double>((static_cast<uint64_t>(t.dwHighDateTime) << 32) | t.dwLowDateTime) * 1e-7; };
+  return sec(k) + sec(u);
+#else
+  timespec ts{};
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0) return 0;
+  return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) * 1e-9;
+#endif
+}
 
 void touch(const fs::path& p) {
   fs::create_directories(p.parent_path());
@@ -381,17 +407,20 @@ void testCollection(const std::string& dir) {
   const auto t0 = Clock::now();
   host::scanReadLongestWait(true);
   host::startScan(gScanner, false);
-  double worst = 0;
-  int frames = 0, slow = 0;
+  double worst = 0, worstWall = 0;
+  int frames = 0, slow = 0, slowWall = 0;
   for (;;) {
     const auto f0 = Clock::now();
+    const double c0 = threadCpu();
     // What a frame of the interface reads (status line, plugin manager, browser).
     const host::ScanStatus st = host::scanStatus();
     const auto entries = host::cacheEntries();
     const auto groups = host::pluginGroups();
-    const double t = since(f0);
+    const double t = threadCpu() - c0, tw = since(f0);  // (its own work; and the wall clock's, printed)
     worst = std::max(worst, t);
     slow += t >= 0.25 ? 1 : 0;
+    worstWall = std::max(worstWall, tw);
+    slowWall += tw >= 0.25 ? 1 : 0;
     ++frames;
     if (!st.running || since(t0) > 400) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(8));
@@ -400,9 +429,9 @@ void testCollection(const std::string& dir) {
   const double wall = since(t0);
   const host::ScanStatus st = host::scanStatus();
   const double waited = host::scanReadLongestWait();
-  std::printf("collection: %d of %d scanned in %.1f s, %d failed (%d expected), %d plugins, %d frames, longest read %.1f ms, %d of 250 ms or more, "
-              "longest wait for the scan %.2f ms\n",
-              st.done, st.total, wall, st.failed, failing, st.classes, frames, worst * 1e3, slow, waited * 1e3);
+  std::printf("collection: %d of %d scanned in %.1f s, %d failed (%d expected), %d plugins, %d frames, longest read %.1f ms of CPU "
+              "(%.1f ms on the clock), %d of 250 ms or more (%d on the clock), longest wait for the scan %.2f ms\n",
+              st.done, st.total, wall, st.failed, failing, st.classes, frames, worst * 1e3, worstWall * 1e3, slow, slowWall, waited * 1e3);
   expect(!st.running && st.total == 1836 && st.done == 1836, "collection: the first scan of 1836 plugins ends by itself");
   // K-150: a failing check names what failed that should not have (and why).
   for (const auto& e : host::cacheEntries()) {
@@ -414,10 +443,11 @@ void testCollection(const std::string& dir) {
   expect(st.classes == 1836 - failing - 2 + 240, "collection: every plugin is listed, the shells' 120 each included");
   // The interface waiting for the scan would wait for seconds (the scan timeout is 3 s) or for the
   // cache being written. K-150: checked by the reads' wait for the scan's lock, strictly. Their own
-  // time: a busy or virtual machine stops the reading thread now and then (a FreeBSD VM: one read of
-  // 1.2 s among hundreds, no wait for the scan), so one read may be slow, short of a stall; reads that
-  // are slow again and again (the plugin list is also grouped again on this thread twice a second
-  // during the scan) are work done on the interface's thread, and fail.
+  // work, as the CPU time the reading thread used: a busy or virtual machine stops the thread now and
+  // then (a FreeBSD VM: one read of 1.2 s on the clock among hundreds; Windows launching the scanners:
+  // three of 250 to 600 ms), which is not the interface's work; reads that cost the thread a quarter
+  // second again and again (the plugin list is also grouped again on it twice a second during the
+  // scan) are, and fail.
   expect(waited < 0.1 && slow <= 1 && worst < 2.5, "collection: what the interface reads every frame stays quick during the scan");
   host::ScanCache disk(dir + "/collection-config/plugin-cache.json");
   expect(disk.load() && disk.entries().size() == 1836, "collection: the cache file holds every plugin at the end");

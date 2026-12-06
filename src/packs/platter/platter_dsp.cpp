@@ -2105,7 +2105,13 @@ class Deck {
     pubLoaded_.store(loaded(), std::memory_order_relaxed);
     pubPos_.store(pos_, std::memory_order_relaxed);
     pubNs_.store(hub::nowNs(), std::memory_order_relaxed);
-    pubSpeed_.store(prevRate_ / std::max(1e-9, unity()), std::memory_order_relaxed);
+    const double sp = prevRate_ / std::max(1e-9, unity());
+    pubSpeed_.store(sp, std::memory_order_relaxed);
+    {  // the highest speed of about the last 250 ms: held for that long from where it was
+      const int64_t now = pubNs_.load(std::memory_order_relaxed);
+      if (sp >= hiSpeed_ || now - hiAt_ > 250'000'000) hiSpeed_ = sp, hiAt_ = now;
+      pubSpeedPeak_.store(hiSpeed_, std::memory_order_relaxed);
+    }
     pubMotor_.store(motor_, std::memory_order_relaxed);
     pubHand_.store(hand_ && !softHand_, std::memory_order_relaxed);
     pubWheel_.store(wheelTicks_, std::memory_order_relaxed);
@@ -2148,6 +2154,7 @@ class Deck {
     v.pos = pubPos_.load(std::memory_order_relaxed);
     v.posNs = pubNs_.load(std::memory_order_relaxed);
     v.speed = pubSpeed_.load(std::memory_order_relaxed);
+    v.speedPeak = pubSpeedPeak_.load(std::memory_order_relaxed);
     v.playing = pubMotor_.load(std::memory_order_relaxed);
     v.touched = pubHand_.load(std::memory_order_relaxed);
     v.wheelTicks = pubWheel_.load(std::memory_order_relaxed);
@@ -2322,6 +2329,9 @@ class Deck {
 
   // published
   std::atomic<bool> pubLoaded_{false}, pubMotor_{false}, pubHand_{false}, pubSlipping_{false}, pubLoopOn_{false}, pubCueLit_{false};
+  double hiSpeed_ = 0;  // (audio thread: the peak publish() holds, and since when)
+  int64_t hiAt_ = 0;
+  std::atomic<double> pubSpeedPeak_{0};
   std::atomic<double> pubPos_{0}, pubSpeed_{0}, pubSlipPos_{-1}, pubLoopIn_{-1}, pubLoopOut_{-1}, pubSavedIn_{-1}, pubSavedOut_{-1}, pubCue_{0},
       pubTempo_{0}, pubBeat_{0};
   std::array<std::atomic<double>, kHotCues> pubHot_{};

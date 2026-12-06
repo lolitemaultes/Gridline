@@ -138,7 +138,7 @@ jobs:
   macos:
     name: macOS ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    timeout-minutes: 210  # (macOS Intel: about 90 min to build, 60 to test)
     strategy:
       fail-fast: false
       matrix:
@@ -174,7 +174,7 @@ jobs:
   windows:
     name: Windows ${{ matrix.name }}
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 210  # (MSVC: about 95 min to build, then the tests)
     strategy:
       fail-fast: false
       matrix:
