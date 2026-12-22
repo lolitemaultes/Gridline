@@ -76,12 +76,14 @@ class Vst2Backend final : public Backend {
     b->readInfo();
     return b;
   }
-  ~Vst2Backend() override {
+  ~Vst2Backend() override { close(); }
+  void close() override {
     if (!fx_) return;
     if (editor_) editor_->b_ = nullptr;
     closeEditor();
     deactivate();
     dispatch(abi::opClose);
+    fx_ = nullptr;
   }
 
   abi::Effect* effect() const { return fx_; }

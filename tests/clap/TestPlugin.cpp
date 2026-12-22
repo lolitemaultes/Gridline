@@ -480,7 +480,9 @@ const clap_plugin_t* makeSynth(const clap_host_t* host) {
     synthOf(pl)->sr = sr;
     return true;
   };
-  p.deactivate = [](const clap_plugin_t*) {};
+  p.deactivate = [](const clap_plugin_t*) {
+    if (std::getenv("GRIDLINE_TEST_THROW_ON_CLOSE")) throw std::runtime_error("write: Broken pipe");
+  };
   p.start_processing = [](const clap_plugin_t*) { return true; };
   p.stop_processing = [](const clap_plugin_t*) {};
   p.reset = [](const clap_plugin_t* pl) { synthOf(pl)->amp = 0; };
@@ -773,7 +775,9 @@ const clap_plugin_t* makeGain(const clap_host_t* host) {
     gg->latency = want;
     return true;
   };
-  p.deactivate = [](const clap_plugin_t*) {};
+  p.deactivate = [](const clap_plugin_t*) {
+    if (std::getenv("GRIDLINE_TEST_THROW_ON_CLOSE")) throw std::runtime_error("write: Broken pipe");
+  };
   p.start_processing = [](const clap_plugin_t*) { return true; };
   p.stop_processing = [](const clap_plugin_t*) {};
   p.reset = [](const clap_plugin_t*) {};

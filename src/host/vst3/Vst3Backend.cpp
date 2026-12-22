@@ -112,6 +112,7 @@ class Backend final : public host::Backend {
     readParams();
   }
   bool bridged() const override { return bridged_; }
+  void close() override { p_->close(); }
 
   Plugin* plugin() { return p_.get(); }
   const char* format() const override { return "VST3"; }

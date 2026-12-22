@@ -373,6 +373,13 @@ class Core final : public HostedInstance {
   void goAway() {
     if (b_->onGoingAway) b_->onGoingAway();
     suspend();
+    if (!b_->lost()) {
+      try {
+        b_->close();
+      } catch (...) {
+        b_->markLost();
+      }
+    }
     if (b_->lost()) (void)b_.release();  // its destructor would call the plugin, and that throws
     b_.reset();
   }

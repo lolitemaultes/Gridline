@@ -190,11 +190,13 @@ class ClapBackend final : public Backend {
     return b;
   }
 
-  ~ClapBackend() override {
+  ~ClapBackend() override { close(); }
+  void close() override {
     if (!plugin_) return;
     editorGone();
     deactivate();
     plugin_->destroy(plugin_);
+    plugin_ = nullptr;
   }
 
   const clap_plugin_t* plugin() const { return plugin_; }

@@ -193,8 +193,11 @@ int Plugin::paramIndex(uint32_t id) const {
   return it != paramLookup_.end() && it->first == id ? it->second : -1;
 }
 
-Plugin::~Plugin() {
+Plugin::~Plugin() { close(); }
+
+void Plugin::close() {
   if (editorHost_) editorHost_->pluginGoingAway();
+  editorHost_ = nullptr;
   deactivate();
   if (compCP_ && ctrlCP_) {
     compCP_->disconnect(ctrlCP_.get());
