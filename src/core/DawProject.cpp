@@ -5,6 +5,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <sstream>
@@ -58,6 +59,14 @@ std::string safeName(std::string s) {
   for (char& c : s)
     if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.')) c = '_';
   return s.empty() ? std::string("file") : s;
+}
+
+bool holds(const fs::path& file, const std::vector<uint8_t>& bytes) {
+  std::error_code ec;
+  if (fs::file_size(file, ec) != bytes.size() || ec) return false;
+  std::ifstream in(file, std::ios::binary);
+  const std::vector<char> have((std::istreambuf_iterator<char>(in)), {});
+  return have.size() == bytes.size() && std::equal(have.begin(), have.end(), bytes.begin(), [](char x, uint8_t y) { return static_cast<uint8_t>(x) == y; });
 }
 
 // ------------------------------------------------------------------ export
@@ -1127,7 +1136,11 @@ bool importFile(const std::string& path, const std::string& audioDir, Song& out,
       if (!readZipEntry(path, e, b, nullptr)) return "";
       std::error_code ec;
       fs::create_directories(audioDir, ec);
-      const fs::path dst = fs::path(audioDir) / safeName(fs::path(name).filename().string());
+      const fs::path named = safeName(fs::path(name).filename().string());
+      fs::path dst = fs::path(audioDir) / named;
+      for (int k = 2; fs::exists(dst, ec) && !holds(dst, b); ++k)
+        dst = fs::path(audioDir) / (named.stem().string() + "_" + std::to_string(k) + named.extension().string());
+      if (fs::exists(dst, ec)) return extracted[name] = dst.string();
       std::ofstream o(dst, std::ios::binary);
       o.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
       if (!o) return "";

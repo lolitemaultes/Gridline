@@ -18,6 +18,7 @@
 #include "Check.h"
 #include "Hermetic.h"
 #include "core/Automation.h"
+#include "core/DawProject.h"
 #include "core/MidiFile.h"
 #include "core/MidiImport.h"
 #include "core/Params.h"
@@ -1210,6 +1211,56 @@ void testMidiExportLoopsAndMutes() {
   expect(muted.tracks[0].notes.size() == 1 && muted.tracks[0].notes[0].pitch == 60 && pm.tracks[0].notes.size() == 1, "muted notes stay out of the MIDI file");
 }
 
+// Two archive files whose names become the same on disk, and a second import into the same folder.
+void testDawProjectAudioNames() {
+  const auto write = [](const fs::path& p, const std::string& text) { std::ofstream(p, std::ios::binary) << text; };
+  const auto read = [](const std::string& p) {
+    std::ifstream f(fs::u8path(p), std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(f), {});
+  };
+  const fs::path dir = fs::path(scratch) / "dawproject";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  const auto archive = [&](const std::string& name, const std::string& a, const std::string& b) {
+    const auto track = [](const std::string& id, const std::string& file) {
+      return "<Lanes track=\"" + id + "\"><Clips><Clip time=\"0\" duration=\"4\"><Audio channels=\"1\" duration=\"2\" sampleRate=\"44100\"><File path=\"" + file +
+             "\"/></Audio></Clip></Clips></Lanes>";
+    };
+    write(dir / "project.xml",
+          "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Project version=\"1.0\"><Structure><Track id=\"t1\" name=\"A\" contentType=\"audio\"/>"
+          "<Track id=\"t2\" name=\"B\" contentType=\"audio\"/></Structure><Arrangement><Lanes timeUnit=\"beats\">" +
+              track("t1", "one/kick.wav") + track("t2", "two/kick.wav") + "</Lanes></Arrangement></Project>");
+    write(dir / "a.bin", a), write(dir / "b.bin", b);
+    ZipWriter z;
+    const std::string path = (dir / name).string();
+    const bool ok = z.open(path) && z.addFile("project.xml", (dir / "project.xml").string()) && z.addFile("one/kick.wav", (dir / "a.bin").string()) &&
+                    z.addFile("two/kick.wav", (dir / "b.bin").string()) && z.close();
+    expect(ok, "a test archive is written");
+    return path;
+  };
+  const auto files = [](const Song& s) {
+    std::vector<std::string> out;
+    Song copy = s;
+    forEachFileRef(copy, [&](std::string& p) {
+      if (!p.empty()) out.push_back(p);
+    });
+    return out;
+  };
+  const std::string audio = (dir / "audio").string();
+  Song s1, s2, s3;
+  std::string err;
+  expect(dawproject::importFile(archive("1.dawproject", "first", "second"), audio, s1, nullptr, &err), "DAWproject imports");
+  const std::vector<std::string> f1 = files(s1);
+  expect(f1.size() == 2 && f1[0] != f1[1] && read(f1[0]) == "first" && read(f1[1]) == "second", "files of the same name each keep their own audio");
+  expect(dawproject::importFile(archive("2.dawproject", "third", "second"), audio, s2, nullptr, &err) && f1.size() == 2 && read(f1[0]) == "first" &&
+             files(s2).size() == 2 && read(files(s2)[0]) == "third",
+         "a second import leaves the audio of the first alone");
+  const auto count = [&] { return std::distance(fs::directory_iterator(audio), fs::directory_iterator()); };
+  const auto before = count();
+  expect(dawproject::importFile(archive("3.dawproject", "first", "second"), audio, s3, nullptr, &err) && count() == before && files(s3) == f1,
+         "the same audio again uses the files that are there");
+}
+
 }  // namespace
 
 int main() {
@@ -1229,5 +1280,6 @@ int main() {
   testExportSplitKindsApart();
   testLongMidiImport();
   testMidiExportLoopsAndMutes();
+  testDawProjectAudioNames();
   return finish();
 }
