@@ -492,7 +492,7 @@ struct Collector {
         for (const auto& n : it->second) slides = slides || n.slide;
         const std::vector<Note> played = slides ? bend::slidesAsBends(it->second, s.slidesAnyColour) : std::vector<Note>{};
         for (const auto& n : slides ? played : it->second)
-          if (n.start >= from && n.start < limit) {
+          if (!n.muted && n.start >= from && n.start < limit) {
             const Tick len = std::min(n.length, noteEnd - n.start);
             if (mpe) {
               if (!n.slide) addMpeNote(tr, c.id, n, offset + n.start - from, len);

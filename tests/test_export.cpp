@@ -1182,7 +1182,7 @@ void testLongMidiImport() {
   expect(added == 1 && loadProjectText(projectToText(t), "", back, &err), "notes inserted into a pattern stop at its last possible bar");
 }
 
-void testMidiExportLoops() {
+void testMidiExportLoopsAndMutes() {
   Song s = baseSong();
   s.playlist.clear();
   MidiFileData one;
@@ -1205,6 +1205,9 @@ void testMidiExportLoops() {
          "and a range across a loop point");
   s.playlist.back().loop = false;
   expect(songToMidi(s).tracks[0].notes.size() == 2, "a clip that does not loop plays its pattern once");
+  s.pattern(ir.pattern)->notes[ir.channels[0]][1].muted = true;
+  const MidiFileData muted = songToMidi(s), pm = patternToMidi(s, ir.pattern);
+  expect(muted.tracks[0].notes.size() == 1 && muted.tracks[0].notes[0].pitch == 60 && pm.tracks[0].notes.size() == 1, "muted notes stay out of the MIDI file");
 }
 
 }  // namespace
@@ -1225,6 +1228,6 @@ int main() {
   testExportJob();
   testExportSplitKindsApart();
   testLongMidiImport();
-  testMidiExportLoops();
+  testMidiExportLoopsAndMutes();
   return finish();
 }
