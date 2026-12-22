@@ -191,6 +191,19 @@ void testDisabledSettingSuppressionAndUiScaling() {
          "pinch event is consumed at most once per frame");
 }
 
+// GitHub #97: the pinch events join what SDL selected on the window (XI_ButtonPress 4, XI_ButtonRelease 5,
+// XI_Motion 6, XI_PropertyEvent 12) instead of replacing it.
+void testXiMaskKeepsSelectedEvents() {
+  const unsigned char sdl[] = {0x70, 0x10, 0x00, 0x00, 0x00};
+  const auto both = withXiEvents(sdl, 5, {27, 28, 29});
+  expect(both.size() == 5 && both[0] == 0x70 && both[1] == 0x10, "the events selected before stay selected");
+  expect(both[3] == 0x38, "the pinch events are added");
+  const auto grown = withXiEvents(sdl, 2, {27, 28, 29});
+  expect(grown.size() == 4 && grown[0] == 0x70 && grown[1] == 0x10 && grown[2] == 0 && grown[3] == 0x38, "a shorter mask grows");
+  const auto alone = withXiEvents(nullptr, 0, {27, 28, 29});
+  expect(alone.size() == 4 && alone[0] == 0 && alone[3] == 0x38, "nothing selected before: the pinch events alone");
+}
+
 }  // namespace
 
 int main() {
@@ -199,5 +212,6 @@ int main() {
   testAnchorPointInvarianceAcrossEditors();
   testExtremeScaleClampingAndStaleReset();
   testDisabledSettingSuppressionAndUiScaling();
+  testXiMaskKeepsSelectedEvents();
   return finish();
 }
