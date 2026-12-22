@@ -703,7 +703,7 @@ void renderWindow(PluginWindow& w) {
   bar.type = w.type;
   bar.L = lay::barUnits(w.L, w.scale);
   bar.panelPage = w.panelPage;
-  bar.dock = !w.external && videodriver::interfaceProblem().empty();  // 0.7.8: it can go inside Gridline
+  bar.dock = !w.external && !w.target.node && videodriver::interfaceProblem().empty();  // 0.7.8: it can go inside Gridline
   pluginbar::draw(bar, hi, static_cast<float>(bar.L.bar.y));
   w.panelPage = bar.panelPage;
   if (bar.action != Action::None) w.action = bar.action;
@@ -1715,6 +1715,7 @@ bool coversOf(const PluginWindow& w, const ImGuiViewport* vp, std::vector<ImRect
 }  // namespace
 
 bool hostedui::opensInside(App& a, const PluginTarget& t) {
+  if (t.node) return false;  // a Junction's module has no pane of its own: the pane is the Junction's (GitHub #100)
   host::HostedInstance* hi = hostedInstanceFor(a, t);
   if (!hi) return false;
   bool canEmbed = videodriver::interfaceProblem().empty() && !embedRefused().count(t.key());
