@@ -1157,6 +1157,31 @@ void testExportSplitKindsApart() {
   }
 }
 
+// A MIDI file longer than a pattern can be (1024 bars) used to make a project that did not open again.
+void testLongMidiImport() {
+  MidiFileData m;
+  m.division = 96;
+  MidiTrack tr;
+  tr.notes = {{0, 96, 60, 100, 0}, {static_cast<Tick>(384) * 1100, 96, 64, 100, 0}, {static_cast<Tick>(384) * 2100, 96, 67, 100, 0}};
+  m.tracks.push_back(tr);
+  Song s = baseSong();
+  const size_t patterns = s.patterns.size();
+  MidiImportOptions o;
+  o.placeInPlaylist = true;
+  expect(importMidiIntoSong(s, m, "Long", o).error.empty(), "a MIDI file of 2100 bars imports");
+  Song back;
+  std::string err;
+  expect(loadProjectText(projectToText(s), "", back, &err), "and the project opens again");
+  expect(s.patterns.size() == patterns + 3, "as a pattern for each 1024 bars");
+  MidiFileData out = songToMidi(s);
+  expect(out.tracks.size() == 1 && out.tracks[0].notes.size() == 3 && out.tracks[0].notes[2].start == static_cast<Tick>(384) * 2100,
+         "with every note where it was");
+  Song t = baseSong();
+  const ObjectId ch = t.channels.empty() ? importMidiIntoSong(t, out, "x").channels[0] : t.channels[0].id;
+  const int added = insertMidiNotes(t, t.patterns[0].id, ch, 0, m);
+  expect(added == 1 && loadProjectText(projectToText(t), "", back, &err), "notes inserted into a pattern stop at its last possible bar");
+}
+
 }  // namespace
 
 int main() {
@@ -1174,5 +1199,6 @@ int main() {
   testInterop();
   testExportJob();
   testExportSplitKindsApart();
+  testLongMidiImport();
   return finish();
 }
