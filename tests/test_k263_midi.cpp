@@ -9,6 +9,8 @@
 #include <vector>
 #include "Check.h"
 #include "core/Document.h"
+#include "core/MidiFile.h"
+#include "core/MidiImport.h"
 #include "core/MidiRecord.h"
 #include "core/Params.h"
 #include "core/PatternAutomation.h"
@@ -89,9 +91,82 @@ void listen(Document& d, ObjectId ch, int port) {
   d.editChannel(ch, "port", [port](Channel& c) { c.midiInPort = port; });
 }
 
+// A MIDI file's CC 1 and CC 11 play the track's instrument through a MIDI Out channel (#109).
+void importControllers() {
+  MidiFileData m;
+  m.division = 96;
+  auto track = [&](const char* name, int ch, std::vector<MidiCtl> ctls) {
+    MidiTrack t;
+    t.name = name;
+    t.channel = ch;
+    for (int k = 0; k < 2; ++k) {
+      MidiNote n;
+      n.start = 96 * k, n.length = 90, n.pitch = 60 + ch, n.velocity = 100, n.channel = ch;
+      t.notes.push_back(n);
+    }
+    t.ctls = std::move(ctls);
+    m.tracks.push_back(t);
+  };
+  track("Violins", 0, {{0, 1, 40, 0}, {0, 7, 100, 0}, {0, 11, 90, 0}, {96, 1, 110, 0}, {96, 2, 5, 0}});
+  track("Flute", 1, {{0, 7, 80, 1}});
+  track("Horns", 2, {{0, 1, 70, 2}, {0, kMidiPitchBend, 8192, 2}, {48, 101, 0, 2}, {48, 100, 0, 2}, {48, 6, 12, 2}, {100, kMidiPitchBend, 16383, 2}});
+
+  auto fresh = [] {
+    Song s = makeEmptySong();
+    s.channels.clear();
+    s.patterns.clear();
+    return s;
+  };
+  Song plain = fresh();
+  const MidiImportResult off = importMidiIntoSong(plain, m, "song");
+  expect(plain.channels.size() == 3 && off.skippedControllers == 5, "import: CC 1 and CC 11 are left out unless asked for");
+
+  Song s = fresh();
+  Channel other;
+  other.id = s.allocateId();
+  other.plugin = defaultPluginState("gl.synth");
+  other.midiInPort = 0;
+  s.channels.push_back(other);
+  MidiImportOptions o;
+  o.sendControllers = true;
+  const MidiImportResult r = importMidiIntoSong(s, m, "song", o);
+  expect(r.error.empty() && r.channels.size() == 5 && r.notes == 6, "import: a MIDI Out channel for each track with CC 1 or CC 11");
+  expect(r.skippedControllers == 1, "import: only CC 2 is left without a target");
+  const Pattern* pat = s.pattern(r.pattern);
+  if (!pat || r.channels.size() != 5) return;
+  const Channel *violins = s.channel(r.channels[0]), *vOut = s.channel(r.channels[1]), *flute = s.channel(r.channels[2]),
+                *horns = s.channel(r.channels[3]), *hOut = s.channel(r.channels[4]);
+  expect(violins->name == "Violins" && violins->plugin.type != "gl.midiout" && vOut->plugin.type == "gl.midiout" && flute->midiInPort == -1,
+         "import: the instrument keeps the track's name, a track without them has no MIDI Out");
+  expect(violins->midiInPort == channelMidiOutPort(*vOut) && horns->midiInPort == channelMidiOutPort(*hOut) && violins->midiInPort > 0 &&
+             horns->midiInPort > 0 && violins->midiInPort != horns->midiInPort,
+         "import: every track gets a port of its own, none that the project uses");
+  expect(pat->notes.count(vOut->id) && !pat->notes.count(violins->id) && pat->notes.count(flute->id), "import: the notes are on the MIDI Out channel");
+  expect(findPatternLane(*pat, violins->id, static_cast<uint32_t>(ChannelParam::Volume)) != nullptr, "import: CC 7 stays the instrument's volume");
+  expect(vOut->plugin.params[pp::MoBendRange] == 2.0f && hOut->plugin.params[pp::MoBendRange] == 12.0f, "import: the bend range covers the notes' bends");
+
+  Document d(s);
+  std::vector<Msg> sent;
+  const std::vector<float> out = play(d, r.pattern, static_cast<int>(200 * kSpt), 64, r.channels[1], &sent, true, true);
+  const Msg *cc1 = find(sent, 0xB0, 1, 40), *cc11 = find(sent, 0xB0, 11, 90), *swell = find(sent, 0xB0, 1, 110), *note = find(sent, 0x90, 60);
+  expect(cc1 && cc11 && note && cc1 <= note && cc11 <= note, "import: CC 1 and CC 11 go out before the first note");
+  const double beat = 60.0 / d.song().tempo * 44100.0;
+  expect(swell && std::fabs(static_cast<double>(swell->at) - beat) < 200.0, "import: the swell comes on its beat");
+  expect(peak(out) > 0.01f, "import: the instruments sound");
+
+  Song split = fresh();
+  o.midiChannels = {0};
+  for (int k = 0; k < 20; ++k) m.tracks.push_back(MidiTrack(m.tracks[0]));
+  const MidiImportResult many = importMidiIntoSong(split, m, "song", o);
+  int outs = 0;
+  for (const auto& c : split.channels) outs += c.plugin.type == "gl.midiout";
+  expect(outs == 16 && many.notes == 42 && many.skippedControllers == 21 + 5 * 3, "import: past 16 ports a track comes in without them, and they are counted");
+}
+
 }  // namespace
 
 int main() {
+  importControllers();
   // ------------------------------------------------------------ #63: live pedal, both modes
   for (bool holds : {true, false}) {
     Document d(makeEmptySong());

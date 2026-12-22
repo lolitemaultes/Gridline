@@ -12186,6 +12186,10 @@ msgid "A file per track group"
 msgstr ""
 
 #: src/app/ExportUi.cpp
+msgid "A track with them gets a MIDI Out channel with its notes, which plays the track's instrument"
+msgstr ""
+
+#: src/app/ExportUi.cpp
 msgid "Add a fixed tail of"
 msgstr ""
 
@@ -12519,6 +12523,10 @@ msgstr ""
 
 #: src/app/ExportUi.cpp
 msgid "Mixer track effects"
+msgstr ""
+
+#: src/app/ExportUi.cpp
+msgid "Modulation and expression (CC 1, CC 11) through MIDI Out"
 msgstr ""
 
 #: src/app/ExportUi.cpp

@@ -176,6 +176,11 @@ at **None**, and projects made before it open with every channel set to None.
   channel or several, the link that closes the circle is left out and the listening channel's
   **MIDI input** says so.
 - A frozen channel keeps the notes a MIDI Out channel sent it in its render.
+- A MIDI file's modulation and expression (CC 1 and CC 11) can come in this way: tick **Modulation and
+  expression (CC 1, CC 11) through MIDI Out** in the MIDI import window. Each track that has them
+  becomes two channels: its instrument, and a MIDI Out channel with the notes and the controllers as
+  automation of its first knobs. Replace the instrument with the plugin that should play the track.
+  Each such track takes one of the 16 ports; when none is free, a track comes in without them.
 
 ## Hardware Insert
 
