@@ -28,6 +28,7 @@
 #endif
 #include <cstdio>
 #include <cstring>
+#include <stdexcept>
 #include "pluginterfaces/base/funknown.h"
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/base/ipluginbase.h"
@@ -304,6 +305,7 @@ class SynthProcessor final : public RefCounted, public IComponent, public IAudio
   tresult PLUGIN_API getRoutingInfo(RoutingInfo&, RoutingInfo&) override { return kNotImplemented; }
   tresult PLUGIN_API activateBus(MediaType, BusDirection, int32, TBool) override { return kResultOk; }
   tresult PLUGIN_API setActive(TBool state) override {
+    if (!state && std::getenv("GRIDLINE_TEST_THROW_ON_CLOSE")) throw std::runtime_error("write: Broken pipe");
     active_ = state;
     return kResultOk;
   }

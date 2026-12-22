@@ -1863,6 +1863,25 @@ void testLostPlugin() {
 #endif
 }
 
+// A bridge whose other process went unnoticed throws at the first call of the instance's end.
+void testLostWhileClosing() {
+#if !defined(_WIN32)
+  for (const std::string& type : {kClapSynth, kVst2Synth, kVst3Synth}) {
+    auto g = createGenerator(type);
+    PluginState st = defaultPluginState(type);
+    g->prepareHost(st, 48000);
+    std::vector<float> L, R;
+    g->noteOn(1, 69.0, 1.0f, 0);
+    runGen(*g, st, L, R, 2048, 512);
+    expect(peak(L) > 0.01f && !host::hostedInstance(g.get())->crashed(), "lost while closing: it sounds before");
+    ::setenv("GRIDLINE_TEST_THROW_ON_CLOSE", "1", 1);
+    g.reset();
+    ::unsetenv("GRIDLINE_TEST_THROW_ON_CLOSE");
+    expect(true, "lost while closing: no abort");
+  }
+#endif
+}
+
 // K-37: a bridged plugin's interface closes on a helper thread, however long it takes.
 void testBridgedClose() {
   struct FakeEditor final : host::Editor {
@@ -2796,6 +2815,7 @@ int main() {
   testClapSlides();
   testClapExpression();
   testLostPlugin();
+  testLostWhileClosing();
   testBridgedClose();
   testSandboxEmbeddedInterface();
   testPresetsAndBypass();

@@ -343,6 +343,9 @@ class Backend {
     bool expected = false;
     if (lost_.compare_exchange_strong(expected, true)) lostError_ = std::current_exception();
   }
+  // Ends the plugin (UI thread, the audio thread kept away); only the destructor may follow. It may
+  // throw as any call does (a bridge whose other process is gone), which a destructor may not.
+  virtual void close() {}
   bool lost() const noexcept { return lost_.load(std::memory_order_acquire); }
   // Why, when it was not a broken connection (a string literal; set before markLost).
   void setLostReason(const char* why) noexcept { lostWhy_ = why; }
