@@ -37,6 +37,17 @@ double clampScale(double scale) {
 
 }  // namespace
 
+std::vector<unsigned char> withXiEvents(const unsigned char* selected, int selectedLen, std::initializer_list<int> events) {
+  std::vector<unsigned char> mask;
+  if (selected && selectedLen > 0) mask.assign(selected, selected + selectedLen);
+  for (const int e : events) {
+    const size_t byte = static_cast<size_t>(e >> 3);
+    if (mask.size() <= byte) mask.resize(byte + 1, 0);
+    mask[byte] |= static_cast<unsigned char>(1u << (e & 7));
+  }
+  return mask;
+}
+
 void LinuxPinchTracker::begin(float x, float y, double timeSec) {
   active_ = true;
   prevScale_ = 1.0;
@@ -322,6 +333,8 @@ struct GlXiGesturePinchEvent {
 
 using XiQueryVersionFn = int (*)(void* dpy, int* major, int* minor);
 using XiSelectEventsFn = int (*)(void* dpy, unsigned long win, GlXiEventMask* masks, int numMasks);
+using XiGetSelectedEventsFn = GlXiEventMask* (*)(void* dpy, unsigned long win, int* numMasks);
+using XFreeFn = int (*)(void* data);
 using XQueryExtensionFn = int (*)(void* dpy, const char* name, int* majorOpcode, int* firstEvent, int* firstError);
 using XGetEventDataFn = int (*)(void* dpy, void* cookie);
 using XFreeEventDataFn = void (*)(void* dpy, void* cookie);
@@ -534,7 +547,9 @@ bool installX11(SDL_Window* window, const SDL_SysWMinfo& wm) {
   gNative.xFreeEventData = reinterpret_cast<XFreeEventDataFn>(dlsym(gNative.x11Lib, "XFreeEventData"));
   auto xiQueryVersion = reinterpret_cast<XiQueryVersionFn>(dlsym(gNative.xiLib, "XIQueryVersion"));
   auto xiSelectEvents = reinterpret_cast<XiSelectEventsFn>(dlsym(gNative.xiLib, "XISelectEvents"));
-  if (!xQueryExt || !gNative.xGetEventData || !gNative.xFreeEventData || !xiQueryVersion || !xiSelectEvents) {
+  auto xiGetSelectedEvents = reinterpret_cast<XiGetSelectedEventsFn>(dlsym(gNative.xiLib, "XIGetSelectedEvents"));
+  auto xFree = reinterpret_cast<XFreeFn>(dlsym(gNative.x11Lib, "XFree"));
+  if (!xQueryExt || !gNative.xGetEventData || !gNative.xFreeEventData || !xiQueryVersion || !xiSelectEvents || !xiGetSelectedEvents || !xFree) {
     uninstallNative();
     return false;
   }
@@ -550,16 +565,19 @@ bool installX11(SDL_Window* window, const SDL_SysWMinfo& wm) {
     return false;
   }
 
-  unsigned char maskBuf[8] = {};
-  auto setBit = [&](int bit) { maskBuf[bit >> 3] |= static_cast<unsigned char>(1u << (bit & 7)); };
-  setBit(kXiGesturePinchBegin);
-  setBit(kXiGesturePinchUpdate);
-  setBit(kXiGesturePinchEnd);
+  int selectedCount = 0;
+  GlXiEventMask* selected = xiGetSelectedEvents(dpy, xwin, &selectedCount);
+  const unsigned char* had = nullptr;
+  int hadLen = 0;
+  for (int i = 0; selected && i < selectedCount; ++i)
+    if (selected[i].deviceid == kXiAllDevices) had = selected[i].mask, hadLen = selected[i].mask_len;
+  std::vector<unsigned char> mask = withXiEvents(had, hadLen, {kXiGesturePinchBegin, kXiGesturePinchUpdate, kXiGesturePinchEnd});
+  if (selected) xFree(selected);
 
   GlXiEventMask em{};
   em.deviceid = kXiAllDevices;
-  em.mask_len = sizeof(maskBuf);
-  em.mask = maskBuf;
+  em.mask_len = static_cast<int>(mask.size());
+  em.mask = mask.data();
   xiSelectEvents(dpy, xwin, &em, 1);
 
   SDL_EventState(SDL_SYSWMEVENT, SDL_ENABLE);

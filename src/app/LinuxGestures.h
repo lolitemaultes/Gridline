@@ -7,6 +7,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <vector>
 
 namespace gl {
@@ -100,6 +101,10 @@ double pinchMultiplier(double magnification);
 // Preserves the tick under `anchorPx` to < 0.05 px across Playlist, Piano Roll, and Automation Editor.
 void applyAnchoredTimelinePinch(const Song& s, float& pxPerTick, float& scrollX, double magnification,
                                 float anchorPx, float minScrollX = 0.0f);
+
+// An XInput 2 event mask with `events` added to those `selected` already. XISelectEvents replaces a
+// window's whole mask for a device, and SDL 3 selects the mouse buttons for the same one (GitHub #97).
+std::vector<unsigned char> withXiEvents(const unsigned char* selected, int selectedLen, std::initializer_list<int> events);
 
 // Thread-safe event bus.
 bool enabled();
