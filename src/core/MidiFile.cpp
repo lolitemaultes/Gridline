@@ -7,6 +7,7 @@
 #include <iterator>
 #include <map>
 #include "Automation.h"
+#include "ClipLoop.h"
 #include "Lanes.h"
 #include "NoteBend.h"
 #include "Params.h"
@@ -470,7 +471,8 @@ struct Collector {
   }
 
   // Pattern content [0, limit) placed at `offset`, skipping content before `from` (content ticks).
-  void addPattern(const Pattern& p, Tick offset, Tick from, Tick limit) {
+  // Notes that start before `limit` sound until `noteEnd` at most (a looping clip's go on over its loop point).
+  void addPattern(const Pattern& p, Tick offset, Tick from, Tick limit, Tick noteEnd) {
     Tick stepT = s.ticksPerStep(p);
     for (const auto& c : s.channels) {
       if (!wanted(c.id)) continue;
@@ -491,7 +493,7 @@ struct Collector {
         const std::vector<Note> played = slides ? bend::slidesAsBends(it->second, s.slidesAnyColour) : std::vector<Note>{};
         for (const auto& n : slides ? played : it->second)
           if (n.start >= from && n.start < limit) {
-            const Tick len = std::min(n.length, limit - n.start);
+            const Tick len = std::min(n.length, noteEnd - n.start);
             if (mpe) {
               if (!n.slide) addMpeNote(tr, c.id, n, offset + n.start - from, len);
               continue;
@@ -621,7 +623,7 @@ MidiFileData patternToMidi(const Song& song0, ObjectId pattern, const MidiExport
   const Song& song = burn ? burnt : song0;
   Collector c{song, o, {}, {}, {}, {}};
   const Pattern* p = song.pattern(pattern);
-  if (p) c.addPattern(*p, 0, 0, len0);  // (one pass: a lane that runs on is written out over many)
+  if (p) c.addPattern(*p, 0, 0, len0, len0);  // (one pass: a lane that runs on is written out over many)
   MidiFileData d = c.finish(-1, 0);
   if (p) {  // K-179: the pattern's own meter
     d.timeSigNum = song.patternMeterNum(*p);
@@ -641,12 +643,15 @@ MidiFileData songRangeToMidi(const Song& song0, Tick start, Tick end, const Midi
     if (c.track >= 0 && static_cast<size_t>(c.track) < song.tracks.size() && song.tracks[static_cast<size_t>(c.track)].muted) continue;
     const Pattern* p = song.pattern(c.pattern);
     if (!p) continue;
-    const Tick len = song.clipLength(c);
-    const Tick a = std::max(c.start, start), b = std::min(c.start + len, end);
-    if (b <= a) continue;
-    // Content ticks [from, limit) of this clip fall inside the range.
-    const Tick from = c.offset + (a - c.start), limit = c.offset + (b - c.start);
-    col.addPattern(*p, a - start, from, limit);
+    const Tick clipEnd = std::min(c.start + song.clipLength(c), end);
+    for (const ClipPass& ps : clipPasses(song, c)) {
+      const Tick at = c.start + ps.at;
+      const Tick a = std::max(at, start), b = std::min(at + ps.len, clipEnd);
+      if (b <= a) continue;
+      // Content ticks [from, limit) of this pass fall inside the range.
+      const Tick from = ps.content + (a - at), limit = ps.content + (b - at);
+      col.addPattern(*p, a - start, from, limit, ps.content + (clipEnd - at));
+    }
   }
   return col.finish(start, end);
 }

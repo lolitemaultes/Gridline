@@ -1182,6 +1182,31 @@ void testLongMidiImport() {
   expect(added == 1 && loadProjectText(projectToText(t), "", back, &err), "notes inserted into a pattern stop at its last possible bar");
 }
 
+void testMidiExportLoops() {
+  Song s = baseSong();
+  s.playlist.clear();
+  MidiFileData one;
+  one.division = 96;
+  MidiTrack tr;
+  tr.notes = {{0, 48, 60, 100, 0}, {96, 48, 62, 100, 0}};
+  one.tracks.push_back(tr);
+  MidiImportOptions o;
+  o.placeInPlaylist = true;
+  const MidiImportResult ir = importMidiIntoSong(s, one, "Loop", o);
+  const Tick bar = s.patternContentLength(*s.pattern(ir.pattern));
+  Clip& c = s.playlist.back();
+  c.length = bar * 4, c.loop = true;
+  const MidiFileData all = songToMidi(s);
+  expect(all.tracks.size() == 1 && all.tracks[0].notes.size() == 8 && all.tracks[0].notes[2].start == bar && all.tracks[0].notes[7].start == bar * 3 + 96,
+         "MIDI export writes every repeat of a looping clip");
+  const MidiFileData part = songRangeToMidi(s, bar + 96, bar * 2 + 96);
+  expect(part.tracks.size() == 1 && part.tracks[0].notes.size() == 2 && part.tracks[0].notes[0].start == 0 && part.tracks[0].notes[0].pitch == 62 &&
+             part.tracks[0].notes[1].start == bar - 96 && part.tracks[0].notes[1].pitch == 60,
+         "and a range across a loop point");
+  s.playlist.back().loop = false;
+  expect(songToMidi(s).tracks[0].notes.size() == 2, "a clip that does not loop plays its pattern once");
+}
+
 }  // namespace
 
 int main() {
@@ -1200,5 +1225,6 @@ int main() {
   testExportJob();
   testExportSplitKindsApart();
   testLongMidiImport();
+  testMidiExportLoops();
   return finish();
 }
