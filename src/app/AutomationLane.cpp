@@ -4,6 +4,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <optional>
 #include "../core/Automation.h"
@@ -359,6 +360,46 @@ void patternLaneMenu(App& a, ObjectId pattern, ObjectId channel) {
     if (ImGui::Selectable(patternAutoName(s, tmp).c_str(), laneTarget == pid)) laneTarget = pid;
     ImGui::PopID();
   }
+  if (const Channel* ch = s.channel(channel); ch && ImGui::BeginMenu(i18n::tr("MIDI controllers"))) {
+    int picked = -1;
+    auto item = [&](int cc) {
+      const ParamId pid = channelCcParam(channel, cc);
+      if (ImGui::MenuItem(midiCcName(cc).c_str(), nullptr, findPatternLane(*p, pid.owner, pid.index) != nullptr)) picked = cc;
+    };
+    for (int cc : {1, 11, 2}) item(cc);
+    if (ImGui::BeginMenu(i18n::tr("Other"))) {
+      for (int cc : {4, 5, 7, 10, 66, 67, 71, 72, 73, 74, 91, 93}) item(cc);
+      ImGui::Separator();
+      static char text[4] = "20";
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted(i18n::tr("CC number"));
+      ImGui::SameLine(0, 8);
+      ImGui::SetNextItemWidth(56);
+      ImGui::InputText("##ccnumber", text, sizeof text, ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_AutoSelectAll);
+      const bool enter = ImGui::IsItemDeactivated() && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
+      const int number = std::atoi(text);
+      const bool ok = channelCcAllowed(number) && !(number > 32 && number < 64);  // (33..63: the low halves of 14-bit pairs)
+      ImGui::SameLine(0, 8);
+      ImGui::BeginDisabled(!ok);
+      const bool add = ui::TextButton(i18n::tr("Add"), false, 48);
+      ImGui::EndDisabled();
+      if (ok && (enter || add)) {
+        picked = number;
+        ImGui::CloseCurrentPopup();
+      }
+      if (!ok) ImGui::TextDisabled("%s", i18n::tr("This number cannot have a lane"));
+      ImGui::EndMenu();
+    }
+    ImGui::EndMenu();
+    if (picked >= 0) {
+      const ParamId pid = channelCcParam(channel, picked);
+      a.doc.beginGroup("edit events");
+      if (!describeParam(a.doc.song(), pid)) a.doc.editChannel(channel, "edit events", [picked](Channel& c) { ensureChannelCc(c, picked); });
+      editPatternEvents(a, pid);
+      a.doc.endGroup();
+      return;
+    }
+  }
   if (ImGui::BeginMenu(i18n::tr("Add lane for"))) {
     auto add = [&](ParamId pid) {
       if (ImGui::MenuItem(paramDisplayName(s, pid).c_str(), nullptr, findPatternLane(*p, pid.owner, pid.index) != nullptr)) editPatternEvents(a, pid);
@@ -452,7 +493,7 @@ const char* const kNameSep = " \xE2\x80\xBA ";
 
 std::string groupOf(const Song& s, ParamId pid) {  // the key
   int part = 0;
-  if (s.channel(pid.owner) && pid.index >= kNoteFxBase) part = 1 + static_cast<int>((pid.index - kNoteFxBase) / kNoteFxStride);
+  if (s.channel(pid.owner) && pid.index >= kNoteFxBase && !isChannelCc(pid.index)) part = 1 + static_cast<int>((pid.index - kNoteFxBase) / kNoteFxStride);
   else if (s.mixerIndex(pid.owner) >= 0 && pid.index >= kSlotBase) part = 1 + static_cast<int>((pid.index - kSlotBase) / kSlotStride);
   return std::to_string(pid.owner) + ":" + std::to_string(part);
 }

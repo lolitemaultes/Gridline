@@ -1747,6 +1747,20 @@ void AudioEngine::applySustainParams(const Program* p) {
       setChannelPedal(ch, true, tPlaying_ && ch.sustainMoves ? ch.sustainLive : ch.sustain, 0);
 }
 
+void AudioEngine::applyChannelCc(const Program* p) {
+  for (const ProgChannel& ch : p->channels) {
+    if (ch.cc.empty() || !ch.rt || !ch.rt->gen) continue;
+    for (const ProgChannel::Cc& c : ch.cc) {
+      int16_t& sent = ch.rt->ccSent[c.cc];
+      const int v = std::clamp(static_cast<int>(std::lround(c.live)), 0, 127);
+      if (ch.asleep) sent = -1;
+      else if ((ccAgain_ || sent != v) && ch.rt->gen->controllerFirst(c.cc, static_cast<uint8_t>(v))) sent = static_cast<int16_t>(v);
+    }
+  }
+  ccAgain_ = false;
+  ccProg_ = p;
+}
+
 void AudioEngine::releasePedals(const Program* p, int offset, bool hard) {
   for (const ProgChannel& ch : p->channels) {
     ChannelRuntime* rt = ch.rt.get();
@@ -2480,6 +2494,9 @@ void AudioEngine::releaseAll(const Program* p, int offset, bool hard) {
     }
   }
   releasePedals(p, offset, hard);  // notes the sustain pedal held end too
+  for (const ProgChannel& ch : p->channels)
+    for (const ProgChannel::Cc& c : ch.cc) c.live = c.base;
+  ccAgain_ = true;
 }
 
 void AudioEngine::drain(const Program* p) {
@@ -2524,6 +2541,7 @@ void AudioEngine::drain(const Program* p) {
         heardRun_ = static_cast<uint32_t>(c.pitch);  // K-226: what is rendered from now on is this request's playback
         if (!tPlaying_) {
           startTick_ = here();
+          ccAgain_ = true;
           {  // K-123 pre-roll: from before the punch in
             double pa = 0, pb = 0;
             const double pre = preRoll_.load(std::memory_order_relaxed);
@@ -3157,9 +3175,11 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
     if (stepped) {
       stepGains(p, blockAnchor, blockClock, n);  // K-317
     }
+    applyChannelCc(p);
   } else if (p->hasEventLanes) {  // J-210: a block that starts on a step of recorded events
     applyAutomation(p, blockTick, eventTick, true);
     updateStripGains(p);
+    if (ccProg_ == p) applyChannelCc(p);
   }
   applySustainParams(p);
   routePluginMidi(p, n);
@@ -3655,6 +3675,7 @@ void AudioEngine::killEverything(const Program* p) {
   heldCount_ = 0;  // K-87: nothing waits for an instrument any more
   heldOffCount_ = 0;
   panicLeft_ = 0;
+  ccAgain_ = true;
   if (p) {
     for (const auto& ch : p->channels) {
       if (!ch.rt || !ch.rt->gen) continue;
@@ -4799,6 +4820,7 @@ void AudioEngine::applyLinkValue(const Program* p, const ProgLink& l, double nor
       case ProgLink::ChanPan: p->channels[static_cast<size_t>(l.chan)].modPan = fv; break;
       case ProgLink::ChanMute: p->channels[static_cast<size_t>(l.chan)].modMuted = v >= 0.5; break;
       case ProgLink::ChanSustain: p->channels[static_cast<size_t>(l.chan)].sustainLive = v >= 0.5; break;
+      case ProgLink::ChanCc: p->channels[static_cast<size_t>(l.chan)].cc[static_cast<size_t>(l.param)].live = fv; break;
       case ProgLink::ChanPitch: {
         const ProgChannel& c = p->channels[static_cast<size_t>(l.chan)];
         // The knob in cents (smooth, no whole-semitone steps); the instrument follows it from the

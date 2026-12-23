@@ -508,16 +508,21 @@ struct Collector {
         if (lane.owner != c.id || lane.points.empty()) continue;
         const bool vol = lane.index == static_cast<uint32_t>(ChannelParam::Volume);
         const bool pan = lane.index == static_cast<uint32_t>(ChannelParam::Pan);
-        if (!vol && !pan) continue;
+        const bool sent = isChannelCc(lane.index);
+        if (!vol && !pan && !sent) continue;
+        const int cc = vol ? 7 : pan ? 10 : static_cast<int>(lane.index - kChannelCcBase);
+        if (sent && ((cc == 7 && findPatternLane(p, c.id, static_cast<uint32_t>(ChannelParam::Volume))) ||
+                     (cc == 10 && findPatternLane(p, c.id, static_cast<uint32_t>(ChannelParam::Pan)))))
+          continue;  // the channel's own volume / pan has that controller
         auto desc = describeParam(s, {c.id, lane.index});
         if (!desc) continue;
         auto curve = patternLaneCurve(lane);
         auto ccAt = [&](double t) {
           const double v = desc->fromNormalized(automationToParam(*curve, automationValue(*curve, t)));  // J-173: through the range
+          if (sent) return std::clamp(static_cast<int>(std::lround(v)), 0, 127);
           return vol ? static_cast<int>(std::lround(std::clamp(v, 0.0, 1.0) * 127.0))
                      : std::clamp(static_cast<int>(std::lround(v * 64.0 + 64.0)), 0, 127);
         };
-        const int cc = vol ? 7 : 10;
         int last = -1;
         auto emit = [&](Tick t) {
           if (t < from || t >= limit) return;

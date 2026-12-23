@@ -797,6 +797,7 @@ void AudioEngine::tryEnterDeepSleep(const Program* p, int n) {
     if (!linksStill_ || linkSkipProg_ != p || linkSkipTick_ != curTick_ || linkSkipMode_ != tMode_ || linkSkipPattern_ != tPattern_) return;
     if (hdEpoch != linkSkipHolds_) return;
   }
+  if (ccAgain_) return;
   const bool mayRest = bc_.rest && bc_.restInstruments;
   for (const ProgChannel& ch : p->channels) {
     const ChannelRuntime* rt = ch.rt.get();

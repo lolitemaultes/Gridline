@@ -7,7 +7,6 @@
 #include "NoteBend.h"
 #include "Params.h"
 #include "PatternAutomation.h"
-#include "PluginParams.h"
 
 namespace gl {
 
@@ -25,16 +24,6 @@ int firstFreeTrack(const Song& s) {
 }
 
 constexpr int kSentControllers[] = {1, 11};
-
-// A MIDI Out port no channel sends or listens on, -1 when all are taken.
-int freeMidiPort(const Song& s) {
-  const PluginInfo* info = findPlugin("gl.midiout");
-  const int last = info ? static_cast<int>(info->params[pp::MoPort].max) : -1;
-  for (int port = 0; port <= last; ++port)
-    if (std::none_of(s.channels.begin(), s.channels.end(), [&](const Channel& c) { return c.midiInPort == port || channelMidiOutPort(c) == port; }))
-      return port;
-  return -1;
-}
 
 std::string pluginOr(const std::string& type, const std::string& fallback) { return findPlugin(type) ? type : fallback; }
 
@@ -274,20 +263,21 @@ MidiImportResult importMidiIntoSong(Song& song, const MidiFileData& midiIn, cons
       notes.push_back(x);
       maxEnd = std::max(maxEnd, x.start + x.length);
     }
-    // Controllers with a Gridline target: CC 7 → volume, CC 10 → pan; CC 1 and CC 11 → a MIDI Out
-    // channel's knobs (an MPE track's notes need their own expression, so it stays as it is).
-    using Lanes = std::map<uint32_t, std::vector<std::pair<Tick, double>>>;
-    Lanes lanes;
-    std::map<int, std::vector<std::pair<Tick, double>>> sent;
-    const int port = o.sendControllers && !notes.empty() && !bends.mpe ? freeMidiPort(song) : -1;
+    // Controllers with a Gridline target: CC 7 → volume, CC 10 → pan; CC 1 and CC 11 → the
+    // channel's controllers (an MPE track's member channels carry its notes' expression, not these).
+    std::map<uint32_t, std::vector<std::pair<Tick, double>>> lanes;
+    std::map<int, float> sent;  // the controllers' first values
     for (const auto& c : tr.ctls) {
       if (!o.midiChannels.empty() && !o.midiChannels.count(c.channel)) continue;
       if (o.controllers && c.controller == 7)
         lanes[static_cast<uint32_t>(ChannelParam::Volume)].push_back({T(c.tick), c.value / 127.0});
       else if (o.controllers && c.controller == 10)
         lanes[static_cast<uint32_t>(ChannelParam::Pan)].push_back({T(c.tick), std::clamp((c.value - 64) / 64.0, -1.0, 1.0)});
-      else if (port >= 0 && std::count(std::begin(kSentControllers), std::end(kSentControllers), c.controller))
-        sent[c.controller].push_back({T(c.tick), static_cast<double>(c.value)});
+      else if (o.sendControllers && !notes.empty() && !(bends.mpe && c.channel != 0) &&
+               std::count(std::begin(kSentControllers), std::end(kSentControllers), c.controller)) {
+        sent.emplace(c.controller, static_cast<float>(c.value));
+        lanes[channelCcParam(kNoId, c.controller).index].push_back({T(c.tick), static_cast<double>(c.value)});
+      }
       else if (c.controller != kMidiPitchBend && c.controller != 101 && c.controller != 100 && c.controller != 6 && c.controller != 38 &&
                !(bends.mpe && c.channel != 0 && (c.controller == kMidiChannelPressure || c.controller == 74)))  // K-25: pitch bend (and its RPN 0 range) went into the notes' bend lines; K-99: MPE expression into their lanes
         ++res.skippedControllers;
@@ -328,38 +318,15 @@ MidiImportResult importMidiIntoSong(Song& song, const MidiFileData& midiIn, cons
       for (const auto& pr : progs) changes = changes || pr.second != progs.front().second;
       if (changes) lanes[channelPluginParam(ch.id, pp).index] = std::move(progs);
     }
-    Channel out;
-    Lanes knobs;
-    if (!sent.empty()) {
-      out.id = song.allocateId();
-      out.name = ch.name + " MIDI";
-      out.color = ch.color;
-      out.mixerTrack = ch.mixerTrack;
-      out.plugin = defaultPluginState("gl.midiout");
-      out.plugin.params[pp::MoPort] = static_cast<float>(port);
-      ch.midiInPort = port;
-      float range = 2;
-      for (const auto& x : notes)
-        for (const auto& p : x.bend) range = std::max(range, std::ceil(std::fabs(p.semis) - 0.01f));
-      out.plugin.params[pp::MoBendRange] = std::min(range, 48.0f);
-      int k = 0;
-      for (auto& [controller, pts] : sent) {
-        out.plugin.params[static_cast<size_t>(pp::moKnob(k, pp::MoKnobNumber))] = static_cast<float>(controller);
-        knobs[channelPluginParam(out.id, pp::moKnob(k++, pp::MoKnobValue)).index] = std::move(pts);
-      }
-    }
+    for (const auto& [controller, value] : sent) ensureChannelCc(ch, controller, value);
     song.channels.push_back(ch);
     res.channels.push_back(ch.id);
-    if (!sent.empty()) {
-      song.channels.push_back(out);
-      res.channels.push_back(out.id);
-    }
     ++n;
     res.notes += static_cast<int>(notes.size());
-    if (!notes.empty()) pat.notes[sent.empty() ? ch.id : out.id] = std::move(notes);
-    auto addLane = [&](ObjectId owner, uint32_t index, const std::vector<std::pair<Tick, double>>& pts) {
-      auto desc = describeParam(song, {owner, index});
-      if (!desc) return;
+    if (!notes.empty()) pat.notes[ch.id] = std::move(notes);
+    for (auto& [index, pts] : lanes) {
+      auto desc = describeParam(song, {ch.id, index});
+      if (!desc) continue;
       std::vector<AutoPoint> points;
       for (const auto& [t, v] : pts) {
         AutoPoint p;
@@ -372,11 +339,9 @@ MidiImportResult importMidiIntoSong(Song& song, const MidiFileData& midiIn, cons
           points.push_back(p);
         maxEnd = std::max(maxEnd, t + 1);
       }
-      setPatternLane(pat, owner, index, std::move(points));
+      setPatternLane(pat, ch.id, index, std::move(points));
       ++res.automationLanes;
-    };
-    for (const auto& [index, pts] : lanes) addLane(ch.id, index, pts);
-    for (const auto& [index, pts] : knobs) addLane(out.id, index, pts);
+    }
   }
   if (res.channels.empty()) {
     res.error = "the MIDI file has no notes on the selected tracks / channels";

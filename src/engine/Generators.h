@@ -371,6 +371,13 @@ class Generator {
     Ev e = Ev::make(Ev::Midi, static_cast<uint32_t>(status) | (static_cast<uint32_t>(d1) << 8) | (static_cast<uint32_t>(d2) << 16), 0, 0, offset);
     push(e);
   }
+  // A controller at the block's start, ahead of the notes already waiting for it. False: no room.
+  bool controllerFirst(uint8_t cc, uint8_t value) {
+    if (count_ >= events_.size()) return false;
+    midi(0xB0, cc, value, 0);
+    std::rotate(events_.begin(), events_.begin() + static_cast<std::ptrdiff_t>(count_ - 1), events_.begin() + static_cast<std::ptrdiff_t>(count_));
+    return true;
+  }
   // Silences immediately (stop / panic).
   void kill() {
     takeDroppedPitch();

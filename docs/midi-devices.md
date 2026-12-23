@@ -176,11 +176,24 @@ at **None**, and projects made before it open with every channel set to None.
   channel or several, the link that closes the circle is left out and the listening channel's
   **MIDI input** says so.
 - A frozen channel keeps the notes a MIDI Out channel sent it in its render.
-- A MIDI file's modulation and expression (CC 1 and CC 11) can come in this way: tick **Modulation and
-  expression (CC 1, CC 11) through MIDI Out** in the MIDI import window. Each track that has them
-  becomes two channels: its instrument, and a MIDI Out channel with the notes and the controllers as
-  automation of its first knobs. Replace the instrument with the plugin that should play the track.
-  Each such track takes one of the 16 ports; when none is free, a track comes in without them.
+
+## MIDI controllers to a channel's instrument
+
+A channel can send MIDI controllers, such as **Modulation (CC 1)** and **Expression (CC 11)**, straight to
+its own instrument. Many sample libraries take their dynamics from them.
+
+- In the piano roll, open the lane menu under the notes, choose **MIDI controllers** and pick one; more
+  are under **Other**, where **CC number** takes any other number (Enter or **Add**). It opens as an automation lane of the pattern, drawn and edited like any
+  other ([Automation](automation.md#the-automation-lane-in-the-piano-roll)).
+- A controller is sent when its value changes, and again when playback starts or jumps, ahead of the
+  notes at the same place. Without a lane, an automation clip or a link that moves it, nothing is sent.
+- In a pattern without the lane the controller goes back to the channel's own value.
+- The lanes stay when you change the channel's instrument. On a MIDI Out channel they go out on its port.
+- The sustain pedal (CC 64) is the channel's **Sustain pedal**. Bank select, data entry, RPN / NRPN,
+  channel mode messages and CC 33 to 63 (the fine halves of 14-bit controllers) are not offered.
+- A VST3 plugin gets the controllers it assigns to its parameters; other formats get the MIDI message.
+- **MIDI files:** tick **Modulation and expression (CC 1, CC 11) as pattern automation** in the MIDI
+  import window. MIDI export writes every controller lane of a pattern.
 
 ## Hardware Insert
 

@@ -1983,6 +1983,16 @@ Json channelToJson(const Channel& c) {
   jc.object["pitch"] = num(std::clamp(std::round(static_cast<double>(c.pitchCents) / 100.0), -24.0, 24.0));
   if (c.pitchCents != 0.0f) jc.object["pitchCents"] = num(c.pitchCents);
   if (c.sustainPedal) jc.object["sustainPedal"] = boolean(true);
+  if (!c.midiCc.empty()) {
+    Json arr = Json::makeArray();
+    for (const ChannelCc& x : c.midiCc) {
+      Json jx = Json::makeObject();
+      jx.object["cc"] = num(x.cc);
+      jx.object["value"] = num(x.value);
+      arr.array.push_back(std::move(jx));
+    }
+    jc.object["midiCc"] = std::move(arr);
+  }
   jc.object["mixerTrack"] = num(c.mixerTrack);
   if (!c.auxOuts.empty()) {
     Json ao = Json::makeArray();
@@ -2457,6 +2467,11 @@ void channelFromJson(const Json& jc, Channel& c, const Song& s) {
   c.muted = flag(jc, "muted");
   c.pitchCents = channelPitchFromJson(jc);
   c.sustainPedal = flag(jc, "sustainPedal");
+  c.midiCc.clear();
+  if (const Json* cs = jc.find("midiCc"); cs && cs->is(Json::Type::Array))
+    for (const Json& jx : cs->array)
+      if (jx.is(Json::Type::Object))
+        ensureChannelCc(c, jsonInt<int>(std::clamp(jx.num("cc", 0), 0.0, 127.0)), static_cast<float>(std::clamp(jx.num("value", 0), 0.0, 127.0)));
   c.mixerTrack = jsonInt<ObjectId>(jc.num("mixerTrack", 0));
   if (!s.mixerTrack(c.mixerTrack)) c.mixerTrack = s.masterId();
   if (const Json* ao = jc.find("auxOuts"); ao && ao->is(Json::Type::Array))

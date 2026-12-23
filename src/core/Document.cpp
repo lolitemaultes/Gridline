@@ -219,7 +219,7 @@ bool slotOf(uint32_t index, uint32_t& slot) {
   return true;
 }
 bool noteFxOf(uint32_t index, uint32_t& fx) {
-  if (index < kNoteFxBase) return false;
+  if (index < kNoteFxBase || isChannelCc(index)) return false;
   fx = (index - kNoteFxBase) / kNoteFxStride;
   return true;
 }
