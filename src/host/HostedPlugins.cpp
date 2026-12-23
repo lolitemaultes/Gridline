@@ -847,34 +847,17 @@ class Core final : public HostedInstance {
     }
   }
 
-  // Changed parameter values (and modulation amounts) at the current input position.
-  void sendParams(const PluginState& st) {
+  // Changed parameter values (and modulation amounts) at the current input position, then the block's steps.
+  void sendParams(const PluginState& st, const ProcessContext& ctx) {
     const size_t n = std::min(sent_.size(), st.params.size());
-    for (size_t k = 0; k < n; ++k) {
-      if (!mapped_[k]) continue;
-      float v = st.params[k];
-      if (modulated_[k]) {
-        // The plugin keeps the song's value; the difference is modulation.
-        const float base = base_[k].load(std::memory_order_relaxed);
-        const float b = std::isnan(base) ? v : base;
-        if (b != sent_[k]) {
-          if (!queueParam(ids_[k], cls_->toNormalized(k, b), 0, false)) break;
-          sent_[k] = b;
-          audioVals_[k].store(b, std::memory_order_relaxed);
-        }
-        const double mod = cls_->toNormalized(k, v) - cls_->toNormalized(k, b);
-        if (std::fabs(mod - sentMod_[k]) > 1e-9) {
-          if (!queueParam(ids_[k], mod, 0, true)) break;
-          sentMod_[k] = mod;
-        }
-        continue;
-      }
-      if (v == sent_[k]) continue;
-      if (!queueParam(ids_[k], cls_->toNormalized(k, v), 0, false)) break;  // full: the rest go next block
-      sent_[k] = v;
-      audioVals_[k].store(v, std::memory_order_relaxed);
+    for (size_t k = 0; k < n; ++k)
+      if (!sendParam(k, st.params[k], 0)) return;  // full: the rest go next block
+    for (int i = 0; i < ctx.stepCount; ++i) {
+      const ParamStep& s = ctx.steps[i];
+      if (static_cast<size_t>(s.param) < n && !sendParam(static_cast<size_t>(s.param), s.value, s.offset)) return;
     }
   }
+  bool takesSteps() const { return cls_->format != "vst2"; }  // (a VST2 parameter is set for the whole block)
 
   // A note / MIDI event `offset` samples after the current input position.
   void queueEvent(const NoteEvent& e, int offset) {
@@ -976,6 +959,30 @@ class Core final : public HostedInstance {
     double value = 0;
   };
 
+  bool sendParam(size_t k, float v, int offset) {
+    if (!mapped_[k]) return true;
+    if (modulated_[k]) {
+      // The plugin keeps the song's value; the difference is modulation.
+      const float base = base_[k].load(std::memory_order_relaxed);
+      const float b = std::isnan(base) ? v : base;
+      if (b != sent_[k]) {
+        if (!queueParam(ids_[k], cls_->toNormalized(k, b), offset, false)) return false;
+        sent_[k] = b;
+        audioVals_[k].store(b, std::memory_order_relaxed);
+      }
+      const double mod = cls_->toNormalized(k, v) - cls_->toNormalized(k, b);
+      if (std::fabs(mod - sentMod_[k]) > 1e-9) {
+        if (!queueParam(ids_[k], mod, offset, true)) return false;
+        sentMod_[k] = mod;
+      }
+      return true;
+    }
+    if (v == sent_[k]) return true;
+    if (!queueParam(ids_[k], cls_->toNormalized(k, v), offset, false)) return false;
+    sent_[k] = v;
+    audioVals_[k].store(v, std::memory_order_relaxed);
+    return true;
+  }
   bool queueParam(uint32_t id, double v, int offset, bool mod) {
     if (pendingCount_ >= kMaxPending) return false;
     Pending p;
@@ -1221,6 +1228,7 @@ class HostedGenerator final : public Generator {
   bool active() const override { return true; }  // tails are the plugin's business
   // K-277: the engine listens for the end of the tail; the notes Gridline started and has not ended.
   bool tailKnown() const override { return false; }
+  bool takesParamSteps() const override { return core_->takesSteps(); }
   bool notesHeld() const override {
     for (const auto& n : notes_)
       if (n.used) return true;
@@ -1384,7 +1392,7 @@ class HostedGenerator final : public Generator {
     if (entered_) {
       try {
         core_->beginBlock(ctx);
-        core_->sendParams(state);
+        core_->sendParams(state, ctx);
         announceMpe();
         for (int i = 0; i < deferredCount_; ++i) core_->queueEvent(deferred_[i], 0);
         deferredCount_ = 0;
@@ -1727,6 +1735,7 @@ class HostedEffect final : public Effect {
   void reset() override { soundOff_ = true; }
   // GitHub #66: one that takes notes may be played with nothing coming in: it keeps running.
   // GitHub #92: nor one that must hear silence too (Keep processing in silence, an infinite tail).
+  bool takesParamSteps() const override { return core_->takesSteps(); }
   bool restsWhenFaint() const override { return !core_->backend()->hasEventInput() && !core_->keepsRunning(true); }
   void setSideIo(const SideIo& io) override { io_ = io; }
   void prepareHost(const PluginState& state, double sampleRate) override { core_->prepareHost(state, sampleRate); }
@@ -1754,7 +1763,7 @@ class HostedEffect final : public Effect {
   }
   void runEntered(const PluginState& state, const ProcessContext& ctx, float* L, float* R, int n, Backend* p) {
     core_->beginBlock(ctx);
-    core_->sendParams(state);
+    core_->sendParams(state, ctx);
     if (soundOff_) {
       soundOff_ = false;
       if (p->hasEventInput())

@@ -380,7 +380,11 @@ void AudioEngine::runChannel(size_t ci, int worker) {
     rt->gen->setExpression(ch.expr);  // K-144
     rt->configuredIn.store(p);  // K-288
     if (bc_.count) rt->dspCalls.fetch_add(1, std::memory_order_relaxed);  // K-142
-    rt->gen->process(ch.modded ? ch.live : ch.plugin, ch.aux, bc_.ctx, cL, cR, n);
+    ProcessContext ctx = bc_.ctx;
+    ParamStep steps[kMaxSteps];
+    ctx.steps = steps;
+    ctx.stepCount = stepsOf(static_cast<int>(ci), -1, steps);
+    rt->gen->process(ch.modded ? ch.live : ch.plugin, ch.aux, ctx, cL, cR, n);
   }
   rt->sounding.store(rt->gen->active(), std::memory_order_relaxed);
   if (livePieceCount_ > 0 && liveOn()) {  // live mode: launched audio clips on this channel
@@ -1163,7 +1167,11 @@ void AudioEngine::runMixer(size_t idx, int worker) {
     }
     slot.rt->inTap.write(bL, bR, n);
     if (bc_.count) slot.rt->dspCalls.fetch_add(1, std::memory_order_relaxed);  // K-142
-    slot.rt->fx->processAux(slot.modded ? slot.live : slot.plugin, slot.aux, bc_.ctx, bL, bR, n);
+    ProcessContext ctx = bc_.ctx;
+    ParamStep steps[kMaxSteps];
+    ctx.steps = steps;
+    ctx.stepCount = stepsOf(static_cast<int>(idx), static_cast<int>(&slot - m.slots.data()), steps);
+    slot.rt->fx->processAux(slot.modded ? slot.live : slot.plugin, slot.aux, ctx, bL, bR, n);
     if (slot.controller) {
       int k = slot.rt->fx->controlOutputs(slot.rt->ctl, kMaxControllerOutputs);
       for (int q = 0; q < k; ++q) slot.rt->ctlUi[q].store(slot.rt->ctl[q], std::memory_order_relaxed);

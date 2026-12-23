@@ -34,6 +34,8 @@ class Effect {
     process(state, ctx, L, R, n);
   }
   virtual void reset() = 0;
+  // True when a parameter can change at a frame inside a block (ProcessContext::steps).
+  virtual bool takesParamSteps() const { return false; }
   // J-110: the user's Stop (transport button, Space, a MIDI / remote / host
   // Stop; also a focus loss's release): end the playback this effect started
   // itself (an editor's Play, a free-running bar repeat). Its tails and other

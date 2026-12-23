@@ -805,6 +805,15 @@ class AudioEngine {
   int settledGridBlock(const Program* p, int n, bool& stepped) const;
   // K-317: true when the lane's target is a strip gain only (nothing else in the graph reads it).
   static bool gainOnlyLane(const Program* p, const ProgAutoLane& a);
+  // True when the lane moves a parameter of a plugin that takes values inside a block: it renders in
+  // blocks of kStepBlock (exports too: a plugin that reads only a block's last value then sounds the
+  // same in both), its value at each control block's start in paramSteps_.
+  static bool stepLane(const Program* p, const ProgAutoLane& a);
+  static constexpr int kStepBlock = 256, kMaxStepLanes = 128;
+  void stepParams(const Program* p, double anchor, int64_t clock, int n);
+  // The steps of one instrument (slot -1) or effect in this block, copied to `out`.
+  static constexpr int kMaxSteps = kMaxStepLanes * (kStepBlock / kControlBlock - 1);
+  int stepsOf(int node, int slot, ParamStep* out) const;
   // K-317: a stepped block's strip gains at the start of each of its control blocks after the
   // first (the first is the grid evaluation's): lanes evaluated at those control blocks' ticks.
   void stepGains(const Program* p, double anchor, int64_t clock, int n);
@@ -835,6 +844,7 @@ class AudioEngine {
   // grid-1118: launched clips play in this block (live mode, or song mode under the clip grid).
   bool liveOn() const { return tMode_ == PlayMode::Live || (tMode_ == PlayMode::Song && sessionOver_.load(std::memory_order_relaxed)); }
   void publishArrangementOff();
+  static float linkValue(const ProgLink& l, double normalized);  // in the parameter's own units
   void applyLinkValue(const Program* p, const ProgLink& l, double normalized);
   // Transport clock through the tempo map (song mode: tempo automation;
   // pattern mode: constant). `clk` samples after the tick `anchor`.
@@ -1107,6 +1117,12 @@ class AudioEngine {
   PlayMode tMode_ = PlayMode::Pattern;
   ObjectId tPattern_ = kNoId;
   double anchorTick_ = 0;   // tick at sample clock 0
+  struct NodeStep {
+    int node = -1, slot = -1;  // Program channel (slot -1), or mixer track and slot
+    ParamStep step{};
+  };
+  std::array<NodeStep, kMaxSteps> paramSteps_{};
+  int paramStepCount_ = 0;
   bool stepNext_ = false;     // K-317: the next processBlock is a stepped block (settledGridBlock)
   double lastGridTick_ = -1;  // R08-01: song tick of the last control-grid link evaluation (-1: none yet)
   int64_t clock_ = 0;       // samples since the anchor

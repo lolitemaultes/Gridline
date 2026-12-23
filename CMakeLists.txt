@@ -1595,6 +1595,15 @@ target_compile_definitions(gridline_tests_channel_pitch PRIVATE GRIDLINE_CLAP_TE
                            GRIDLINE_VST2_TESTPLUG="${GRIDLINE_VST2_TESTPLUG}" GRIDLINE_TESTPLUG_BUNDLE="${GRIDLINE_TESTPLUG_BUNDLE}")
 add_dependencies(gridline_tests_channel_pitch gridline_clap_testplug gridline_vst2_testplug gridline_vst3_testplug)
 add_test(NAME channel_pitch_cents COMMAND gridline_tests_channel_pitch WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# Automation of a hosted plugin's parameter renders in blocks of 256 with its changes inside them.
+add_executable(gridline_tests_hosted_automation_blocks tests/test_hosted_automation_blocks.cpp)
+target_link_libraries(gridline_tests_hosted_automation_blocks PRIVATE gridline_core)
+target_include_directories(gridline_tests_hosted_automation_blocks PRIVATE tests src)
+target_compile_options(gridline_tests_hosted_automation_blocks PRIVATE ${GL_WARN})
+target_compile_definitions(gridline_tests_hosted_automation_blocks PRIVATE GRIDLINE_CLAP_TESTPLUG="${GRIDLINE_CLAP_TESTPLUG}"
+                           GRIDLINE_VST2_TESTPLUG="${GRIDLINE_VST2_TESTPLUG}" GRIDLINE_TESTPLUG_BUNDLE="${GRIDLINE_TESTPLUG_BUNDLE}")
+add_dependencies(gridline_tests_hosted_automation_blocks gridline_clap_testplug gridline_vst2_testplug gridline_vst3_testplug)
+add_test(NAME hosted_automation_blocks COMMAND gridline_tests_hosted_automation_blocks WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 # K-411: per-channel semitone transpose + fine cents across native & hosted instruments (zero stuck notes)
 # plus coarse semitone pitch stepping audit across every native instrument.
 add_executable(gridline_tests_k411_semitone_pitch tests/test_k411_semitone_pitch.cpp)
