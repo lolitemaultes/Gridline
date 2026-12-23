@@ -3,6 +3,7 @@
 // where every lane holds its value it renders long blocks, with the same output.
 //   - AutomationLane::constantBetween: before the first point, after the last, past a clip's end,
 //     before the first clip; false across a ramp, a point, an instance start or a looping clip.
+//   - A stretch between points of one value, and a Hold up to its point, hold too.
 //   - The same song renders the same with long blocks after the lane's last point as with control
 //     blocks to the end (forced by a second, looping lane that keeps the master's separation where it is).
 //   - Render time with one two-point lane stays within 1.5 times the time without it, or (on a
@@ -15,10 +16,13 @@
 #include <chrono>
 #include <cmath>
 #include <string>
+#include <vector>
 #include "Check.h"
 #include "core/Automation.h"
 #include "core/Params.h"
 #include "core/Project.h"
+#include "engine/AudioEngine.h"
+#include "engine/Program.h"
 #include "engine/Render.h"
 
 using namespace gl;
@@ -87,6 +91,21 @@ double renderMs(const Song& s, const RenderOptions& o, AudioBuffer* out) {
   if (out) *out = std::move(b);
   return ms;
 }
+
+// Engine blocks to play three seconds in buffers of `host` frames.
+uint64_t songBlocks(const Song& s, int host) {
+  ProgramBuilder b;
+  b.setSampleRate(48000);
+  AudioEngine e(48000);
+  e.setThreads(1);
+  e.setProgram(b.build(s));
+  e.setMode(PlayMode::Song);
+  e.setLooping(false);
+  e.play();
+  std::vector<float> L(static_cast<size_t>(host)), R(static_cast<size_t>(host));
+  for (int i = 0; i < 48000 * 3; i += host) e.process(L.data(), R.data(), host);
+  return e.serialBlocks() + e.parallelBlocks();
+}
 }  // namespace
 
 int main() {
@@ -119,6 +138,37 @@ int main() {
     s.automations[0].loop = 0;
     s.playlist = {c, c2};
     expect(!automationLanes(s)[0].constantBetween(1500, 2100), "a range that meets the next clip's start");
+  }
+
+  // ---- constantBetween: flat stretches between points
+  for (const bool fl : {true, false}) {
+    const std::string kind = fl ? " (FL curves)" : " (earlier curves)";
+    Song s = makeEmptySong();
+    AutomationClip a;
+    a.id = s.allocateId();
+    a.owner = s.masterId();
+    a.index = static_cast<uint32_t>(MixerParam::Volume);
+    a.flCurves = fl;
+    a.points = {{0, 0.2f}, {100, 0.6f}, {200, 0.6f}, {300, 0.6f}, {400, 0.9f}, {500, 0.3f}};
+    a.points[2].shape = AutoShape::Wave;
+    a.points[5].shape = AutoShape::Hold;
+    s.automations.push_back(a);
+    Clip c;
+    c.id = s.allocateId(), c.kind = ClipKind::Automation, c.source = a.id, c.start = 0, c.length = 768;
+    s.playlist = {c};
+    const auto lanes = automationLanes(s);
+    const AutomationLane& L = lanes[0];
+    expect(L.constantBetween(110, 190) && L.constantBetween(100, 300), "between points of one value, both ends included" + kind);
+    expect(!L.constantBetween(99, 150) && !L.constantBetween(250, 301), "not into the ramps around them" + kind);
+    expect(L.constantBetween(400, 499) && !L.constantBetween(400, 500), "a Hold up to its point, not including it" + kind);
+    bool right = true;
+    for (int from = 0; from < 520; from += 7) {
+      for (int to = from; to < 520; to += 13) {
+        if (!L.constantBetween(from, to)) continue;
+        for (int t = from; t <= to; ++t) right = right && L.valueAt(t) == L.valueAt(from);
+      }
+    }
+    expect(right, "every range it calls constant has one value" + kind);
   }
 
   // ---- render: same output, no large slowdown
@@ -161,6 +211,19 @@ int main() {
   std::printf("render ms: none %.1f, one lane %.1f, all in control blocks %.1f\n", tNone, tLane, tHeld);
   expect(laneOk(),
          "one two-point lane costs at most half again the time without it (or, on a loaded computer, half the cost of control blocks everywhere)");
+
+  // ---- a lane with a flat stretch between ramps
+  {
+    Song flat = base;
+    addLaneTo(flat, flat.masterId(), static_cast<uint32_t>(MixerParam::StereoSep), {{0, 0.3f}, {96, 0.7f}, {600, 0.7f}, {696, 0.4f}}, 768, 0);
+    Song flatGrid = flat;
+    addLane(flatGrid, ChannelParam::Mute, {{0, 0.0f}, {48, 0.0f}}, std::max<Tick>(base.lengthTicks(), 768), 96);
+    AudioBuffer x, y;
+    renderMs(flat, o, &x);
+    renderMs(flatGrid, o, &y);
+    expect(sameAudio(x, y), "a flat stretch between ramps renders the same in long blocks as in control blocks");
+    expect(songBlocks(flat, 1024) * 2 < songBlocks(flatGrid, 1024), "and in far fewer blocks");
+  }
 
   // ---- K-317: strip gain lanes that move render in long blocks, the same as in control blocks
   {

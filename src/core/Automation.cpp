@@ -164,6 +164,20 @@ double AutomationLane::valueAt(double tick) const {
   return std::clamp(c.min + v * (c.max - c.min), 0.0, 1.0);
 }
 
+namespace {
+bool flatBetween(const std::vector<AutoPoint>& pts, double a, double b) {
+  auto next = std::upper_bound(pts.begin(), pts.end(), a, [](double v, const AutoPoint& q) { return v < q.at(); });
+  const double v = next == pts.begin() ? next->exact() : (next - 1)->exact();
+  double reached = next == pts.begin() ? -std::numeric_limits<double>::infinity() : (next - 1)->at();
+  for (; next != pts.end(); ++next) {
+    if (next->at() > b) return reached >= b || next == pts.begin() || next->exact() == v || next->shape == AutoShape::Hold;
+    if (next->exact() != v) return false;
+    reached = next->at();
+  }
+  return true;
+}
+}  // namespace
+
 bool AutomationLane::constantBetween(double a, double b) const {
   if (inst.empty()) return true;  // valueAt is 0 everywhere
   if (b < a) std::swap(a, b);
@@ -181,7 +195,7 @@ bool AutomationLane::constantBetween(double a, double b) const {
   if (c.loop > 0) return false;
   const double off = static_cast<double>(in.offset);
   const double xa = off + a - s, xb = off + std::min(b, e) - s;  // content positions (valueAt clamps at the end)
-  return xb <= c.points.front().at() || xa >= c.points.back().at();
+  return flatBetween(c.points, xa, xb);
 }
 
 bool AutomationLane::sendsAt(double tick) const {
