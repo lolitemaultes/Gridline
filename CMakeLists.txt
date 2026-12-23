@@ -3232,6 +3232,11 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
   target_include_directories(gridline_tests_pixel_grid PRIVATE src tests)
   target_compile_options(gridline_tests_pixel_grid PRIVATE ${GL_WARN})
   add_test(NAME k276_clip_gaps COMMAND gridline_tests_pixel_grid WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  # Automation points on the same few pixels are drawn once (app/PointThin.h), headless.
+  add_executable(gridline_tests_point_thin tests/test_point_thin.cpp)
+  target_include_directories(gridline_tests_point_thin PRIVATE src tests)
+  target_compile_options(gridline_tests_point_thin PRIVATE ${GL_WARN})
+  add_test(NAME automation_point_thin COMMAND gridline_tests_point_thin WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
   # K-112c: the Live session grid's gaps are one width across columns and rows, on whole device
   # pixels at every interface scale (app/LiveGrid.h on app/PixelGrid.h), headless.
   add_executable(gridline_tests_k112_grid_gaps tests/test_k112_grid_gaps.cpp)
