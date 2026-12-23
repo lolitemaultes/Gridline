@@ -2,10 +2,11 @@ name: ChromeOS
 
 # Chromebooks: the container image ChromeOS installs for its Linux development environment
 # (Google's own, newest milestone, both architectures), and the older Debian 11 image that
-# Chromebooks set up before. Gridline is built and every test runs inside it, then the .deb made
-# there installs into a fresh copy of it and runs (tools/ci/chromeos-check.sh). Up to 2.5 hours per
-# job, so it runs every Monday, on a version tag and on "Run workflow"; the release workflow
-# installs and starts each release's own .deb and AppImage on the same images before publishing.
+# Chromebooks set up before. Gridline is built and tested inside it (four jobs share the tests;
+# the whole-catalogue audits are left out, as in the main CI), then the .deb made there installs
+# into a fresh copy of it and runs (tools/ci/chromeos-check.sh). It takes hours, so it runs every
+# Monday, on a version tag and on "Run workflow"; the release workflow installs and starts each
+# release's own .deb and AppImage on the same images before publishing.
 on:
   push:
     tags: ["v*"]
@@ -23,17 +24,20 @@ env:
 
 jobs:
   chromeos:
-    name: ChromeOS Linux ${{ matrix.arch }} (${{ matrix.label }})
+    name: ChromeOS Linux ${{ matrix.arch }} (${{ matrix.label }}, tests ${{ matrix.shard }}/4)
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 330  # build about 25 min, then the whole interface suite under xvfb: about 3 h 40 min on the arm64 runners (GitHub allows 360)
+    timeout-minutes: 330  # (GitHub allows 360) all the tests in one job no longer fit: four shards (ctest -I shard,,4), as in the main CI
     strategy:
       fail-fast: false
       matrix:
+        arch: [x86_64, arm64]
+        label: [newest container, Debian 11 container]
+        shard: [1, 2, 3, 4]
         include:
-          - { arch: x86_64, os: ubuntu-24.04, release: "", label: "newest container" }
-          - { arch: arm64, os: ubuntu-24.04-arm, release: "", label: "newest container" }
-          - { arch: x86_64, os: ubuntu-24.04, release: bullseye, label: "Debian 11 container" }
-          - { arch: arm64, os: ubuntu-24.04-arm, release: bullseye, label: "Debian 11 container" }
+          - { arch: x86_64, os: ubuntu-24.04 }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+          - { label: newest container, release: "" }
+          - { label: Debian 11 container, release: bullseye }
     steps:
       - uses: actions/checkout@v4
       - name: The Chromebook container image
@@ -53,9 +57,11 @@ jobs:
             cmake -S . -B build-cros -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DGRIDLINE_WERROR=ON \
               -DGRIDLINE_GUI_TESTS=ON -DGRIDLINE_INSTALL_PLUGINS=ON -DGRIDLINE_TEST_TIMEOUT_SCALE=2
             cmake --build build-cros -j4 -- -k 0
-            xvfb-run -a -s "-screen 0 2560x1700x24" ctest --test-dir build-cros -j4 --timeout 1500 --output-on-failure
+            xvfb-run -a -s "-screen 0 2560x1700x24" ctest --test-dir build-cros -j4 --timeout 1500 --output-on-failure -I ${{ matrix.shard }},,4 -LE catalogue
+            if [ "${{ matrix.shard }}" != 1 ]; then exit 0; fi  # one .deb is enough
             (cd build-cros && cpack -G DEB)
             mkdir -p dist-cros && mv build-cros/Gridline-*.deb dist-cros/
             bash tools/release/deb-depends.sh dist-cros/Gridline-*.deb'
       - name: The .deb installs and runs in a fresh Chromebook container
+        if: matrix.shard == 1
         run: docker run --rm -v "$PWD:/w" -w /w gridline-crostini bash tools/ci/chromeos-check.sh dist-cros/*.deb
