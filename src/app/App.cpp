@@ -8,6 +8,7 @@
 #include "McpUi.h"
 #include "OscUi.h"
 #include "App.h"
+#include "ArticulationUi.h"
 #include "FlkeyUi.h"
 #include "Surfaces.h"
 #include "AutomationEditor.h"
@@ -1099,7 +1100,11 @@ ObjectId App::addInstrument(const std::string& pluginType, const std::string& sa
   int index = doc.song().channelIndex(selChannel);
   doc.beginGroup("add channel");
   ObjectId id = doc.addChannel(name, pluginType, index >= 0 ? index + 1 : -1);
-  if (!samplePath.empty()) doc.editChannel(id, "", [&](Channel& c) { c.plugin.data = samplePath; });
+  if (!samplePath.empty())
+    doc.editChannel(id, "", [&](Channel& c) {
+      c.plugin.data = samplePath;
+      c.articulations = artui::ofInstrument(c);
+    });
   doc.endGroup();
   selectChannel(id);
   return id;

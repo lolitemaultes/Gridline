@@ -176,6 +176,40 @@ values, and its menu sets the curve of the selected points; the automation clip 
 the same choice. Drag the bar above the lane to resize it. See
 [Automation](automation.md#the-automation-lane-in-the-piano-roll) for every gesture and key.
 
+## Articulations
+
+Orchestral libraries switch between playing techniques (long, spiccato, pizzicato...) with keys,
+a controller or a program change. An **articulation map** gives those switches names, and every
+note then keeps its own articulation.
+
+Right-click a channel and choose **Articulations...** to make its map. Each entry has a colour, a
+name and a switch: a **Key**, a **Controller** with its value, or a **Program** (counted from 0).
+**Learn** takes the next key, controller or program from your MIDI keyboard. Key names count
+middle C (60) as C4; many libraries call it C3, so the MIDI number stands beside the name.
+
+A channel with a map shows its articulations as rows between the notes and the lane below:
+
+- **Click or drag** along a row to give the notes there that articulation. When one of them is
+  selected, only the selected ones change. A drag is one undo step.
+- **Click a name** to set all selected notes. New notes get the articulation chosen last.
+- The **wheel** scrolls the rows when there are more than fit, and the arrow beside the first name
+  folds them into one row.
+- **Right-click** the rows to edit the map.
+
+Each note shows its articulation's colour at its left edge, and the name when there is room. The
+piano roll's menu has the same choices under **Tools > Articulation**.
+
+The switch goes to the instrument just before the note, and only when the articulation changes. It
+is sent again after a stop or a jump, so playing from the middle starts with the right one.
+Transposing notes does not move it. Notes played on a MIDI keyboard send no switch. A note's own
+program change is sent first. Slide notes and muted notes switch nothing.
+
+**Map...** in the editor copies and pastes the map, and saves it by name for other channels and
+projects. An SFZ instrument with keyswitches fills an empty map when it is added as a new
+channel, and **Fill from the SFZ instrument** does so at any time. Notes pasted into a channel
+with another map keep their articulation by name. MIDI export writes the switches into the file; MIDI import
+leaves the keyswitches of a file as notes.
+
 ## Vibrato
 
 Each note can have its own vibrato. Pick the **Vibrato** tool (beside Pitch bend; **V** in the

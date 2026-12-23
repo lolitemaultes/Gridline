@@ -137,6 +137,7 @@
 #include "KeysSdl.h"
 #include "KeyGlide.h"
 #include "App.h"
+#include "ArticulationUi.h"
 #include "FlkeyUi.h"
 #include "../core/RackSelect.h"
 #include "../core/RemoteFs.h"
@@ -3159,6 +3160,8 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       workspacesui::devCommand(app, l.args);
     } else if (l.cmd == "toolbar") {  // K-256: the control bars (ToolbarUi.h): dump, hide/show/always/move a part, pin, unpin, icon, run, reset, list, find
       toolbarui::devCommand(app, l.args);
+    } else if (l.cmd == "artic") {
+      artui::devCommand(app, l.args);
     } else if (l.cmd == "zones") {  // K-340: Studio's zone keys (ZoneKeysUi.h): on, off, jump, back, set, dump
       zonekeysui::devCommand(app, l.args);
     } else if (l.cmd == "layout") {  // K-112: the region shell (LayoutShellUi.h): dump, show/hide <region>, open/close <window>, state
@@ -5945,6 +5948,7 @@ int main(int argc, char** argv) {
       drawMixer(app);
       lfoui::drawBoard(app);   // K-247: the LFO board (a tab beside the mixer in Studio)
       lfoui::drawDetail(app);
+      artui::draw(app);
     }
     {
       prof::Scope ps("plugin_editors");

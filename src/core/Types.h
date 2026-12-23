@@ -119,6 +119,8 @@ struct Note {
   // K-348: a program change (0..127) the instrument gets just before this note starts (the
   // Tracker's I effect); -1 = none. The instrument keeps the program for the notes after it.
   int program = -1;
+  // Articulation::id of the channel's articulation map (0: the map's first).
+  int articulation = 0;
   // J-159: sub-tick timing (recorded performances keep their exact sample): the note starts
   // at start + frac (0 <= frac < 1) and ends at start + length + endFrac (-1 < endFrac < 1).
   // Edits that move or copy notes keep them; 0 for every ordinary note.
@@ -153,13 +155,13 @@ struct Note {
 
   bool hasProps() const {
     return pan != 0 || fine != 0 || release != kNoteReleaseDefault || modX != kNoteModCentre || modY != kNoteModCentre ||
-           color != 0 || slide || porta || muted || group != 0 || program >= 0 || !bend.empty() || step || !tracker.empty() ||
+           color != 0 || slide || porta || muted || group != 0 || program >= 0 || articulation != 0 || !bend.empty() || step || !tracker.empty() ||
            !pressure.empty() || !timbre.empty() || vib.active();
   }
   bool operator==(const Note& o) const {
     return start == o.start && length == o.length && pitch == o.pitch && velocity == o.velocity && pan == o.pan &&
            fine == o.fine && release == o.release && modX == o.modX && modY == o.modY && color == o.color &&
-           slide == o.slide && porta == o.porta && muted == o.muted && group == o.group && program == o.program && frac == o.frac && endFrac == o.endFrac &&
+           slide == o.slide && porta == o.porta && muted == o.muted && group == o.group && program == o.program && articulation == o.articulation && frac == o.frac && endFrac == o.endFrac &&
            bend == o.bend && step == o.step && tracker == o.tracker && pressure == o.pressure && timbre == o.timbre && vib == o.vib;
   }
 };

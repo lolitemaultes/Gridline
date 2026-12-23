@@ -19,6 +19,7 @@ struct GridlineClapProbe {
   int allSoundOff = 0;  // CC 120 (any channel)
   int sustainOff = 0;   // CC 64 = 0
   GridlineNoteLog notes;  // what the synth received
+  GridlineNoteLog all;    // the same with controllers (key 1000 + 128 * number + value) and programs (100000 + program)
   // K-144: MPE: channels notes started on (bit per channel), the zone message (RPN 6 on
   // channel 0, -1 = none) and the bend range RPN 0 seen on channel 1 (-1 = none).
   uint32_t noteChannels = 0;

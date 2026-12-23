@@ -1595,6 +1595,14 @@ target_compile_definitions(gridline_tests_channel_pitch PRIVATE GRIDLINE_CLAP_TE
                            GRIDLINE_VST2_TESTPLUG="${GRIDLINE_VST2_TESTPLUG}" GRIDLINE_TESTPLUG_BUNDLE="${GRIDLINE_TESTPLUG_BUNDLE}")
 add_dependencies(gridline_tests_channel_pitch gridline_clap_testplug gridline_vst2_testplug gridline_vst3_testplug)
 add_test(NAME channel_pitch_cents COMMAND gridline_tests_channel_pitch WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# Articulation maps: the switch before each note of another articulation, the project and MIDI files.
+add_executable(gridline_tests_articulations tests/test_articulations.cpp)
+target_link_libraries(gridline_tests_articulations PRIVATE gridline_core ${CMAKE_DL_LIBS})
+target_include_directories(gridline_tests_articulations PRIVATE tests src)
+target_compile_options(gridline_tests_articulations PRIVATE ${GL_WARN})
+target_compile_definitions(gridline_tests_articulations PRIVATE GRIDLINE_CLAP_TESTPLUG="${GRIDLINE_CLAP_TESTPLUG}")
+add_dependencies(gridline_tests_articulations gridline_clap_testplug)
+add_test(NAME articulations COMMAND gridline_tests_articulations WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 # K-411: per-channel semitone transpose + fine cents across native & hosted instruments (zero stuck notes)
 # plus coarse semitone pitch stepping audit across every native instrument.
 add_executable(gridline_tests_k411_semitone_pitch tests/test_k411_semitone_pitch.cpp)
@@ -4635,6 +4643,13 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -DOUT=${CMAKE_BINARY_DIR}/k171_auto_lane_app -P ${CMAKE_SOURCE_DIR}/tests/k171_auto_lane_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k171_auto_lane_app PROPERTIES TIMEOUT 300)
+
+    # Articulation maps: the piano roll's rows, the map editor and its Learn.
+    add_test(NAME articulations_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/articulations_app
+                     -P ${CMAKE_SOURCE_DIR}/tests/articulations_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(articulations_app PROPERTIES TIMEOUT 300)
 
     # K-202: the automation clip editor's draw-curve chooser (shared with the piano roll's lane,
     # remembered) and its menu's "set the selected points to".

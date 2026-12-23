@@ -160,6 +160,7 @@ Settings::Settings() {
       {"piano.laneGrid.modX", Json::makeNumber(0)},
       {"piano.laneGrid.modY", Json::makeNumber(0)},
       {"piano.recentChords", Json::makeString("")},    // the chord stamp's recent chords (chord indices, most recent first)
+      {"piano.articulationsFolded", b(false)},         // the articulation rows show their heading only
       {"piano.laneHeight", Json::makeNumber(0)},       // K-171: the lower lane's height in px (0 = automatic)
       {"piano.smoothLane", b(false)},                  // K-112D (audit G9): Smooth's velocity lane shown (hidden until asked for)
       {"piano.smoothNoteColour", Json::makeString("velocity")},  // K-112D D4: Smooth's notes by "velocity" or "region" colour

@@ -426,6 +426,7 @@ Tools > Piano roll tools > Slide and portamento > Make normal notes			e-
 Tools > Piano roll tools > Slide and portamento > Portamento on			e-
 Tools > Piano roll tools > Slide and portamento > Portamento off			e-
 Tools > Piano roll tools > Slide and portamento > Slides glide velocity			ec
+Tools > Piano roll tools > Articulation > Edit articulations...			e-
 Tools > Piano roll tools > Colour group > Group 1 (channel colour)			e-
 Tools > Piano roll tools > Colour group > Group 2			e-
 Tools > Piano roll tools > Colour group > Group 3			e-

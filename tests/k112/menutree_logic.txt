@@ -539,6 +539,7 @@ Window > Tools > Piano roll tools > Slide and portamento > Make normal notes			e
 Window > Tools > Piano roll tools > Slide and portamento > Portamento on			e-
 Window > Tools > Piano roll tools > Slide and portamento > Portamento off			e-
 Window > Tools > Piano roll tools > Slide and portamento > Slides glide velocity			ec
+Window > Tools > Piano roll tools > Articulation > Edit articulations...			e-
 Window > Tools > Piano roll tools > Colour group > Group 1 (channel colour)			e-
 Window > Tools > Piano roll tools > Colour group > Group 2			e-
 Window > Tools > Piano roll tools > Colour group > Group 3			e-
