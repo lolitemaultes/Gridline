@@ -1707,7 +1707,11 @@ void AudioEngine::runMidiOut(const Program* p, int n) {
     std::memset(R, 0, sizeof(float) * static_cast<size_t>(n));
     ch.rt->configuredIn.store(p);  // K-288
     if (bc_.count) ch.rt->dspCalls.fetch_add(1, std::memory_order_relaxed);  // K-142
-    ch.rt->gen->process(ch.modded ? ch.live : ch.plugin, ch.aux, bc_.ctx, L, R, n);
+    ProcessContext ctx = bc_.ctx;
+    ParamStep steps[kMaxSteps];
+    ctx.steps = steps;
+    ctx.stepCount = stepsOf(ci, -1, steps);
+    ch.rt->gen->process(ch.modded ? ch.live : ch.plugin, ch.aux, ctx, L, R, n);
     Generator::MidiOutEvent ev[1024];
     const int count = ch.rt->gen->takeMidiOut(ev, 1024);
     if (ch.id == capChannel_.load(std::memory_order_acquire)) captureMidi(p, ev, count, false);  // K-438
@@ -2912,6 +2916,7 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
   const int64_t blockClock = clock_;
   const bool stepped = stepNext_ && tPlaying_ && p->controlGrid() && absClock_ % kControlBlock == 0;
   stepNext_ = false;
+  paramStepCount_ = 0;
   segCount_ = 0;
   livePieceCount_ = 0;
   // MIDI sync output: mode changes, stops.
@@ -3156,6 +3161,7 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
     }
     if (stepped) {
       stepGains(p, blockAnchor, blockClock, n);  // K-317
+      stepParams(p, blockAnchor, blockClock, n);
     }
   } else if (p->hasEventLanes) {  // J-210: a block that starts on a step of recorded events
     applyAutomation(p, blockTick, eventTick, true);
@@ -4620,6 +4626,19 @@ bool AudioEngine::gainOnlyLane(const Program* p, const ProgAutoLane& a) {
   }
 }
 
+bool AudioEngine::stepLane(const Program* p, const ProgAutoLane& a) {
+  if (a.events) return false;
+  if (a.target.kind == ProgLink::ChanPlugin) {
+    const auto& rt = p->channels[static_cast<size_t>(a.target.chan)].rt;
+    return rt && rt->gen && rt->gen->takesParamSteps();
+  }
+  if (a.target.kind == ProgLink::SlotParam) {
+    const auto& rt = p->mixer[static_cast<size_t>(a.target.mixer)].slots[static_cast<size_t>(a.target.slot)].rt;
+    return rt && rt->fx && rt->fx->takesParamSteps();
+  }
+  return false;
+}
+
 int AudioEngine::settledGridBlock(const Program* p, int n, bool& stepped) const {
   const int grid = kControlBlock;
   stepped = false;
@@ -4628,14 +4647,27 @@ int AudioEngine::settledGridBlock(const Program* p, int n, bool& stepped) const 
   double anchor = anchorTick_;
   int64_t clock = clock_;
   if (tLoop_ && sampleAt(p, anchor, transportEnd(p)) <= clock) return grid;  // the block starts with the loop wrap
-  const int len = std::min(n, kMaxGainSteps * grid) / grid * grid;
+  int len = std::min(n, kMaxGainSteps * grid) / grid * grid;
   const double t0 = tickAt(p, anchor, static_cast<double>(clock));
-  const double t1 = tickAt(p, anchor, static_cast<double>(clock + len));
+  double t1 = tickAt(p, anchor, static_cast<double>(clock + len));
   if (tLoop_ && t1 >= transportEnd(p)) return grid;  // a wrap inside: as before
-  const double lo = std::min(lastGridTick_, t0), hi = std::max(t1, lastGridTick_);
+  const double lo = std::min(lastGridTick_, t0);
+  double hi = std::max(t1, lastGridTick_);
+  // (ends on multiples of kStepBlock from where playback started, so that buffer sizes share them)
+  const int toStep = kStepBlock - static_cast<int>((clock % grid == 0 ? clock : absClock_) % kStepBlock);
+  if (len > toStep && std::any_of(p->autos.begin(), p->autos.end(), [&](const ProgAutoLane& a) { return !a.lane.constantBetween(lo, hi) && stepLane(p, a); })) {
+    len = toStep;
+    t1 = tickAt(p, anchor, static_cast<double>(clock + len));
+    hi = std::max(t1, lastGridTick_);
+  }
   bool moving = false;
+  int stepLanes = 0;
   for (const ProgAutoLane& a : p->autos) {
     if (a.lane.constantBetween(lo, hi)) {
+      continue;
+    }
+    if (stepLane(p, a) && ++stepLanes <= kMaxStepLanes) {
+      moving = true;
       continue;
     }
     // K-317: a lane that moves only a strip gain is evaluated per control block inside the block.
@@ -4691,6 +4723,34 @@ void AudioEngine::stepGains(const Program* p, double anchor, int64_t clock, int 
     keep(j);
     lastGridTick_ = t;
   }
+}
+
+void AudioEngine::stepParams(const Program* p, double anchor, int64_t clock, int n) {
+  for (const ProgAutoLane& a : p->autos) {
+    if (!stepLane(p, a)) continue;
+    const ProgLink& l = a.target;
+    const bool channel = l.kind == ProgLink::ChanPlugin;
+    const int node = channel ? l.chan : l.mixer, slot = channel ? -1 : l.slot;
+    const std::vector<float>& live = channel ? p->channels[static_cast<size_t>(node)].live.params : p->mixer[static_cast<size_t>(node)].slots[static_cast<size_t>(slot)].live.params;
+    if (static_cast<size_t>(l.param) >= live.size()) continue;
+    float last = live[static_cast<size_t>(l.param)];
+    for (int at = kControlBlock; at < n && paramStepCount_ < kMaxSteps; at += kControlBlock) {
+      const bool held = l.rt && l.rt->held.load(std::memory_order_relaxed);
+      const float v = linkValue(l, held ? static_cast<double>(l.rt->heldValue.load(std::memory_order_relaxed)) : a.lane.valueAt(tickAt(p, anchor, static_cast<double>(clock + at))));
+      if (v == last) continue;
+      paramSteps_[static_cast<size_t>(paramStepCount_++)] = {node, slot, {l.param, at, v}};
+      last = v;
+    }
+  }
+}
+
+int AudioEngine::stepsOf(int node, int slot, ParamStep* out) const {
+  int count = 0;
+  for (int i = 0; i < paramStepCount_; ++i) {
+    const NodeStep& s = paramSteps_[static_cast<size_t>(i)];
+    if (s.node == node && s.slot == slot) out[count++] = s.step;
+  }
+  return count;
 }
 
 int AudioEngine::untilMeterChange(const Program* p, int n) const {
@@ -4764,6 +4824,11 @@ void AudioEngine::syncChannelPitch(const Program* p) {
 }
 
 // Writes a link / automation value (normalized) into the program's live state.
+float AudioEngine::linkValue(const ProgLink& l, double normalized) {
+  const double v = l.desc.fromNormalized(std::isfinite(normalized) ? std::clamp(normalized, 0.0, 1.0) : 0.0);
+  return static_cast<float>(std::isfinite(v) ? v : l.desc.def);
+}
+
 void AudioEngine::applyLinkValue(const Program* p, const ProgLink& l, double normalized) {
   {
     if (!std::isfinite(normalized)) normalized = 0.0;

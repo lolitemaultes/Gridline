@@ -1595,6 +1595,15 @@ target_compile_definitions(gridline_tests_channel_pitch PRIVATE GRIDLINE_CLAP_TE
                            GRIDLINE_VST2_TESTPLUG="${GRIDLINE_VST2_TESTPLUG}" GRIDLINE_TESTPLUG_BUNDLE="${GRIDLINE_TESTPLUG_BUNDLE}")
 add_dependencies(gridline_tests_channel_pitch gridline_clap_testplug gridline_vst2_testplug gridline_vst3_testplug)
 add_test(NAME channel_pitch_cents COMMAND gridline_tests_channel_pitch WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# Automation of a hosted plugin's parameter renders in blocks of 256 with its changes inside them.
+add_executable(gridline_tests_hosted_automation_blocks tests/test_hosted_automation_blocks.cpp)
+target_link_libraries(gridline_tests_hosted_automation_blocks PRIVATE gridline_core)
+target_include_directories(gridline_tests_hosted_automation_blocks PRIVATE tests src)
+target_compile_options(gridline_tests_hosted_automation_blocks PRIVATE ${GL_WARN})
+target_compile_definitions(gridline_tests_hosted_automation_blocks PRIVATE GRIDLINE_CLAP_TESTPLUG="${GRIDLINE_CLAP_TESTPLUG}"
+                           GRIDLINE_VST2_TESTPLUG="${GRIDLINE_VST2_TESTPLUG}" GRIDLINE_TESTPLUG_BUNDLE="${GRIDLINE_TESTPLUG_BUNDLE}")
+add_dependencies(gridline_tests_hosted_automation_blocks gridline_clap_testplug gridline_vst2_testplug gridline_vst3_testplug)
+add_test(NAME hosted_automation_blocks COMMAND gridline_tests_hosted_automation_blocks WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 # K-411: per-channel semitone transpose + fine cents across native & hosted instruments (zero stuck notes)
 # plus coarse semitone pitch stepping audit across every native instrument.
 add_executable(gridline_tests_k411_semitone_pitch tests/test_k411_semitone_pitch.cpp)
@@ -3223,6 +3232,11 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
   target_include_directories(gridline_tests_pixel_grid PRIVATE src tests)
   target_compile_options(gridline_tests_pixel_grid PRIVATE ${GL_WARN})
   add_test(NAME k276_clip_gaps COMMAND gridline_tests_pixel_grid WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  # Automation points on the same few pixels are drawn once (app/PointThin.h), headless.
+  add_executable(gridline_tests_point_thin tests/test_point_thin.cpp)
+  target_include_directories(gridline_tests_point_thin PRIVATE src tests)
+  target_compile_options(gridline_tests_point_thin PRIVATE ${GL_WARN})
+  add_test(NAME automation_point_thin COMMAND gridline_tests_point_thin WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
   # K-112c: the Live session grid's gaps are one width across columns and rows, on whole device
   # pixels at every interface scale (app/LiveGrid.h on app/PixelGrid.h), headless.
   add_executable(gridline_tests_k112_grid_gaps tests/test_k112_grid_gaps.cpp)

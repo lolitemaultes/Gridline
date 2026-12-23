@@ -101,6 +101,7 @@
 #include "DragLog.h"
 #include "../packs/scribe/scribe_ui.h"
 #include "NoteRefs.h"
+#include "PointThin.h"
 
 namespace gl {
 
@@ -702,11 +703,13 @@ void drawAutomation(ImDrawList* dl, const AutomationClip& ac, const AutoGeom& g,
   if (n >= 2) dl->AddPolyline(pts.data(), n, line, ImDrawFlags_None, 1.5f);
   if (!handles) return;
   const auto& p = ac.points;
+  static PointThin thin;
+  thin.begin(x0, g.a.y, x1, g.b.y);
   for (size_t i = 0; i < p.size(); ++i) {
     if (!g.visible(p[i].pos)) continue;
     ImVec2 c(g.x(p[i].pos), g.y(p[i].value));
     bool hp = static_cast<int>(i) == hotPoint;
-    dl->AddCircleFilled(c, hp ? 4.5f : 3.5f, hp ? hot : line);
+    if (hp || (c.x >= x0 - 5 && c.x <= x1 + 5 && thin.show(c.x, c.y))) dl->AddCircleFilled(c, hp ? 4.5f : 3.5f, hp ? hot : line);
     if (i == 0) continue;
     Tick mid = (p[i - 1].pos + p[i].pos) / 2;
     if (!g.visible(mid) || p[i].shape == AutoShape::Hold || g.x(p[i].pos) - g.x(p[i - 1].pos) < 14) continue;
@@ -4789,6 +4792,8 @@ void drawPlaylist(App& a) {
       }
     }
     size_t pointNo = 0;
+    static PointThin thin, thinSel;
+    thin.begin(gMin.x, top, gMax.x, bot), thinSel.begin(gMin.x, top, gMax.x, bot);
     for (const AutomationLane::Instance& in : al->inst) {
       if (!in.clip) continue;
       const AutomationClip& ac = *in.clip;
@@ -4800,6 +4805,9 @@ void drawPlaylist(App& a) {
         if (x < gMin.x - 4 || x > gMax.x + 4) continue;
         const double pn = ac.min + p.value * (ac.max - ac.min);
         const ImVec2 pc(x, laneValueY(tr, pn));
+        if (ac.id == gAutoSelClip && gAutoSelPts.count(static_cast<int>(&p - ac.points.data())) && thinSel.show(pc.x, pc.y))  // R05-17: selected
+          dl->AddCircle(pc, 5.5f, P.text, 12, 1.5f);
+        if (!thin.show(pc.x, pc.y)) continue;
         dl->AddCircleFilled(pc, 4.0f, theme::withAlpha(P.ink, 0.7f), 12);
         dl->AddCircleFilled(pc, 3.0f, curve, 10);
         if (labels && labelCount < 160 && x >= lastLabelX + 6 && pk < ld.labels.size()) {
@@ -4824,8 +4832,6 @@ void drawPlaylist(App& a) {
             ++labelCount;
           }
         }
-        if (ac.id == gAutoSelClip && gAutoSelPts.count(static_cast<int>(&p - ac.points.data())))  // R05-17: selected
-          dl->AddCircle(pc, 5.5f, P.text, 12, 1.5f);
       }
     }
     if (gAutoSelDragging && gAutoSelTrack == tr) {  // R05-17: the Automation Select range

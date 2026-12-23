@@ -88,6 +88,12 @@ struct NoteHitBus {
   }
 };
 
+// A parameter's value from frame `offset` of the block on (its value at frame 0 is in the state).
+struct ParamStep {
+  int param, offset;
+  float value;
+};
+
 struct ProcessContext {
   double sampleRate = 44100.0;
   double tempo = 140.0;
@@ -113,6 +119,9 @@ struct ProcessContext {
   // whose wantsLanes() is true; the engine still applies them per control block too).
   const ParamLane* lanes = nullptr;
   int laneCount = 0;
+  // Automated values inside the block, in time order (only for plugins whose takesParamSteps() is true).
+  const ParamStep* steps = nullptr;
+  int stepCount = 0;
   // K-170: this block's audio device input (one buffer per input channel, the block's n frames,
   // after the input jitter buffer). Null offline, in previews and with no input device open.
   const float* const* deviceIn = nullptr;
@@ -351,6 +360,8 @@ class Generator {
   // without any: 0, or 0.5 for timbre). Instruments read it per voice; audio thread.
   float noteExpr(uint32_t id, ExprDim dim) const;
   virtual bool supportsGlide() const { return false; }
+  // True when a parameter can change at a frame inside a block (ProcessContext::steps).
+  virtual bool takesParamSteps() const { return false; }
   // K-25: instruments that cannot glide each note get note bend lines as channel pitch bend
   // (midi 0xE0): the semitones a full bend means to them (General MIDI's default: 2).
   virtual float noteBendRange() const { return 2.0f; }

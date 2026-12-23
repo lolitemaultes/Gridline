@@ -15,6 +15,7 @@
 #include "AutomationEditor.h"
 #include "Keys.h"
 #include "LiveLook.h"
+#include "PointThin.h"
 #include "SmoothScrollUi.h"
 #include "Theme.h"
 #include "Widgets.h"
@@ -653,8 +654,18 @@ void drawPatternAutomationLane(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, Obj
   const AutomationClip rng = lane ? *lane : patternLane(pid.owner, pid.index, {});
   const double span = static_cast<double>(rng.max - rng.min);
   // Q-10: drawn values glide to edits (display only; the lane already holds them).
+  // Out of view, and where several share a pixel, they are simply there.
   ae::Points shown = pts;
+  size_t inView = 0;
+  auto seen = [&](const AutoPoint& q) { const float x = xOf(static_cast<double>(q.pos)); return x >= mn.x - 6 && x <= mx.x + 6; };
+  for (const auto& q : shown) inView += seen(q) ? 1 : 0;
+  const bool glides = static_cast<float>(inView) <= mx.x - mn.x;
   for (auto& q : shown) {
+    if (!glides || !seen(q)) {
+      q.value = static_cast<float>(automationToParam(rng, q.value));
+      q.fine = 0.0;
+      continue;
+    }
     q.value = static_cast<float>(scrollui::glideBar((static_cast<uint64_t>(pattern) << 44) ^ (static_cast<uint64_t>(pid.owner) << 28) ^
                                                         (static_cast<uint64_t>(pid.index) << 20) ^ (static_cast<uint64_t>(q.pos) * 0x9E3779B1ull),
                                                     automationToParam(rng, q.value)));
@@ -693,20 +704,24 @@ void drawPatternAutomationLane(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, Obj
   const ImU32 lineCol = P.dark ? theme::mix(col, P.paper, 0.45f) : col;
   if (!pts.empty()) {
     float prevY = 0;
+    const float lastX = xOf(static_cast<double>(shown.back().pos));  // (several points a pixel: their stems are one fill)
     for (float x = std::floor(mn.x); x <= mx.x; x += 1.0f) {
       const double t = tickAt(x);
       const float y = yOf(ae::valueAt(shown, t, rng.flCurves));
-      if (!overlay) dl->AddLine(ImVec2(x, y), ImVec2(x, mx.y), theme::withAlpha(col, L.preview ? 0.08f : 0.16f));
+      if (!overlay) dl->AddLine(ImVec2(x, y), ImVec2(x, mx.y), theme::withAlpha(col, L.preview ? 0.08f : !glides && x <= lastX ? 0.95f : 0.16f));
       if (x > std::floor(mn.x))
         dl->AddLine(ImVec2(x - 1, prevY), ImVec2(x, y), theme::withAlpha(overlay ? col : lineCol, L.preview ? 0.4f : overlay ? 1.0f : 0.9f),
                     overlay ? 2.0f : 1.3f);
       prevY = y;
     }
+    static PointThin thin, thinSel;
+    thin.begin(mn.x, mn.y, mx.x, mx.y, 2.0f), thinSel.begin(mn.x, mn.y, mx.x, mx.y, 2.0f);
     for (size_t i = 0; i < shown.size(); ++i) {
       const auto& q = shown[i];
       const float x = xOf(static_cast<double>(q.pos));
       if (x < mn.x - 6 || x > mx.x + 6) continue;
       const bool sel = L.sel.count(static_cast<int>(i)) > 0, hot = static_cast<int>(i) == hoverPoint;
+      if (!glides && !hot && !(sel ? thinSel : thin).show(x, yOf(q.value))) continue;
       const ImU32 c = sel ? P.hot : lineCol;
       if (overlay) {  // a hollow ring on the line (filled while selected)
         const float rr = hot ? 4.5f : 3.5f;
@@ -714,7 +729,7 @@ void drawPatternAutomationLane(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, Obj
         dl->AddCircle(ImVec2(x + 1, yOf(q.value)), rr, sel ? P.hot : col, 12, 1.4f);
         continue;
       }
-      dl->AddRectFilled(ImVec2(x, yOf(q.value)), ImVec2(x + 2, mx.y), theme::withAlpha(sel ? P.hot : col, 0.7f));
+      if (glides || sel) dl->AddRectFilled(ImVec2(x, yOf(q.value)), ImVec2(x + 2, mx.y), theme::withAlpha(sel ? P.hot : col, 0.7f));
       dl->AddCircleFilled(ImVec2(x + 1, yOf(q.value)), hot ? 4.5f : sel ? 4.0f : 3.0f, c, 12);
       if (sel || hot) dl->AddCircle(ImVec2(x + 1, yOf(q.value)), hot ? 4.5f : 4.0f, theme::withAlpha(P.paper, 0.8f), 12, 1.2f);
     }
