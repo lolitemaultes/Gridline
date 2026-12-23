@@ -706,6 +706,7 @@ class AudioEngine {
   bool holdForPedal(const ProgChannel& ch, uint32_t id);
   void setChannelPedal(const ProgChannel& ch, bool fromParam, bool down, int offset);
   void applySustainParams(const Program* p);
+  void applyChannelCc(const Program* p);
   void releasePedals(const Program* p, int offset, bool hard);
   // Live note on/off (keyboard, MIDI): also plays a layer channel's children.
   void liveOn(const Program* p, const ProgChannel& ch, uint32_t id, float pitch, float velocity, int color);
@@ -995,6 +996,8 @@ class AudioEngine {
   void keepCaptureBlock();
   ObjectId midiNoteCh_[128] = {};  // channel each sounding MIDI note was sent to
   bool sustain_ = false;
+  bool ccAgain_ = false;  // applyChannelCc sends every controller
+  const Program* ccProg_ = nullptr;  // the Program whose controllers the last control block evaluated
   bool sustained_[128] = {};
   std::atomic<ObjectId> midiRoute_[16] = {};
   std::atomic<float> bendRange_[16] = {};

@@ -1229,12 +1229,20 @@ msgstr ""
 msgid "(this tool does not edit the lane)"
 msgstr ""
 
+#: src/app/AutomationLane.cpp src/app/BrowserDrop.cpp src/app/PluginManager.cpp src/app/SettingsKeysTheme.cpp src/app/StagePanel.cpp src/app/TrackerEditors.cpp src/app/TrackerFrame.cpp src/core/MenuStyle.cpp src/packs/plasma/plasma_browser_ui.cpp src/packs/plasma/plasma_synth_ui.cpp
+msgid "Add"
+msgstr ""
+
 #: src/app/AutomationLane.cpp
 msgid "Add lane for"
 msgstr ""
 
 #: src/app/AutomationLane.cpp src/app/ChopUi.cpp src/app/ClipEditor.cpp src/app/LoopStarterUi.cpp src/app/MidiUi.cpp src/app/StagePanel.cpp src/app/StageTrackerUi.cpp src/app/TrackerEditors.cpp src/packs/autox/autox_ui.cpp src/packs/scribe/scribe_canvas_ui.cpp src/packs/seltmann/seltmann_tracker_ui.cpp src/packs/tracker/tracker_ui.cpp
 msgid "Apply"
+msgstr ""
+
+#: src/app/AutomationLane.cpp
+msgid "CC number"
 msgstr ""
 
 #: src/app/AutomationLane.cpp
@@ -1273,6 +1281,10 @@ msgstr ""
 msgid "Keep the simplified points (one undo step)"
 msgstr ""
 
+#: src/app/AutomationLane.cpp
+msgid "MIDI controllers"
+msgstr ""
+
 #: src/app/AutomationLane.cpp src/app/CommandPaletteUi.cpp src/app/DisplayConfirmUi.cpp src/app/LayoutShellUi.cpp src/app/LfoUi.cpp src/app/LiveLook.cpp src/app/MenuStyles.cpp src/app/Menus.cpp src/app/MixerView.cpp src/app/NoteRefs.cpp src/app/TopBar.cpp src/collab/Session.cpp src/core/Keymap.cpp src/core/SetupTour.cpp src/packs/platter/platter_console_ui.cpp src/packs/platter/platter_ui.cpp
 msgid "Mixer"
 msgstr ""
@@ -1283,6 +1295,10 @@ msgstr ""
 
 #: src/app/AutomationLane.cpp
 msgid "Open in the automation editor"
+msgstr ""
+
+#: src/app/AutomationLane.cpp src/app/ChordStampUi.cpp src/app/LaneUi.cpp src/app/LiveLook.cpp src/app/StemsUi.cpp
+msgid "Other"
 msgstr ""
 
 #: src/app/AutomationLane.cpp src/core/Keymap.cpp
@@ -1331,6 +1347,10 @@ msgstr ""
 
 #: src/app/AutomationLane.cpp
 msgid "The parameter the envelope draws (click: choose; a parameter without an envelope gets one)"
+msgstr ""
+
+#: src/app/AutomationLane.cpp
+msgid "This number cannot have a lane"
 msgstr ""
 
 #: src/app/AutomationLane.cpp
@@ -3015,10 +3035,6 @@ msgstr ""
 
 #: src/app/BrowserDrop.cpp
 msgid "A group track plays its tracks: drop the instrument on one of them"
-msgstr ""
-
-#: src/app/BrowserDrop.cpp src/app/PluginManager.cpp src/app/SettingsKeysTheme.cpp src/app/StagePanel.cpp src/app/TrackerEditors.cpp src/app/TrackerFrame.cpp src/core/MenuStyle.cpp src/packs/plasma/plasma_browser_ui.cpp src/packs/plasma/plasma_synth_ui.cpp
-msgid "Add"
 msgstr ""
 
 #: src/app/BrowserDrop.cpp
@@ -5051,10 +5067,6 @@ msgstr ""
 
 #: src/app/ChordStampUi.cpp src/app/ContextMenus.cpp
 msgid "Just the next chord"
-msgstr ""
-
-#: src/app/ChordStampUi.cpp src/app/LaneUi.cpp src/app/LiveLook.cpp src/app/StemsUi.cpp
-msgid "Other"
 msgstr ""
 
 #: src/app/ChordStampUi.cpp src/app/HarmonyUi.cpp src/app/LayoutParts.cpp src/app/SamplerDuskUi.h src/app/TrackerFrame.cpp src/packs/chater/chater_pages_ui.cpp src/packs/chater/chater_ui.cpp src/packs/samplers/samplers_ui.cpp src/packs/tracker/tracker_ui.cpp
@@ -12522,6 +12534,10 @@ msgid "Mixer track effects"
 msgstr ""
 
 #: src/app/ExportUi.cpp
+msgid "Modulation and expression (CC 1, CC 11) as pattern automation"
+msgstr ""
+
+#: src/app/ExportUi.cpp
 msgid "Mono (both sides mixed)"
 msgstr ""
 
@@ -12743,6 +12759,10 @@ msgstr ""
 
 #: src/app/ExportUi.cpp
 msgid "Select the clips to render first"
+msgstr ""
+
+#: src/app/ExportUi.cpp
+msgid "Sent to each channel's instrument as MIDI controllers, for sample libraries that take their dynamics from them"
 msgstr ""
 
 #: src/app/ExportUi.cpp

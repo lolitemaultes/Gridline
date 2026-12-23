@@ -378,7 +378,13 @@ bool resolveTarget(const Song& song, Program& prog, ParamId target, ProgLink& pl
   if (ci >= 0) {
     pl.chan = ci;
     ProgChannel& pc = prog.channels[static_cast<size_t>(ci)];
-    if (target.index >= kNoteFxBase) {
+    if (isChannelCc(target.index)) {
+      const uint8_t cc = static_cast<uint8_t>(target.index - kChannelCcBase);
+      auto it = std::find_if(pc.cc.begin(), pc.cc.end(), [cc](const ProgChannel::Cc& x) { return x.cc == cc; });
+      if (it == pc.cc.end()) it = pc.cc.insert(it, ProgChannel::Cc{cc, static_cast<float>(*cur), static_cast<float>(*cur)});
+      pl.kind = ProgLink::ChanCc;
+      pl.param = static_cast<int>(it - pc.cc.begin());
+    } else if (target.index >= kNoteFxBase) {
       pl.kind = ProgLink::ChanNoteFx;
       pl.fx = static_cast<int>((target.index - kNoteFxBase) / kNoteFxStride);
       pl.param = static_cast<int>((target.index - kNoteFxBase) % kNoteFxStride);

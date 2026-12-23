@@ -177,6 +177,24 @@ at **None**, and projects made before it open with every channel set to None.
   **MIDI input** says so.
 - A frozen channel keeps the notes a MIDI Out channel sent it in its render.
 
+## MIDI controllers to a channel's instrument
+
+A channel can send MIDI controllers, such as **Modulation (CC 1)** and **Expression (CC 11)**, straight to
+its own instrument. Many sample libraries take their dynamics from them.
+
+- In the piano roll, open the lane menu under the notes, choose **MIDI controllers** and pick one; more
+  are under **Other**, where **CC number** takes any other number (Enter or **Add**). It opens as an automation lane of the pattern, drawn and edited like any
+  other ([Automation](automation.md#the-automation-lane-in-the-piano-roll)).
+- A controller is sent when its value changes, and again when playback starts or jumps, ahead of the
+  notes at the same place. Without a lane, an automation clip or a link that moves it, nothing is sent.
+- In a pattern without the lane the controller goes back to the channel's own value.
+- The lanes stay when you change the channel's instrument. On a MIDI Out channel they go out on its port.
+- The sustain pedal (CC 64) is the channel's **Sustain pedal**. Bank select, data entry, RPN / NRPN,
+  channel mode messages and CC 33 to 63 (the fine halves of 14-bit controllers) are not offered.
+- A VST3 plugin gets the controllers it assigns to its parameters; other formats get the MIDI message.
+- **MIDI files:** tick **Modulation and expression (CC 1, CC 11) as pattern automation** in the MIDI
+  import window. MIDI export writes every controller lane of a pattern.
+
 ## Hardware Insert
 
 The **Hardware Insert** effect (in a mixer insert's effect slots) puts outboard gear in the mix: a compressor, a pedal, a tape machine.

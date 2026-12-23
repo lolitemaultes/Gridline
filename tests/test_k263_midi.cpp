@@ -3,12 +3,15 @@
 // automation at their samples, the envelope controller driven by MIDI Out, loop protection and
 // the MIDI input port in projects (old projects open unchanged).
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
 #include "Check.h"
 #include "core/Document.h"
+#include "core/MidiFile.h"
+#include "core/MidiImport.h"
 #include "core/MidiRecord.h"
 #include "core/Params.h"
 #include "core/PatternAutomation.h"
@@ -89,9 +92,138 @@ void listen(Document& d, ObjectId ch, int port) {
   d.editChannel(ch, "port", [port](Channel& c) { c.midiInPort = port; });
 }
 
+// A MIDI file's CC 1 and CC 11 become controllers of the track's channel (#109).
+void importControllers() {
+  MidiFileData m;
+  m.division = 96;
+  auto track = [&](const char* name, int ch, std::vector<MidiCtl> ctls) {
+    MidiTrack t;
+    t.name = name;
+    t.channel = ch;
+    for (int k = 0; k < 2; ++k) {
+      MidiNote n;
+      n.start = 96 * k, n.length = 90, n.pitch = 60 + ch, n.velocity = 100, n.channel = ch;
+      t.notes.push_back(n);
+    }
+    t.ctls = std::move(ctls);
+    m.tracks.push_back(t);
+  };
+  track("Violins", 0, {{0, 1, 40, 0}, {0, 7, 100, 0}, {0, 11, 0, 0}, {96, 1, 110, 0}, {96, 2, 5, 0}});
+  track("Flute", 1, {{0, 7, 80, 1}});
+  for (int k = 0; k < 20; ++k) track("Horns", 2, {{0, 1, 70, 2}});
+
+  auto fresh = [] {
+    Song s = makeEmptySong();
+    s.channels.clear();
+    s.patterns.clear();
+    return s;
+  };
+  Song plain = fresh();
+  const MidiImportResult off = importMidiIntoSong(plain, m, "song");
+  expect(plain.channels.size() == 22 && off.skippedControllers == 24 && plain.channels[0].midiCc.empty(), "import: CC 1 and CC 11 are left out unless asked for");
+
+  Song s = fresh();
+  MidiImportOptions o;
+  o.sendControllers = true;
+  const MidiImportResult r = importMidiIntoSong(s, m, "song", o);
+  expect(r.error.empty() && r.channels.size() == 22 && r.notes == 44, "import: one channel per track, however many have controllers");
+  expect(r.skippedControllers == 1, "import: only CC 2 is left without a target");
+  const Pattern* pat = s.pattern(r.pattern);
+  if (!pat || r.channels.size() != 22) return;
+  const ObjectId violins = r.channels[0];
+  expect(s.channel(violins)->midiCc == std::vector<ChannelCc>{{1, 40}, {11, 0}} && s.channel(r.channels[1])->midiCc.empty(),
+         "import: the channel has the controllers of its track, resting at their first values");
+  expect(pat->notes.count(violins) && findPatternLane(*pat, violins, channelCcParam(violins, 1).index), "import: the notes and the lanes are on the same channel");
+  expect(findPatternLane(*pat, violins, static_cast<uint32_t>(ChannelParam::Volume)) != nullptr, "import: CC 7 stays the channel's volume");
+
+  const MidiFileData back = patternToMidi(s, r.pattern);
+  std::vector<std::array<int, 3>> got;
+  for (const auto& t : back.tracks)
+    if (t.name == "Violins")
+      for (const auto& c : t.ctls)
+        if (c.controller == 1 || c.controller == 11) got.push_back({static_cast<int>(c.tick), c.controller, c.value});
+  std::sort(got.begin(), got.end());
+  expect(got == std::vector<std::array<int, 3>>{{0, 1, 40}, {0, 11, 0}, {96, 1, 110}}, "export: the controllers come back as they were");
+}
+
+AutoPoint held(Tick pos, float value) {
+  AutoPoint p;
+  p.pos = pos, p.value = value, p.shape = AutoShape::Hold;
+  return p;
+}
+
+// A channel's MIDI controllers reach its instrument (here a MIDI Out channel, which passes them on).
+void channelControllers() {
+  expect(channelCcAllowed(1) && channelCcAllowed(11) && !channelCcAllowed(0) && !channelCcAllowed(64) && !channelCcAllowed(100) && !channelCcAllowed(123),
+         "controllers: bank select, the pedal, RPN and mode messages are not offered");
+  Document d(makeEmptySong());
+  const ObjectId ch = d.addChannel("strings", "gl.midiout");
+  const ObjectId pat = d.song().patterns[0].id;
+  const uint32_t cc1 = channelCcParam(ch, 1).index;
+  expect(projectToText(d.song()).find("midiCc") == std::string::npos, "controllers: a channel without them saves as before");
+  d.editChannel(ch, "cc", [](Channel& c) { ensureChannelCc(c, 11, 30), ensureChannelCc(c, 1, 0); });
+  d.addNote(pat, ch, {0, 24, 60, 100});
+  std::vector<Msg> sent;
+  play(d, pat, 4096, 64, ch, &sent);
+  expect(count(sent, 0xB0) == 0 && find(sent, 0x90, 60), "controllers: nothing is sent while nothing moves them");
+
+  d.editPattern(pat, "cc", [&](Pattern& p) { setPatternLane(p, ch, cc1, {held(0, 0), held(48, 1)}); });
+  for (int block : {16, 64, 512}) {
+    sent.clear();
+    play(d, pat, static_cast<int>(96 * kSpt), block, ch, &sent, true, block > 64);  // (a longer block runs in pieces: read what went to the device)
+    const Msg *zero = find(sent, 0xB0, 1, 0), *full = find(sent, 0xB0, 1, 127), *note = find(sent, 0x90, 60);
+    expect(zero && note && zero < note && zero->at == note->at, "controllers: a first value of 0 is sent, ahead of the note on the same sample");
+    expect(full && std::fabs(static_cast<double>(full->at) - 48 * kSpt) <= std::max(64, block), "controllers: a change comes on its control block");
+    expect(count(sent, 0xB0) == 2, "controllers: only changes are sent");
+  }
+
+  const ObjectId other = d.addPattern("other");
+  ProgramBuilder b;
+  AudioEngine eng(44100);
+  eng.setProgram(b.build(d.song()));
+  eng.setMode(PlayMode::Pattern);
+  eng.setPattern(pat);
+  eng.setLooping(false);
+  auto rt = b.channelRuntime(ch);
+  auto run = [&](int frames) {
+    std::vector<float> L(64), R(64);
+    std::vector<int> v;
+    for (int pos = 0; pos < frames; pos += 64) {
+      eng.process(L.data(), R.data(), 64);
+      Generator::MidiOutEvent ev[1024];
+      const int k = rt->gen->takeMidiOut(ev, 1024);
+      for (int i = 0; i < k; ++i)
+        if (ev[i].s == 0xB0 && ev[i].a == 1) v.push_back(ev[i].b);
+    }
+    return v;
+  };
+  eng.play();
+  run(static_cast<int>(60 * kSpt));
+  eng.setPosition(72);
+  expect(run(256) == std::vector<int>{127}, "controllers: a jump sends the value there, changed or not");
+  eng.setPosition(12);
+  expect(run(256) == std::vector<int>{0}, "controllers: a jump back sends the earlier value");
+  eng.setPosition(72);
+  run(256);
+  eng.setPattern(other);
+  expect(run(256) == std::vector<int>{0}, "controllers: a pattern without the lane plays at the channel's own value");
+
+  d.setChannelPlugin(ch, "gl.synth");
+  const Song loaded = [&] {
+    Song x;
+    std::string err;
+    expect(loadProjectText(projectToText(d.song()), "cc.gridline", x, &err), "controllers: the project opens");
+    return x;
+  }();
+  expect(loaded.channel(ch) && loaded.channel(ch)->midiCc == std::vector<ChannelCc>{{1, 0}, {11, 30}} && findPatternLane(*loaded.pattern(pat), ch, cc1),
+         "controllers: they and their lanes outlive another instrument, a save and a load");
+}
+
 }  // namespace
 
 int main() {
+  importControllers();
+  channelControllers();
   // ------------------------------------------------------------ #63: live pedal, both modes
   for (bool holds : {true, false}) {
     Document d(makeEmptySong());

@@ -93,6 +93,7 @@ const std::vector<Kind>& kinds() {
         {"transpose", "whole semitones -48..48 added to every note"},
         {"fine", "cents -200..200"},
         {"sustainPedal", "the sustain pedal is down"},
+        {"midiCc", "MIDI controllers the channel can send its instrument when a lane or a link moves them: cc, value 0..127 (where nothing moves it)"},
         {"notes", "the track notes (note text: # heading, - list, [ ] task, [label](gl:ch/<id>) references; see the notes tool)"},
         {"braid", "the Braid board record (front panel knobs, card places, snapshots), compact JSON text"},
         {"rackHidden", "hidden from the channel rack (it still plays)"},

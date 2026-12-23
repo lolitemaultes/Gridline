@@ -128,6 +128,13 @@ struct SongAutoLane {
   }
 };
 
+// A MIDI controller a channel can send its instrument (channelCcParam): its value where nothing moves it.
+struct ChannelCc {
+  uint8_t cc = 0;
+  float value = 0;  // 0..127
+  bool operator==(const ChannelCc& o) const { return cc == o.cc && value == o.value; }
+};
+
 // A channel-rack channel: an instrument plugin plus its strip and routing.
 struct Channel {
   ObjectId id = kNoId;
@@ -145,6 +152,7 @@ struct Channel {
   // note bend lines through MIDI pitch bend scaled by it: the plugin's own bend range should match.
   int bendRange = 2;
   bool sustainPedal = false;    // the sustain pedal is down (ChannelParam::Sustain; automation moves it)
+  std::vector<ChannelCc> midiCc;  // by controller number (GitHub #109)
   ObjectId mixerTrack = kNoId;  // MixerTrack::id; kNoId = master
   // Note processors run on this channel's notes before the instrument
   // (arpeggiator, chords, key mapping, …), in order. PluginKind::NoteFx types.
@@ -226,7 +234,7 @@ struct Channel {
   bool isLayer() const { return !layer.empty(); }
   bool operator==(const Channel& o) const {
     return id == o.id && name == o.name && color == o.color && plugin == o.plugin && gain == o.gain &&
-           pan == o.pan && muted == o.muted && pitchCents == o.pitchCents && bendRange == o.bendRange && sustainPedal == o.sustainPedal && mixerTrack == o.mixerTrack && noteFx == o.noteFx &&
+           pan == o.pan && muted == o.muted && pitchCents == o.pitchCents && bendRange == o.bendRange && sustainPedal == o.sustainPedal && midiCc == o.midiCc && mixerTrack == o.mixerTrack && noteFx == o.noteFx &&
            transpose == o.transpose && fine == o.fine && swingMix == o.swingMix && timeShift == o.timeShift && polyphony == o.polyphony &&
            mono == o.mono && porta == o.porta && portaTime == o.portaTime && expr == o.expr && cutGroup == o.cutGroup &&
            cutBy == o.cutBy && echo == o.echo && layer == o.layer && layerMode == o.layerMode && layerZones == o.layerZones &&

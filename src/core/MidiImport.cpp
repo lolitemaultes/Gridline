@@ -23,6 +23,8 @@ int firstFreeTrack(const Song& s) {
   return 0;
 }
 
+constexpr int kSentControllers[] = {1, 11};
+
 std::string pluginOr(const std::string& type, const std::string& fallback) { return findPlugin(type) ? type : fallback; }
 
 // K-25: pitch bend during a note becomes the note's bend line (in the file's bend range: RPN 0,
@@ -93,6 +95,18 @@ MidiImportResult& splitByMeter(Song& song, const Pattern& whole, Tick end, std::
   starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
   if (starts.empty() || starts.front() != 0) starts.insert(starts.begin(), 0);
   const MeterMap map(song);
+  {  // a pattern holds kMaxPatternBars at most: a longer section goes on in the next one
+    std::vector<Tick> cuts;
+    for (size_t i = 0; i < starts.size(); ++i) {
+      const MeterSeg& g = map.segAt(starts[i]);
+      Pattern m;
+      if (g.num != song.timeSigNum || g.den != song.timeSigDen) m.meterNum = g.num, m.meterDen = g.den;
+      const Tick most = std::max<Tick>(1, song.patternBarTicks(m)) * kMaxPatternBars;
+      const Tick to = i + 1 < starts.size() ? starts[i + 1] : std::max(end, starts[i] + 1);
+      for (Tick t = starts[i]; t < to; t += most) cuts.push_back(t);
+    }
+    starts = std::move(cuts);
+  }
   const int track = firstFreeTrack(song);
   if (static_cast<int>(song.tracks.size()) <= track) song.tracks.resize(static_cast<size_t>(track) + 1);
   for (size_t i = 0; i < starts.size(); ++i) {
@@ -249,14 +263,21 @@ MidiImportResult importMidiIntoSong(Song& song, const MidiFileData& midiIn, cons
       notes.push_back(x);
       maxEnd = std::max(maxEnd, x.start + x.length);
     }
-    // Controllers with a Gridline target: CC 7 → volume, CC 10 → pan.
+    // Controllers with a Gridline target: CC 7 → volume, CC 10 → pan; CC 1 and CC 11 → the
+    // channel's controllers (an MPE track's member channels carry its notes' expression, not these).
     std::map<uint32_t, std::vector<std::pair<Tick, double>>> lanes;
+    std::map<int, float> sent;  // the controllers' first values
     for (const auto& c : tr.ctls) {
       if (!o.midiChannels.empty() && !o.midiChannels.count(c.channel)) continue;
       if (o.controllers && c.controller == 7)
         lanes[static_cast<uint32_t>(ChannelParam::Volume)].push_back({T(c.tick), c.value / 127.0});
       else if (o.controllers && c.controller == 10)
         lanes[static_cast<uint32_t>(ChannelParam::Pan)].push_back({T(c.tick), std::clamp((c.value - 64) / 64.0, -1.0, 1.0)});
+      else if (o.sendControllers && !notes.empty() && !(bends.mpe && c.channel != 0) &&
+               std::count(std::begin(kSentControllers), std::end(kSentControllers), c.controller)) {
+        sent.emplace(c.controller, static_cast<float>(c.value));
+        lanes[channelCcParam(kNoId, c.controller).index].push_back({T(c.tick), static_cast<double>(c.value)});
+      }
       else if (c.controller != kMidiPitchBend && c.controller != 101 && c.controller != 100 && c.controller != 6 && c.controller != 38 &&
                !(bends.mpe && c.channel != 0 && (c.controller == kMidiChannelPressure || c.controller == 74)))  // K-25: pitch bend (and its RPN 0 range) went into the notes' bend lines; K-99: MPE expression into their lanes
         ++res.skippedControllers;
@@ -297,6 +318,7 @@ MidiImportResult importMidiIntoSong(Song& song, const MidiFileData& midiIn, cons
       for (const auto& pr : progs) changes = changes || pr.second != progs.front().second;
       if (changes) lanes[channelPluginParam(ch.id, pp).index] = std::move(progs);
     }
+    for (const auto& [controller, value] : sent) ensureChannelCc(ch, controller, value);
     song.channels.push_back(ch);
     res.channels.push_back(ch.id);
     ++n;
@@ -326,10 +348,11 @@ MidiImportResult importMidiIntoSong(Song& song, const MidiFileData& midiIn, cons
     return res;
   }
   const Tick bar = std::max<Tick>(1, song.patternBarTicks(pat));  // K-193: the pattern's own bar
-  pat.bars = static_cast<int>(std::max<Tick>(1, (maxEnd + bar - 1) / bar));
+  const Tick bars = (maxEnd + bar - 1) / bar;
+  pat.bars = static_cast<int>(std::clamp<Tick>(bars, 1, kMaxPatternBars));
   pat.stepsPerBar = 16;
-  if (o.splitAtMeterChanges && o.placeInPlaylist && !meterStarts.empty())
-    return splitByMeter(song, pat, maxEnd, meterStarts, res);
+  if (o.placeInPlaylist && ((o.splitAtMeterChanges && !meterStarts.empty()) || bars > kMaxPatternBars))
+    return splitByMeter(song, pat, maxEnd, o.splitAtMeterChanges ? meterStarts : std::vector<Tick>{}, res);
   song.patterns.push_back(pat);
   res.pattern = pat.id;
   if (o.placeInPlaylist) {
@@ -348,6 +371,7 @@ int insertMidiNotes(Song& song, ObjectId pattern, ObjectId channel, Tick at, con
   Pattern* p = song.pattern(pattern);
   if (!p || !song.channel(channel)) return 0;
   std::vector<Note>& dst = p->notes[channel];
+  const Tick bar = std::max<Tick>(1, song.patternBarTicks(*p));  // K-193: the pattern's own bar
   int added = 0;
   Tick maxEnd = 0;
   for (size_t ti = 0; ti < midi.tracks.size(); ++ti) {
@@ -355,6 +379,7 @@ int insertMidiNotes(Song& song, ObjectId pattern, ObjectId channel, Tick at, con
     const BendReader bends(midi.tracks[ti]);
     for (const auto& mn : midi.tracks[ti].notes) {
       const Tick s = midiToSongTicks(mn.start, midi.division, song.ppq);
+      if (at + s >= bar * kMaxPatternBars) continue;
       Note x(at + s, std::max<Tick>(1, midiToSongTicks(mn.start + mn.length, midi.division, song.ppq) - s), std::clamp(mn.pitch, 0, 127),
              std::clamp(mn.velocity, 1, 127));
       x.bend = bends.lineFor(mn, midi.division, song.ppq);  // K-25
@@ -367,8 +392,7 @@ int insertMidiNotes(Song& song, ObjectId pattern, ObjectId channel, Tick at, con
   }
   std::stable_sort(dst.begin(), dst.end(), [](const Note& a, const Note& b) { return a.start != b.start ? a.start < b.start : a.pitch < b.pitch; });
   if (dst.empty()) p->notes.erase(channel);
-  const Tick bar = std::max<Tick>(1, song.patternBarTicks(*p));  // K-193: the pattern's own bar
-  p->bars = std::max(p->bars, static_cast<int>((maxEnd + bar - 1) / bar));
+  p->bars = std::max(p->bars, static_cast<int>(std::min<Tick>((maxEnd + bar - 1) / bar, kMaxPatternBars)));
   return added;
 }
 

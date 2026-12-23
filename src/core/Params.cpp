@@ -1,4 +1,5 @@
 #include "Params.h"
+#include <algorithm>
 #include <atomic>
 #include "Lfo.h"
 
@@ -45,6 +46,17 @@ bool resolve(Song& s, ParamId id, Target& t) {
     return false;
   }
   if (Channel* c = s.channel(id.owner)) {
+    if (isChannelCc(id.index)) {
+      const int cc = static_cast<int>(id.index - kChannelCcBase);
+      for (ChannelCc& x : c->midiCc)
+        if (x.cc == cc) {
+          t.f = &x.value;
+          t.desc = lin("", "", 0, 127, 0);
+          t.desc.name = midiCcName(cc);
+          return true;
+        }
+      return false;
+    }
     if (id.index >= kNoteFxBase) {
       uint32_t fx = (id.index - kNoteFxBase) / kNoteFxStride, k = (id.index - kNoteFxBase) % kNoteFxStride;
       if (fx >= c->noteFx.size()) return false;
@@ -214,13 +226,49 @@ bool setParam(Song& song, ParamId id, double value) {
   return true;
 }
 
+bool channelCcAllowed(int cc) {
+  return cc > 0 && cc < 120 && cc != 6 && cc != 32 && cc != 38 && cc != 64 && !(cc >= 96 && cc <= 101);
+}
+
+std::string midiCcName(int cc) {
+  const char* n = nullptr;
+  switch (cc) {
+    case 1: n = "Modulation"; break;
+    case 2: n = "Breath"; break;
+    case 4: n = "Foot pedal"; break;
+    case 5: n = "Portamento time"; break;
+    case 7: n = "MIDI volume"; break;
+    case 10: n = "MIDI pan"; break;
+    case 11: n = "Expression"; break;
+    case 66: n = "Sostenuto"; break;
+    case 67: n = "Soft pedal"; break;
+    case 71: n = "Resonance"; break;
+    case 72: n = "Release time"; break;
+    case 73: n = "Attack time"; break;
+    case 74: n = "Brightness"; break;
+    case 91: n = "Reverb send"; break;
+    case 93: n = "Chorus send"; break;
+    default: break;
+  }
+  const std::string num = "CC " + std::to_string(cc);
+  return n ? std::string(n) + " (" + num + ")" : num;
+}
+
+ChannelCc* ensureChannelCc(Channel& c, int cc, float value) {
+  if (!channelCcAllowed(cc)) return nullptr;
+  auto it = std::lower_bound(c.midiCc.begin(), c.midiCc.end(), cc, [](const ChannelCc& x, int n) { return x.cc < n; });
+  if (it != c.midiCc.end() && it->cc == cc) return &*it;
+  if (value < 0) value = cc == 7 || cc == 11 ? 127.0f : cc == 1 || cc == 2 || cc == 10 || (cc >= 71 && cc <= 74) ? 64.0f : 0.0f;
+  return &*c.midiCc.insert(it, ChannelCc{static_cast<uint8_t>(cc), std::min(value, 127.0f)});
+}
+
 std::string paramDisplayName(const Song& song, ParamId id) {
   auto d = describeParam(song, id);
   if (!d) return "?";
   if (id.owner == kSongId && id.index >= kLayerMacroBase) return "Pads › " + d->name;  // K-100: the crossfader, a performance macro
   if (id.owner == kSongId) return d->name;
   if (const Channel* c = song.channel(id.owner)) {
-    if (id.index >= kNoteFxBase) {
+    if (id.index >= kNoteFxBase && !isChannelCc(id.index)) {
       uint32_t fx = (id.index - kNoteFxBase) / kNoteFxStride;
       const PluginInfo* p = fx < c->noteFx.size() ? findPlugin(c->noteFx[fx].type) : nullptr;
       return c->name + " › " + (p ? p->name : std::string("Note FX")) + " › " + d->name;
@@ -275,6 +323,7 @@ std::vector<ParamId> listParams(const Song& song) {
   }
   for (const auto& c : song.channels) {
     for (uint32_t i = 0; i < static_cast<uint32_t>(ChannelParam::Count); ++i) out.push_back({c.id, i});
+    for (const ChannelCc& x : c.midiCc) out.push_back(channelCcParam(c.id, x.cc));
     for (int k = 0; k < kLayerMacros; ++k)  // K-169: a layer's macros; K-245: another channel's assigned ones
       if (c.isLayer() || macroAssigned(song, c.id, k)) out.push_back(layerMacroParam(c.id, k));
     if (const PluginInfo* p = findPlugin(c.plugin.type))

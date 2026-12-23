@@ -1908,6 +1908,8 @@ void drawMidiImport(App& a) {
     ui::ToggleRow(i18n::tr("Time signature and meter changes"), &midiDlg.o.timeSignature);
     ui::ToggleRow(i18n::tr("Markers"), &midiDlg.o.markers);
     ui::ToggleRow(i18n::tr("Volume / pan controllers as pattern automation"), &midiDlg.o.controllers);
+    ui::ToggleRow(i18n::tr("Modulation and expression (CC 1, CC 11) as pattern automation"), &midiDlg.o.sendControllers);
+    ui::Hint("Sent to each channel's instrument as MIDI controllers, for sample libraries that take their dynamics from them");
     ui::ToggleRow(i18n::tr("Name channels after GM programs"), &midiDlg.o.programNames);
     ui::ToggleRow(i18n::tr("Place the pattern in the playlist"), &midiDlg.o.placeInPlaylist);
     {  // K-179: one pattern per meter section, each in that section's meter

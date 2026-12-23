@@ -215,6 +215,12 @@ struct ChannelRuntime {
   static constexpr int kPedalHeld = 128;
   uint32_t pedalHeld[kPedalHeld] = {};
   int pedalHeldCount = 0;
+  // GitHub #109: the controllers last sent from the channel's MIDI controller parameters (-1: none yet).
+  std::array<int16_t, 128> ccSent = [] {
+    std::array<int16_t, 128> a{};
+    a.fill(-1);
+    return a;
+  }();
   std::atomic<float> level{0};  // recent output peak, for the UI
   // J-186: the last block's output peak after the strip gains (overwritten every block, so any
   // number of UI readers; the channel rack's play light follows it).
@@ -618,6 +624,13 @@ struct ProgChannel {
   // moves it, and its value now (audio thread).
   bool sustain = false, sustainMoves = false;
   mutable bool sustainLive = false;
+  // GitHub #109: MIDI controllers (Channel::midiCc) that automation or a link moves.
+  struct Cc {
+    uint8_t cc = 0;
+    float base = 0;
+    mutable float live = 0;
+  };
+  std::vector<Cc> cc;
 };
 
 
@@ -747,6 +760,7 @@ struct ProgLink {
     MixDepth,                      // Stage distance (MixerTrack::depth)
     MixFocus,                      // Stage focus (MixerTrack::focus)
     ChanSustain,                   // the channel's sustain pedal (ChannelParam::Sustain)
+    ChanCc,                        // a MIDI controller of the channel (param = index into ProgChannel::cc)
     ChanTranspose,                 // K-411: per-channel semitone transpose (ChannelParam::Transpose)
     MixMacro,                      // K-245: a mixer track's macro (param = the macro)
     LfoSetting,                    // K-247: a board LFO's own setting (fx = the LFO, param = lfo::LfoParam)
