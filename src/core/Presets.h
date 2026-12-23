@@ -5,6 +5,7 @@
 //   <root>/chains/<folder…>/<name>.json             effect chains
 //   <root>/automation/<folder…>/<name>.json         automation shapes (J-5)
 //   <root>/grooves/<folder…>/<name>.json            swing presets (K-151, core/Groove.h)
+//   <root>/articulations/<folder…>/<name>.json      articulation maps (core/Articulations.h)
 //
 // <root> is "<config dir>/presets". Presets converted from an FL Studio
 // installation live under the folder "FL Studio/<FL plugin name>/…" and are
@@ -65,6 +66,7 @@ struct AutomationShape {
 std::vector<PresetEntry> listAutomationShapes(const std::string& root);
 // K-151: swing presets, <root>/grooves/<folder…>/<name>.json (core/Groove.h reads them).
 std::vector<PresetEntry> listGrooves(const std::string& root);
+std::vector<PresetEntry> listArticulationMaps(const std::string& root);
 // 0.7.9: LFO presets, <root>/lfos/<folder…>/<name>.json (core/Lfo.h reads them).
 std::vector<PresetEntry> listLfoPresets(const std::string& root);
 bool loadAutomationShape(const std::string& file, int ppq, AutomationShape& out);

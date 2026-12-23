@@ -83,6 +83,7 @@ struct PianoRollState {
   bool lastSet = false;  // R02-17: a note was touched or the velocity set (else the layout's defaults)
   bool ghostNotes = true;
   std::vector<Note> clipboard;
+  std::vector<Articulation> clipboardMap;  // the articulation map of the channel they came from
   // J-11 helpers.
   int stampChord = -1;        // tools::chords() index drawn by Draw / Paint (-1 = single notes)
   int stampInversion = 0;

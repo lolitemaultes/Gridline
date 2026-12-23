@@ -196,6 +196,7 @@ bool saveChain(const std::string& root, const ChainPreset& chain, const std::str
 
 std::vector<PresetEntry> listAutomationShapes(const std::string& root) { return listDir(fs::path(root) / "automation"); }
 std::vector<PresetEntry> listGrooves(const std::string& root) { return listDir(fs::path(root) / "grooves"); }
+std::vector<PresetEntry> listArticulationMaps(const std::string& root) { return listDir(fs::path(root) / "articulations"); }
 std::vector<PresetEntry> listLfoPresets(const std::string& root) { return listDir(fs::path(root) / "lfos"); }
 
 bool loadAutomationShape(const std::string& file, int ppq, AutomationShape& out) {

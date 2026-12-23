@@ -59,6 +59,8 @@ bool lfoFromJson(const Json& jl, SongLfo& l);
 // only when not the default (an older link writes and reads as before); read back clamped.
 void curveShapeToJson(const CurveShape& c, Json& o);
 void curveShapeFromJson(const Json& o, CurveShape& c);
+Json articulationsToJson(const std::vector<Articulation>& map);
+std::vector<Articulation> articulationsFromJson(const Json* arr);  // null or not a map: empty
 Json channelToJson(const Channel& c);  // the project document's channel object (K-169: layer presets)
 bool patternFromJson(const Json& jp, Pattern& p, const Song& s);
 int clipFromJson(const Json& jc, Clip& c, const Song& s);

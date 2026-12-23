@@ -469,6 +469,38 @@ struct Collector {
     }
   }
 
+  // The articulation switches of a track's notes (sorted by start): a key lasts to the next switch.
+  static void addSwitches(MidiTrack& tr, const std::vector<Articulation>& map) {
+    if (map.empty()) return;
+    std::vector<MidiNote> out;
+    int last = -1;
+    size_t key = SIZE_MAX;
+    int64_t end = 0;
+    auto endKey = [&](int64_t at) {
+      if (key != SIZE_MAX) out[key].length = std::max<int64_t>(1, at - out[key].start);
+      key = SIZE_MAX;
+    };
+    for (const MidiNote& n : tr.notes) {
+      if (n.articulation >= 0 && n.articulation != last) {
+        last = n.articulation;
+        const Articulation& a = map[static_cast<size_t>(last)];
+        endKey(n.start);
+        if (a.kind == ArtSwitch::Key) {
+          key = out.size();
+          out.push_back({n.start, 1, a.number, 100, n.channel});
+        } else if (a.kind == ArtSwitch::Controller) {
+          tr.ctls.push_back({n.start, a.number, a.value, n.channel});
+        } else {
+          tr.programs.push_back({n.start, kMidiProgram, a.number, n.channel});
+        }
+      }
+      end = std::max(end, n.start + n.length);
+      out.push_back(n);
+    }
+    endKey(end);
+    tr.notes = std::move(out);
+  }
+
   // Pattern content [0, limit) placed at `offset`, skipping content before `from` (content ticks).
   void addPattern(const Pattern& p, Tick offset, Tick from, Tick limit) {
     Tick stepT = s.ticksPerStep(p);
@@ -482,7 +514,7 @@ struct Collector {
           const Tick at = static_cast<Tick>(k) * stepT;
           if (!it->second[k] || at < from || at >= limit) continue;
           if (mpe) addMpeNote(tr, c.id, Note(0, stepT, 60, it->second[k]), offset + at - from, stepT);
-          else tr.notes.push_back({offset + at - from, stepT, 60, it->second[k], 0});
+          else tr.notes.push_back({offset + at - from, stepT, 60, it->second[k], 0, articulationIndex(c.articulations, 0)});
         }
       if (auto it = p.notes.find(c.id); it != p.notes.end()) {
         // K-144: MIDI has no slide notes: they become the pitch bend of the notes they glide.
@@ -497,7 +529,7 @@ struct Collector {
               continue;
             }
             if (n.program >= 0) tr.programs.push_back({offset + n.start - from, kMidiProgram, n.program, 0});  // K-348
-            tr.notes.push_back({offset + n.start - from, len, n.pitch, n.velocity, 0});
+            tr.notes.push_back({offset + n.start - from, len, n.pitch, n.velocity, 0, n.slide ? -1 : articulationIndex(c.articulations, n.articulation)});
             if ((!n.bend.empty() || n.vib.active()) && !n.slide) addBend(tr, c.id, n, offset + n.start - from, len);  // K-262: vibrato too
           }
       }
@@ -570,10 +602,11 @@ struct Collector {
       for (auto& n : tr.notes) n.channel = ch;
       for (auto& x : tr.ctls) x.channel = ch;
       for (auto& x : tr.programs) x.channel = ch;  // K-348
-      std::stable_sort(tr.programs.begin(), tr.programs.end(), [](const MidiCtl& x, const MidiCtl& y) { return x.tick < y.tick; });
       std::stable_sort(tr.notes.begin(), tr.notes.end(), [](const MidiNote& x, const MidiNote& y) {
         return x.start != y.start ? x.start < y.start : x.pitch < y.pitch;
       });
+      addSwitches(tr, c.articulations);
+      std::stable_sort(tr.programs.begin(), tr.programs.end(), [](const MidiCtl& x, const MidiCtl& y) { return x.tick < y.tick; });
       std::stable_sort(tr.ctls.begin(), tr.ctls.end(), [](const MidiCtl& x, const MidiCtl& y) { return x.tick < y.tick; });
       d.tracks.push_back(std::move(tr));
     }

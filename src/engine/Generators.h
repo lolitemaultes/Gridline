@@ -413,8 +413,9 @@ class Generator {
   // K-277: true when active() reports the sound itself (built-in instruments); false when the
   // engine must listen for the end of the tail (hosted plugins, which keep it to themselves).
   virtual bool tailKnown() const { return true; }
-  // K-277: notes this instrument still holds (hosted plugins: notes sent without their note-off).
-  virtual bool notesHeld() const { return false; }
+  // K-277: notes this instrument still holds (hosted plugins: notes sent without their note-off),
+  // apart from the note `besides` (an articulation's key).
+  virtual bool notesHeld(uint32_t /*besides*/ = 0) const { return false; }
   // K-277: `n` frames went by at rest (the block was not run): free-running state (a tremolo's
   // phase) moves on as if it had, so the next note sounds as it would have.
   // K-142e: the default is a no-op and marks restedIsNoop_ so whole-graph deep sleep knows it can

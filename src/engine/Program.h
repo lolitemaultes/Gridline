@@ -67,6 +67,8 @@ struct NoteEv {
   int16_t track = -1;
   // K-348: a program change (0..127) sent to the instrument just before the note (-1: none).
   int16_t program = -1;
+  // Its articulation: an index into ProgChannel::articulations (-1: none).
+  int16_t articulation = -1;
   // GitHub #87: a 0% note that slide notes fade in: the loudest velocity they take it to (0: none).
   // The note starts at this velocity, silenced, so a slide can raise it (Program build, UI thread).
   float slideVelRef = 0;
@@ -75,6 +77,14 @@ inline constexpr uint8_t kNoteSlide = 1;        // glides sounding notes instead
 inline constexpr uint8_t kNotePorta = 2;        // starts at the previous note's pitch and glides
 inline constexpr uint8_t kNoteSwingTiming = 4;  // 0.7.9: eligible for live SongParam::Swing timing warp
 inline constexpr uint8_t kNoteSwingAccent = 8;  // 0.7.9: eligible for live SongParam::GrooveAccent velocity
+
+// What an articulation sends its instrument (Articulation without the name).
+struct ArtSend {
+  ArtSwitch kind = ArtSwitch::Count;  // Count: nothing
+  uint8_t number = 0, value = 0;
+  uint8_t channel = 0;  // MIDI channel (the note's colour group)
+  bool operator==(const ArtSend& o) const { return kind == o.kind && number == o.number && value == o.value && channel == o.channel; }
+};
 
 inline constexpr int kMaxPendingNotes = 512;
 // Internal controller links are evaluated once per control block; while a
@@ -237,6 +247,10 @@ struct ChannelRuntime {
   // and (K-5) of the last started note of each colour group (slides).
   float lastPitch = -1;
   float lastPitchColor[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+  // The articulation switch last sent (kind Count: none since the start, a stop or a jump) and the
+  // key held for it (0: none).
+  ArtSend artSent;
+  uint32_t artKey = 0, artSeq = 0;
   // Note ids: sequenced notes and notes made by the note processors are
   // numbered per channel, so the numbering (instruments seed randomness with
   // it) does not depend on how blocks interleave channels (J-30).
@@ -593,6 +607,7 @@ struct ProgChannel {
   int polyphony = 0;
   bool mono = false, porta = false;
   float portaTime = 0.1f;
+  std::vector<ArtSend> articulations;  // the channel's articulation map
   ExprSettings expr;  // K-144
   int cutGroup = 0, cutBy = 0;
   std::vector<int> layer;  // layer children (Program channel indices), for live notes

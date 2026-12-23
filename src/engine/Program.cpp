@@ -818,6 +818,7 @@ void addLayerNotes(const Song& song, const Pattern& p, const Channel& target, in
     auto pos = std::find(l.layer.begin(), l.layer.end(), target.id);
     if (pos == l.layer.end()) continue;
     std::vector<NoteEv> src = compileChannelNotes(song, p, l);
+    for (auto& e : src) e.articulation = -1;  // an index into the layer's own map
     addLayerNotes(song, p, l, depth + 1, src);
     const float shift = static_cast<float>(l.transpose) + (l.pitchCents + static_cast<float>(l.fine)) / 100.0f;
     const size_t self = static_cast<size_t>(pos - l.layer.begin());
@@ -1109,6 +1110,7 @@ std::vector<NoteEv> compileChannelNotes(const Song& song, const Pattern& p, cons
         if (gLiveAccent) e.flags |= kNoteSwingAccent;
       }
       e.program = static_cast<int16_t>(n.program);  // K-348
+      e.articulation = static_cast<int16_t>(articulationIndex(c.articulations, n.articulation));
       if (!n.slide) e.vib = n.vib;  // K-262: the note's vibrato rides its pitch line
       if (!n.bend.empty() && !n.slide) {  // K-25: slide notes glide other notes, they have no line of their own
         if (!bendShared || bendOf != &n) bendShared = std::make_shared<const std::vector<BendPoint>>(n.bend), bendOf = &n;
@@ -1184,6 +1186,8 @@ std::vector<NoteEv> compileChannelNotes(const Song& song, const Pattern& p, cons
     Tick d = static_cast<Tick>(std::llround(static_cast<double>(c.timeShift) * song.ppq));
     for (auto& e : out) e.on += d, e.off += d;
   }
+  if (!c.articulations.empty())
+    for (auto& e : out) e.articulation = std::max<int16_t>(e.articulation, 0);  // steps play the first
   sortEvents(out);
   if (song.slidesVelocity) markSlideVelRefs(out, song.slidesAnyColour);
   return out;
@@ -1610,6 +1614,8 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
     pc.porta = c.porta;
     pc.portaTime = c.portaTime;
     pc.expr = c.expr;
+    for (const Articulation& a : c.articulations)
+      pc.articulations.push_back({a.kind, static_cast<uint8_t>(a.number), static_cast<uint8_t>(a.value), 0});
     pc.cutGroup = c.cutGroup;
     pc.cutBy = c.cutBy;
     pc.layerMode = c.layerMode;

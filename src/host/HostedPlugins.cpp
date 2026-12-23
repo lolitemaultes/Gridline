@@ -1221,9 +1221,9 @@ class HostedGenerator final : public Generator {
   bool active() const override { return true; }  // tails are the plugin's business
   // K-277: the engine listens for the end of the tail; the notes Gridline started and has not ended.
   bool tailKnown() const override { return false; }
-  bool notesHeld() const override {
+  bool notesHeld(uint32_t besides) const override {
     for (const auto& n : notes_)
-      if (n.used) return true;
+      if (n.used && (besides == 0 || n.id != besides)) return true;
     return deferredCount_ > 0;
   }
   // K-144: per-note pitch as the plugin's options say (HostOptions::notePitch): note tuning, MPE

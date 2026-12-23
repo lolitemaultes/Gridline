@@ -129,6 +129,31 @@ struct SongAutoLane {
 };
 
 // A channel-rack channel: an instrument plugin plus its strip and routing.
+// How an instrument is told to play an articulation.
+enum class ArtSwitch : uint8_t { Key = 0, Controller, Program, Count };
+
+// One entry of a channel's articulation map: a name and what switches the instrument to it. The
+// engine sends the switch just before a note of another articulation than the last.
+struct Articulation {
+  int id = 0;  // > 0, unique in the map (Note::articulation)
+  std::string name;
+  Rgb color = 0x8CC26A;
+  ArtSwitch kind = ArtSwitch::Key;
+  int number = 0;   // key, controller or program, 0..127
+  int value = 127;  // a controller's value, 0..127
+  bool operator==(const Articulation& o) const {
+    return id == o.id && name == o.name && color == o.color && kind == o.kind && number == o.number && value == o.value;
+  }
+};
+inline constexpr int kMaxArticulations = 128;
+
+// Index in `map` of the articulation a note asks for: an unknown id plays the first; -1: no map.
+inline int articulationIndex(const std::vector<Articulation>& map, int id) {
+  for (size_t i = 0; i < map.size(); ++i)
+    if (map[i].id == id) return static_cast<int>(i);
+  return map.empty() ? -1 : 0;
+}
+
 struct Channel {
   ObjectId id = kNoId;
   std::string name = "Channel";
@@ -158,6 +183,7 @@ struct Channel {
   bool mono = false;         // one note at a time (a new note replaces the sounding one)
   bool porta = false;        // notes glide from the previous note's pitch
   float portaTime = 0.1f;    // glide time for porta / mono legato, seconds 0..2
+  std::vector<Articulation> articulations;  // the articulation map (empty: none)
   ExprSettings expr;         // K-144: what per-note expression (MPE) does on this channel
   int cutGroup = 0;          // starting a note cuts channels whose cutBy equals this (0 = none)
   int cutBy = 0;             // this channel is cut by notes of channels in this group (0 = none)
@@ -228,7 +254,7 @@ struct Channel {
     return id == o.id && name == o.name && color == o.color && plugin == o.plugin && gain == o.gain &&
            pan == o.pan && muted == o.muted && pitchCents == o.pitchCents && bendRange == o.bendRange && sustainPedal == o.sustainPedal && mixerTrack == o.mixerTrack && noteFx == o.noteFx &&
            transpose == o.transpose && fine == o.fine && swingMix == o.swingMix && timeShift == o.timeShift && polyphony == o.polyphony &&
-           mono == o.mono && porta == o.porta && portaTime == o.portaTime && expr == o.expr && cutGroup == o.cutGroup &&
+           mono == o.mono && porta == o.porta && portaTime == o.portaTime && articulations == o.articulations && expr == o.expr && cutGroup == o.cutGroup &&
            cutBy == o.cutBy && echo == o.echo && layer == o.layer && layerMode == o.layerMode && layerZones == o.layerZones &&
            macros == o.macros && group == o.group &&
            auxOuts == o.auxOuts && midiOutPort == o.midiOutPort && midiInPort == o.midiInPort && keyLo == o.keyLo &&

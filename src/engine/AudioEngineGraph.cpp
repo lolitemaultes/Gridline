@@ -293,7 +293,7 @@ void AudioEngine::runChannel(size_t ci, int worker) {
     // K-142 (0.7.8): voices start only in a block the instrument runs: resting with no event
     // waiting, it has none (it began to rest with none), so their walk through every voice is left out.
     const bool voiceless = rt->resting && !rt->mutedRest && !g.hasEvents();
-    calm = !g.hasEvents() && rt->pendingCount == 0 && rt->liveCount == 0 && !g.notesHeld() && !g.ownPlayback() &&
+    calm = !g.hasEvents() && rt->pendingCount == 0 && rt->liveCount == 0 && !g.notesHeld(rt->artKey) && !g.ownPlayback() &&
            !g.wantsNoteLookahead() && !(g.tailKnown() && !voiceless && g.active()) && g.smoothersSettled() &&
            !rt->editorOpen.load(std::memory_order_relaxed) && !bc_.ctx.jumped && !moved && !liveAudio && !clipsNear();
     mutedStrip = !ch.stripLinked && ch.gainL == 0.f && ch.gainR == 0.f && rt->primed && rt->curL == 0.f && rt->curR == 0.f &&

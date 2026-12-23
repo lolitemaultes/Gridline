@@ -170,6 +170,8 @@ class AudioEngine {
   bool stopAtEnd() const { return stopAtEnd_.load(std::memory_order_relaxed); }
   void noteOn(ObjectId channel, int pitch, float velocity);
   void noteOff(ObjectId channel, int pitch);
+  // noteOn after the switch of an articulation (an index into the channel's map; -1: none).
+  void auditionNote(ObjectId channel, int pitch, float velocity, int articulation);
   // K-87: the channel the last live note (noteOn / ownNoteOn, any thread) went to and how many live
   // notes there were so far: the app wakes a frozen or hibernating channel that is played by hand.
   ObjectId lastLiveNoteChannel() const { return lastLiveChannel_.load(std::memory_order_relaxed); }
@@ -691,6 +693,9 @@ class AudioEngine {
   void sendOn(const ProgChannel& ch, uint32_t id, float pitch, float velocity, int offset, int color,
               const NoteProps* props = nullptr);
   void sendOff(const ProgChannel& ch, uint32_t id, int offset);
+  // The articulation switch of a note about to start (index into the channel's map), when it is not the last sent.
+  void sendArticulation(const ProgChannel& ch, int index, int color, int offset);
+  void releaseArticulation(ChannelRuntime& rt, int offset);  // lets its key go and forgets the last one
   float routedPitch(const ProgChannel& dst, float pitch, int offset, int mch);  // K-170
   void glideRouted(const ProgChannel& dst, uint32_t id, int key, int velocity, float pitch, float seconds, int offset, int mch);  // K-170
   // Hosted instruments' MIDI output → channels on the same MIDI port.
@@ -723,6 +728,7 @@ class AudioEngine {
     ChannelRuntime::Pending pd{};
     NoteProps props;
     bool hasProps = false;
+    int articulation = -1;
     // K-144: a slide that moved it while it waited: its pitch then, and the engine clock where the
     // slide ends (slideTo < 0: none).
     float slideTo = -1;

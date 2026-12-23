@@ -346,6 +346,7 @@ void channelExtrasToJson(const Channel& c, Json& jc) {
     if (c.expr.amount != 1.0f) e.object["amount"] = num(c.expr.amount);
     jc.object["expression"] = e;
   }
+  if (!c.articulations.empty()) jc.object["articulations"] = articulationsToJson(c.articulations);
   if (c.cutGroup) jc.object["cutGroup"] = num(c.cutGroup);
   if (c.cutBy) jc.object["cutBy"] = num(c.cutBy);
   if (!(c.echo == d.echo)) {
@@ -420,6 +421,7 @@ void channelExtrasToJson(const Channel& c, Json& jc) {
 void channelExtrasFromJson(const Json& jc, Channel& c) {
   c.transpose = jsonInt<int>(std::clamp(jc.num("transpose", 0), -static_cast<double>(kChannelTransposeMax), static_cast<double>(kChannelTransposeMax)));
   c.fine = jsonInt<int>(std::clamp(jc.num("fine", 0), -200.0, 200.0));
+  c.articulations = articulationsFromJson(jc.find("articulations"));
   c.bendRange = jsonInt<int>(std::clamp(jc.num("bendRange", 2), 1.0, static_cast<double>(kChannelBendRangeMax)));
   // K-132 projects (FL import before 0.7.7): an automated pitch knob kept whole semitones in "pitch"
   // and its cents beyond them in "knobFine", also counted in "fine". The knob now holds cents: its
@@ -522,6 +524,7 @@ void noteToJson(const Note& n, Json& jn) {
   if (n.slide) jn.object["slide"] = boolean(true);
   if (n.porta) jn.object["porta"] = boolean(true);
   if (n.program >= 0) jn.object["program"] = num(n.program);  // K-348
+  if (n.articulation > 0) jn.object["articulation"] = num(n.articulation);
   if (n.muted) jn.object["muted"] = boolean(true);
   if (n.group > 0) jn.object["group"] = num(n.group);  // J-31
   if (n.frac != 0.f) jn.object["frac"] = num(n.frac);  // J-159
@@ -581,6 +584,7 @@ void noteFromJson(const Json& e, Note& n) {
   n.modX = jsonInt<int>(std::clamp(e.num("modX", kNoteModCentre), 0.0, static_cast<double>(kNoteModMax)));
   n.modY = jsonInt<int>(std::clamp(e.num("modY", kNoteModCentre), 0.0, static_cast<double>(kNoteModMax)));
   n.program = jsonInt<int>(std::clamp(e.num("program", -1), -1.0, 127.0));  // K-348
+  n.articulation = jsonInt<int>(std::clamp(e.num("articulation", 0), 0.0, 1e9));
   n.color = jsonInt<int>(std::clamp(e.num("color", 0), 0.0, static_cast<double>(kNoteColors - 1)));
   n.slide = flag(e, "slide");
   n.porta = flag(e, "porta");
@@ -1967,6 +1971,40 @@ bool lfoFromJson(const Json& jl, SongLfo& l) {
   l.roll = jsonInt<uint32_t>(std::clamp(jl.num("roll", 0), 0.0, 4294967295.0));
   if (l.kind == LfoKind::Random) l.tempoSync = l.trigger != RandomTrigger::Hz;
   return true;
+}
+
+Json articulationsToJson(const std::vector<Articulation>& map) {
+  Json arr = Json::makeArray();
+  for (const Articulation& a : map) {
+    Json ja = Json::makeObject();
+    ja.object["id"] = num(a.id);
+    ja.object["name"] = str(a.name);
+    ja.object["color"] = num(a.color);
+    if (a.kind != ArtSwitch::Key) ja.object["kind"] = num(static_cast<int>(a.kind));
+    ja.object["number"] = num(a.number);
+    if (a.kind == ArtSwitch::Controller) ja.object["value"] = num(a.value);
+    arr.array.push_back(std::move(ja));
+  }
+  return arr;
+}
+
+std::vector<Articulation> articulationsFromJson(const Json* arr) {
+  std::vector<Articulation> map;
+  if (!arr || !arr->is(Json::Type::Array)) return map;
+  for (const Json& ja : arr->array) {
+    Articulation a;
+    a.id = jsonInt<int>(std::clamp(ja.num("id", 0), 0.0, 1e9));
+    bool taken = a.id == 0;
+    for (const Articulation& x : map) taken = taken || x.id == a.id;
+    if (taken || map.size() >= static_cast<size_t>(kMaxArticulations)) continue;
+    a.name = ja.text("name");
+    a.color = jsonInt<Rgb>(std::clamp(ja.num("color", a.color), 0.0, 16777215.0));
+    a.kind = static_cast<ArtSwitch>(jsonInt<int>(std::clamp(ja.num("kind", 0), 0.0, static_cast<double>(ArtSwitch::Count) - 1)));
+    a.number = jsonInt<int>(std::clamp(ja.num("number", 0), 0.0, 127.0));
+    a.value = jsonInt<int>(std::clamp(ja.num("value", 127), 0.0, 127.0));
+    map.push_back(std::move(a));
+  }
+  return map;
 }
 
 Json channelToJson(const Channel& c) {
