@@ -169,6 +169,7 @@ class PocketSynthGen final : public Generator {
       lineSr_ = sr_;
       delay_.assign(static_cast<size_t>(1.5 * sr_) + 1, 0.f);
       chorus_.assign(static_cast<size_t>(std::max(2.0, std::trunc(0.01 * sr_))), 0.f);
+      dPos_ = cPos_ = 0;  // K-747: a lower rate has shorter lines; the old place can be past their ends
       for (auto& v : v_) v.on = false;
     }
     const bool dOn = x_[PkDelay] != 0.f, cOn = x_[PkChorus] != 0.f, pOn = x_[PkPhaser] != 0.f;

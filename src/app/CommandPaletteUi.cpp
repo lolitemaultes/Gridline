@@ -1102,7 +1102,7 @@ void drawPanel(App& a) {
     if (ImGui::IsKeyPressed(ImGuiKey_PageDown, true)) S.sel = std::min(n - 1, S.sel + page), S.scrollToSel = true;
     if (ImGui::IsKeyPressed(ImGuiKey_PageUp, true)) S.sel = std::max(0, S.sel - page), S.scrollToSel = true;
     if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) S.cat = (S.cat + (io.KeyShift ? kCategories - 1 : 1)) % kCategories;
-    const bool enter = ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+    const bool enter = ::gl::keys::enterPressed();
     if (enter && (io.KeyCtrl || io.KeySuper) && S.sel >= 0 && S.sel < n) {
       togglePinRow(a, S.ranked[static_cast<size_t>(S.sel)].index);  // K-256: Ctrl+Enter pins (or unpins) it
     } else if (enter && S.sel >= 0 && S.sel < n) {

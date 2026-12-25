@@ -609,7 +609,7 @@ void draw(App& a) {
       const bool can = have && nKeep > 0 && !j.running.load();
       ImGui::BeginDisabled(!can);
       const bool go = ui::PrimaryButton(i18n::tr("Split"), bw, i18n::tr("Runs in the background on this computer")) ||
-                      (can && ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter));
+                      (can && ImGui::IsWindowFocused() && ::gl::keys::enterPressed(false));
       ImGui::EndDisabled();
       if (trace()) {
         const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();

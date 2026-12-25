@@ -1833,7 +1833,7 @@ void drawRenderDialog(App& a) {
   }
   if (ui::TextButton(i18n::tr("Cancel"), false, 96)) dlg.open = false;
   ImGui::SameLine(0, theme::kS2);
-  if (ui::PrimaryButton(i18n::tr("Render"), 96) || (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Enter) && !enterUsed && !ImGui::IsAnyItemActive()))
+  if (ui::PrimaryButton(i18n::tr("Render"), 96) || (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !enterUsed && !ImGui::IsAnyItemActive() && ::gl::keys::enterPressed(false)))
     startJob(a);
   ImGui::End();
 }
@@ -1935,7 +1935,7 @@ void drawProgress(App& a) {
       if (!o.files.empty()) ImGui::TextColored(theme::vec(P.textFaint), "%s", theme::fitText(job.settings.folder.c_str(), 420));
       ui::EndSection();
       ui::DialogFooter(96);
-      if (ui::PrimaryButton("OK", 96) || ImGui::IsKeyPressed(ImGuiKey_Enter)) open = false;
+      if (ui::PrimaryButton("OK", 96) || ::gl::keys::enterPressed(false)) open = false;
     }
   }
   ImGui::End();

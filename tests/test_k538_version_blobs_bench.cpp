@@ -5,6 +5,7 @@
 // The write time is Store::write's (on the versions worker; the project's text is made before it, the same both ways).
 // Checks: the 5 MB state's 100 versions take under a tenth of the space, and the XL song's versions are written no
 // slower than before (within 25 % and 20 ms, the disk's noise).
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -31,45 +32,50 @@ int64_t folderBytes(const fs::path& d) {
 
 struct Result {
   int64_t bytes = 0;
-  double msMean = 0, msMax = 0;
+  double msTypical = 0, msMax = 0;  // (the median: one slow write of a busy disk decides nothing)
   bool ok = true;
 };
 
-// `count` versions of `texts` (cycled) into a fresh store, an hour apart, kept by hand (none thinned).
-Result bench(const fs::path& dir, const std::vector<std::string>& texts, int count, size_t blobMinBytes) {
+// `count` versions of `texts` (cycled) into two fresh stores, an hour apart, kept by hand (none thinned): whole versions
+// into one, shared blobs into the other, by turns, so that whatever the disk and the computer do besides meets both.
+void bench(const fs::path& whole, const fs::path& shared, const std::vector<std::string>& texts, int count, Result& before, Result& after) {
   std::error_code ec;
-  fs::remove_all(dir, ec);
-  versions::Store st(dir.u8string());
-  versions::Limits l;
-  l.freeFloorBytes = 0;
-  l.perProjectBytes = 100 * versions::kGB;
-  l.totalBytes = 100 * versions::kGB;
-  l.blobMinBytes = blobMinBytes;
-  Result r;
-  double sum = 0;
-  for (int i = 0; i < count; ++i) {
-    versions::WriteRequest q;
-    q.text = texts[static_cast<size_t>(i) % texts.size()];
-    q.reason = versions::kManual;
-    q.pin = true;
-    const auto t0 = std::chrono::steady_clock::now();
-    r.ok = st.write(q, 1'800'000'000 + i * 3600, l).ok && r.ok;
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    sum += ms;
-    r.msMax = std::max(r.msMax, ms);
+  const fs::path dirs[2] = {whole, shared};
+  Result* const results[2] = {&before, &after};
+  std::vector<double> ms[2];
+  for (const fs::path& d : dirs) fs::remove_all(d, ec);
+  const versions::Store stores[2] = {versions::Store(whole.u8string()), versions::Store(shared.u8string())};
+  for (int i = 0; i < count; ++i)
+    for (int turn = 0; turn < 2; ++turn) {
+      const int k = (i + turn) % 2;
+      versions::Limits l;
+      l.freeFloorBytes = 0;
+      l.perProjectBytes = 100 * versions::kGB;
+      l.totalBytes = 100 * versions::kGB;
+      l.blobMinBytes = k ? versions::Limits{}.blobMinBytes : 0;
+      versions::WriteRequest q;
+      q.text = texts[static_cast<size_t>(i) % texts.size()];
+      q.reason = versions::kManual;
+      q.pin = true;
+      const auto t0 = std::chrono::steady_clock::now();
+      results[k]->ok = stores[k].write(q, 1'800'000'000 + i * 3600, l).ok && results[k]->ok;
+      ms[k].push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    }
+  for (int k = 0; k < 2; ++k) {
+    std::sort(ms[k].begin(), ms[k].end());
+    results[k]->msTypical = ms[k][ms[k].size() / 2];
+    results[k]->msMax = ms[k].back();
+    results[k]->bytes = folderBytes(dirs[k]);
+    int blobs = 0;
+    for (fs::directory_iterator it(dirs[k] / "blobs", ec), end; !ec && it != end; it.increment(ec)) ++blobs;
+    std::printf("#   %s: version files %.1f MB, %d blobs %.1f MB\n", dirs[k].filename().u8string().c_str(),
+                static_cast<double>(folderBytes(dirs[k] / "v")) / 1e6, blobs, static_cast<double>(folderBytes(dirs[k] / "blobs")) / 1e6);
   }
-  r.msMean = sum / count;
-  r.bytes = folderBytes(dir);
-  int blobs = 0;
-  for (fs::directory_iterator it(dir / "blobs", ec), end; !ec && it != end; it.increment(ec)) ++blobs;
-  std::printf("#   %s: version files %.1f MB, %d blobs %.1f MB\n", dir.filename().u8string().c_str(), static_cast<double>(folderBytes(dir / "v")) / 1e6,
-              blobs, static_cast<double>(folderBytes(dir / "blobs")) / 1e6);
-  return r;
 }
 
 void print(const char* what, const Result& before, const Result& after) {
   std::printf("# %s: before %.1f MB, %.1f ms a version (max %.1f) | after %.1f MB, %.1f ms a version (max %.1f)\n", what,
-              static_cast<double>(before.bytes) / 1e6, before.msMean, before.msMax, static_cast<double>(after.bytes) / 1e6, after.msMean,
+              static_cast<double>(before.bytes) / 1e6, before.msTypical, before.msMax, static_cast<double>(after.bytes) / 1e6, after.msTypical,
               after.msMax);
 }
 
@@ -98,8 +104,8 @@ int main() {
       song.tempo = 120 + i;
       texts.push_back(projectToText(song));
     }
-    const Result before = bench(base / "state_before", texts, 100, 0);
-    const Result after = bench(base / "state_after", texts, 100, versions::Limits{}.blobMinBytes);
+    Result before, after;
+    bench(base / "state_before", base / "state_after", texts, 100, before, after);
     print("100 versions, 5 MB plugin state", before, after);
     expect(before.ok && after.ok, "every version was written");
     expect(after.bytes * 10 < before.bytes, "the 5 MB state's versions take under a tenth of the space");
@@ -121,12 +127,12 @@ int main() {
         texts.push_back(projectToText(song));
       }
       std::printf("# XL project text: %.1f MB\n", static_cast<double>(texts[0].size()) / 1e6);
-      const Result before = bench(base / "xl_before", texts, 20, 0);
-      const Result after = bench(base / "xl_after", texts, 20, versions::Limits{}.blobMinBytes);
+      Result before, after;
+      bench(base / "xl_before", base / "xl_after", texts, 20, before, after);
       print("20 versions, XL bench song", before, after);
       expect(before.ok && after.ok, "every XL version was written");
       expect(after.bytes <= before.bytes, "the XL song's versions take no more space");
-      expect(after.msMean <= before.msMean * 1.25 + 20, "the XL song's versions are written no slower");
+      expect(after.msTypical <= before.msTypical * 1.25 + 20, "the XL song's versions are written no slower");
     }
   }
   fs::remove_all(base, ec);

@@ -1517,7 +1517,7 @@ void trashDialog(App& a) {
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + kW - ui::ButtonRowWidth(2, kButtonW));
   const bool cancel = (trk ? trackerview::dialogButton(a, "Cancel", kButtonW) : ui::TextButton("Cancel", false, kButtonW)) || ::gl::keys::escapePressed();
   ImGui::SameLine(0, theme::kS2);
-  if ((trk ? trackerview::dialogButton(a, "Move to trash", kButtonW, true) : ui::DangerButton("Move to trash", true, kButtonW)) || ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) {  // R7-07: Enter, as the other prompts
+  if ((trk ? trackerview::dialogButton(a, "Move to trash", kButtonW, true) : ui::DangerButton("Move to trash", true, kButtonW)) || ::gl::keys::enterPressed()) {  // R7-07: Enter, as the other prompts
     trashNow(a);
     ImGui::CloseCurrentPopup();
   } else if (cancel) {
@@ -2994,7 +2994,7 @@ void tabStrip(App& a) {
         ImGui::CloseCurrentPopup();
       }
       ImGui::SameLine();
-      if ((trk ? trkTextButton(a, "Cancel", false, nullptr) : ImGui::Button(i18n::tr("Cancel"))) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+      if ((trk ? trkTextButton(a, "Cancel", false, nullptr) : ImGui::Button(i18n::tr("Cancel"))) || ::gl::keys::escapePressed()) {
         renaming = -1;
         ImGui::CloseCurrentPopup();
       }

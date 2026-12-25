@@ -117,7 +117,7 @@ foreach(variant common edison)
   foreach(f ${gl_single_assets_${variant}})
     list(APPEND deps ${CMAKE_SOURCE_DIR}/assets/${f})
   endforeach()
-  string(REPLACE ";" "\\;" files "${gl_single_assets_${variant}}")
+  string(REPLACE ";" "," files "${gl_single_assets_${variant}}")  # (cmd.exe keeps the backslash of an escaped semicolon)
   add_custom_command(OUTPUT ${out}
     COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR}/assets "-DFILES=${files}" -DOUT=${out}
             -DWORK=${CMAKE_BINARY_DIR}/generated/singles/assets-${variant} -P ${CMAKE_SOURCE_DIR}/cmake/EmbedPluginAssets.cmake
@@ -258,6 +258,12 @@ function(gridline_single type suiteId suiteName file)
     elseif(WIN32)
       target_link_libraries(${t} PRIVATE OpenGL::GL)
       if(MSVC)
+        # (no .pdb per file: no release ships them, and over 300 fill a release runner's disk)
+        get_target_property(opts ${t} LINK_OPTIONS)
+        if(opts)
+          list(REMOVE_ITEM opts /DEBUG)
+          set_target_properties(${t} PROPERTIES LINK_OPTIONS "${opts}")
+        endif()
         target_link_options(${t} PRIVATE /OPT:REF /OPT:ICF)
       else()
         target_link_options(${t} PRIVATE "LINKER:--gc-sections")
@@ -288,13 +294,20 @@ function(gridline_single type suiteId suiteName file)
       target_link_options(${t} PRIVATE "LINKER:--version-script=${CMAKE_BINARY_DIR}/generated/${t}.map" "LINKER:-Bsymbolic"
                           "LINKER:--gc-sections"
                           # only the libraries it uses (k484_singles_alone: system libraries only)
-                          "LINKER:--as-needed")
+                          "LINKER:--as-needed" ${GRIDLINE_SINGLE_LINK})
       if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CXX_FLAGS MATCHES "fsanitize")
         target_link_options(${t} PRIVATE "LINKER:-z,defs")  # (GridlinePlugins.cmake)
       endif()
       target_link_libraries(${t} PRIVATE OpenGL::GL)
       if(X11_FOUND)
         target_link_libraries(${t} PRIVATE X11::X11)
+      endif()
+      # A release build's line tables leave each file as soon as it is linked: all files with them inside do not
+      # fit on a release runner's disk (tools/release/split-symbols.sh collects symbols-singles).
+      if(GRIDLINE_RELEASE_SYMBOLS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_custom_command(TARGET ${t} POST_BUILD
+          COMMAND bash ${CMAKE_SOURCE_DIR}/tools/release/split-symbols.sh --one $<TARGET_FILE:${t}> ${CMAKE_BINARY_DIR}/symbols-singles
+          VERBATIM)
       endif()
     endif()
     list(APPEND made ${t})

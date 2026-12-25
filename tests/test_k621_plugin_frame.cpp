@@ -1362,6 +1362,12 @@ int main(int argc, char** argv) {
     chaterMenu();
     return finish();
   }
+  if (Display* d = XOpenDisplay(nullptr)) {
+    XCloseDisplay(d);
+  } else {  // (the BSD jobs have none; every Linux job runs its tests under Xvfb)
+    std::printf("k621_plugin_frame: skipped, no X display to open the plugin's windows on\n");
+    return 77;
+  }
   fullWindow();
   viewWindows();
   sheetMusic();

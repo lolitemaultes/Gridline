@@ -17,6 +17,7 @@
 #include "core/StepNotes.h"
 
 #include "imgui_internal.h"
+#include "Keys.h"
 #include "../core/ClampSafe.h"
 
 #include <algorithm>
@@ -260,7 +261,7 @@ void drawSendPrompt(App& a) {
     const float sendW = ui::TextButtonWidth(tr("Send"));
     const float rowW = cancelW + theme::kS2 + sendW;
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, innerW - rowW));
-    const bool cancelPressed = ui::TextButton("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    const bool cancelPressed = ui::TextButton("Cancel") || ::gl::keys::escapePressed();
     ImGui::SameLine(0, theme::kS2);
     const bool sendPressed = ui::PrimaryButton("Send") || enterSend;
 

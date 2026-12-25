@@ -42,6 +42,29 @@ def write(path, seconds, at):
         w.writeframes(data)
 
 
+CLOSE = ("Pack A/Kicks/KickOne.wav", "Pack A/Kicks/Kick Near.wav", "Pack B/Kicks/Kick Close.wav")
+REST = 20 * 44100 * 2  # bytes of silence behind these sounds, in a chunk of their own that players pass over
+
+
+def add_rest(path):
+    with open(os.path.join(LIB, path), "ab") as f:
+        f.write(b"junk" + struct.pack("<I", REST) + bytes(REST))
+    set_size(path, 4, os.path.getsize(os.path.join(LIB, path)) - 8)
+
+
+def set_size(path, at, size):
+    with open(os.path.join(LIB, path), "r+b") as f:
+        f.seek(at)
+        f.write(struct.pack("<I", size))
+
+
+def sound_all(path):
+    """The rest becomes part of the sound; the file keeps its size and its time."""
+    was = os.stat(os.path.join(LIB, path))
+    set_size(path, 40, was.st_size - 44)  # (the data chunk's size: the wave module writes a header of 44 bytes)
+    os.utime(os.path.join(LIB, path), ns=(was.st_atime_ns, was.st_mtime_ns))
+
+
 def kick(f, decay):
     return lambda t: 0.8 * math.exp(-t * decay) * math.sin(2 * math.pi * (f * t + 4 * (1 - math.exp(-t * 40))))
 
@@ -61,6 +84,8 @@ write("Pack A/Kicks/KickOne.wav", 0.4, kick(50, 12))
 write("Pack A/Kicks/Kick Near.wav", 0.4, kick(51, 12.5))
 write("Pack A/Kicks/Kick Other.wav", 0.7, kick(75, 5))
 write("Pack B/Kicks/Kick Close.wav", 0.4, kick(52, 13))
+for name in CLOSE:
+    add_rest(name)
 write("Pack A/Hats/Hat One.wav", 0.15, hat(1, 60))
 write("Pack B/Hats/Hat Two.wav", 0.15, hat(2, 50))
 with open(os.path.join(OUT, "cfg/gridline/browser-folders.txt"), "w") as f:
@@ -124,14 +149,15 @@ half = float(at.group(1)) / 2 if at else 50
 lists, chips, out = run("leave", OPEN + [(6, "browser rows"), (1, "gsfrequest 6"), (4, "atpath %s %.0f 0" % (LIKE, half - 7)), (2, "down 0"), (2, "up 0"), (4, "browser filterrow"), (1, "browser search Hat"), (6, "browser rows")])
 check(len(lists) == 2 and len(lists[0]) == 3 and lists[1] == ["Hat One", "Hat Two"] and chips and chips[0][0] == "6", "the x ends it: six chips, a plain search by name (%s, %s)" % (lists, chips))
 
-for attempt in range(3):  # on a slow computer the short kick can be over before the key comes: nothing to stop then, so once more
-    lists, chips, out = run("esc", OPEN + [(3, "move %.0f %.0f" % (x, y + 40)), (2, "down 0"), (2, "up 0"), (4, "browser nav"), (2, "key escape"), (6, "browser filterrow"),
-                                     (1, "browser nav"), (1, "key escape"), (6, "browser filterrow")]
-                            + [(1, 'browser search like:kickone'), (6, "browser rows")])
-    chips += [("0", "", "", "", "")] * 2
-    playing = re.findall(r"browsernav frame .* previewing (\d)", out)
-    if playing[:1] == ["1"]:
-        break
+# On a slow computer a kick of 0.4 s is over before the key comes, and Esc has nothing to stop: from here on the kicks
+# sound for 20 s (the kick, then silence). Same size and time of the files: the library need not listen to them again.
+for name in CLOSE:
+    sound_all(name)
+lists, chips, out = run("esc", OPEN + [(3, "move %.0f %.0f" % (x, y + 40)), (2, "down 0"), (2, "up 0"), (12, "browser nav"), (0, "key escape"), (6, "browser filterrow"),
+                                 (1, "browser nav"), (1, "key escape"), (6, "browser filterrow")]
+                        + [(1, 'browser search like:kickone'), (6, "browser rows")])
+chips += [("0", "", "", "", "")] * 2
+playing = re.findall(r"browsernav frame .* previewing (\d)", out)  # (said in the frame that gets the key)
 check(playing == ["1", "0"] and chips[0][0] == "9", "Esc in the list stops the sound first (%s, %s)" % (playing, chips[0]))
 check(chips[1][0] == "6", "the next Esc ends the list (%s)" % (chips[1],))
 check(bool(lists) and set(lists[-1][:3]) == KICKS and "KickOne" not in lists[-1], 'like:kickone typed finds the same (%s)' % lists)

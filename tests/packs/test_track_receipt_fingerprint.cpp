@@ -27,7 +27,13 @@ constexpr double kRate = 44100;
 // `stretch` plays it slower (2: twice as long) at the same pitch, as a time stretch does.
 std::vector<float> recording(double seconds, unsigned seed, double stretch = 1.0) {
   std::mt19937 rng(seed);
-  std::uniform_int_distribution<int> note(0, 24);
+  // 0 to 24, the same notes with every C++ library (a uniform_int_distribution differs between them).
+  auto note = [](std::mt19937& r) {
+    constexpr uint32_t k = 25;
+    uint64_t p = uint64_t{r()} * k;
+    while (static_cast<uint32_t>(p) < (0u - k) % k) p = uint64_t{r()} * k;
+    return static_cast<int>(p >> 32);
+  };
   const size_t n = static_cast<size_t>(seconds * kRate);
   std::vector<float> x(n);
   double f = 220;

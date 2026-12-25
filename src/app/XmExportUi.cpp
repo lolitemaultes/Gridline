@@ -108,7 +108,7 @@ void drawCompatWindow(App& a) {
     return;
   }
   ui::KeepWindowInViewport();
-  if (::gl::keys::escapePressed() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
+  if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ::gl::keys::escapePressed()) {
     gCompatOpen = false;
     ImGui::End();
     return;
@@ -368,7 +368,7 @@ void drawExportModal(App& a) {
     closeNow = true;
   }
   ImGui::SameLine(0, theme::kS2);
-  if (ui::PrimaryButton(i18n::tr("Export .xm"), bw) || (keysOk && ImGui::IsKeyPressed(ImGuiKey_Enter))) {
+  if (ui::PrimaryButton(i18n::tr("Export .xm"), bw) || (keysOk && ::gl::keys::enterPressed(false))) {
     std::string outPath = gExport.pathBuf;
     if (outPath.empty()) outPath = defaultExportPath(a);
     if (fs::u8path(outPath).extension() != ".xm" && fs::u8path(outPath).extension() != ".XM") outPath += ".xm";

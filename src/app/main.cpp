@@ -3280,8 +3280,9 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
                        : l.a0 == "end" ? ImGuiKey_End : ImGuiKey_KeypadEnter;
       io.AddKeyEvent(k, true);
       io.AddKeyEvent(k, false);
-    } else if (l.cmd == "keyhold" && (l.a0 == "up" || l.a0 == "down")) {  // K-160: "keyhold down 1" presses an arrow and keeps it held ("0" lets go)
-      io.AddKeyEvent(l.a0 == "up" ? ImGuiKey_UpArrow : ImGuiKey_DownArrow, l.a1 != "0");
+    } else if (l.cmd == "keyhold" && (l.a0 == "up" || l.a0 == "down" || l.a0 == "enter" || l.a0 == "kpenter" || l.a0 == "escape")) {  // K-160: "keyhold down 1" presses an arrow and keeps it held ("0" lets go)
+      io.AddKeyEvent(l.a0 == "up" ? ImGuiKey_UpArrow : l.a0 == "down" ? ImGuiKey_DownArrow : l.a0 == "enter" ? ImGuiKey_Enter
+                     : l.a0 == "kpenter" ? ImGuiKey_KeypadEnter : ImGuiKey_Escape, l.a1 != "0");
     } else if (l.cmd == "key" && l.a0 == "escape") {  // Q-3: cancel a drag
       io.AddKeyEvent(ImGuiKey_Escape, true);
       io.AddKeyEvent(ImGuiKey_Escape, false);
@@ -6798,7 +6799,7 @@ int main(int argc, char** argv) {
     }
     edzoomui::restorePointer();  // K-538: the pointer's exact place over a magnified editor
     keys::escapeFrameBegin();  // K-124: what Esc may meet this frame (popups, drags, text fields)
-    a11ykeys::beginFrame(app);  // K-475 A4: pane keys, Tab in reading order, Esc and clicks end control focus
+    a11ykeys::beginFrame(app), a11ykeys::claimPress();  // K-475 A4: pane keys, Tab in reading order, Esc and clicks end control focus
     a11ytree::beginFrame(app);  // K-475 A6: collect this frame's tree when something reads it
     screenreader::beginFrame();  // K-475 A7b: a screen reader's requests (focus, click, steps, values), before any window
     a11ytree::watch(app);       // K-475 A9: the transport and the history, said when they change

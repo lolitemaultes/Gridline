@@ -17,6 +17,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include "../../app/A11yKeys.h"
 #include "../../app/App.h"
 #include "../../core/FlexStandin.h"
 #include "../../core/I18n.h"
@@ -193,6 +194,7 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
       ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
+    a11ykeys::startHere();
     if (ImGui::Button(tr("Cancel"))) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
   }

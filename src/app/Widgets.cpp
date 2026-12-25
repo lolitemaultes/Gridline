@@ -1406,7 +1406,7 @@ bool Knob(const char* id, double* value, const ParamDesc& d, float radius, const
       }
     }
     if (commit && released) *released = true;  // the keys are up: one undo step
-    if (a11ykeys::controlFocus() && GImGui->NavId == item && ImGui::IsKeyPressed(ImGuiKey_Enter, false)) ImGui::OpenPopup("##type");
+    if (a11ykeys::controlFocus() && GImGui->NavId == item && ImGui::IsKeyPressed(ImGuiKey_Enter, ImGuiInputFlags_None, item)) ImGui::OpenPopup("##type");
   }
   if (const a11ykeys::RemoteRequest rq = a11ykeys::takeRemote(item); rq.kind != a11ykeys::Remote::None) {
     // K-475 A7b: a screen reader's step or value, as a key step (one undo step each)

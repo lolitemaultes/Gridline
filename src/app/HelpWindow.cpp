@@ -444,7 +444,7 @@ void draw(App& a) {
     const bool typing = ImGui::IsItemActive();
     ImGui::PopStyleVar(2);
     ui::drawIcon(dl, ui::Icon::Search, ImVec2(fp.x + 16, fp.y + fieldH * 0.5f), 14, P.textDim);
-    if (focused && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) && gSel >= 0) gNarrowRead = true;
+    if (focused && gSel >= 0 && ::gl::keys::enterPressed()) gNarrowRead = true;
     if (typing && !gHits.empty()) {
       if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, true)) gSel = std::min(static_cast<int>(gHits.size()) - 1, gSel + 1), gScrollToSel = true;
       if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, true)) gSel = std::max(0, gSel - 1), gScrollToSel = true;

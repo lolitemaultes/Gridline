@@ -69,7 +69,7 @@ def words(s):
     return [w for w in re.findall(r"[A-Za-z]{3,}", s) if w not in UNITS]
 
 
-CALL = re.compile(r"\s*(i18n::tr\(\s*)?(?:\w+::)*(\w+Name)\(")
+CALL = re.compile(r"\s*(i18n::tr\(\s*)?((?:\w+::)*)(\w+Name)\(")
 # chord names, the sound themes' own names, names of the song's tracks and settings; still open and listed in TASKS.md (K-545): Plasma's warp names, a Junction control without a name
 KEEP = {"chordTypeName", "themeName", "mixerTrackName", "paramDisplayName"} | {"morphDisplayName", "jControlName"}
 FUNCTION = r"^(?:static |inline )?(?:const char ?\* ?|std::string )%s\([^)]*\) \{(.*?)(?:^\}|\}$)"
@@ -82,7 +82,28 @@ GLUED_OPEN = {
     "samplekeys_ui.cpp": "not translated yet: leaves the list with its translation",
     "wavetable_ui.cpp": "not translated yet: leaves the list with its translation",
 }
-COMPLETE = {}  # a function's name -> its text, from every source file
+COMPLETE = {}  # a function's name -> {(its file, the innermost named namespace around it): its text}, from every source file
+SPACE = re.compile(r"^(?:inline )?namespace ([\w:]+) \{", re.M)
+
+
+def collect(path, t):
+    """Every ...Name function of a file. Many share a name (noteName 20 times), so each keeps its namespace."""
+    for m in re.finditer(FUNCTION % r"(\w+Name)", t, re.M | re.S):
+        spaces = SPACE.findall(t[:m.start()])
+        there = COMPLETE.setdefault(m.group(1), {})
+        key = (path, spaces[-1].split("::")[-1] if spaces else "")
+        there[key] = there.get(key, "") + m.group(2)
+
+
+def bodies(t, qualifier, name):
+    """What the call `qualifier::name(` in file text t can mean: the function of that namespace (`namespace tb =
+    gl::toolbar;` read too), or every function of that name when the namespace says nothing. Never the order of files."""
+    there = COMPLETE.get(name, {})
+    space = qualifier.rstrip(":").split("::")[-1]
+    alias = re.search(r"\bnamespace " + re.escape(space) + r" = ([\w:]+);", t) if space else None
+    if alias:
+        space = alias.group(1).split("::")[-1]
+    return [b for (_, s), b in sorted(there.items()) if s == space] or [b for _, b in sorted(there.items())]
 
 
 def missing(text, pot):
@@ -139,15 +160,15 @@ def missing(text, pot):
             check("text", at, piece)
     for m in MENU.finditer(t):
         c = CALL.match(argument(t, m.end()))
-        if not c or c.group(2) in KEEP:
+        if not c or c.group(3) in KEEP:
             continue
-        here = re.search(FUNCTION % re.escape(c.group(2)), t, re.M | re.S)
-        body = here.group(1) if here else COMPLETE.get(c.group(2), "")
-        lits = [s for s in map(text_of, LIT.findall(CTX.sub("", re.sub(r"static_assert\(.*?\);", "", body)))) if words(s)]
+        here = re.search(FUNCTION % re.escape(c.group(3)), t, re.M | re.S)
         line = t.count("\n", 0, m.start()) + 1
-        if not c.group(1) and "tr(" not in body and lits:
-            out.append(("raw", line, c.group(2)))
-        out += [("name", line, s) for s in lits if s not in pot]
+        for body in [here.group(1)] if here and not c.group(2) else bodies(t, c.group(2), c.group(3)):
+            lits = [s for s in map(text_of, LIT.findall(CTX.sub("", re.sub(r"static_assert\(.*?\);", "", body)))) if words(s)]
+            if not c.group(1) and "tr(" not in body and lits:
+                out.append(("raw", line, c.group(3)))
+            out += [("name", line, s) for s in lits if s not in pot]
     for m in GLUED.finditer(t):
         if not re.search(r"printf\(\s*(?:stdout,|stderr,)?\s*$", t[max(0, m.start() - 40):m.start()]):  # (a line on the console is no interface text)
             out.append(("glued", t.count("\n", 0, m.start()) + 1, m.group(0).split('"')[1]))
@@ -174,9 +195,7 @@ def main():
     for p in glob.glob(os.path.join(root, "src/**/*.*"), recursive=True):
         if p.endswith((".cpp", ".inc", ".h")):
             with open(p, encoding="utf-8") as f:
-                for m in re.finditer(FUNCTION % r"(\w+Name)", f.read(), re.M | re.S):
-                    if '"' in m.group(2) or m.group(1) not in COMPLETE:
-                        COMPLETE[m.group(1)] = m.group(2)
+                collect(p, f.read())
     for p in sorted(glob.glob(os.path.join(root, "src/**/*.*"), recursive=True)):
         if not p.endswith((".cpp", ".inc", ".h")):
             continue

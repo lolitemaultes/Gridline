@@ -470,7 +470,7 @@ void draw(App& a) {
   bool comboOpen = false;  // (a click outside a list closes the list, not the question)
   S.drawnLook = trk ? 1 : 0;
   Answer ans = trk ? trackerBody(a, S) : formBody(a, S, comboOpen);
-  if (ans == Answer::None && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) && !ImGui::IsAnyItemActive())
+  if (ans == Answer::None && !ImGui::IsAnyItemActive() && ::gl::keys::enterPressed())
     ans = Answer::SetUp;
   if (ans == Answer::None && keys::escapePressed(false)) ans = Answer::Cancel;
   // A click outside the question: Cancel.

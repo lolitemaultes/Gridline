@@ -171,6 +171,16 @@ jobs:
       VERNUM: ${{ needs.version.outputs.numeric }}
     steps:
       - uses: actions/checkout@v4
+      - name: Room on the disk
+        # The plugins, each its own file for two processors and in three formats, need more than the runner has free:
+        # the Xcode versions this job does not use go.
+        run: |
+          df -h /System/Volumes/Data
+          keep="$(cd "$(xcode-select -p)/../.." && pwd -P)"
+          for x in /Applications/Xcode*.app; do
+            if [ ! -L "$x" ] && [ "$x" != "$keep" ]; then sudo rm -rf "$x"; fi
+          done
+          df -h /System/Volumes/Data
       - run: brew install --quiet ninja || true
       - name: Build (arm64 + x86_64, SDL2 built in)
         run: |
@@ -216,27 +226,32 @@ jobs:
           GRIDLINE_CONFIG_HOME="$RUNNER_TEMP/cfg" /tmp/gldmg/Gridline.app/Contents/MacOS/gridline-app --hidden --size 800x600 \
             --screenshot "$RUNNER_TEMP/app.ppm" --frames 5 --no-ui-sounds && test -s "$RUNNER_TEMP/app.ppm" || echo "::warning::no window server for the app check"
           hdiutil detach /tmp/gldmg
+      - name: Symbol files (a crash code resolves to functions and lines, tools/crash_symbolize.py)
+        run: |
+          mkdir -p symbols
+          dsymutil build/gridline-app -o symbols/gridline-app.dSYM
+          (cd symbols && python3 -m zipfile -c "Gridline-$VER-symbols-macos-universal.zip" gridline-app.dSYM)
+          # (dsymutil reads the object files; nothing after it does)
+          rm -rf symbols/gridline-app.dSYM
+          find build -name '*.o' -delete
+          df -h /System/Volumes/Data
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gridline-symbols-macos
+          path: symbols/Gridline-*-symbols-*.zip
       - name: Plugin downloads (Gridline Suite and Suite Mini, K-308)
         # The pick-your-plugins .pkg and the all-plugins zips of each suite, every plugin its own file
         # (tools/release/suite-release.py; the same steps run in packaging.yml as a test). Bundles signed
         # ad hoc; the .pkg is unsigned.
         run: |
           python3 tools/release/suite-release.py stage build suite-in --cli build/gridline
+          df -h /System/Volumes/Data
           python3 tools/release/suite-release.py build --family macos --version "$VER" --input suite-in --out suite-dist --license LICENSE --sign
           python3 tools/release/suite-release.py check --family macos --version "$VER" --dir suite-dist --catalogues suite-in
       - uses: actions/upload-artifact@v4
         with:
           name: gridline-suite-macos
           path: suite-dist/Gridline-Suite-*
-      - name: Symbol files (a crash code resolves to functions and lines, tools/crash_symbolize.py)
-        run: |
-          mkdir -p symbols
-          dsymutil build/gridline-app -o symbols/gridline-app.dSYM
-          (cd symbols && python3 -m zipfile -c "Gridline-$VER-symbols-macos-universal.zip" gridline-app.dSYM)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: gridline-symbols-macos
-          path: symbols/Gridline-*-symbols-*.zip
       - uses: actions/upload-artifact@v4
         with:
           name: gridline-macos
@@ -463,6 +478,12 @@ jobs:
       APPIMAGE_EXTRACT_AND_RUN: "1"
     steps:
       - uses: actions/checkout@v4
+      - name: Room on the disk
+        # The plugins, each its own file, need more than the runner has free: tools of the runner this job never uses go.
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
       - name: Build system (Debian 11 container)
         run: |
           docker run -d --name gl-build -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -v "$RUNNER_TEMP:$RUNNER_TEMP" -w "$GITHUB_WORKSPACE" \
@@ -489,6 +510,9 @@ jobs:
           # K-498: every shipped binary (the app, the CLI, each plugin .clap and VST3 .so), before anything is packed.
           bash tools/release/split-symbols.sh build symbols
           (cd symbols && python3 -m zipfile -c "Gridline-$VER-symbols-linux-${{ matrix.arch }}.zip" *.debug)
+          rm -f symbols/*.debug
+          ls -l symbols
+          df -h .
       - name: Packages (.deb, .rpm, .tar.gz)
         shell: docker exec gl-build bash -e {0}
         run: |
@@ -509,6 +533,7 @@ jobs:
         shell: docker exec gl-build bash -e {0}
         run: |
           python3 tools/release/suite-release.py stage build suite-in --cli build/gridline --tar "suite-bundles-linux-${{ matrix.arch }}.tar.xz"
+          df -h .
       - name: Desktop entry and AppStream metadata
         run: |
           desktop-file-validate assets/linux/gridline.desktop
@@ -672,6 +697,11 @@ jobs:
       VER: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+      - name: Room on the disk
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: actions/download-artifact@v4
         with:
           pattern: suite-bundles-linux-*
@@ -680,6 +710,8 @@ jobs:
       - name: Installers and all-plugins zips (${{ matrix.part }})
         run: |
           for a in x86_64 aarch64; do python3 tools/release/suite-release.py unpack "suite-tars/suite-bundles-linux-$a.tar.xz" "suite-in/$a"; done
+          rm -f suite-tars/*.tar.xz
+          df -h .
           python3 tools/release/suite-release.py build --family linux --version "$VER" --input x86_64=suite-in/x86_64 --input aarch64=suite-in/aarch64 \
             --out suite-dist --license LICENSE ${{ matrix.only }}
       - uses: actions/upload-artifact@v4

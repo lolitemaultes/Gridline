@@ -205,7 +205,7 @@ void drawRenameBox(App& a) {
       ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
-    if (ImGui::Button(i18n::tr("Cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+    if (ImGui::Button(i18n::tr("Cancel")) || ::gl::keys::escapePressed()) {
       gRenameBox = -1;
       ImGui::CloseCurrentPopup();
     }

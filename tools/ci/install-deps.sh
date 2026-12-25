@@ -60,7 +60,7 @@ case "${1:?platform}" in
     ;;
   apk)
     apk add --no-cache build-base curl cmake samurai pkgconf git sdl2-dev mesa-dev libx11-dev alsa-lib-dev \
-      linux-headers xvfb-run xauth mesa-dri-gallium bash python3 file
+      linux-headers xvfb-run xauth mesa-dri-gallium bash python3 file xz
     ;;
   brew)
     brew install --quiet sdl2 ninja || true

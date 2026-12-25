@@ -796,7 +796,7 @@ void effectsModal(App& a, Ctx& c) {
     ImGui::CloseCurrentPopup();
     s.modal = Modal::None;
   }
-  if (any && !ImGui::IsPopupOpen("##tedfxpick") && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) apply = true;
+  if (any && !ImGui::IsPopupOpen("##tedfxpick") && ::gl::keys::enterPressed()) apply = true;
   keepKeysHere();
   if (apply) {
     stopPreview(a);
@@ -934,7 +934,7 @@ void modals(App& a, Ctx& c) {
                                                     : "Apply";
   if (bevelButton(a, "##mgo", go, ImVec2(x1 - 2 * bw - 6, by), ImVec2(x1 - bw - 6, by + rh), false, "Enter")) apply = true;
   if (bevelButton(a, "##mno", "Cancel", ImVec2(x1 - bw, by), ImVec2(x1, by + rh), false, "Esc")) ImGui::CloseCurrentPopup(), s.modal = Modal::None;
-  if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) apply = true;
+  if (::gl::keys::enterPressed()) apply = true;
   keepKeysHere();
   if (apply && c.have()) {
     switch (s.modal) {
@@ -3157,7 +3157,7 @@ void convertModal(App& a, ObjectId ch) {
   const float x1 = o.x + w - 20, bw = std::round(fs * 7), by = std::round(o.y + h - rh - 28 - fs);
   bool go = bevelButton(a, "##cvgo", "Convert", ImVec2(x1 - 2 * bw - 6, by), ImVec2(x1 - bw - 6, by + rh), false, "Enter");
   if (bevelButton(a, "##cvno", "Cancel", ImVec2(x1 - bw, by), ImVec2(x1, by + rh), false, "Esc")) ImGui::CloseCurrentPopup(), s.modal = Modal::None;
-  if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) go = true;
+  if (::gl::keys::enterPressed()) go = true;
   keepKeysHere();
   if (go) {
     ImGui::CloseCurrentPopup();

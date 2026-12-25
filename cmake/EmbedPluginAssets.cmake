@@ -3,7 +3,7 @@
 # (src/plugin/SingleAssets.h). With CMake older than 3.18 (no gzip writer) they are stored.
 # Byte arrays, not string literals: MSVC limits the length of string literals, not of arrays.
 #
-# Script mode: cmake -DROOT=<assets dir> -DFILES=<a;b;...> -DOUT=<cpp> -DWORK=<scratch dir>
+# Script mode: cmake -DROOT=<assets dir> -DFILES=<a,b,...> -DOUT=<cpp> -DWORK=<scratch dir>
 #                    -P cmake/EmbedPluginAssets.cmake
 
 function(gridline_embed_plugin_assets root files out work)
@@ -57,5 +57,6 @@ function(gridline_embed_plugin_assets root files out work)
 endfunction()
 
 if(CMAKE_SCRIPT_MODE_FILE AND DEFINED ROOT AND DEFINED FILES AND DEFINED OUT AND DEFINED WORK)
-  gridline_embed_plugin_assets("${ROOT}" "${FILES}" "${OUT}" "${WORK}")
+  string(REPLACE "," ";" files "${FILES}")
+  gridline_embed_plugin_assets("${ROOT}" "${files}" "${OUT}" "${WORK}")
 endif()

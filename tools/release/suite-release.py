@@ -39,6 +39,7 @@ check   the files of one family are all there and sound: every zip holds every p
 Public text only: no task numbers, no other products.
 """
 import argparse
+import ctypes
 import importlib.util
 import json
 import os
@@ -89,6 +90,25 @@ def _single_roots(src, sname):
     return out
 
 
+def _link_or_copy(src, dst, **kw):
+    try:
+        os.link(src, dst, **kw)
+    except OSError:  # (another disk, or one without hard links)
+        shutil.copy2(src, dst, **kw)
+    return dst
+
+
+def _clone_or_copy(src, dst, **kw):
+    """A copy; on a Mac's own disk one that takes no space until it is changed (161 plugins in three formats, several GB)."""
+    if sys.platform == "darwin" and not os.path.islink(src):
+        try:
+            if ctypes.CDLL(None).clonefile(os.fsencode(src), os.fsencode(dst), 0) == 0:
+                return dst
+        except AttributeError:
+            pass
+    return shutil.copy2(src, dst, **kw)
+
+
 def stage(src, out, cli=None, tar=None):
     os.makedirs(out, exist_ok=True)
     found = []
@@ -104,10 +124,12 @@ def stage(src, out, cli=None, tar=None):
                 if not name.endswith("." + fmt):
                     continue
                 p, dst = os.path.join(root, name), os.path.join(dst_dir, name)
+                # (only packed: several GB of files need no second copy on a release runner's disk)
+                copy = _link_or_copy if tar else _clone_or_copy
                 if os.path.isdir(p):
-                    shutil.copytree(p, dst, symlinks=True)
+                    shutil.copytree(p, dst, symlinks=True, copy_function=copy)
                 else:
-                    shutil.copy2(p, dst)
+                    copy(p, dst)
                     os.chmod(dst, os.stat(dst).st_mode | 0o755)  # a CLAP is one shared object; an installed tree may carry it as 644
                 n += 1
             entries = [("/%s/" % n, 0) for n in os.listdir(dst_dir) if n.endswith("." + fmt)]
@@ -137,20 +159,30 @@ def pack(folder, tar):
     """One tar of a folder's contents: a workflow artifact keeps no execute bits, a tar does. A name
     ending in .tar.xz is compressed (fast xz with a large dictionary: the plugin files share most of
     their bytes, so several GB of them travel between jobs as a small part of that)."""
-    xz = tar.endswith(".xz")
-    raw = tar[:-3] if xz else tar
-    with tarfile.open(raw, "w") as t:
-        for name in sorted(os.listdir(folder)):
-            t.add(os.path.join(folder, name), arcname=name)
-    if xz:
-        if shutil.which("xz"):
-            subprocess.run(["xz", "-q", "-f", "-T0", "--memlimit-compress=70%", "--lzma2=preset=3,dict=192MiB", "--block-size=1GiB", raw],
-                           check=True)
-        else:
-            import lzma
-            with open(raw, "rb") as i, lzma.open(tar, "wb", preset=1) as o:
-                shutil.copyfileobj(i, o, 1 << 20)
-            os.remove(raw)
+    if not tar.endswith(".xz"):
+        with tarfile.open(tar, "w") as t:
+            _add_all(t, folder)
+    elif shutil.which("xz"):  # straight into xz: the uncompressed tar never stands on the disk
+        with open(tar, "wb") as o:
+            x = subprocess.Popen(["xz", "-q", "-c", "-T0", "--memlimit-compress=70%", "--lzma2=preset=3,dict=192MiB", "--block-size=1GiB"],
+                                 stdin=subprocess.PIPE, stdout=o)
+            try:
+                with tarfile.open(fileobj=x.stdin, mode="w|") as t:
+                    _add_all(t, folder)
+            finally:
+                x.stdin.close()
+                rc = x.wait()
+        if rc:
+            raise SystemExit("xz failed on %s (%d)" % (tar, rc))
+    else:
+        import lzma
+        with lzma.open(tar, "wb", preset=1) as o, tarfile.open(fileobj=o, mode="w|") as t:
+            _add_all(t, folder)
+
+
+def _add_all(t, folder):
+    for name in sorted(os.listdir(folder)):
+        t.add(os.path.join(folder, name), arcname=name)
 
 
 def unpack(tar, folder):

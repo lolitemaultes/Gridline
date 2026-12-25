@@ -28,6 +28,7 @@
 #include "../core/ClipRate.h"
 #include "../engine/Sample.h"
 #include "Theme.h"
+#include "Keys.h"
 #include "Widgets.h"
 #include "../core/ClampSafe.h"
 
@@ -1094,7 +1095,7 @@ void drawTyping(App& a) {
   ImGui::PopStyleColor();
   const bool ok = ui::PrimaryButton(i18n::tr(C_("put in", "Place")), 96.0f);
   ImGui::SameLine();
-  const bool cancel = ui::TextButton(i18n::tr("Cancel"), false, 96.0f) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+  const bool cancel = ui::TextButton(i18n::tr("Cancel"), false, 96.0f) || ::gl::keys::escapePressed();
   if ((enter || ok) && T.buf[0]) {
     std::string bad;
     bool done = false;

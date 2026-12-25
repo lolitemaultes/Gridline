@@ -25,6 +25,7 @@
 #include <fstream>
 #include "plasma_ui.h"
 #include "plasma_vital.h"
+#include "../../app/Keys.h"
 #include "../../core/ClampSafe.h"
 
 namespace gl::packs::plasma::ui {
@@ -767,7 +768,7 @@ void presetBrowser(Ctx& c) {
     if (ImGui::IsWindowFocused() && !shown.empty()) {
       if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) moveTo = std::min(static_cast<int>(shown.size()) - 1, sel + 1);
       if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) moveTo = std::max(0, sel - 1);
-      if ((ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) && sel >= 0) loadNow = true;
+      if (sel >= 0 && ::gl::keys::enterPressed()) loadNow = true;
     }
     if (moveTo >= 0) {
       sel = moveTo, loadNow = true;

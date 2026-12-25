@@ -66,6 +66,8 @@ struct TupletMark {
   float edge = 0, slope = 0;    // what the number stands past, at its middle, and how that leans: its beam's outer line
   int number = 3;
   bool bracket = false, up = true;
+  struct Box { float x0, y0, x1, y1; };
+  std::vector<Box> past;        // the signs around it, which it stays clear of (over its own beam: the other voice's)
 };
 struct PlateStaff {
   std::vector<HeadMark> heads;
@@ -128,8 +130,8 @@ float widestBar(const Plate& p);
 struct MarkText {
   float digit = 0.45f, number = 0.53f, octave = 0.4f, gap = 0.25f;
 };
-// Where the middle of a mark of that size goes: a tuplet's number clear of its beam over its whole width, an octave
-// line: octaveLine.
+// Where the middle of a mark of that size goes: a tuplet's number clear of its beam over its whole width, all of its mark clear
+// of the signs around it, an octave line: octaveLine.
 float tupletY(const TupletMark& t, const MarkText& text);
 // The octave line a bar stands under, with all the bars under it from `from` to before `to` (a row's): one level line,
 // clear of what they hold and of the numbers it stands past. y is its middle, in staff spaces from the staff's top line.

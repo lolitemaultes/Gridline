@@ -27,7 +27,7 @@ def ok(cond, msg):
 for n in ("a", "b"):
     r = subprocess.run([sys.executable, TOOL, "snap", APP, CORE, SONG, os.path.join(OUT, n), "--quick", "--jobs", "2"], env=env, capture_output=True,
                        text=True, timeout=1200)
-    print(r.stdout[-600:])
+    print(r.stdout[-600:] + (r.stderr[-1500:] if r.returncode else ""))
     ok(r.returncode == 0, "snapshot %s taken (%d)" % (n, r.returncode))
 with open(os.path.join(OUT, "a", "manifest.json")) as f:
     man = json.load(f)

@@ -168,7 +168,10 @@ void testRules() {
       o.triplets = false;  // (test_k560_played has the rules with triplets)
       const Tick unit = 384 >> static_cast<int>(o.finest);
       std::vector<Note> n;
-      for (int i = pick(0, 30); i > 0; --i) n.emplace_back(pick(0, 1500), pick(1, 500), pick(20, 108), 100);
+      for (int i = pick(0, 30); i > 0; --i) {  // (one draw at a time: the order inside one argument list is each compiler's own)
+        const Tick at = pick(0, 1500), len = pick(1, 500);
+        n.emplace_back(at, len, pick(20, 108), 100);
+      }
       const std::vector<Note> before = n;
       const nt::Score sc = nt::write(n, m, kPpq, 768, o);
       untouched = untouched && n == before;

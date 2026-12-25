@@ -199,13 +199,16 @@ std::string readText(const fs::path& p) {
 }
 
 void testReports() {
+  // Where a plugin in its own process cannot show its own window yet (Windows, the BSDs), nothing is moved: it asks.
+  const bool moves = health::ownWindowFromSandbox();
+  const health::Action act = moves ? health::Action::Auto : health::Action::Ask;
   const fs::path dir = freshDir("reports");
   host::loadPluginPrefs(dir.u8string());
   health::load(dir.u8string());
   // Each kind of report, judged on its own.
   {
     const health::Decision d = health::decideReport(report("crash", "plugin: clap:org.example.crashy (Crashy) during process\n"), "crash", false);
-    expect(d.action == health::Action::Auto && d.types.size() == 1 && d.types[0] == "clap:org.example.crashy" && d.what == crash::PluginCall::Process,
+    expect(d.action == act && d.types.size() == 1 && d.types[0] == "clap:org.example.crashy" && d.what == crash::PluginCall::Process,
            "report: a plugin line moves it");
   }
   {
@@ -223,7 +226,7 @@ void testReports() {
   }
   {
     const health::Decision d = health::decideReport(report("crash", "plugin module: clap:only.one (Single)\n", "  0 Single+0x10\n"), "crash", false);
-    expect(d.action == health::Action::Auto && d.types.size() == 1, "report: one plugin's module: moved");
+    expect(d.action == act && d.types.size() == 1, "report: one plugin's module: moved");
   }
   {
     const health::Decision d = health::decideReport(report("crash", ""), "crash", false);
@@ -246,19 +249,20 @@ void testReports() {
   writeText(dir / "crash-reports" / "crash-20261207-100001-12.txt", report("crash", ""));
   writeText(dir / "crash-reports" / "ended-20261207-100002-13.txt", report("ended", "plugin: clap:org.example.other (Other) during process\n"));
   const std::vector<health::Decision> first = health::processReports(dir.u8string(), false);
-  expect(first.size() == 1 && first[0].action == health::Action::Auto && first[0].types[0] == "clap:org.example.crashy", "start: one notice, the plugin moved");
-  expect(host::runsInSandbox("clap:org.example.crashy"), "start: it runs in its own process now");
+  expect(first.size() == 1 && first[0].action == act && first[0].types[0] == "clap:org.example.crashy", "start: one notice, the plugin moved");
+  expect(host::runsInSandbox("clap:org.example.crashy") == moves, "start: it runs in its own process now");
   expect(!host::runsInSandbox("clap:org.example.other"), "start: an ended report moves nothing");
   const std::string prefsText = readText(dir / "plugin-manager.json");
-  expect(prefsText.find("\"autoSandbox\"") != std::string::npos && prefsText.find("clap:org.example.crashy") != std::string::npos,
+  expect((prefsText.find("\"autoSandbox\"") != std::string::npos && prefsText.find("clap:org.example.crashy") != std::string::npos) == moves,
          "start: saved in the plugin manager settings");
   const health::Record r = health::record("clap:org.example.crashy");
-  expect(r.events.size() == 1 && r.events[0].what == "process" && r.events[0].report == "crash-20261207-100000-11.txt" && r.movedSince > 0,
+  expect(r.events.size() == 1 && r.events[0].what == "process" && r.events[0].report == "crash-20261207-100000-11.txt" && (r.movedSince > 0) == moves,
          "start: the event and the move are recorded");
   expect(health::processReports(dir.u8string(), false).empty(), "start: a report is read once");
   health::load(dir.u8string());
   expect(health::processReports(dir.u8string(), false).empty() && health::record("clap:org.example.crashy").events.size() == 1,
          "start: once also across restarts (plugin-health.json)");
+  if (!moves) host::setAutoSandbox("clap:org.example.crashy", true);  // (as if asked and answered)
   // A second crash of the same plugin, now in its own process: nothing more to do.
   writeText(dir / "crash-reports" / "crash-20261207-100100-14.txt", report("crash", "plugin: clap:org.example.crashy (Crashy) during process\n"));
   expect(health::processReports(dir.u8string(), false).empty(), "start: already in its own process: no second notice");
@@ -268,7 +272,7 @@ void testReports() {
   expect(!host::runsInSandbox("clap:org.example.crashy") && host::pluginPrefs().keepInside.count("clap:org.example.crashy") == 1, "undo: back inside, kept there");
   writeText(dir / "crash-reports" / "crash-20261207-100200-15.txt", report("crash", "plugin: clap:org.example.crashy (Crashy) during process\n"));
   const std::vector<health::Decision> again = health::processReports(dir.u8string(), false);
-  expect(again.size() == 1 && again[0].action == health::Action::Ask && again[0].why == health::AskWhy::KeptInside, "undo: the next crash asks first");
+  expect(again.size() == 1 && again[0].action == health::Action::Ask && again[0].why == (moves ? health::AskWhy::KeptInside : health::AskWhy::NoOwnWindow), "undo: the next crash asks first");
   // Two reports about one plugin at one start: one notice.
   writeText(dir / "crash-reports" / "crash-20261207-100300-16.txt", report("crash", "plugin: vst3:DUP (Dup) during process\n"));
   writeText(dir / "crash-reports" / "crash-20261207-100301-17.txt", report("crash", "plugin: vst3:DUP (Dup) during set-state\n"));

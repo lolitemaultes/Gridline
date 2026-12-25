@@ -118,7 +118,10 @@ void testRules() {
   for (const nt::Meter& m : meters)
     for (int round = 0; round < 120; ++round) {
       std::vector<Note> n;
-      for (int i = pick(1, 30); i > 0; --i) n.emplace_back(pick(0, 47) * (round % 3 ? 32 : 16) + pick(-2, 2) + 2, pick(1, 400), pick(20, 108), 100);
+      for (int i = pick(1, 30); i > 0; --i) {  // (one draw at a time: the order inside one expression is each compiler's own)
+        const Tick at = pick(0, 47) * (round % 3 ? 32 : 16), off = pick(-2, 2) + 2, len = pick(1, 400);
+        n.emplace_back(at + off, len, pick(20, 108), 100);
+      }
       nt::Options o;
       o.finest = static_cast<nt::Value>(pick(3, 5));
       o.exactLengths = round % 2 == 0;

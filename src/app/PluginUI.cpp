@@ -1927,7 +1927,7 @@ bool dragParam(App& a, ParamId pid, const ParamDesc& d, double& val, float pixel
     double nn = n, v = val;
     bool commit = false;
     if (a11ykeys::stepKeys(item, n, fine, posOf(d.def), &nn, &commit)) v = valOf(nn, false);
-    if (a11ykeys::controlFocus() && GImGui->NavId == item && ImGui::IsKeyPressed(ImGuiKey_Enter, false)) ImGui::OpenPopup("##type");
+    if (a11ykeys::controlFocus() && GImGui->NavId == item && ImGui::IsKeyPressed(ImGuiKey_Enter, ImGuiInputFlags_None, item)) ImGui::OpenPopup("##type");
     using R = a11ykeys::Remote;
     const a11ykeys::RemoteRequest rq = a11ykeys::takeRemote(item);
     if (rq.kind == R::SetValue) v = d.clamp(rq.value), commit = true;

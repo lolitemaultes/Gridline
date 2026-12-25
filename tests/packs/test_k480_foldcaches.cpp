@@ -52,7 +52,7 @@ std::vector<float> note(const PluginState& st, const std::vector<std::string>& f
   ctx.tempo = 120;
   g->noteOn(1, 60, 0.9f, 0);
   for (int at = 0; at < 12000; at += 250) g->process(st, aux, ctx, L.data() + at, R.data() + at, 250);
-  L.insert(L.end(), R.begin(), R.end());
+  for (const float v : R) L.push_back(v);  // (GCC 11.4 takes the insert of a whole range here for an overflow)
   return L;
 }
 

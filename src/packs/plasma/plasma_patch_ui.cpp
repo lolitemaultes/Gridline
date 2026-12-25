@@ -21,6 +21,7 @@
 #include "plasma_labels.h"
 #include "plasma_patch.h"
 #include "plasma_ui.h"
+#include "../../app/Keys.h"
 #include "../../core/ClampSafe.h"
 #include "../../core/KeyCaps.h"
 
@@ -1446,7 +1447,7 @@ void linkSearch(Ctx& c, const Graph& gr) {
   if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) hot = std::min(hot + 1, static_cast<int>(all.size()) - 1);
   if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) hot = std::max(hot - 1, 0);
   const Cand* chosen = nullptr;
-  if (ImGui::IsKeyPressed(ImGuiKey_Enter) && hot < static_cast<int>(all.size())) chosen = all[static_cast<size_t>(hot)];
+  if (hot < static_cast<int>(all.size()) && ::gl::keys::enterPressed(false)) chosen = all[static_cast<size_t>(hot)];
   if (gDevPick >= 0) {
     if (gDevPick < static_cast<int>(all.size())) chosen = all[static_cast<size_t>(gDevPick)];
     gDevPick = -1;

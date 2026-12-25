@@ -409,7 +409,7 @@ void drawAvailable(App& a) {
     midPressed = ui::TextButton(mid, false, wMid);
   }
   ImGui::SameLine(0, theme::kS2);
-  bool go = ui::PrimaryButton("Download", wGo) || ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter);
+  bool go = ui::PrimaryButton("Download", wGo) || ::gl::keys::enterPressed();
 
   update::Prefs p = update::loadPrefs(a.settings);
   if (cancelRequired) {
@@ -489,8 +489,7 @@ void drawResult(App& a) {
   ImGui::Dummy(ImVec2(kDialogW, theme::kS1 + theme::kS2));
   const float w = buttonW("OK");
   rightAlign(w);
-  if (ui::PrimaryButton("OK", w) || ::gl::keys::escapePressed() || ImGui::IsKeyPressed(ImGuiKey_Enter) ||
-      ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))
+  if (ui::PrimaryButton("OK", w) || ::gl::keys::escapePressed() || ::gl::keys::enterPressed())
     closeDialog();
 }
 
@@ -579,7 +578,7 @@ void drawNotice(App& a) {
     }
     ImGui::SameLine(0, theme::kS2);
   }
-  if (ui::PrimaryButton("OK", wo) || ::gl::keys::escapePressed() || ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))
+  if (ui::PrimaryButton("OK", wo) || ::gl::keys::escapePressed() || ::gl::keys::enterPressed())
     closeDialog();
 }
 

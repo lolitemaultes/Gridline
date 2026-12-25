@@ -31,8 +31,10 @@ namespace gl::plugin {
 
 namespace {
 
+#ifndef GRIDLINE_SINGLE
 constexpr const char* kStateFormat = "gridline-plugin";
 constexpr int kStateVersion = 1;
+#endif
 
 double nowSeconds() {
   static const auto t0 = std::chrono::steady_clock::now();

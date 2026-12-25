@@ -664,7 +664,7 @@ void drawScriptTool(App& a) {
   ImGui::TextColored(theme::vec(P.textFaint), i18n::tr("%.1f ms"), S.runMs);
   ui::Hint("Time the last run took");
   if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput) {
-    if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) accept = true;
+    if (::gl::keys::enterPressed()) accept = true;
     if (::gl::keys::escapePressed()) cancel = true;
   }
   ui::KeepWindowInViewport();
@@ -929,7 +929,7 @@ void drawProjectScriptWindow(App& a) {
   }
   if (a.settings.getBool("scripts.allowTransport")) ImGui::TextColored(theme::vec(P.textFaint), "Scripts may control the transport");
   if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput) {
-    if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) run = true;
+    if (::gl::keys::enterPressed()) run = true;
     if (::gl::keys::escapePressed()) close = true;
   }
   ui::KeepWindowInViewport();

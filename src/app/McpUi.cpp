@@ -1,4 +1,5 @@
 // Gridline — AI assistants in the app (SC-07, see McpUi.h).
+#include "A11yKeys.h"
 #include "A11yTree.h"  // K-475 A6
 #include "CaptureUi.h"
 #include "McpUi.h"
@@ -39,6 +40,7 @@
 #include "UiWake.h"
 #include "PluginReportUi.h"
 #include "VersionsUi.h"
+#include "Keys.h"
 #include "Widgets.h"
 
 namespace gl::mcpui {
@@ -566,7 +568,8 @@ void settingsPage(App& a, float fieldW) {
         ImGui::CloseCurrentPopup();
       }
       ImGui::SameLine();
-      if (ui::TextButton(tr("Cancel"), false, 0) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+      a11ykeys::startHere();
+      if (ui::TextButton(tr("Cancel"), false, 0) || ::gl::keys::escapePressed()) {
         M.confirmMode = -1;
         ImGui::CloseCurrentPopup();
       }

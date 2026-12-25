@@ -613,6 +613,7 @@ void Frame::draw(int winW, int winH, int fbW, int fbH) {
   gsf::live::useWindow();  // K-621: its elements' names
 #ifdef GRIDLINE_SINGLE  // K-484: a single-plugin file draws its plugin's editor only
   drawSingle(winW, winH, fbW, fbH);
+  (void)layoutDone_, (void)placeRack_, (void)rack_, (void)lastDock_, (void)frameNo_;  // (the workstation's; clang names unused fields)
 }
 #else
   if (inst_.single()) {

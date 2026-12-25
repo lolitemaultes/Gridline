@@ -386,7 +386,7 @@ void testUi() {
   };
   std::string ids[2];
   crash::Recoverable r;
-  for (int i = 0; i < 2; ++i) {  // the same failure, with the pointer elsewhere the second time
+  for (volatile int i = 0; i < 2; i = i + 1) {  // the same failure, with the pointer elsewhere the second time (volatile: clang makes two places of it else)
     if (i == 1) crash::setUiPath(UiRole::Window, "playlist");
     ids[i] = fail();
     if (i == 0)

@@ -143,7 +143,10 @@ void testRules() {
   for (const nt::Meter& m : meters)
     for (int round = 0; round < 150; ++round) {
       std::vector<Note> n;
-      for (int i = pick(0, 40); i > 0; --i) n.push_back(N(pick(0, 1500), pick(1, 500), pick(20, 110)));
+      for (int i = pick(0, 40); i > 0; --i) {  // (one draw at a time: the order inside one argument list is each compiler's own)
+        const Tick at = pick(0, 1500), len = pick(1, 500);
+        n.push_back(N(at, len, pick(20, 110)));
+      }
       nt::Layout l;
       if (round % 3 == 0) l = treble();
       l.fifths = pick(-7, 7);
@@ -261,7 +264,10 @@ void testDrums() {
   bool whole = true;
   for (int i = 0; i < 400; ++i) {
     std::vector<Note> r;
-    for (int j = 0, c = 1 + static_cast<int>(rng() % 24); j < c; ++j) r.push_back(N(static_cast<Tick>(rng() % 96) * 12, 1 + static_cast<Tick>(rng() % 400), 30 + static_cast<int>(rng() % 60)));
+    for (int j = 0, c = 1 + static_cast<int>(rng() % 24); j < c; ++j) {
+      const Tick at = static_cast<Tick>(rng() % 96) * 12, len = 1 + static_cast<Tick>(rng() % 400);
+      r.push_back(N(at, len, 30 + static_cast<int>(rng() % 60)));
+    }
     l.reading.finest = i % 2 ? nt::Value::Sixteenth : nt::Value::ThirtySecond;
     const nt::Page p = page(r, l, i % 3 ? nt::Meter{4, 4} : nt::Meter{6, 8});
     size_t heads = 0;

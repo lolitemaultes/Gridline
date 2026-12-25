@@ -239,7 +239,7 @@ void drawReport(App& a) {
   }
   ImGui::Dummy(ImVec2(kW, theme::kS2));
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + kW - ui::ButtonRowWidth(1, kButtonW));
-  if (ui::PrimaryButton("OK", kButtonW) || keys::escapePressed() || ImGui::IsKeyPressed(ImGuiKey_Enter, false) || r.closeReq) {
+  if (ui::PrimaryButton("OK", kButtonW) || keys::escapePressed() || ::gl::keys::enterPressed(false) || r.closeReq) {
     r.open = false;
     ImGui::CloseCurrentPopup();
   }

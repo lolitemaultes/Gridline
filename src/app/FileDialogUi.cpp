@@ -1212,7 +1212,7 @@ void draw(App& a) {
       st.scrollToSel = true;
       focusRow = to;
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) {
+    if (::gl::keys::enterPressed()) {
       const int s = selectedIndex(st);
       if (s >= 0 && st.rows[static_cast<size_t>(s)].isDir) {
         go(a, st, pathOf(a, st.rows[static_cast<size_t>(s)].name));
@@ -1484,14 +1484,14 @@ void draw(App& a) {
     ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x));
   }
   bool cancel = footButton(a, i18n::N_("Cancel"), 96, false);
-  if (::gl::keys::escapePressed() && !st.editingPath && !st.newShown && !st.newWas && !preview::escape(a)) cancel = true;  // (K-612: first the preview stops)
+  if (!st.editingPath && !st.newShown && !st.newWas && ::gl::keys::escapePressed() && !preview::escape(a)) cancel = true;  // (K-612: first the preview stops)
   ImGui::SameLine(0, theme::kS2);
   bool ok = footButton(a, okLabel, okW, true) || okDev;
   st.lay.footMax = ImGui::GetItemRectMax();
   if (!fd.confirmOverwrite.empty()) ui::Hint((fd.name + " already exists. Replace it?").c_str());
   // Enter: in the name field, or on a selected file (a selected folder opened above).
   if (nameEnter && !fd.name.empty()) ok = true;
-  if (!enterOnRow && !io.WantTextInput && !appearing && !st.editingPath && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) &&
+  if (!enterOnRow && !io.WantTextInput && !appearing && !st.editingPath && ::gl::keys::enterPressed() &&
       (!fd.name.empty() || folderMode))
     ok = true;
   if (ok && chosen.empty()) {

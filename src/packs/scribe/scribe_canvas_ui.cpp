@@ -2068,7 +2068,7 @@ void drawInspector(App& a, CanvasHost& h, View& v, const Map& mp, ImVec2 p0, ImV
     ImGui::PopStyleColor();
     if (!ImGui::GetIO().WantTextInput) {
       if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) close = true, keys::claimEscape();
-      if (focused && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) keep = true;
+      if (focused && ::gl::keys::enterPressed()) keep = true;
     }
     const bool held = ImGui::IsMouseDown(ImGuiMouseButton_Left) && ImGui::GetTime() - c.previewAt < 1.0 / 15;
     if (c.dirty && !close && (!held || keep)) correctPreview(a, h, v), c.previewAt = ImGui::GetTime();
@@ -2753,7 +2753,7 @@ void dragging(App& a, CanvasHost& h, View& v, const Map& mp) {
 void handleKeys(App& a, CanvasHost& h, View& v, const Map& mp, bool hovered, bool clipboard) {
   const ImGuiIO& io = ImGui::GetIO();
   if (io.WantTextInput) return;
-  if (v.inspRail && !v.sel.empty() && !v.cp.open && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)))
+  if (v.inspRail && !v.sel.empty() && !v.cp.open && ::gl::keys::enterPressed())
     a.settings.set("scribe.inspectorFolded", false), v.inspForce = true;  // Enter shows the folded Inspector
   if (v.drag.kind != DNone && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
     // Escape inside a drag: the drag is called off and what it changed goes back (the selection stays)

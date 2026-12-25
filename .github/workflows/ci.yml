@@ -32,11 +32,12 @@ jobs:
           if git ls-files --eol | grep 'i/crlf' | grep -v 'attr/-text'; then echo "CRLF line endings above"; exit 1; fi
 
   linux:
-    name: Linux ${{ matrix.name }}${{ matrix.shard && format(' (tests {0}/5)', matrix.shard) || '' }}
+    name: Linux ${{ matrix.name }}${{ matrix.shard && format(' (tests {0}/8)', matrix.shard) || '' }}
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
     # The GUI jobs run the window tests under Xvfb on top of the rest: all of them in one job needed
-    # more than four hours, so they are split into five shards (ctest -I shard,,5), each its own job.
+    # more than four hours, so they are split into eight shards (ctest -I shard,,8), each its own job. Two at a time: with
+    # four, a slow machine made window tests run out of their own time (K-754).
     timeout-minutes: ${{ matrix.gui == 'ON' && 240 || 150 }}
     strategy:
       fail-fast: false
@@ -49,6 +50,9 @@ jobs:
           - { name: Ubuntu 24.04, image: "ubuntu:24.04", pm: apt, werror: "ON", gui: "ON", extra: ffmpeg, shard: 3 }
           - { name: Ubuntu 24.04, image: "ubuntu:24.04", pm: apt, werror: "ON", gui: "ON", extra: ffmpeg, shard: 4 }
           - { name: Ubuntu 24.04, image: "ubuntu:24.04", pm: apt, werror: "ON", gui: "ON", extra: ffmpeg, shard: 5 }
+          - { name: Ubuntu 24.04, image: "ubuntu:24.04", pm: apt, werror: "ON", gui: "ON", extra: ffmpeg, shard: 6 }
+          - { name: Ubuntu 24.04, image: "ubuntu:24.04", pm: apt, werror: "ON", gui: "ON", extra: ffmpeg, shard: 7 }
+          - { name: Ubuntu 24.04, image: "ubuntu:24.04", pm: apt, werror: "ON", gui: "ON", extra: ffmpeg, shard: 8 }
           # K-475 A7: built without the screen-reader bridge on purpose (GRIDLINE_A11Y=OFF: no Rust at all).
           - { name: Debian 12, image: "debian:12", pm: apt, werror: "ON", gui: "OFF", a11y: "OFF" }
           # The system the Linux release is built on (GCC 10, glibc 2.31); its .deb goes on to the
@@ -71,7 +75,7 @@ jobs:
           sh tools/ci/install-deps.sh ${{ matrix.pm }}
           if [ -n "${{ matrix.extra }}" ]; then apt-get install -y -q --no-install-recommends ${{ matrix.extra }}; fi
           # The window tests look at Japanese pages too: a font with those characters, as on a desktop.
-          if [ "${{ matrix.gui }}" = ON ]; then apt-get install -y -q --no-install-recommends fonts-wqy-zenhei; fi
+          if [ "${{ matrix.gui }}" = ON ]; then apt-get install -y -q --no-install-recommends fonts-wqy-zenhei python3-pil; fi
       # K-475 A7: the screen-reader bridge (Rust, AccessKit) and its AT-SPI test, in the GUI jobs: Rust at the
       # bridge's oldest supported version (rust/a11y_bridge/Cargo.toml), the crates cached by Cargo.lock.
       - name: Rust and AT-SPI (screen-reader bridge)
@@ -101,9 +105,10 @@ jobs:
       - name: Tests
         run: |
           if [ "${{ matrix.gui }}" = "ON" ]; then
-            xvfb-run -a -s "-screen 0 2560x1700x24" ctest --test-dir build -j4 --timeout 1500 --output-on-failure -I ${{ matrix.shard }},,5 -LE catalogue
+            xvfb-run -a -s "-screen 0 2560x1700x24" ctest --test-dir build -j2 --timeout 1500 --output-on-failure -I ${{ matrix.shard }},,8 -LE catalogue
           else
-            ctest --test-dir build -j4 --timeout 1500 --output-on-failure
+            # (a few tests open a plugin's window whatever GRIDLINE_GUI_TESTS says)
+            xvfb-run -a -s "-screen 0 2560x1700x24" ctest --test-dir build -j4 --timeout 1500 --output-on-failure
           fi
       - name: Smoke
         run: bash tools/ci/smoke.sh build/gridline
@@ -181,6 +186,13 @@ jobs:
         run: sh tools/ci/install-deps.sh brew
       - name: Rust (the bridge's oldest supported version)
         run: rustup toolchain install 1.87.0 --profile minimal && rustup default 1.87.0
+      # (these steps run in Git's bash, whose own "link" comes first in the path: Rust is told the compiler's)
+      - name: The linker for Rust (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          link="$(dirname "$(cygpath -m "$(command -v cl)")")/link.exe"
+          test -f "$link"
+          echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$link" | tee -a "$GITHUB_ENV"
       - uses: actions/cache@v4
         with:
           path: |
@@ -193,7 +205,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then extra="-DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DGRIDLINE_BUNDLED_SDL2=ON"; fi
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGRIDLINE_GUI_TESTS=OFF -DGRIDLINE_A11Y=ON $extra
       - name: Build the app
-        run: cmake --build build -j4 --target gridline-app
+        run: cmake --build build -j4 --target gridline-app gridline_tests_k475_platform
       - name: Bridge tests
         run: ctest --test-dir build --output-on-failure -R "k475_a7_(bridge_rust|licences_selftest)|k475_platform"
       - name: Smoke (UI Automation)
@@ -213,7 +225,7 @@ jobs:
       - run: sudo sh tools/ci/install-deps.sh apt
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGRIDLINE_WERROR=ON -DGRIDLINE_GUI_TESTS=OFF
       - run: cmake --build build -j4 -- -k 0
-      - run: ctest --test-dir build -j4 --timeout 1500 --output-on-failure
+      - run: xvfb-run -a -s '-screen 0 2560x1700x24' ctest --test-dir build -j4 --timeout 1500 --output-on-failure
       - run: bash tools/ci/smoke.sh build/gridline
       - name: Engine benchmark (report only)
         continue-on-error: true

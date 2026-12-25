@@ -149,11 +149,12 @@ void padWell(App& a, const PluginTarget& t, const dk::Canvas& cv, const PluginSt
     // more: dragging the set point along the border does not make the words flip. (kept as the offsets from its own place)
     ImGuiStorage* mem = ImGui::GetStateStorage();
     const ImGuiID id = ImGui::GetID(outward ? "##efwordsF" : "##efwordsA");
-    float *dx1 = mem->GetFloatRef(id, 0), *dx2 = mem->GetFloatRef(id + 1, 0);
-    int* side = mem->GetIntRef(id + 2, 0);  // bit 0, 1: the word stands at the other edge
-    const bool moved = *side || *dx1 != 0 || *dx2 != 0;
+    // (by value: a pointer into the storage is stale as soon as another entry is added, tests/imgui_storage_lint.py)
+    const float dx1 = mem->GetFloat(id, 0), dx2 = mem->GetFloat(id + 1, 0);
+    const int side = mem->GetInt(id + 2, 0);  // bit 0, 1: the word stands at the other edge
+    const bool moved = side || dx1 != 0 || dx2 != 0;
     if (!free(x1, w1, first, false, moved ? 6.0f : 0.0f) || !free(x2, w2, first, false, moved ? 6.0f : 0.0f)) {
-      const float ox1 = x1 + *dx1, ox2 = x2 + *dx2, oy1 = *side & 1 ? other : first, oy2 = *side & 2 ? other : first;
+      const float ox1 = x1 + dx1, ox2 = x2 + dx2, oy1 = side & 1 ? other : first, oy2 = side & 2 ? other : first;
       if (moved && free(ox1, w1, oy1) && free(ox2, w2, oy2)) x1 = ox1, y1 = oy1, x2 = ox2, y2 = oy2;
       else if (free(x1, w1, other) && free(x2, w2, other)) y1 = y2 = other;  // both together where they can
       else {
@@ -161,7 +162,9 @@ void padWell(App& a, const PluginTarget& t, const dk::Canvas& cv, const PluginSt
         place(x2, w2, y2, first, other, outward ? 4.0f : -4.0f, outward ? x + w - 14 - w2 : x + w * 0.5f + 8);
       }
     }
-    *dx1 = x1 - own1, *dx2 = x2 - own2, *side = (y1 == other ? 1 : 0) | (y2 == other ? 2 : 0);
+    mem->SetFloat(id, x1 - own1);
+    mem->SetFloat(id + 1, x2 - own2);
+    mem->SetInt(id + 2, (y1 == other ? 1 : 0) | (y2 == other ? 2 : 0));
     words[nWords++] = ImVec4(x1, y1, w1, 0);
     words[nWords++] = ImVec4(x2, y2, w2, 0);
     label(x1, y1, w1, c1, s1);

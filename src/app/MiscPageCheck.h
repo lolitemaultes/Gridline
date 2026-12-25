@@ -264,7 +264,7 @@ inline std::vector<Finding> check(const Page& page) {
       if (right >= 0) hg.push_back(p.cards[static_cast<size_t>(right)].x0 - a.x1), hp.push_back({a, p.cards[static_cast<size_t>(right)]});
       if (below >= 0) vg.push_back(p.cards[static_cast<size_t>(below)].y0 - a.y1), vp.push_back({a, p.cards[static_cast<size_t>(below)]});
     }
-    hg.insert(hg.end(), vg.begin(), vg.end());
+    for (const float v : vg) hg.push_back(v);  // (insert: GCC 12.2 warns of a wrong delete that is not there)
     hp.insert(hp.end(), vp.begin(), vp.end());
     const float med = align::detail::median(hg);
     for (size_t k = 0; k < hg.size(); ++k)

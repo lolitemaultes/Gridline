@@ -27,6 +27,7 @@
 #include "TrackerRow.h"
 #include "TrackerView.h"
 #include "Widgets.h"
+#include "Keys.h"
 #include "Windows.h"
 #include "../core/ClampSafe.h"
 
@@ -556,7 +557,7 @@ void bringDialog(App& a) {
   ImGui::SameLine();
   const float bw = 150;
   ImGui::SetCursorPosX(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - bw * 2 - 8);
-  if (ui::TextButton(i18n::tr("Cancel"), false, bw) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+  if (ui::TextButton(i18n::tr("Cancel"), false, bw) || ::gl::keys::escapePressed()) ImGui::CloseCurrentPopup();
   ImGui::SameLine(0, 8);
   if (total == 1) std::snprintf(b, sizeof b, "%s", i18n::tr("Move 1 track"));
   else std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(total), "Move %d track", "Move %d tracks").c_str());

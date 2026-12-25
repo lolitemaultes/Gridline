@@ -269,9 +269,36 @@ void escapeFrameBegin() {
   }
 }
 
+namespace {
+// K-475: may the window being drawn answer Enter and Esc? Not behind a modal dialog, and not as it appears: the key opened it.
+bool answersKeys() {
+  const ImGuiContext& g = *GImGui;
+  const ImGuiWindow* w = g.CurrentWindow;
+  if (!w || (w->RootWindow && w->RootWindow->Appearing)) return false;
+  const ImGuiWindow* front = ImGui::GetTopMostPopupModal();
+  if (!front) return true;
+  bool above = false;  // (a menu or a list opened over the dialog answers too)
+  for (const ImGuiPopupData& p : g.OpenPopupStack) {
+    above |= p.Window == front;
+    if (above && p.Window && ImGui::IsWindowWithinBeginStackOf(g.CurrentWindow, p.Window)) return true;
+  }
+  return false;
+}
+
+void useUp(ImGuiKey k) { ImGui::SetKeyOwner(k, ImHashStr("##oncepressed"), ImGuiInputFlags_LockThisFrame); }
+}  // namespace
+
 bool escapePressed(bool repeat) {
-  if (!ImGui::IsKeyPressed(ImGuiKey_Escape, repeat)) return false;
+  if (!ImGui::IsKeyPressed(ImGuiKey_Escape, repeat) || !answersKeys()) return false;
   claimEscape();
+  useUp(ImGuiKey_Escape);
+  return true;
+}
+
+bool enterPressed(bool keypad) {
+  if (!ImGui::IsKeyPressed(ImGuiKey_Enter, false) && !(keypad && ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) return false;
+  if (!answersKeys()) return false;
+  useUp(ImGuiKey_Enter), useUp(ImGuiKey_KeypadEnter);
   return true;
 }
 
@@ -288,7 +315,7 @@ bool defaultPressed() {
   if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) return false;
   if (ctx.ActiveId && ctx.InputTextState.ID == ctx.ActiveId && (ctx.InputTextState.Flags & ImGuiInputTextFlags_Multiline)) return false;
   if (ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) return false;  // (a combo's list or a menu over the dialog takes it)
-  return true;
+  return enterPressed();
 }
 
 bool pressedHeld(const char* id) {

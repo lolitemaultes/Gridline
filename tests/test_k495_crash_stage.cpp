@@ -59,6 +59,12 @@ std::vector<crash::PendingReport> endedOf(const std::string& cfg) {
   return out;
 }
 
+#if defined(__linux__)
+constexpr bool kKernelLog = true;
+#else
+constexpr bool kKernelLog = false;
+#endif
+
 void testStageBlock(const std::string& cfg) {
   const std::string own = crash::sessionFileOf(cfg, crash::sessionId());
   auto* s = static_cast<det::SessionBlock*>(det::plat::mapFile(own, sizeof(det::SessionBlock), false));
@@ -101,11 +107,12 @@ void testEndedReports(const fs::path& dir, const std::string& cfg) {
     std::printf("# ended report (kernel):\n%s", t.substr(0, t.find("stack:")).c_str());
     expect(has(t, "\nstage: export-write\n") && has(t, "\nstage file: Night Drive.wav\n") && has(t, "\nstage audio: 15.0 s\n"), "ended: the stage, its file and length");
     expect(has(t, "\nmemory peak: ") && has(t, "\nmemory total: "), "ended: the memory");
-    expect(has(t, "\nkernel log: out of memory\n"), "ended: the kernel log names the kill");
+    // Only Linux has a kernel log that names such a kill; elsewhere the report has no line about it.
+    expect(kKernelLog ? has(t, "\nkernel log: out of memory\n") : !has(t, "\nkernel log: "), "ended: the kernel log names the kill");
     expect(!has(t, "Secret"), "ended: no folder");
     const crash::EndContext c = crash::readEndContext(t);
     expect(c.stage == crash::Stage::ExportWrite && c.file == "Night Drive.wav" && c.audioSeconds == 15.0, "context: the stage read back");
-    expect(c.peakMb > 0 && c.totalMb > 0 && c.kernel == "out of memory" && c.likelyOutOfMemory(), "context: out of memory");
+    expect(c.peakMb > 0 && c.totalMb > 0 && (kKernelLog ? c.kernel == "out of memory" && c.likelyOutOfMemory() : c.kernel.empty()), "context: out of memory");
   }
   // Another process's kill is not this one's; no stage.
   {
@@ -116,14 +123,14 @@ void testEndedReports(const fs::path& dir, const std::string& cfg) {
   expect(ended.size() == 1, "ended: one more report");
   if (ended.size() == 1) {
     const crash::EndContext c = crash::readEndContext(ended[0].text);
-    expect(c.kernel == "nothing" && c.stage == crash::Stage::None, "context: another process's kill, no stage");
+    expect(c.kernel == (kKernelLog ? "nothing" : "") && c.stage == crash::Stage::None, "context: another process's kill, no stage");
     expect(!has(ended[0].text, "\nstage:"), "ended: no stage line without a stage");
   }
   // A log that cannot be read: said so, nothing fails.
   crash::setKernelLogForTest((dir / "no such log").u8string());
   bury(cfg, "2002-77777003", 77777003);
   ended = endedOf(cfg);
-  expect(ended.size() == 1 && crash::readEndContext(ended[0].text).kernel == "not readable", "context: an unreadable log");
+  expect(ended.size() == 1 && crash::readEndContext(ended[0].text).kernel == (kKernelLog ? "not readable" : ""), "context: an unreadable log");
   crash::setKernelLogForTest("");
   // The real kernel log: whatever it is, it answers (never required).
   const std::string real = crash::detail::plat::kernelLogAbout(77777004, "");

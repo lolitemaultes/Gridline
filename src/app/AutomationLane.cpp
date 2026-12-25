@@ -204,12 +204,12 @@ void simplifyPopup(App& a, ObjectId pattern, const ae::Points& pts) {
   ImGui::Spacing();
   const float bw = 88;
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + w - 2 * bw - ImGui::GetStyle().ItemSpacing.x);
-  if (ui::TextButton("Cancel", false, bw) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+  if (ui::TextButton("Cancel", false, bw) || ::gl::keys::escapePressed()) {
     L.preview.reset();
     ImGui::CloseCurrentPopup();
   }
   ImGui::SameLine();
-  if (ui::PrimaryButton("Apply", bw, "Keep the simplified points (one undo step)") || ImGui::IsKeyPressed(ImGuiKey_Enter)) {
+  if (ui::PrimaryButton("Apply", bw, "Keep the simplified points (one undo step)") || ::gl::keys::enterPressed(false)) {
     simplifyAutomationLane(a, pattern, L.tol / 100.0, result);
     L.preview.reset();
     ImGui::CloseCurrentPopup();

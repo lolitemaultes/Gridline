@@ -168,16 +168,68 @@ void testMarkText() {
   expect(octave == 0 && seenLine > 0, "5: an octave bracket is clear of a tuplet's number at every zoom");
 }
 
+// The marks' texts at the window's zooms, and on paper.
+std::vector<nt::MarkText> markTexts() {
+  std::vector<nt::MarkText> all = {{0.31f * 1.55f, 0.364f * 1.55f, 0.364f * 1.75f, 0.3f}};
+  for (float sp = 4.0f; sp <= 24.0f; sp += 1.0f) {
+    const float fs = std::max(12.0f, std::round(sp * 1.45f)) / sp;
+    all.push_back({0.31f * fs, 0.364f * fs, 0.364f * 11.0f / sp, std::max(0.25f, 2.6f / sp)});
+  }
+  return all;
+}
+// A tuplet's mark as it is drawn (its number; without a beam over all its notes a bracket too: a line at each side of the
+// number, both ends turned to the notes), against every head, accidental, dot, stem, rest and beam of the staff: true
+// when it touches one at any size. (A number and its own beam: test 5.)
+bool markTouches(const nt::PlateStaff& st, const nt::TupletMark& m) {
+  static const std::vector<nt::MarkText> texts = markTexts();
+  const float mid = (m.x0 + m.x1) * 0.5f;
+  for (const nt::MarkText& t : texts) {
+    const float wide = t.digit * (m.number > 9 ? 2.0f : 1.0f), y = nt::tupletY(m, t);
+    auto on = [&](float x0, float y0, float x1, float y1) {
+      auto meets = [&](float a0, float b0, float a1, float b1) { return x0 < a1 && x1 > a0 && y0 < b1 && y1 > b0; };
+      if (meets(mid - wide, y - t.number, mid + wide, y + t.number)) return true;
+      if (!m.bracket) return false;
+      const float end = m.up ? y + 0.6f : y - 0.6f;
+      return (x0 < mid - wide && meets(m.x0, y - 0.06f, mid - wide, y + 0.06f)) || (x1 > mid + wide && meets(mid + wide, y - 0.06f, m.x1, y + 0.06f)) ||
+             meets(m.x0, std::min(y, end), m.x0 + 0.12f, std::max(y, end)) || meets(m.x1 - 0.12f, std::min(y, end), m.x1, std::max(y, end));
+    };
+    for (const auto& h : st.heads) {
+      const float half = h.value == nt::Value::Whole ? nt::kWholeHalf : nt::kHeadHalf;
+      if (on(h.x - half, h.y - 0.5f, h.x + half, h.y + 0.5f)) return true;
+      if (h.accidental != nt::kNoAccidental && on(h.accidentalX - 0.5f, h.y - (h.accidental < 0 ? 1.75f : 1.4f), h.accidentalX + 0.5f, h.y + (h.accidental < 0 ? 0.7f : 1.4f))) return true;
+      for (int d = 0; d < h.dots; ++d)
+        if (on(h.dotX + 0.5f * static_cast<float>(d) - 0.2f, h.dotY - 0.2f, h.dotX + 0.5f * static_cast<float>(d) + 0.2f, h.dotY + 0.2f)) return true;
+    }
+    for (const auto& s : st.stems)
+      if (on(s.x - 0.06f, std::min(s.y0, s.y1), s.x + 0.06f, std::max(s.y0, s.y1))) return true;
+    for (const auto& r : st.rests) {
+      const float up = r.value == nt::Value::Quarter ? 1.5f : r.value >= nt::Value::Eighth ? 0.75f : r.value == nt::Value::Half ? 0.5f : 1.0f;
+      const float down = r.value == nt::Value::Quarter ? 1.5f : r.value == nt::Value::Eighth ? 1.0f : r.value >= nt::Value::Sixteenth ? 2.0f : 0.0f;
+      if (on(r.x - 0.55f, r.y - up, r.x + 0.55f, r.y + down)) return true;
+    }
+    for (const auto& b : st.beams) {
+      const float half = m.bracket ? std::max(wide, (m.x1 - m.x0) * 0.5f) : wide, x0 = std::max(b.x0, mid - half), x1 = std::min(b.x1, mid + half), lean = (b.y1 - b.y0) / std::max(0.01f, b.x1 - b.x0);
+      const float ya = b.y0 + lean * (x0 - b.x0), yb = b.y0 + lean * (x1 - b.x0), thick = b.up ? nt::kBeamThick : -nt::kBeamThick;
+      if (x0 < x1 && on(x0, std::min({ya, yb, ya + thick, yb + thick}), x1, std::max({ya, yb, ya + thick, yb + thick}))) return true;
+    }
+  }
+  return false;
+}
+
 void testRules() {
   std::mt19937 rng(560);
   int bad[12] = {};
-  int lineOver = 0, lineBack = 0, dotOn = 0, restOn = 0;
-  for (int round = 0; round < 400; ++round) {
+  int lineOver = 0, lineBack = 0, dotOn = 0, restOn = 0, numbers = 0, brackets = 0, bracketOn = 0;
+  for (int round = 0; round < 4000; ++round) {
     std::vector<Note> n;
     const int count = 1 + static_cast<int>(rng() % 40);
     const Tick grid = round % 5 == 0 ? 32 : kS;
-    for (int i = 0; i < count; ++i)
-      n.push_back(N(static_cast<Tick>(rng() % 48) * grid, static_cast<Tick>(1 + rng() % 12) * grid, (round % 4 ? 36 : 24) + static_cast<int>(rng() % (round % 4 ? 60 : 88))));
+    for (int i = 0; i < count; ++i) {  // (one draw at a time: in one argument list each compiler takes them in an order of its own)
+      const Tick at = static_cast<Tick>(rng() % 48) * grid;
+      const Tick len = static_cast<Tick>(1 + rng() % 12) * grid;
+      const int pitch = (round % 4 ? 36 : 24) + static_cast<int>(rng() % (round % 4 ? 60 : 88));
+      n.push_back(N(at, len, pitch));
+    }
     const nt::Meter meters[] = {{4, 4}, {3, 4}, {6, 8}, {7, 8}};
     nt::Layout l;
     l.fifths = static_cast<int>(rng() % 15) - 7;
@@ -231,9 +283,10 @@ void testRules() {
           if (r.value >= nt::Value::Quarter && r.value <= nt::Value::Sixteenth)
             for (const auto& h : st.heads) restOn += h.start == r.start && (h.y > r.y ? h.y - 0.5f - (r.y + down) < 0.2f : r.y - up - (h.y + 0.5f) < 0.2f);
         }
-        for (const auto& m : st.tuplets) {
+        for (const auto& m : st.tuplets) {  // (over a beam nothing but the number is drawn, a bracket is over all its notes)
+          (m.bracket ? brackets : numbers)++, (m.bracket ? bracketOn : bad[9]) += markTouches(st, m);
           for (const auto& r : st.rests) bad[9] += m.bracket && r.x > m.x0 && r.x < m.x1 && std::fabs(m.y - r.y) < 1.9f;
-          for (const auto& h : st.heads) bad[9] += h.x > m.x0 && h.x < m.x1 && std::fabs(m.y - h.y) < 0.9f;
+          for (const auto& h : st.heads) bad[9] += m.bracket && h.x > m.x0 && h.x < m.x1 && std::fabs(m.y - h.y) < 0.9f;
         }
         for (const auto& bm : st.beams) {
           bool first = false;
@@ -256,10 +309,37 @@ void testRules() {
   expect(lineBack == 0, "4: and a click there finds the moment");
   expect(bad[7] == 0, "4: a staff's reach holds its stems");
   expect(bad[8] == 0, "4: a rest stands clear of the other voice's heads");
-  expect(bad[9] == 0, "4: a tuplet's mark stands clear of heads and rests");
+  std::printf("  %d numbers over beams, %d brackets, %d of them touch something\n", numbers, brackets, bracketOn);
+  expect(brackets > 4000 && bracketOn == 0, "4: a tuplet's bracket, its number and its ends touch nothing");
+  expect(numbers > 500 && bad[9] == 0, "4: a tuplet's mark stands clear of heads and rests");
   expect(bad[10] == 0, "4: an accidental stands clearly further from the note before than from its own");
   for (int i = 0; i < 12; ++i)
     if (bad[i]) std::printf("  rule %d: %d\n", i, bad[i]);
+}
+
+// A beamed tuplet's number and the other voice: a note in the number's place moves it, one out of its way does not.
+void testNumbers() {
+  auto bar = [](std::vector<Note> run, const std::vector<Note>& other) {
+    run.insert(run.end(), other.begin(), other.end());
+    return plateOf(run).bars[0].staves[0];
+  };
+  auto over = [](const nt::PlateStaff& st, bool above = true) {
+    for (const auto& m : st.tuplets)
+      if (!m.bracket && m.up == above) return m;
+    return nt::TupletMark{};
+  };
+  const nt::MarkText paper = markTexts()[0];
+  const auto up = bar({N(192, 32, 76), N(224, 32, 78), N(256, 32, 77)}, {N(240, 48, 94), N(120, 120, 53)});
+  const auto down = bar({N(288, 32, 72), N(320, 32, 72), N(352, 32, 72)}, {N(336, 336, 89), N(120, 216, 55)});
+  expect(over(up).x1 > 0 && !markTouches(up, over(up)) && nt::tupletY(over(up), paper) < over(up).y - 0.5f, "4: a tuplet's number goes over a high note of the other voice");
+  expect(over(down, false).x1 > 0 && !markTouches(down, over(down, false)) && nt::tupletY(over(down, false), paper) > over(down, false).y + 0.5f, "4: and under a low one");
+  expect(up.top <= nt::tupletY(over(up), paper) - 0.5f && down.bottom >= nt::tupletY(over(down, false), paper) + 0.5f, "4: and the staff's reach holds it there");
+  const auto clear = bar({N(192, 32, 76), N(224, 32, 78), N(256, 32, 77)}, {N(120, 120, 53)});
+  expect(over(clear).x1 > 0 && near(nt::tupletY(over(clear), paper), over(clear).y, 0.2f), "4: with nothing in its way it stands at its beam");
+  // A bracket: over a flat that is higher than its note, and as close as before over a plain note.
+  const auto flat = bar({N(0, 32, 72), N(32, 64, 75)}, {}), plain = bar({N(0, 32, 72), N(32, 64, 76)}, {});
+  expect(flat.tuplets.size() == 1 && flat.tuplets[0].bracket && !markTouches(flat, flat.tuplets[0]) && nt::tupletY(flat.tuplets[0], paper) < flat.tuplets[0].y - 0.3f, "4: a tuplet's bracket goes over a flat");
+  expect(plain.tuplets.size() == 1 && plain.tuplets[0].bracket && near(nt::tupletY(plain.tuplets[0], paper), plain.tuplets[0].y, 0.01f), "4: with nothing in its way it stands where it was");
 }
 
 void testRows() {
@@ -399,6 +479,7 @@ int main() {
   testMarks();
   testBack();
   testRules();
+  testNumbers();
   testMarkText();
   return finish();
 }

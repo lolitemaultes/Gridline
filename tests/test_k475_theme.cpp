@@ -278,14 +278,14 @@ void colourVision() {
           expect(now >= 20.0f, (std::string("A2: ") + mn + " (" + th + "): " + pr.name + " apart for " + cvd::kindName(k) + " (" +
                                 std::to_string(stock) + " stock, " + std::to_string(now) + " now)").c_str());
         }
-      for (ImU32 theme::Palette::*role : stateRoles) {
+      for (const auto role : stateRoles) {
         const float stock = theme::contrastRatio(base.*role | IM_COL32_A_MASK, base.surface900 | IM_COL32_A_MASK);
         const float now = theme::contrastRatio(p.*role | IM_COL32_A_MASK, p.surface900 | IM_COL32_A_MASK);
         expect(now >= std::min(3.0f, stock) - 0.01f, (std::string("A2: ") + mn + " (" + th + "): a remapped role keeps its contrast on the panel (" +
                                                        std::to_string(stock) + " stock, " + std::to_string(now) + " now)").c_str());
       }
       theme::Palette rest = p;  // every other role untouched: put the state roles back and compare the whole palette
-      for (ImU32 theme::Palette::*role : stateRoles) rest.*role = base.*role;
+      for (const auto role : stateRoles) rest.*role = base.*role;
       expect(std::memcmp(&rest, &base, sizeof base) == 0, (std::string("A2: ") + mn + " (" + th + ") changes only the state roles").c_str());
     }
   }

@@ -1266,7 +1266,7 @@ void draw(App& a) {
     if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) move(-cols);
     if (ImGui::IsKeyPressed(ImGuiKey_Home)) go(0), S.keyNav = true;
     if (ImGui::IsKeyPressed(ImGuiKey_End)) go(n - 1), S.keyNav = true;
-    if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter) || ImGui::IsKeyPressed(ImGuiKey_Space)) {
+    if (::gl::keys::enterPressed() || ImGui::IsKeyPressed(ImGuiKey_Space)) {
       go(at);  // (a focus left on a card no longer offered lands on one that is)
       layoutui::choose(a, static_cast<layout::Preset>(S.layoutFocus), layout::linkedFromSettings(a.settings));
       S.keyNav = true;
@@ -1289,7 +1289,7 @@ void draw(App& a) {
       if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) move(-L.cols);
       if (ImGui::IsKeyPressed(ImGuiKey_Home) && nTiles) S.focus = 0, S.keyNav = true, S.scrollToFocus = true;
       if (ImGui::IsKeyPressed(ImGuiKey_End) && nTiles) S.focus = nTiles - 1, S.keyNav = true, S.scrollToFocus = true;
-      if (nTiles && S.keyNav && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter) || ImGui::IsKeyPressed(ImGuiKey_Space)))
+      if (nTiles && S.keyNav && (::gl::keys::enterPressed() || ImGui::IsKeyPressed(ImGuiKey_Space)))
         activate = tileIdx[static_cast<size_t>(S.focus)];
       if (nTiles && (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace)) && S.keyNav && S.view != 2)
         removeTile(a, tiles[static_cast<size_t>(tileIdx[static_cast<size_t>(S.focus)])]);

@@ -151,16 +151,23 @@ int main(int argc, char** argv) {
   gl::test::hermeticTestEnv("k142rested");
   std::string only;
   bool verbose = false;
+  int share = 0, shares = 1;  // --share 1/3: every third plugin from the first one on (CTest runs all three)
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--only" && i + 1 < argc) only = argv[++i];
     else if (a == "--verbose") verbose = true;
     else if (a == "--no-rested") gNoRested = true;
+    else if (a == "--share" && i + 1 < argc) {
+      if (std::sscanf(argv[++i], "%d/%d", &share, &shares) != 2 || share < 1 || share > shares) return std::fprintf(stderr, "--share <1..n>/<n>\n"), 2;
+      --share;
+    }
   }
   int sounds = 0, rested = 0, differ = 0, nearTypes = 0;
+  int turn = 0;  // the plugins so far, instruments and effects each
   for (const PluginInfo& pi : pluginCatalog()) {
     if (pi.kind != PluginKind::Generator || isHostedType(pi.type)) continue;
     if (!only.empty() && pi.type != only) continue;
+    if (turn++ % shares != share) continue;
     std::vector<std::pair<std::string, PluginState>> states{{"default", defaultPluginState(pi.type)}};
     for (size_t k = 0; k < pi.presets.size(); ++k) states.emplace_back(pi.presets[k].name, presetState(pi, k));
     int typeRested = 0;
@@ -208,10 +215,12 @@ int main(int argc, char** argv) {
   expect(differ == 0, (std::to_string(differ) + " instruments play differently after a rest").c_str());
   // Effects: what the engine may leave out sounds, once woken, as if it had never been.
   int fxDoze = 0, fxDiffer = 0, fxNear = 0;
+  turn = 0;
   const Song demo = makeDemoTrack();  // its effects' own settings too (they are what rests in the demo)
   for (const PluginInfo& pi : pluginCatalog()) {
     if (pi.kind != PluginKind::Effect || isHostedType(pi.type)) continue;
     if (!only.empty() && pi.type != only) continue;
+    if (turn++ % shares != share) continue;
     std::vector<std::pair<std::string, PluginState>> states{{"default", defaultPluginState(pi.type)}};
     for (size_t k = 0; k < pi.presets.size(); ++k) states.emplace_back(pi.presets[k].name, presetState(pi, k));
     for (size_t t = 0; t < demo.mixer.size(); ++t)

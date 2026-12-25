@@ -34,6 +34,7 @@ namespace gl::a11ykeys {
 // Once per frame right after ImGui::NewFrame (pane keys, Tab, Esc, clicks) and at the end of the frame
 // (the outlines; the controls drawn this frame become next frame's focus order).
 void beginFrame(App& a);
+void claimPress();  // K-475: right after it: the Enter that presses the focused control is used up
 void endFrame();
 
 bool controlFocus();  // control focus is on
@@ -48,6 +49,9 @@ bool hintIsKeys(const ImGuiWindow** modal = nullptr);
 void overlay(bool locks, const ImGuiWindow* leads = nullptr);
 // The control just drawn is where the focus starts in that window, also when the one that had it is gone from the page.
 void firstStop();
+// The next control drawn is where the focus starts when this dialog opens by keyboard (else its first one is): the button
+// that keeps things, in a question that can lose them.
+void startHere();
 void holdOverlay();  // it brings up a window now, which is not to take the keys from it
 bool hintDev();  // (--dev-input "a11y hintline": the bar prints what it shows of it and its room, once)
 // The keys control focus uses itself: no command runs on them while it is on (Keys.cpp).

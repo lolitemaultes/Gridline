@@ -52,6 +52,52 @@ else()
   # separate roundings.
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     add_compile_options(-ffp-contract=off)
+    # GCC 11.0 to 11.4, 12.0 to 12.3 and 13.0 to 13.1 generate wrong code at -O3: when two filters run one
+    # behind the other on left and right, the pair is computed together and the rounding to float between
+    # them is left out, so the sound differs in its last bit (found in Plasma's Utility effect with 11.4;
+    # tests/test_float_rounding.cpp shows it). 11.5, 12.4, 13.2 and 14 are right.
+    if((CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 11 AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 11.5)
+       OR (CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 12 AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 12.4)
+       OR (CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 13 AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 13.2))
+      add_compile_options(-fno-tree-slp-vectorize)
+    endif()
+    # GCC 11 and 12 inline more than 13, and the single plugins have a size budget (tests/k484_singles_lean.cmake).
+    # Measured with 11.4, JunctionFX (budget 47,104 KB): 47,264 KB as is, 45,392 with the interface at -O2 and the line
+    # above. 12.x: not measured yet. No audio code is in that library.
+    if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 11 AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 13)
+      set(GRIDLINE_UI_OPTIMISE $<$<CONFIG:Release>:-O2>)  # the gridline_ui library: windows and editors
+    endif()
+    # K-724: GCC 16 makes bigger files than 10 to 15, and the single plugins have a size budget (tests/k484_singles_lean.cmake).
+    # Measured, JunctionFX (budget 47,104 KB): 50,591 KB as is; 48,155 with the interface at -O2; 46,851 with the relocation
+    # table packed as well. The engine's code keeps its optimisation. GCC 10 and 13 to 15 get none of this.
+    # K-751: Alpine's GCC (musl; it protects the stack and checks buffers by default) makes them 2 MB too big as well.
+    set(GL_MUSL OFF)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      include(CheckSymbolExists)
+      check_symbol_exists(__GLIBC__ features.h GL_HAVE_GLIBC)
+      if(NOT GL_HAVE_GLIBC)
+        set(GL_MUSL ON)
+      endif()
+    endif()
+    if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 16 OR GL_MUSL)
+      include(CheckCXXCompilerFlag)
+      include(CheckCXXSourceRuns)
+      # It also calls the one function it finds in a table of functions directly: that pulled the plugin scan into Trim and
+      # Plasma, which never scan.
+      check_cxx_compiler_flag(-fspeculatively-call-stored-functions GL_HAVE_SPECULATIVE_STORED_CALLS)
+      if(GL_HAVE_SPECULATIVE_STORED_CALLS)
+        add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fno-speculatively-call-stored-functions>)
+      endif()
+      set(GRIDLINE_UI_OPTIMISE $<$<CONFIG:Release>:-O2>)  # the gridline_ui library: windows and editors, no audio
+      if(NOT CMAKE_CROSSCOMPILING)  # runs only where the system can load such a file (glibc 2.36 or newer)
+        set(CMAKE_REQUIRED_LINK_OPTIONS -Wl,-z,pack-relative-relocs)
+        check_cxx_source_runs("int main() { return 0; }" GL_HAVE_PACKED_RELOCS)
+        unset(CMAKE_REQUIRED_LINK_OPTIONS)
+        if(GL_HAVE_PACKED_RELOCS)
+          set(GRIDLINE_SINGLE_LINK "LINKER:-z,pack-relative-relocs")  # cmake/GridlineSingles.cmake
+        endif()
+      endif()
+    endif()
   endif()
   # musl gives the main thread of a program 8 MB but other threads 128 KB unless the program
   # asks for more; this sets the default (glibc ignores it and uses the stack limit).
@@ -551,6 +597,7 @@ target_link_libraries(gridline_tests_k474_paced PRIVATE gridline_core)
 target_include_directories(gridline_tests_k474_paced PRIVATE src tests)
 target_compile_options(gridline_tests_k474_paced PRIVATE ${GL_WARN})
 add_test(NAME k474_dropouts COMMAND gridline_tests_k474_paced dropouts WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_tests_properties(k474_dropouts PROPERTIES RUN_SERIAL TRUE)  # (it times real callbacks: a busy CI machine held one 128 ms)
 add_test(NAME k474_rt_identity COMMAND gridline_tests_k474_paced identity WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME k474_paced COMMAND gridline_tests_k474_paced paced WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 # K-474 T-8: the bus set in real time with its latencies changing; T-4: the workers follow the device buffer.
@@ -793,10 +840,12 @@ if(Python3_Interpreter_FOUND)
            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
   # K-498: every shipped Linux binary's debug info moves into the symbols zip (tools/release/split-symbols.sh,
   # and the release workflow runs it before packing).
-  if(UNIX AND NOT APPLE)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME k498_split_symbols COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k498_split_symbols.py ${CMAKE_SOURCE_DIR}
              ${CMAKE_BINARY_DIR}/k498_split_symbols WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
   endif()
+  # K-731: the single plugins' assets are embedded on Windows too (its shell keeps the backslash of an escaped semicolon).
+  add_test(NAME k731_embed_lists COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k731_embed_lists.py ${CMAKE_SOURCE_DIR} ${CMAKE_COMMAND})
   # K-452: Studio's menu rows reachable in Smooth and Clips (or on the test's written keep list).
   # K-535 (A3, A4): every file that marks text is read by the extractor, and gridline.pot is up to date.
   add_test(NAME k598_colour_rule_self COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/test_colour_rule.py)  # K-598: the hue test itself
@@ -2149,7 +2198,7 @@ set_tests_properties(k567_cut_groups PROPERTIES TIMEOUT 300)
 # K-476 M3: board sources on installed plugins' parameters (CLAP soft modulation, the song's value back).
 add_executable(gridline_tests_k476_hosted tests/test_k476_hosted.cpp)
 target_link_libraries(gridline_tests_k476_hosted PRIVATE gridline_core)
-target_compile_options(gridline_tests_k476_hosted PRIVATE ${GL_WARN} -Wno-mismatched-new-delete)  # (its operator new is malloc)
+target_compile_options(gridline_tests_k476_hosted PRIVATE ${GL_WARN} $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wno-mismatched-new-delete>)  # (its operator new is malloc)
 target_compile_definitions(gridline_tests_k476_hosted PRIVATE GRIDLINE_CLAP_TESTPLUG="${GRIDLINE_CLAP_TESTPLUG}"
                            GRIDLINE_TESTPLUG_BUNDLE="${GRIDLINE_TESTPLUG_BUNDLE}" GRIDLINE_CLI_EXE="$<TARGET_FILE:gridline>")
 add_dependencies(gridline_tests_k476_hosted gridline_clap_testplug gridline_vst3_testplug gridline)
@@ -3110,6 +3159,11 @@ if(GL_EXECINFO_LIB)
 endif()
 check_symbol_exists(backtrace execinfo.h GL_HAVE_BACKTRACE)
 unset(CMAKE_REQUIRED_LIBRARIES)
+# K-748: whatever holds the interface code needs it, the plugins too: without it a host that binds everything at
+# once refused Gridline's plugin on FreeBSD (Undefined symbol "backtrace").
+if(GL_EXECINFO_LIB AND GL_HAVE_BACKTRACE)
+  target_link_libraries(gridline_core INTERFACE ${GL_EXECINFO_LIB})
+endif()
 if(GL_HAVE_BACKTRACE)
   target_compile_definitions(gridline_tests_j109 PRIVATE GL_HAVE_BACKTRACE=1)
   if(GL_EXECINFO_LIB)
@@ -3785,8 +3839,11 @@ add_executable(gridline_tests_k142_rested tests/test_k142_rested.cpp)
 target_link_libraries(gridline_tests_k142_rested PRIVATE gridline_core)
 target_include_directories(gridline_tests_k142_rested PRIVATE tests src)
 target_compile_options(gridline_tests_k142_rested PRIVATE ${GL_WARN})
-add_test(NAME k142_rested_same COMMAND gridline_tests_k142_rested WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-set_tests_properties(k142_rested_same PROPERTIES TIMEOUT 1500 LABELS k142)
+# Three tests, each with every third plugin: in one it ran 25 minutes on a slow CI machine.
+foreach(share 1 2 3)
+  add_test(NAME k142_rested_same_${share} COMMAND gridline_tests_k142_rested --share ${share}/3 WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  set_tests_properties(k142_rested_same_${share} PROPERTIES TIMEOUT 1500 LABELS k142)
+endforeach()
 add_executable(gridline_tests_k078_idlecpu2 tests/test_k078_idlecpu2.cpp)
 target_link_libraries(gridline_tests_k078_idlecpu2 PRIVATE gridline_core)
 target_include_directories(gridline_tests_k078_idlecpu2 PRIVATE tests src)
@@ -4026,6 +4083,11 @@ target_link_libraries(gridline_tests_j56 PRIVATE gridline_core)
 target_include_directories(gridline_tests_j56 PRIVATE tests)
 target_compile_options(gridline_tests_j56 PRIVATE ${GL_WARN})
 add_test(NAME j56 COMMAND gridline_tests_j56 WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# K-629: some GCC versions leave out the rounding to float between two filters (see -fno-tree-slp-vectorize above).
+add_executable(gridline_tests_float_rounding tests/test_float_rounding.cpp)
+target_include_directories(gridline_tests_float_rounding PRIVATE tests)
+target_compile_options(gridline_tests_float_rounding PRIVATE ${GL_WARN})
+add_test(NAME float_rounding COMMAND gridline_tests_float_rounding WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
 # J-21 QA: mutation fuzzer over the file readers (tests/fuzz/fuzz_main.cpp; long runs by hand,
 # a short smoke run per reader under ctest) and the cross-feature regression tests.
@@ -4116,9 +4178,9 @@ if(NOT SDL2_FOUND)
     pkg_check_modules(SDL2PC QUIET IMPORTED_TARGET sdl2)
   endif()
 endif()
-# Linux: libGL.so.1, which every desktop has. With libOpenGL's development file about (Debian 11, Ubuntu 20.04) CMake would
+# Linux and the BSDs: libGL.so.1, which every desktop has. With libOpenGL's development file about (Debian 11, Ubuntu 20.04) CMake would
 # choose libOpenGL.so.0, which many systems do not have: a downloaded plugin could then not be opened.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if(CMAKE_SYSTEM_NAME MATCHES "Linux|BSD|DragonFly")
   set(OpenGL_GL_PREFERENCE LEGACY)
 endif()
 find_package(OpenGL QUIET)
@@ -4445,6 +4507,9 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
     add_test(NAME k542_led_lint COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k542_led_lint.py ${CMAKE_SOURCE_DIR}
              ${CMAKE_SOURCE_DIR}/tests/k542_led_baseline.tsv)
     add_test(NAME k542_led_lint_selftest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k542_led_lint.py --self-test)
+    # No pointer into ImGui's window storage (Get...Ref): the next entry added can move the block it points into.
+    add_test(NAME imgui_storage_lint COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/imgui_storage_lint.py ${CMAKE_SOURCE_DIR})
+    add_test(NAME imgui_storage_lint_selftest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/imgui_storage_lint.py --self-test)
     # GSF G5 (K-530): baselines and allowlists only shrink against the integration merge-base (a rise or a new entry needs an
     # Approved-Loosening trailer, a moved row a Baseline-Refresh trailer); the self-test covers both cases.
     add_test(NAME gsf_baseline_shrink COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/gsf_baseline_shrink.py ${CMAKE_SOURCE_DIR})
@@ -4620,7 +4685,7 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
   add_library(gridline_ui OBJECT ${GRIDLINE_APP_SRC})
   target_link_libraries(gridline_ui PRIVATE gridline_core imgui_core rtmidi gridline_sdl_headers)
   gridline_wait_for_sdl_headers(gridline_ui)
-  target_compile_options(gridline_ui PRIVATE ${GL_WARN_LOOSE})
+  target_compile_options(gridline_ui PRIVATE ${GL_WARN_LOOSE} ${GRIDLINE_UI_OPTIMISE})
   if(GL_HAVE_BACKTRACE)
     target_compile_definitions(gridline_ui PRIVATE GL_HAVE_BACKTRACE=1)  # the drag log's stacks (musl has no execinfo.h)
   endif()
@@ -5258,7 +5323,7 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
       add_test(NAME k078_tracker_perf
                COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k078_tracker_perf_app.py $<TARGET_FILE:gridline-app>
                        ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k078_tracker_perf)
-      set_tests_properties(k078_tracker_perf PROPERTIES TIMEOUT 600)
+      set_tests_properties(k078_tracker_perf PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)  # K-754: it waits for a history of loads
       # The Tracker Sampler's sample entries in the Tracker: pick an empty entry, load into it from the Files page
       # and the Browser, its menu's keys, a note plays it, a range To entry > Next free (one undo step), and the
       # play line walking back on a ping-pong loop.
@@ -6313,7 +6378,7 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
     add_test(NAME k573_capture_app
              COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k573_capture_app.py $<TARGET_FILE:gridline-app>
                      ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k573_capture_app)
-    set_tests_properties(k573_capture_app PROPERTIES TIMEOUT 300 LABELS gui)
+    set_tests_properties(k573_capture_app PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE LABELS gui)  # K-754: its notes are timed by the clock
     # K-477 H0: the piano roll's chord lane entries (View menu, by the real pointer) and the placement it reads (A9).
     add_test(NAME k477_h0_app
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/k477_h0_app -P ${CMAKE_SOURCE_DIR}/tests/k477_h0_app.cmake
@@ -6666,7 +6731,7 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -DCLAP=${GRIDLINE_CLAP_TESTPLUG} -DOUT=${CMAKE_BINARY_DIR}/plugin_dock_app
                      -P ${CMAKE_SOURCE_DIR}/tests/plugin_dock_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-    set_tests_properties(plugin_dock_app PROPERTIES TIMEOUT 400 SKIP_REGULAR_EXPRESSION "SKIP: ")
+    set_tests_properties(plugin_dock_app PROPERTIES TIMEOUT 400 RUN_SERIAL TRUE SKIP_REGULAR_EXPRESSION "SKIP: ")
     # Plugin windows under stress: an interface that loops on resizes, one whose thread is busy, slow
     # to open or never back (in the sandbox: no frame waits, shown as not responding, stopped at last),
     # quick opens and closes with the sandbox on and off, in every layout and the Light theme.
@@ -8658,6 +8723,18 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k475_first_windows
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k475_first_windows_app PROPERTIES TIMEOUT 900)
+    # K-475: one press of Enter presses one thing, one Esc closes one thing.
+    add_test(NAME k475_one_enter_app
+             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k475_one_enter_app.py $<TARGET_FILE:gridline-app>
+                     ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k475_one_enter
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k475_one_enter_app PROPERTIES TIMEOUT 900)
+    # K-475: a question that can lose work starts, by keyboard, on the button that keeps it.
+    add_test(NAME k475_question_start_app
+             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k475_question_start_app.py $<TARGET_FILE:gridline-app>
+                     ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k475_question_start
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k475_question_start_app PROPERTIES TIMEOUT 600)
     # K-475: Enter in Export's box for the name keeps the name and starts no export.
     add_test(NAME k475_export_name_enter_app
              COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k475_export_name_enter_app.py $<TARGET_FILE:gridline-app>

@@ -345,6 +345,21 @@ std::atomic<int> gLiveCores{0};  // K-547 (liveHostedInstances)
 // are the engine's blocks (split at maxBlock); with them the plugin always
 // processes exactly fixedSize frames through a FIFO (fixedSize frames of
 // added latency, reported for delay compensation).
+// K-751: the same bits in both? musl's memcmp goes byte by byte: about 1 us a block for 1,000 parameters.
+bool sameBits(const float* a, const float* b, size_t n) {
+  size_t k = 0;
+#if defined(__linux__) && !defined(__GLIBC__)
+  for (; k + 64 <= n; k += 64) {
+    uint32_t x[64], y[64], d = 0;
+    std::memcpy(x, a + k, sizeof x);
+    std::memcpy(y, b + k, sizeof y);
+    for (int j = 0; j < 64; ++j) d |= x[j] ^ y[j];
+    if (d) return false;
+  }
+#endif
+  return k == n || std::memcmp(a + k, b + k, (n - k) * sizeof(float)) == 0;
+}
+
 class Core final : public HostedInstance {
  public:
   static constexpr int kMaxPending = 4096;
@@ -967,10 +982,10 @@ class Core final : public HostedInstance {
   }
 
   // K-546 (audio thread): the song's values are those of the last pass that sent everything, and nothing
-  // else changed what was sent since (prepareHostNow sets rescan_): there is nothing to send. One memcmp
+  // else changed what was sent since (prepareHostNow sets rescan_): there is nothing to send. One comparison
   // instead of a walk over every parameter each block (2048 parameters: about 2.5 us a block).
   bool sameAsSeen(const PluginState& st, size_t n) const {
-    return seenN_ == n && !rescan_.load(std::memory_order_acquire) && (n == 0 || std::memcmp(st.params.data(), seen_.data(), n * sizeof(float)) == 0);
+    return seenN_ == n && !rescan_.load(std::memory_order_acquire) && sameBits(st.params.data(), seen_.data(), n);
   }
   // K-476 M3: a board source moved parameter k around `base` in this control pass (audio thread).
   void linkBase(int k, float base) {

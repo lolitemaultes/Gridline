@@ -16,6 +16,7 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include "../../app/A11yKeys.h"
 #include "../../app/A11yTree.h"
 #include "../../app/App.h"
 #include "../../app/AudioRecordUi.h"
@@ -44,6 +45,7 @@
 #include "../PacksUi.h"
 #include "tracker.h"
 #include "tracker_session.h"
+#include "../../app/Keys.h"
 #include "../../core/ClampSafe.h"
 
 namespace gl::packs::trackerpack {

@@ -20,8 +20,9 @@ using namespace gl;
 
 namespace {
 
-uint16_t major(int pc) { return sound::scaleMask(pc, false); }
-uint16_t minor(int pc) { return sound::scaleMask(pc, true); }
+// (major and minor are macros of the BSDs' <sys/types.h>)
+uint16_t majorKey(int pc) { return sound::scaleMask(pc, false); }
+uint16_t minorKey(int pc) { return sound::scaleMask(pc, true); }
 uint16_t notes(std::initializer_list<int> pcs) {
   uint16_t m = 0;
   for (int p : pcs) m = static_cast<uint16_t>(m | (1u << (p % 12)));
@@ -30,7 +31,7 @@ uint16_t notes(std::initializer_list<int> pcs) {
 bool near(double a, double b) { return std::fabs(a - b) < 1e-4; }
 bool has(const std::string& s, const std::string& part) { return s.find(part) != std::string::npos; }
 
-fit::Result keyOnly(uint16_t pcMask, uint16_t keyMask = major(0)) {
+fit::Result keyOnly(uint16_t pcMask, uint16_t keyMask = majorKey(0)) {
   fit::SongContext c;
   c.keyMask = keyMask;
   fit::Sound s;
@@ -43,26 +44,26 @@ fit::Result keyOnly(uint16_t pcMask, uint16_t keyMask = major(0)) {
 int main() {
   // 1. The relation table, song in C major.
   {
-    const fit::Result same = keyOnly(major(0));
+    const fit::Result same = keyOnly(majorKey(0));
     expect(same.inKey && same.transpose == 0 && near(same.score, 1.0), "table: the same key fits as is, score 1");
     expect(same.why == "Fits as is", "table: the same key says \"Fits as is\"");
-    const fit::Result rel = keyOnly(minor(9));
+    const fit::Result rel = keyOnly(minorKey(9));
     expect(rel.inKey && rel.transpose == 0 && near(rel.score, 1.0), "table: the relative minor (A minor) shares the notes: fits as is");
-    const fit::Result up5 = keyOnly(major(7));
+    const fit::Result up5 = keyOnly(majorKey(7));
     expect(up5.inKey && up5.transpose == 5 && near(up5.score, 1.0 - 5 * fit::kPerSemitone), "table: G major (a fifth up) fits after +5 st");
-    const fit::Result dn5 = keyOnly(major(5));
+    const fit::Result dn5 = keyOnly(majorKey(5));
     expect(dn5.inKey && dn5.transpose == -5 && near(dn5.score, 1.0 - 5 * fit::kPerSemitone), "table: F major (a fifth down) fits after -5 st");
     const fit::Result triad = keyOnly(notes({7, 11, 2}));
     expect(triad.inKey && triad.transpose == 0 && near(triad.score, 1.0), "table: a G major chord alone fits C major as is");
-    const fit::Result m3 = keyOnly(major(3));
+    const fit::Result m3 = keyOnly(majorKey(3));
     expect(m3.inKey && m3.transpose == -3 && near(m3.score, 1.0 - 3 * fit::kPerSemitone), "table: Eb major fits after -3 st");
     expect(has(m3.why, "Fits after") && has(m3.why, "3 st"), ("table: the -3 st case says so: " + m3.why).c_str());
-    const fit::Result tri = keyOnly(major(6));
+    const fit::Result tri = keyOnly(majorKey(6));
     expect(tri.inKey && tri.transpose == -6, "table: F# major (a tritone) moves down 6 on the tie");
     const fit::Result all = keyOnly(0x0FFF);
     expect(!all.inKey && all.transpose == 0 && all.score <= fit::kOutOfKey + 1e-6f, "table: all twelve notes fit no key: out of key");
     expect(has(all.why, "Out of key"), "table: out of key says so");
-    const fit::Result minorSong = keyOnly(major(0), minor(9));
+    const fit::Result minorSong = keyOnly(majorKey(0), minorKey(9));
     expect(minorSong.inKey && minorSong.transpose == 0, "table: a C major sound in an A minor song fits as is");
   }
 
@@ -71,21 +72,21 @@ int main() {
     bool down = true, up = true;
     float lastD = 2, lastU = 2;
     for (int k = 0; k <= fit::kMaxTranspose; ++k) {
-      const fit::Result d = keyOnly(major((12 - k) % 12));  // needs +k
-      const fit::Result u = keyOnly(major(k));              // needs -k
+      const fit::Result d = keyOnly(majorKey((12 - k) % 12));  // needs +k
+      const fit::Result u = keyOnly(majorKey(k));              // needs -k
       down = down && d.inKey && d.score < lastD && std::abs(d.transpose) == k;
       up = up && u.inKey && u.score < lastU && std::abs(u.transpose) == k;
       lastD = d.score, lastU = u.score;
     }
     expect(down && up, "monotonic: each semitone of move lowers the score, up and down");
-    expect(keyOnly(major(0)).score > keyOnly(major(2)).score && keyOnly(major(2)).score > keyOnly(0x0FFF).score,
+    expect(keyOnly(majorKey(0)).score > keyOnly(majorKey(2)).score && keyOnly(majorKey(2)).score > keyOnly(0x0FFF).score,
            "monotonic: as is > moved > out of key");
   }
 
   // 3. The key test is fitsKey, for every note set against C major and D harmonic-ish set.
   {
     bool same = true;
-    for (uint16_t keyMask : {major(0), minor(2), notes({0, 2, 3, 5, 7, 8, 11})}) {
+    for (uint16_t keyMask : {majorKey(0), minorKey(2), notes({0, 2, 3, 5, 7, 8, 11})}) {
       for (unsigned m = 1; m < 4096; ++m) {
         const fit::Result r = keyOnly(static_cast<uint16_t>(m), keyMask);
         const bool asIs = r.inKey && r.transpose == 0;
@@ -128,7 +129,7 @@ int main() {
     old.minor = true;
     old.keyHeard = true;
     const fit::Sound os = browse::fitSound(old);
-    expect(os.pcMask == minor(9) && os.keyHeard, "drums: an old entry's key gives its scale, heard");
+    expect(os.pcMask == minorKey(9) && os.keyHeard, "drums: an old entry's key gives its scale, heard");
   }
 
   // 5. Tempo: free within ±4 % and at half and double time; costs everything at x0.75 and x4/3.
@@ -171,7 +172,7 @@ int main() {
   // 6. Chord coverage: the chord's notes covered, full > part > none.
   {
     fit::SongContext c;
-    c.keyMask = major(0);
+    c.keyMask = majorKey(0);
     c.chordMask = notes({0, 4, 7});
     fit::Sound s;
     s.pcMask = notes({0, 4, 7});
@@ -181,7 +182,7 @@ int main() {
     s.pcMask = notes({2, 5, 9});
     const float none = fit::fit(s, c).score;
     expect(near(full, 1) && part < full && none < part && near(none, 1 - fit::kChordWeight), "chords: full > part > none");
-    s.pcMask = major(3);  // moved -3: coverage after the move
+    s.pcMask = majorKey(3);  // moved -3: coverage after the move
     const fit::Result moved = fit::fit(s, c);
     expect(moved.transpose == -3 && near(moved.score, 1 - 3 * fit::kPerSemitone), "chords: coverage counts after the move");
     s.pcMask = 0;
@@ -191,9 +192,9 @@ int main() {
   // 7. A key only heard scores lower; no song context: everything fits.
   {
     fit::SongContext c;
-    c.keyMask = major(0);
+    c.keyMask = majorKey(0);
     fit::Sound s;
-    s.pcMask = major(3);
+    s.pcMask = majorKey(3);
     const float said = fit::fit(s, c).score;
     s.keyHeard = true;
     expect(near(fit::fit(s, c).score, said * fit::kHeardKey), "confidence: a key only heard scores lower");

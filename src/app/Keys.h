@@ -82,7 +82,7 @@ bool pressedPastEditor(const char* id);
 // for dialogs and tools: when it reports the key it also marks it as used. escapeBusy() is true
 // when the key went to one of them (or the frame started busy), so a later command leaves it.
 void escapeFrameBegin();
-bool escapePressed(bool repeat = true);
+bool escapePressed(bool repeat = false);  // K-475: one Esc closes one thing (as enterPressed)
 void claimEscape();
 bool escapeBusy();
 // 0.8.0: an editor that has something open Esc closes (a panel, a selection) calls this each frame while it does: the
@@ -94,6 +94,10 @@ void holdEscape();
 // and no multi-line text field takes the key. A one-line field ends its typing with Enter and the
 // dialog goes ahead, as with the default button of a system dialog.
 bool defaultPressed();
+// K-475: Enter (or the keypad's) for the window being drawn, with no more conditions than these: it presses one thing. Asked
+// last, after every other condition: a yes uses the key up for this frame. No for a held key's repeats, for a window behind a
+// modal dialog, and in the frame a window appears in (that Enter opened it). Dialogs ask this, not ImGui::IsKeyPressed.
+bool enterPressed(bool keypad = true);  // keypad false: the main Enter only (the dialogs that never took the keypad's)
 
 // GitHub #79: every shortcut text below names keys as "My keys say" (core/KeyCaps.h): by what is
 // printed on the key that runs it. At "Same as my computer" (the default) the text is as it always was.

@@ -116,14 +116,21 @@ Dynamic dynamicOf(const fs::path& file) {
 
 // What a plugin may need from the system: the C and C++ runtimes, OpenGL and X11 for its window.
 bool systemLibrary(const std::string& lib) {
+#if !defined(__linux__)
+  // The BSDs count their libraries' versions up on their own: by name. libexecinfo: backtrace(), of their base systems.
+  static const std::set<std::string> names = {"libc", "libm", "libstdc++", "libgcc_s", "libpthread", "libthr", "libdl", "librt", "libGL",
+                                              "libX11", "libc++", "libc++abi", "libcxxrt", "libexecinfo"};
+  return names.count(lib.substr(0, lib.find(".so"))) > 0;
+#else
   static const std::set<std::string> allowed = {"libc.so.6",      "libm.so.6",   "libstdc++.so.6", "libgcc_s.so.1", "libpthread.so.0",
-                                                "libdl.so.2",     "librt.so.1",  "libGL.so.1",     "libX11.so.6",   "libc.so.7",
-                                                "libm.so.5",      "libthr.so.3", "libc++.so.1",    "libcxxrt.so.1", "libgcc_s.so"};
-  return allowed.count(lib) || lib.rfind("ld-linux", 0) == 0;
+                                                "libdl.so.2",     "librt.so.1",  "libGL.so.1",     "libX11.so.6",   "libc++.so.1",
+                                                "libgcc_s.so"};
+  return allowed.count(lib) || lib.rfind("ld-linux", 0) == 0 || lib.rfind("libc.musl-", 0) == 0;  // (Alpine's C runtime)
+#endif
 }
 
 // The libraries a plugin file needs from the system, and its own search paths (ELF systems).
-void checkDependencies(const fs::path& file, const std::string& label, const std::string& tag) {
+void checkDependencies(const fs::path& file, const std::string& label, const std::string& tag, [[maybe_unused]] bool bundle = false) {
 #if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
   auto name = [&](const char* s) { return tag + s; };
   const fs::path bin = binaryOf(file);
@@ -131,11 +138,21 @@ void checkDependencies(const fs::path& file, const std::string& label, const std
   expect(d.ok, name("is a shared object with a dynamic section").c_str());
   std::string extra;
   for (const auto& lib : d.needed)
-    if (!systemLibrary(lib)) extra += " " + lib;
+    if (!systemLibrary(lib) && !(bundle && lib.rfind("libsndio.", 0) == 0))  // (the BSDs' MIDI; the bundles are for tests only)
+      extra += " " + lib;
   if (!extra.empty()) std::printf("# %s needs:%s\n", label.c_str(), extra.c_str());
   expect(d.ok && extra.empty(), name("needs only the C/C++ runtimes, OpenGL and X11 from the system").c_str());
   for (const auto& p : d.paths) std::printf("# %s searches: %s\n", label.c_str(), p.c_str());
-  expect(d.paths.empty(), name("has no library search path of its own (RPATH, RUNPATH)").c_str());
+  bool ownPath = false;
+#if defined(__linux__)
+  ownPath = !d.paths.empty();
+#else
+  // Where the BSDs' packages put their libraries (NetBSD's linker looks there only when told so).
+  static const std::set<std::string> system = {"", "/usr/lib", "/usr/local/lib", "/usr/pkg/lib", "/usr/X11R6/lib", "/usr/X11R7/lib"};
+  for (const auto& p : d.paths)
+    for (const auto& one : split(p, ':')) ownPath = ownPath || !system.count(one);
+#endif
+  expect(!ownPath, name("has no library search path of its own (RPATH, RUNPATH)").c_str());
 #else
   (void)file, (void)label, (void)tag;
 #endif
@@ -302,6 +319,6 @@ int main() {
   for (const auto& f : files) testAlone(fs::path(f), folder, caches);
   // The one-bundle suites (kept for moving from them): the same system libraries only.
   for (const auto& f : split(GRIDLINE_SUITE_BUNDLES, '|'))
-    checkDependencies(fs::path(f), fs::path(f).filename().string(), "suite bundle " + fs::path(f).filename().string() + ": ");
+    checkDependencies(fs::path(f), fs::path(f).filename().string(), "suite bundle " + fs::path(f).filename().string() + ": ", true);
   return finish();
 }

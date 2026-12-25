@@ -31,6 +31,16 @@ if(NOT APPLE AND NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   endforeach()
   set(GRIDLINE_SECTION_FLAGS -ffunction-sections -fdata-sections)
 endif()
+# Clang 17 and later answers a dynamic_cast to a final class by comparing with that class's vtable. In hostedInstance()
+# (src/host/HostedPlugins.cpp) that names the vtables of the hosted plugins' classes, and through them every single plugin
+# kept the plugin hosting (the CLAP, VST3, VST2 and LV2 formats), which it never uses. The option came with that shortcut.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  include(CheckCXXCompilerFlag)
+  check_cxx_compiler_flag(-fno-assume-unique-vtables GRIDLINE_HAS_NO_ASSUME_UNIQUE_VTABLES)
+  if(GRIDLINE_HAS_NO_ASSUME_UNIQUE_VTABLES)
+    set_property(SOURCE ${CMAKE_SOURCE_DIR}/src/host/HostedPlugins.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-assume-unique-vtables)
+  endif()
+endif()
 
 # K-484: the MIDI device library a Gridline Suite plugin (a single or a one-bundle suite) links. A
 # plugin never opens MIDI devices (its host sends it the notes; only the app's main makes a
@@ -392,7 +402,7 @@ if(NOT APPLE AND NOT WIN32 AND X11_FOUND)
   target_compile_options(gridline_tests_plugin_frame PRIVATE ${GL_WARN})
   target_compile_definitions(gridline_tests_plugin_frame PRIVATE GRIDLINE_I18N_DIR="${CMAKE_SOURCE_DIR}/assets/i18n")
   add_test(NAME k621_plugin_frame COMMAND gridline_tests_plugin_frame WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-  set_tests_properties(k621_plugin_frame PROPERTIES LABELS "gui" TIMEOUT 300 PROCESSORS 3 ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1")
+  set_tests_properties(k621_plugin_frame PROPERTIES LABELS "gui" TIMEOUT 300 SKIP_RETURN_CODE 77 PROCESSORS 3 ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1")
   add_test(NAME single_plugin_menu COMMAND gridline_tests_plugin_frame menu WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
   set_tests_properties(single_plugin_menu PROPERTIES LABELS "gui" TIMEOUT 300 ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1")
   # K-621: the first size a host hears for a single plugin is its editor's (src/plugin/SingleSizes.inc).

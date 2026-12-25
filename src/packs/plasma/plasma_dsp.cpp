@@ -711,8 +711,10 @@ class PlasmaGen final : public Generator {
       for (auto& v : oscPos) v.store(0);
       for (auto& v : env) v.store(0);
       for (auto& v : envTime) v.store(0);
+      for (auto& v : envProg) v.store(0);
       for (auto& v : lfo) v.store(0);
       for (auto& v : lfoPh) v.store(0);
+      for (auto& v : lfoRd) v.store(0);
       for (auto& v : fx) v.store(0);
       for (auto& v : mod) v.store(0);
       for (auto& v : cut) v.store(0);

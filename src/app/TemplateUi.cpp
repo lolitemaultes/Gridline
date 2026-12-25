@@ -258,7 +258,7 @@ void newProjectWindow(App& a) {
   }
   ImGui::SameLine(0, theme::kS2);
   bool ok = ui::PrimaryButton("Create", 96, "Create the new project (Enter)") ||
-            (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Enter));
+            (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput && ::gl::keys::enterPressed(false));
   ImGui::End();
   if (ok && sel) {
     Entry e = *sel;

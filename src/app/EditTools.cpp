@@ -1004,7 +1004,7 @@ void drawEditTools(App& a) {
   ImGui::SameLine();
   bool cancel = ui::TextButton("Cancel", false, 90, "Close and restore the notes (Esc)");
   if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput) {
-    if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) accept = true;
+    if (::gl::keys::enterPressed()) accept = true;
     if (::gl::keys::escapePressed()) cancel = true;
   }
   ui::KeepWindowInViewport();

@@ -97,6 +97,28 @@ r1 = subprocess.run(["bash", script, b, sym], capture_output=True, text=True, er
 ok(r1.returncode == 0 and "already split" in r1.stdout and sizes == {m: os.path.getsize(os.path.join(sym, m)) for m in os.listdir(sym)},
    "a second run leaves the split binaries and their .debug files as they are")
 ok(".debug_line" in sections(other_so) and not os.path.exists(os.path.join(sym, "GridlineTest.so.debug")), "a test plugin elsewhere is left alone")
+# The build splits each plugin's own file as soon as it is linked (--one, into <build>/symbols-singles); the script
+# then collects those .debug files and leaves the binaries as they are.
+b2 = os.path.join(OUT, "build2")
+os.makedirs(os.path.join(b2, "plugins", "singles", "CLAP", "Gridline Suite"))
+one = os.path.join(b2, "plugins", "singles", "CLAP", "Gridline Suite", "Plasma.clap")
+subprocess.run([cc, "-O1", "-g1", "-shared", "-fPIC", "-o", one, lib], check=True)
+for t in (os.path.join(b2, "gridline-app"), os.path.join(b2, "gridline")):
+    subprocess.run([cc, "-O1", "-g1", "-o", t, c], check=True)
+r3 = subprocess.run(["bash", script, "--one", one, os.path.join(b2, "symbols-singles")], capture_output=True, text=True, errors="replace")
+ok(r3.returncode == 0 and not any(x.startswith(".debug_") for x in sections(one)) and
+   ".debug_line" in sections(os.path.join(b2, "symbols-singles", "Plasma.clap.debug")), "--one splits one file")
+before = open(one, "rb").read()
+sym3 = os.path.join(OUT, "symbols3")
+r4 = subprocess.run(["bash", script, b2, sym3], capture_output=True, text=True, errors="replace")
+print(r4.stdout + r4.stderr)
+ok(r4.returncode == 0 and "Plasma.clap already split" in r4.stdout and open(one, "rb").read() == before and
+   ".debug_line" in sections(os.path.join(sym3, "Plasma.clap.debug")) and os.path.isfile(os.path.join(sym3, "gridline-app.debug")),
+   "the .debug files the build split are collected")
+singles = open(os.path.join(SRC, "cmake", "GridlineSingles.cmake"), encoding="utf-8").read()
+ok(re.search(r"GRIDLINE_RELEASE_SYMBOLS.*\n\s*add_custom_command\(TARGET \$\{t\} POST_BUILD\n\s*COMMAND bash \S*split-symbols\.sh --one \$<TARGET_FILE:\$\{t\}> \S*/symbols-singles", singles) is not None,
+   "a release build splits each plugin's own file as it links it")
+
 os.remove(progs[1])
 r2 = subprocess.run(["bash", script, b, os.path.join(OUT, "symbols2")], capture_output=True, text=True, errors="replace")
 ok(r2.returncode != 0 and "missing" in r2.stderr, "a missing program fails the step")

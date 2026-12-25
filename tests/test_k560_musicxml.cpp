@@ -289,7 +289,8 @@ void testRandom() {
   bool ok = true, whole = true;
   for (int round = 0; round < 60; ++round) {
     Song s = blank();
-    key(s, 0, static_cast<int>(rng() % 12), 1 + static_cast<int>(rng() % 2));
+    const int root = static_cast<int>(rng() % 12), scale = 1 + static_cast<int>(rng() % 2);  // (one draw at a time: see below)
+    key(s, 0, root, scale);
     std::map<ObjectId, std::vector<Note>> all;
     const int bars = 1 + static_cast<int>(rng() % 6);
     for (int c = 0; c < 1 + round % 3; ++c) {
@@ -297,7 +298,10 @@ void testRandom() {
       for (Tick t = 0; t < bars * kBar;) {
         const Tick len = (1 + static_cast<Tick>(rng() % 6)) * 24;
         if (rng() % 5)
-          for (int v = 0; v <= static_cast<int>(rng() % 3); ++v) n.push_back(N(t, std::min<Tick>(len, bars * kBar - t), 40 + static_cast<int>(rng() % 12) + 12 * v, 1 + static_cast<int>(rng() % 127)));
+          for (int v = 0; v <= static_cast<int>(rng() % 3); ++v) {  // (in one argument list each compiler draws in an order of its own)
+            const int pitch = 40 + static_cast<int>(rng() % 12) + 12 * v, loud = 1 + static_cast<int>(rng() % 127);
+            n.push_back(N(t, std::min<Tick>(len, bars * kBar - t), pitch, loud));
+          }
         t += len;
       }
       if (n.empty()) n.push_back(N(0, kQ, 60));
@@ -475,7 +479,10 @@ void testDamaged() {
   const std::string letters = "<>/\"=&;0123456789-.eE ANaN\xFF";
   for (int i = 0; i < 6000; ++i) {
     std::string x = f;
-    for (int k = 0; k <= static_cast<int>(rng() % 4); ++k) x[rng() % x.size()] = letters[rng() % letters.size()];
+    for (int k = 0; k <= static_cast<int>(rng() % 4); ++k) {
+      const size_t at = rng() % x.size();
+      x[at] = letters[rng() % letters.size()];
+    }
     musicxml::Piece p;
     if (musicxml::read(x, 96, p) != Fault::None) continue;
     Song t = blank();

@@ -165,6 +165,37 @@ float placeOf(const PlateBar& b, Tick t) {
   return it != b.places.end() ? it->second : b.width;
 }
 
+// What stands around a tuplet's mark: around the middle of a beam and past it, or under a whole bracket: heads with their
+// short lines, accidentals, dots, stems, flags, rests and other beams. (stem, stems: those of its own beam.)
+std::vector<TupletMark::Box> besideMark(const PlateStaff& st, const TupletMark& t, size_t stem, size_t stems) {
+  std::vector<TupletMark::Box> out;
+  const float mid = (t.x0 + t.x1) * 0.5f, number = 2.0f * 0.93f + 0.4f, reach = t.bracket ? std::max(number, (t.x1 - t.x0) * 0.5f) : number;
+  const float lean = t.bracket ? 1.0f : std::fabs(t.slope) * reach;
+  auto add = [&](float x0, float y0, float x1, float y1) {
+    if (x1 > mid - reach && x0 < mid + reach && (t.up ? y0 < t.edge + lean : y1 > t.edge - lean)) out.push_back({x0, y0, x1, y1});
+  };
+  for (const HeadMark& h : st.heads) {
+    const float half = headHalf(h.value) + (h.y < -0.75f || h.y > 4.75f ? 0.42f : 0.0f);  // (off the staff on short lines)
+    add(h.x - half, std::min(h.y - 0.5f, h.y > 4.75f ? 5.0f : h.y), h.x + half, std::max(h.y + 0.5f, h.y < -0.75f ? -1.0f : h.y));
+    if (h.accidental != kNoAccidental) add(h.accidentalX - kAccidentalHalf, h.y - (h.accidental < 0 ? 1.75f : 1.4f), h.accidentalX + kAccidentalHalf, h.y + (h.accidental < 0 ? 0.7f : 1.4f));
+    if (h.dots) add(h.dotX - 0.2f, h.dotY - 0.2f, h.dotX + kDotStep * static_cast<float>(h.dots - 1) + 0.2f, h.dotY + 0.2f);
+  }
+  for (size_t i = 0; i < st.stems.size(); ++i) {
+    const StemMark& s = st.stems[i];
+    if (!t.bracket && i >= stem && i < stem + stems) continue;
+    add(s.x - 0.1f, std::min(s.y0, s.y1), s.x + 0.1f, std::max(s.y0, s.y1));
+    if (s.flags > 0) s.up ? add(s.x, s.y1, s.x + 1.1f, s.y1 + 3.2f) : add(s.x, s.y1 - 3.2f, s.x + 1.2f, s.y1);
+  }
+  for (const RestMark& r : st.rests) add(r.x - 0.6f, r.y - restUp(r.value), r.x + 0.6f + kDotStep * static_cast<float>(r.dots), r.y + restDown(r.value));
+  for (const BeamMark& b : st.beams) {
+    if (!t.bracket && b.stem == stem) continue;
+    const float x0 = std::max(b.x0, mid - reach), x1 = std::min(b.x1, mid + reach), slope = (b.y1 - b.y0) / std::max(0.01f, b.x1 - b.x0), thick = b.up ? kBeamThick : -kBeamThick;
+    const float ya = b.y0 + slope * (x0 - b.x0), yb = b.y0 + slope * (x1 - b.x0);
+    if (x0 < x1) add(x0, std::min({ya, yb, ya + thick, yb + thick}), x1, std::max({ya, yb, ya + thick, yb + thick}));
+  }
+  return out;
+}
+
 void setStaff(PlateStaff& out, const PlateBar& bar, const PageBar& pb, Clef clef, const std::vector<Tuplet>* tuplets) {
   const int top = middleLine(clef) + 4;
   out.octave = pb.octave;
@@ -337,6 +368,10 @@ void setStaff(PlateStaff& out, const PlateBar& bar, const PageBar& pb, Clef clef
       t.y = edge + (t.up ? -1.1f : 1.1f);
     }
     extend(out, t.y - 1.1f, t.y + 1.1f);  // (zoomed out too)
+    const MarkText large{0.93f, 1.09f, 1.0f, 0.65f};  // (the text zoomed out)
+    const float at = tupletY(t, large);
+    t.past = besideMark(out, t, whole ? stemOf[ev.front()] : 0, ev.size());
+    if (const float moved = tupletY(t, large); moved != at) extend(out, moved - 1.1f, moved + 1.1f);
     out.tuplets.push_back(t);
   }
 }
@@ -347,7 +382,20 @@ float tupletY(const TupletMark& t, const MarkText& text) {
   const float wide = text.digit * (t.number > 9 ? 2.0f : 1.0f);
   const float off = std::fabs(t.slope) * wide + text.number + text.gap;
   const float out = text.number + text.gap;  // past the staff: none of its lines runs through the number
-  return t.up ? std::min({t.y, t.edge - off, -out}) : std::max({t.y, t.edge + off, 4.0f + out});
+  float y = t.up ? std::min({t.y, t.edge - off, -out}) : std::max({t.y, t.edge + off, 4.0f + out});
+  // On past everything in its place, until nothing is (each moves it once at most): the number, and a bracket's line and
+  // ends, which reach `in` to the notes and `back` from them. (A bracket is past most things by its edge: less room.)
+  const float mid = (t.x0 + t.x1) * 0.5f, room = t.bracket ? 0.15f : text.gap, side = wide + room * 0.5f, high = text.number + room;
+  for (size_t i = 0; i < t.past.size();) {
+    const TupletMark::Box& b = t.past[i++];
+    float in = 0, back = 0;
+    if (b.x1 > mid - side && b.x0 < mid + side) in = back = high;
+    if (t.bracket && b.x1 > t.x0 && b.x0 < t.x1) in = std::max(in, b.x0 < t.x0 + 0.2f || b.x1 > t.x1 - 0.2f ? 0.6f + room : 0.1f + room), back = std::max(back, 0.1f + room);
+    if (in <= 0 || (t.up ? b.y1 <= y - back || b.y0 >= y + in : b.y0 >= y + back || b.y1 <= y - in)) continue;
+    y = t.up ? b.y0 - in - 0.001f : b.y1 + in + 0.001f;
+    i = 0;
+  }
+  return y;
 }
 
 OctaveLine octaveLine(const Plate& p, size_t st, size_t bar, size_t from, size_t to, const MarkText& text) {

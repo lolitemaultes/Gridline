@@ -1175,6 +1175,7 @@ int pendingPpq = 0;  // Project info: a lower timebase waiting for confirmation
       ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine(0, theme::kS2);
+    a11ykeys::startHere();
     if (dialogButton(a, "Save", 100, true) || ::gl::keys::defaultPressed()) {
       ImGui::CloseCurrentPopup();
       auto then = a.afterDiscard;
@@ -1241,8 +1242,7 @@ void confirmPrompt(App& a) {
     }
   }
   ImGui::SameLine(0, theme::kS2);
-  if (dialogButton(a, c.okLabel.empty() ? "OK" : c.okLabel.c_str(), okW, true) || ImGui::IsKeyPressed(ImGuiKey_Enter) ||
-      ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) {
+  if (dialogButton(a, c.okLabel.empty() ? "OK" : c.okLabel.c_str(), okW, true) || ::gl::keys::enterPressed()) {
     auto run = std::move(c.action);
     c.action = c.noAction = nullptr;
     c.noLabel.clear();

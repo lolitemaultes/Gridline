@@ -1566,7 +1566,7 @@ void overlays(State& st, const Style& s, const Host& h) {
     if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) st.menuSel = rows.empty() ? 0 : (st.menuSel + 1) % static_cast<int>(rows.size());
     if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) st.menuSel = rows.empty() ? 0 : (st.menuSel + static_cast<int>(rows.size()) - 1) % static_cast<int>(rows.size());
     const MenuRow* chosen = nullptr;
-    if ((ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) && !rows.empty()) chosen = rows[static_cast<size_t>(st.menuSel)];
+    if (!rows.empty() && ::gl::keys::enterPressed()) chosen = rows[static_cast<size_t>(st.menuSel)];
     const float w = 260.0f * k;
     if (st.menu == 1 && beginFloat("##noteinsert", st, k, w)) {
       ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1607,7 +1607,7 @@ void overlays(State& st, const Style& s, const Host& h) {
     if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) st.menuSel = refs.empty() ? 0 : (st.menuSel + 1) % static_cast<int>(refs.size());
     if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) st.menuSel = refs.empty() ? 0 : (st.menuSel + static_cast<int>(refs.size()) - 1) % static_cast<int>(refs.size());
     int chosen = -1;
-    if ((ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) && !refs.empty()) chosen = st.menuSel;
+    if (!refs.empty() && ::gl::keys::enterPressed()) chosen = st.menuSel;
     const float w = 260.0f * k;
     if (beginFloat("##notemention", st, k, w)) {
       ImDrawList* dl = ImGui::GetWindowDrawList();

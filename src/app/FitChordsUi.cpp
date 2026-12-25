@@ -175,7 +175,7 @@ void draw(App& a) {
     if (g.focus == kMode && ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) g.mode = std::max(0, g.mode - 1);
     if (g.focus == kCopy && g.t.fromClip != kNoId && ImGui::IsKeyPressed(ImGuiKey_RightArrow)) g.copy = 1;
     if (g.focus == kCopy && ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) g.copy = 0;
-    if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) (g.focus == kCancel ? cancel : fit) = true;
+    if (::gl::keys::enterPressed()) (g.focus == kCancel ? cancel : fit) = true;
     if (ImGui::IsKeyPressed(ImGuiKey_Escape)) cancel = true;
   }
   ImGui::PushFont(a.fontBold, theme::kFontBody);

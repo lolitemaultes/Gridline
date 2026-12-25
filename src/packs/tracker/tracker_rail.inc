@@ -2078,7 +2078,8 @@ void confirms(App& a, const PluginTarget& t, Ed& ed, Rail& rl, Edit& e) {
       ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine(0, 6);
-    if (ui::TextButton(i18n::tr("Cancel"), false, 96) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+    a11ykeys::startHere();
+    if (ui::TextButton(i18n::tr("Cancel"), false, 96) || ::gl::keys::escapePressed()) {
       rl.askRemove = -1;
       ImGui::CloseCurrentPopup();
     }
@@ -2097,7 +2098,8 @@ void confirms(App& a, const PluginTarget& t, Ed& ed, Rail& rl, Edit& e) {
       ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine(0, 6);
-    if (ui::TextButton(i18n::tr("Cancel"), false, 96) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+    a11ykeys::startHere();
+    if (ui::TextButton(i18n::tr("Cancel"), false, 96) || ::gl::keys::escapePressed()) {
       rl.askReplace = -1;
       ImGui::CloseCurrentPopup();
     }

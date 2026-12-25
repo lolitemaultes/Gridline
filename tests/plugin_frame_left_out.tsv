@@ -108,6 +108,7 @@ modlearn::frame	touch to link takes a drop on a plugin's own window: the plugin 
 
 # K-621, third group: looked at one by one
 a11ykeys::beginFrame	keyboard focus and screen reader in the plugin window: after 0.8.0
+a11ykeys::claimPress	keyboard focus and screen reader in the plugin window: after 0.8.0
 a11ykeys::endFrame	keyboard focus and screen reader in the plugin window: after 0.8.0
 a11ykeys::hintBar	keyboard focus and screen reader in the plugin window: after 0.8.0
 a11ytree::beginFrame	keyboard focus and screen reader in the plugin window: after 0.8.0

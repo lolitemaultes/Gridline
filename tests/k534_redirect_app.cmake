@@ -148,10 +148,12 @@ foreach(lay studio tracker)
 endforeach()
 
 # ---- 7. Stacked with another notice (the song's "Opened ..." card): one width, one right edge, a gap of at least 8 px.
+# (These two runs count time in frames: a notice stays 3.5 s, and on a slow machine 20 frames can take longer than that.)
+set(ENV{GRIDLINE_DEV_STILL} "1")
 run(stacked "\"ui.layoutChosen\": true, \"ui.layout\": \"logic\"" "20 toastlist
 21 toastrects
 32 quit discard
-" "${DEMO}")
+" "${DEMO}" --fixed-dt 16)
 check("stacked: two cards" out MATCHES "toastrect 1 ")
 # (whole pixels: the cards sit on whole coordinates; math() takes integers. The matches are copied before
 # check(), whose if(... MATCHES ...) would reset them.)
@@ -178,7 +180,8 @@ run(lines "\"ui.layoutChosen\": true, \"ui.layout\": \"studio\"" "18 toasts clea
 29 notify plain \"Imported 5 channels. Left out: grace notes, repeats, further verses, tempo changes, playing signs, quarter tones\"
 32 toastrects
 36 quit discard
-" "${DEMO}")
+" "${DEMO}" --fixed-dt 16)
+unset(ENV{GRIDLINE_DEV_STILL})
 set(rest "${out}")
 foreach(what "one line" "two lines" "a text that wraps")
   string(REGEX MATCH "toastroom 0 ([0-9]+)\\.[0-9] of ([0-9]+)\\.[0-9](.*)" m "${rest}")

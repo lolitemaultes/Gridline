@@ -101,7 +101,7 @@ constexpr double kSr = 48000;
 const std::string kHeavyFx = "clap:org.gridline.heavy.fx";
 const std::string kHeavySynth = "clap:org.gridline.heavy.synth";
 
-bool spinAsBefore() {
+[[maybe_unused]] bool spinAsBefore() {  // (its one use is Linux only)
   const char* e = std::getenv("K546_SPIN");
   return e && *e == '1';
 }
@@ -321,9 +321,13 @@ int pluginProcess() {
 // paced loop's own sleep is left out (20-25 us a block on a virtual machine, as much as what is measured), and the two
 // sides are kept on two cores: left to the system they sometimes share one, where the answer is there before
 // Gridline waits and a block costs a quarter, so runs of the same build gave anything from 28 to 57 us.
+// The plugin works 30 us a block, so that it answers in tens of microseconds on every machine, which is what is promised.
+// Without that the answer took as long as the system needs to wake a process: over 50 us on a virtual machine whose cores
+// sleep, 10 us on GitHub's arm64 machines, where even the old wait had next to nothing to spin for (0.82 for the right code).
 void sandboxCpu() {
 #if defined(__linux__)
   setenv("GRIDLINE_HEAVY_PARAMS", "16", 1);
+  setenv("GRIDLINE_HEAVY_DSP_US", "30", 1);
   registerHeavy();
   host::setRunInSandbox(kHeavyFx, true);
   auto fx = createEffect(kHeavyFx);
@@ -416,6 +420,7 @@ void sandboxCpu() {
   // and when it is woken (the byte can come late or twice); spinning, hundreds of times.
   std::snprintf(why, sizeof why, "S-2: it waits asleep: %.1f looks for the answer a block (at most 8; %.0f with the wait from before K-546)", looks[0], looks[1]);
   expect(looks[0] > 0 && looks[0] <= 8, why);
+  unsetenv("GRIDLINE_HEAVY_DSP_US");
   unsetenv("GRIDLINE_HEAVY_PARAMS");
 #else
   std::printf("# sandboxcpu: Linux only (it reads every thread's CPU from /proc)\n");
@@ -895,8 +900,10 @@ void sandboxRpc() {
       bool killed = false;
 #if defined(__linux__)
       for (const int pid : childProcesses()) killed = ::kill(pid, SIGKILL) == 0 || killed;
+#elif !defined(_WIN32)
+      killed = std::system(("exec pkill -KILL -P " + std::to_string(getpid())).c_str()) == 0;  // (macOS, the BSDs; exec: no shell of its own among the children)
 #else
-      std::printf("# RP-7: its process is killed on Linux only; here the check runs on a live one\n");
+      std::printf("# RP-7: its process is not killed on Windows; here the check runs on a live one\n");
       killed = true;
 #endif
       for (int k = 0; k < 300 && !hi->crashed(); ++k) std::this_thread::sleep_for(std::chrono::milliseconds(10));

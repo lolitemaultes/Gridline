@@ -232,7 +232,7 @@ void testCounters() {
   gCount = true;
   m.lock();
   m.unlock();
-  int* p = new int(1);
+  int* volatile p = new int(1);  // (volatile: clang leaves out an allocation nobody looks at)
   gCount = false;
   delete p;
   expect(gLocks.load() >= 1 && gAllocs.load() == 1, "the counters count a lock and an allocation");

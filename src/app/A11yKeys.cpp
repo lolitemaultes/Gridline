@@ -53,6 +53,11 @@ struct Rec {
 int gPart = 0;
 ImGuiID gPage = 0;  // part(n, true)'s window
 
+struct Start {  // startHere()
+  ImGuiID window = 0, item = 0;
+  bool ask = false;
+} gStart;
+
 constexpr ImGuiID kOwner = 0x4A11E475u;  // key owner while control focus has Tab
 
 bool gOn = false;
@@ -148,6 +153,7 @@ void onItem(ImGuiID id, ImVec2 mn, ImVec2 mx) {
   const bool noNav = !(g.LastItemData.ID == id && !(g.LastItemData.ItemFlags & ImGuiItemFlags_NoNav));
   gCur.push_back({id, false, false, false, false, noNav, w->ID, placeOf(w)->ID, ImRect(mn, mx), switchedOff(),
                   g.LastItemData.ID == id && (g.LastItemData.ItemFlags & ImGuiItemFlags_Inputable) != 0, false, out, away, partLayer(), paged ? gPage : 0, free});
+  if (gStart.ask && gStart.window == gCur.back().root && !gCur.back().off) gStart.item = id, gStart.ask = false;
 }
 
 bool isPaneWindow(const ImGuiWindow* w) {
@@ -580,6 +586,8 @@ void overlay(bool locks, const ImGuiWindow* leads) {
 
 void holdOverlay() { gHoldOverlay = ImGui::GetFrameCount() + 4; }
 
+void startHere() { gStart = {ImGui::GetCurrentWindow()->RootWindow->ID, 0, true}; }
+
 void firstStop() {
   for (Overlay& o : gOverlays)
     if (o.window == ImGui::GetCurrentWindow()->RootWindow->ID) o.first = ImGui::GetItemID();
@@ -951,6 +959,8 @@ void beginFrame(App& a) {
   if (const ImGuiID field = settling ? typingIn() : 0; field && GImGui->ActiveIdWindow && GImGui->ActiveIdWindow->RootWindow == pane)
     gItem = field, gPickFirst = gOpened = false;
   if (gPickFirst && !settling && !gPrev.empty()) {
+    const bool said = gOpened && !gStartAt && gPickDir > 0 && openDialog(pane) && gStart.window == pane->ID &&  // K-475: startHere
+                      std::any_of(gPrev.begin(), gPrev.end(), [](const Rec& r) { return r.id == gStart.item && !r.off; });
     gPickFirst = gOpened = false;
     if (paneItems().empty() && gEmptySkips < 16 && !openDialog(pane)) {  // nothing to focus here (yet): the next pane that way
       ++gEmptySkips;
@@ -962,6 +972,7 @@ void beginFrame(App& a) {
     if (gStartAt) focusItem(gStartAt), gStartAt = 0;  // K-637: on from the field that was typed in
     else GImGui->NavId = openDialog(pane) ? 0 : GImGui->NavId;  // (a dialog's own first choice is not where Tab starts)
     if (over && std::any_of(gPrev.begin(), gPrev.end(), [&](const Rec& r) { return r.id == over->first; })) focusItem(over->first);
+    else if (said) focusItem(gStart.item);
     else tab(openDialog(pane) ? gPickDir : +1);
   } else if (!early.dir && (!io.WantTextInput || (typingIn() && !fieldTakesTab)) && !lfoui::picking() && ImGui::IsKeyPressed(ImGuiKey_Tab, ImGuiInputFlags_Repeat, kOwner)) {  // (K-476: a pick's Tab)
     tab(io.KeyShift ? -1 : +1);
@@ -1023,6 +1034,16 @@ void beginFrame(App& a) {
         if (const uint32_t next = a11y::nearestInDirection(paneItems(gItem), gItem, dir)) focusItem(next);
     }
   }
+}
+
+void claimPress() {
+  // K-475: the Enter that is about to press the focused control has done its one thing: no dialog that control opens sees it.
+  const ImGuiContext& g = *GImGui;
+  const ImGuiID item = g.NavActivateId;
+  if (!gOn || !item || g.ActiveId == item || g.IO.WantTextInput) return;  // (Enter that ends typing stays the dialog's too)
+  if (std::none_of(gPrev.begin(), gPrev.end(), [&](const Rec& r) { return r.id == item && !r.off; })) return;  // it is gone: nothing is pressed
+  for (ImGuiKey k : kPressKeys)
+    if (ImGui::IsKeyPressed(k, ImGuiInputFlags_None, item)) ImGui::SetKeyOwner(k, item, ImGuiInputFlags_LockThisFrame);
 }
 
 // The outlines' stroke in pixels: a11y.focusWidth design px at the interface size (at least that many).
